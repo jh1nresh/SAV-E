@@ -65,7 +65,7 @@ struct LivePlaceDetail: View {
         websitePhoto.cancel()
         await information.load(pin: pin, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration)
         guard !Task.isCancelled else { return }
-        if LiveBusinessPhotoSource.resolve(pin.place).hasPhoto { return }
+        if displayedPhoto.url != nil { return }
         await websitePhoto.load(website: information.item?.url, ownerSubject: ownerSubject, generation: sessionGeneration)
     }
 
@@ -240,12 +240,25 @@ struct LivePlaceDetail: View {
         .accessibilityIdentifier("live.place.directions")
     }
 
+    // Saved and its map detail choose the same cover. Private source imagery is
+    // never copied into business metadata or exposed on a public map pin.
+    private var displayedPhoto: LiveSavedPlaceCoverSource {
+        if pin.origin == .saved { return LiveSavedPlaceCoverSource.resolve(pin.place) }
+        let business = LiveBusinessPhotoSource.resolve(pin.place)
+        return business.hasPhoto ? .business(business) : .missing
+    }
+
     @ViewBuilder private var businessPhotos: some View {
-        if LiveBusinessPhotoSource.resolve(pin.place).hasPhoto {
-            LiveBusinessPhoto(place: pin.place).frame(height: 200)
+        if displayedPhoto.url != nil {
+            LiveSavedPlaceCover(place: pin.place).frame(height: 200)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 .accessibilityIdentifier("live.place.businessPhoto")
-            if case .bundled(let photo) = LiveBusinessPhotoSource.resolve(pin.place), let source = photo.original {
+            if displayedPhoto.isSavedSource {
+                Label(copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+                    .font(.caption).foregroundStyle(DateTheme.muted)
+                    .accessibilityIdentifier("live.place.sourcePhotoLabel")
+            }
+            if case .business(.bundled(let photo)) = displayedPhoto, let source = photo.original {
                 Link(photo.credit, destination: source).font(.caption).foregroundStyle(DateTheme.muted)
             }
         } else if let image = websitePhoto.image {

@@ -168,3 +168,56 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
     }
 }
 #endif
+
+
+#if DEBUG
+import Foundation
+import XCTest
+@testable import SAVE
+
+@MainActor
+final class GooglePlacesNewPayloadTests: XCTestCase {
+    func testSearchMaskPreservesExistingEnrichmentInputs() {
+        let fields = Set(GooglePlacesNewPayload.searchFields.split(separator: ",").map(String.init))
+        XCTAssertTrue(Set(["places.id", "places.rating", "places.userRatingCount", "places.priceLevel", "places.photos"]).isSubset(of: fields))
+    }
+
+    func testNewPayloadPreservesBranchIdentityAndBusinessMetadata() throws {
+        let result = GooglePlacesNewPayload.legacyPlace([
+            "id": "fixture-branch", "displayName": ["text": "Fixture branch"],
+            "formattedAddress": "1 Fixture Street", "location": ["latitude": 25.03, "longitude": 121.54],
+            "rating": 4.5, "userRatingCount": 37, "priceLevel": "PRICE_LEVEL_MODERATE",
+            "regularOpeningHours": ["weekdayDescriptions": ["Mon: 09:05–17:30"],
+                "periods": [["open": ["day": 1, "hour": 9, "minute": 5], "close": ["day": 1, "hour": 17, "minute": 30]]]],
+            "photos": [["name": "places/fixture-branch/photos/fixture-photo", "authorAttributions": [["displayName": "Fixture author"]]]]
+        ])
+        XCTAssertEqual(result["place_id"] as? String, "fixture-branch")
+        XCTAssertEqual(result["name"] as? String, "Fixture branch")
+        XCTAssertEqual(result["user_ratings_total"] as? Int, 37)
+        XCTAssertEqual(result["rating"] as? Double, 4.5)
+        XCTAssertEqual(result["price_level"] as? Int, 2)
+        let hours = try XCTUnwrap(result["opening_hours"] as? [String: Any])
+        let periods = try XCTUnwrap(hours["periods"] as? [[String: Any]])
+        XCTAssertEqual((periods.first?["open"] as? [String: Any])?["time"] as? String, "0905")
+        let photos = try XCTUnwrap(result["photos"] as? [[String: Any]])
+        XCTAssertEqual(photos.first?["photo_reference"] as? String, "places/fixture-branch/photos/fixture-photo")
+        XCTAssertNotNil(photos.first?["authorAttributions"])
+    }
+
+    func testHTTPErrorDoesNotExposeProviderBody() throws {
+        let response = try XCTUnwrap(HTTPURLResponse(url: URL(string: "https://places.googleapis.com/v1/places/fixture")!,
+            statusCode: 403, httpVersion: nil, headerFields: nil))
+        XCTAssertThrowsError(try GooglePlacesNewPayload.object(data: Data("sensitive-response-fixture".utf8), response: response)) { error in
+            guard case GooglePlacesError.apiError(let message) = error else { return XCTFail("Expected redacted HTTP error") }
+            XCTAssertEqual(message, "HTTP 403")
+        }
+    }
+
+    func testNewPhotoURLIsCredentialFreeAndRejectsPathInjection() throws {
+        let url = try XCTUnwrap(GooglePlacesPhotoURL.persistableURL(reference: "places/fixture/photos/image", maxWidth: 9000))
+        XCTAssertEqual(url.host, "places.googleapis.com")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [URLQueryItem(name: "maxWidthPx", value: "4800")])
+        XCTAssertNil(GooglePlacesPhotoURL.persistableURL(reference: "places/fixture/photos/../image", maxWidth: 400))
+    }
+}
+#endif

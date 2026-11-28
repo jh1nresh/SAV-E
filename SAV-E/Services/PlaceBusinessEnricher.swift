@@ -261,8 +261,8 @@ enum PlaceBusinessEnricher {
             }
             return GooglePlacePhotoRecord(
                 url: url,
-                authors: GooglePlacesHTMLAttribution.authors(from: photo.htmlAttributions),
-                googleMapsURI: mapsURI
+                authors: photo.authorAttributions ?? GooglePlacesHTMLAttribution.authors(from: photo.htmlAttributions),
+                googleMapsURI: photo.googleMapsUri.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } ?? mapsURI
             )
         }
     }
