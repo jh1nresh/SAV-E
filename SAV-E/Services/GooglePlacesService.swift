@@ -51,9 +51,11 @@ struct GooglePlaceDetails: Codable {
 struct GooglePlacePhoto: Codable, Hashable {
     var photoReference: String
     var htmlAttributions: [String] = []
+    var authorAttributions: [GooglePlacePhotoAuthor]? = nil
+    var googleMapsUri: String? = nil
 }
 
-struct GooglePlacePhotoAuthor: Hashable {
+struct GooglePlacePhotoAuthor: Codable, Hashable {
     var displayName: String
     var uri: URL?
 }
@@ -610,17 +612,19 @@ final class GooglePlacesService: GooglePlacesServiceProtocol {
                 throw GooglePlacesError.apiKeyMissing
             }
 
-            var urlString = "https://maps.googleapis.com/maps/api/place/textsearch/json?query=\(query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query)&key=\(apiKey)"
-
+            var body: [String: Any] = ["textQuery": query, "pageSize": 20]
             if let location = near, SaveChromeNavigation.isTrustworthyMapCoordinate(location) {
-                urlString += "&location=\(location.latitude),\(location.longitude)&radius=5000"
+                body["locationBias"] = ["circle": ["center": ["latitude": location.latitude,
+                    "longitude": location.longitude], "radius": 5000]]
             }
-
-            guard let url = URL(string: urlString) else {
-                throw GooglePlacesError.noResults
-            }
-
-            (data, _) = try await territoryCheckedData(for: authorizedRequest(for: url))
+            var request = newAPIRequest(path: "places:searchText", apiKey: apiKey,
+                fields: GooglePlacesNewPayload.searchFields)
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (responseData, response) = try await territoryCheckedData(for: request)
+            let payload = try GooglePlacesNewPayload.object(data: responseData, response: response)
+            let results = (payload["places"] as? [[String: Any]] ?? []).map(GooglePlacesNewPayload.legacyPlace)
+            data = try JSONSerialization.data(withJSONObject: ["results": results])
         }
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
 
@@ -664,22 +668,15 @@ final class GooglePlacesService: GooglePlacesServiceProtocol {
             throw GooglePlacesError.apiKeyMissing
         }
 
-        let fields = "place_id,name,formatted_address,geometry,rating,price_level,opening_hours,formatted_phone_number,website,photos,types,url"
-        let urlString = "https://maps.googleapis.com/maps/api/place/details/json?place_id=\(placeId)&fields=\(fields)&key=\(apiKey)"
-
-        guard let url = URL(string: urlString) else {
+        guard placeId.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
             throw GooglePlacesError.noResults
         }
-
-        let (data, _) = try await territoryCheckedData(for: authorizedRequest(for: url))
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-
-        guard let result = json?["result"] as? [String: Any] else {
-            if let status = json?["status"] as? String, status != "OK" {
-                throw GooglePlacesError.apiError(status)
-            }
-            throw GooglePlacesError.noResults
-        }
+        let request = newAPIRequest(path: "places/\(placeId)", apiKey: apiKey,
+            fields: "id,displayName,formattedAddress,location,rating,priceLevel,regularOpeningHours,nationalPhoneNumber,websiteUri,photos,types,googleMapsUri")
+        let (data, response) = try await territoryCheckedData(for: request)
+        let payload = try GooglePlacesNewPayload.object(data: data, response: response)
+        guard payload["id"] as? String == placeId else { throw GooglePlacesError.noResults }
+        let result = GooglePlacesNewPayload.legacyPlace(payload)
 
         let geometry = result["geometry"] as? [String: Any]
         let location = geometry?["location"] as? [String: Any]
@@ -729,6 +726,15 @@ final class GooglePlacesService: GooglePlacesServiceProtocol {
             : URLRequest(url: requestURL)
     }
 
+    private func newAPIRequest(path: String, apiKey: String, fields: String) -> URLRequest {
+        var request = authorizedRequest(for: URL(string: "https://places.googleapis.com/v1/" + path)!)
+        request.timeoutInterval = 30
+        request.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
+        request.setValue(fields, forHTTPHeaderField: "X-Goog-FieldMask")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return request
+    }
+
     private func authorizedRequest(for url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         if let bundleIdentifier, !bundleIdentifier.isEmpty {
@@ -744,10 +750,75 @@ final class GooglePlacesService: GooglePlacesServiceProtocol {
             else { return nil }
             return GooglePlacePhoto(
                 photoReference: reference,
-                htmlAttributions: photo["html_attributions"] as? [String] ?? []
+                htmlAttributions: photo["html_attributions"] as? [String] ?? [],
+                authorAttributions: (photo["authorAttributions"] as? [[String: Any]])?.compactMap { author in
+                    guard let name = author["displayName"] as? String, !name.isEmpty else { return nil }
+                    let uri = (author["uri"] as? String).flatMap(URL.init(string:))
+                    return GooglePlacePhotoAuthor(displayName: name, uri: uri?.scheme == "https" ? uri : nil)
+                },
+                googleMapsUri: photo["googleMapsUri"] as? String
             )
         }
         return parsed.isEmpty ? nil : parsed
+    }
+}
+
+/// Adapts the New API response to the existing domain parser. The analysis
+/// backend contract remains unchanged; no Google content is written to storage.
+enum GooglePlacesNewPayload {
+    // Preserve fields consumed by GooglePlaceMatch and business enrichment.
+    static let searchFields = "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.rating,places.userRatingCount,places.priceLevel,places.photos"
+
+    static func object(data: Data, response: URLResponse) throws -> [String: Any] {
+        guard let http = response as? HTTPURLResponse else { throw GooglePlacesError.noResults }
+        guard (200..<300).contains(http.statusCode) else {
+            // Never surface response text or an authenticated URL in user errors.
+            throw GooglePlacesError.apiError("HTTP \(http.statusCode)")
+        }
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw GooglePlacesError.noResults
+        }
+        return object
+    }
+
+    static func legacyPlace(_ value: [String: Any]) -> [String: Any] {
+        var result: [String: Any] = [:]
+        for (old, new) in [("place_id", "id"), ("formatted_address", "formattedAddress"),
+            ("rating", "rating"), ("user_ratings_total", "userRatingCount"),
+            ("formatted_phone_number", "nationalPhoneNumber"), ("website", "websiteUri"),
+            ("types", "types"), ("url", "googleMapsUri")] {
+            result[old] = value[new]
+        }
+        result["name"] = (value["displayName"] as? [String: Any])?["text"]
+        if let location = value["location"] as? [String: Any],
+           let lat = location["latitude"] as? Double, let lng = location["longitude"] as? Double {
+            result["geometry"] = ["location": ["lat": lat, "lng": lng]]
+        }
+        let prices = ["PRICE_LEVEL_FREE": 0, "PRICE_LEVEL_INEXPENSIVE": 1,
+                      "PRICE_LEVEL_MODERATE": 2, "PRICE_LEVEL_EXPENSIVE": 3,
+                      "PRICE_LEVEL_VERY_EXPENSIVE": 4]
+        result["price_level"] = (value["priceLevel"] as? String).flatMap { prices[$0] }
+        if let hours = value["regularOpeningHours"] as? [String: Any] {
+            var converted: [String: Any] = [:]
+            converted["weekday_text"] = hours["weekdayDescriptions"]
+            converted["periods"] = (hours["periods"] as? [[String: Any]])?.map { period in
+                var output: [String: Any] = [:]
+                for key in ["open", "close"] {
+                    if let endpoint = period[key] as? [String: Any], let day = endpoint["day"] as? Int {
+                        output[key] = ["day": day, "time": String(format: "%02d%02d",
+                            endpoint["hour"] as? Int ?? 0, endpoint["minute"] as? Int ?? 0)]
+                    }
+                }
+                return output
+            }
+            result["opening_hours"] = converted
+        }
+        result["photos"] = (value["photos"] as? [[String: Any]])?.map { photo in
+            var converted = photo
+            converted["photo_reference"] = photo["name"]
+            return converted
+        }
+        return result
     }
 }
 
@@ -758,6 +829,17 @@ enum GooglePlacesPhotoURL {
     nonisolated static func persistableURL(reference: String, maxWidth: Int) -> URL? {
         let normalizedReference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedReference.isEmpty else { return nil }
+
+        if normalizedReference.hasPrefix("places/") {
+            guard normalizedReference.range(of: #"^places/[A-Za-z0-9_-]+/photos/[A-Za-z0-9_-]+$"#,
+                options: .regularExpression) != nil else { return nil }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "places.googleapis.com"
+            components.path = "/v1/" + normalizedReference + "/media"
+            components.queryItems = [URLQueryItem(name: "maxWidthPx", value: String(min(4800, max(1, maxWidth))))]
+            return components.url
+        }
 
         var components = URLComponents()
         components.scheme = "https"

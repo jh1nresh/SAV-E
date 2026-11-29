@@ -3,7 +3,7 @@ import {bouncePhotoPin} from './photo-pin-motion.js';
 import {createPlaceCallout} from './place-callout.js?v=shop-floor-1';
 import {originalPlacePhoto,photoPlaces} from './place-photos.js';
 import {cityPlaceID} from './savvy-place-sources.js';
-import {placeButtonIcon} from './place-pins.js?v=category-badges-1';
+import {placeButtonIcon,placeLabelObscured} from './place-pins.js?v=category-badges-1';
 import {isDuplicateMetroExit} from './taipei-metro-exits.js';
 import {StreetPeople} from './street-people.js';
 import {buildingZoom} from './survey-layer.js';
@@ -158,18 +158,10 @@ export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstL
     if(photo){
       button.classList.add('photo-pin');
       button.setAttribute('aria-label',place.name+'，查看照片');
-      const thumb=document.createElement('img');
-      thumb.alt='';
-      thumb.decoding='async';
-      thumb.src=photo.src;
-      const badge=document.createElement('span');
-      badge.className='photo-badge';
-      badge.append(thumb);
-      thumb.onerror=()=>badge.replaceChildren(canvas);
       const label=document.createElement('span');
       label.className='photo-title';
       label.textContent=place.name;
-      button.replaceChildren(badge,label);
+      button.replaceChildren(canvas,label);
     }
     button.addEventListener('click',event=>{
       event.stopPropagation();
@@ -177,7 +169,7 @@ export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstL
       callout.open(place,button);
     });
     pin.button=button;
-    pin.marker=new Marker({element:button,anchor:photo?'bottom':'left',offset:photo?[0,0]:[-15.5,0]}).setLngLat(place.point);
+    pin.marker=new Marker({element:button,anchor:photo?'center':'left',offset:photo?[0,0]:[-15.5,0]}).setLngLat(place.point);
   }
 
   function update(){
@@ -197,8 +189,9 @@ export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstL
       if(visible){
         const {x,y}=map.project(pin.point);
         const length=pin.place.name.length;
-        const rectangle=photo?[x-22,y-44,x+28+length*13,y]:[x-16,y-14,x+Math.max(length*7+24,length*12+20),y+14];
+        const rectangle=photo?[x-22,y-22,x+28+length*13,y+22]:[x-16,y-14,x+Math.max(length*7+24,length*12+20),y+14];
         if(photo){
+          pin.titleObscured=placeLabelObscured(map,[x+25,y-12,x+28+length*13,y+12]);
           visible=!(x<0||x>width||y<0||y>height)&&!photoRects.some(([x1,y1,x2,y2])=>
             rectangle[0]<x2&&rectangle[2]>x1&&rectangle[1]<y2&&rectangle[3]>y1);
           if(visible)photoRects.push(rectangle);
@@ -211,12 +204,13 @@ export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstL
       if(visible){
         if(!pin.marker)createMarker(pin);
         pin.button.classList.toggle('mall101-context-pin',!!isContextPin?.(pin.point));
+        pin.button.classList.toggle('photo-label-obscured',!!pin.titleObscured);
       }
       if(visible===pin.active)continue;
       pin.active=visible;
       if(visible){
         pin.marker.addTo(map);
-        if(photo)bouncePhotoPin(pin.button.querySelector('.photo-badge'),0);
+        if(photo)bouncePhotoPin(pin.button.querySelector('canvas'),0);
       }
       else{
         pin.marker.remove();
@@ -252,6 +246,7 @@ export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstL
     update();
   }
   map.on('move',update);
+  map.on('idle',update); // Recheck after asynchronous basemap symbols finish placement.
   motion.addEventListener('change',update);
   pause.addEventListener('click',()=>{
     paused=!paused;
