@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import shutil
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -34,10 +35,17 @@ private extension UIColor {
 }
 '''
 (out / 'Brand.swift').write_text(helper + brand + '\n')
+# Bundle only the shared guide artwork, not the main app's entire asset catalog.
+assets = out / 'GalleryAssets.xcassets'
+assets.mkdir(exist_ok=True)
+(assets / 'Contents.json').write_text(json.dumps({'info': {'author': 'xcode', 'version': 1}}) + '\n')
+shutil.copytree(repo / 'SAV-E/Resources/Assets.xcassets/GalleryGuide.imageset',
+                assets / 'GalleryGuide.imageset', dirs_exist_ok=True)
 sources = [
     {'path': str(repo / 'Prototypes/SavedGalleryPreview/Sources')},
     {'path': str(repo / 'Prototypes/DatePlanDemo/Main/SavedGalleryWall.swift')},
     {'path': str(out / 'Brand.swift')},
+    {'path': str(assets), 'buildPhase': 'resources'},
     {'path': str(repo / 'Prototypes/TaipeiPocketCity/place-photo-data.js'), 'buildPhase': 'resources'},
     {'path': str(repo / 'Prototypes/TaipeiPocketCity/assets/place-photos'), 'buildPhase': 'resources'},
 ]

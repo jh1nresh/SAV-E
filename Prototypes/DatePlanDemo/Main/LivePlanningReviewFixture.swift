@@ -124,13 +124,26 @@ final class LivePlanningReviewFixture {
         })
     }
 
-    static let reviewedVenue = Place(id: UUID(uuidString: "C77AF9C1-064A-45D0-833D-E0C809C1F013")!,
+    static let reviewedVenue: Place = {
+        var place = Place(id: UUID(uuidString: "C77AF9C1-064A-45D0-833D-E0C809C1F013")!,
         name: "Café Fixture", address: "2 Fixture St", latitude: 25.0354, longitude: 121.5620,
         googlePlaceId: "ChIJFixtureCafe", category: .food, status: .visited, rating: nil,
         note: nil, sourceUrl: nil, sourcePlatform: .other, coordinateSystem: .wgs84, locationProvider: .googlePlaces,
         sourceImageUrl: ProcessInfo.processInfo.environment["SAVE_UI_TEST_SOURCE_COVER"] == "1"
             ? "https://images.example.invalid/redacted-post-screenshot.jpg" : nil, extractedDishes: nil, priceRange: nil, recommender: nil, googleRating: nil,
         googlePriceLevel: nil, openingHours: nil, createdAt: Date(timeIntervalSince1970: 1))
+        // Real licensed branch photo, isolated synthetic account; no paid lookup.
+        if ProcessInfo.processInfo.environment["SAVE_UI_TEST_BUSINESS_COVER"] == "1" {
+            place.name = "福州世祖胡椒餅"
+            place.address = "台北市松山區饒河街"
+            place.latitude = 25.0509974
+            place.longitude = 121.5774695
+            place.googlePlaceId = nil
+            place.locationProvider = nil
+            place.providerPlaceId = "poi/node/7175344617"
+        }
+        return place
+    }()
 }
 
 /// SaveApp selects this before its ordinary auth/handoff modifiers. No auth gate method is invoked.

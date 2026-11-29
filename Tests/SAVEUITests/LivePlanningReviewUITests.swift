@@ -325,6 +325,26 @@ import XCTest
 
 final class LiveSavedGalleryCordUITests: SAVEUITestCase {
     @MainActor
+    func testSavedAndDetailShowSameBundledBusinessPhoto() {
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-reviewed-venue-posts", "--preview-tab-saved", "--uitest-force-light"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString,
+                                "SAVE_UI_TEST_BUSINESS_COVER": "1", "SAVE_UI_TEST_SOURCE_COVER": "1"])
+        launch(app)
+        let frame = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertTrue(frame.label.contains("福州世祖胡椒餅"))
+        XCTAssertFalse(frame.label.contains("Saved source image") || frame.label.contains("收藏來源圖片"))
+        attach(app, name: "saved-business-photo")
+        frame.tap()
+        XCTAssertTrue(app.buttons["live.place.close"].waitForExistence(timeout: stepTimeout))
+        let actualPhoto = app.images["饒河街福州世祖胡椒餅創始攤的招牌與製作胡椒餅的店員"]
+        XCTAssertTrue(actualPhoto.waitForExistence(timeout: stepTimeout), "Decoded branch image, not a category placeholder")
+        XCTAssertFalse(app.staticTexts["live.place.sourcePhotoLabel"].exists)
+        attach(app, name: "detail-business-photo")
+    }
+
+    @MainActor
     func testDarkGalleryTapIlluminatesAndOpensDetailImmediately() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
             "--uitest-reviewed-venue-posts", "--preview-tab-saved", "--uitest-force-light"],

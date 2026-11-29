@@ -44,7 +44,7 @@ enum LiveBusinessPhotoSource: Equatable {
     }
 }
 
-/// Private Saved presentation only. A source cover is never promoted to business
+/// Private Saved and saved-place detail presentation. A source cover is never promoted to business
 /// metadata or published on a map; the business-photo resolver remains unchanged.
 enum LiveSavedPlaceCoverSource: Equatable {
     case business(LiveBusinessPhotoSource)

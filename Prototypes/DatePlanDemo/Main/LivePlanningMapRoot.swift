@@ -1578,6 +1578,12 @@ private struct LiveAtlasPlaceDrawer: View {
         return CoverRequest(serial: detail.serial, post: post)
     }
     private var photoDisplay: PhotoDisplay? {
+        // Prefer the same verified branch photo as Saved. If its asset cannot
+        // decode, keep the existing reviewed social-cover fallback available.
+        if let photo = detail.photo, let image = UIImage(contentsOfFile: photo.file.path) {
+            return PhotoDisplay(image: image, alternative: photo.alternative, credit: photo.credit,
+                                original: photo.original, source: nil)
+        }
         if let expected = coverRequest, let loadedCover, loadedCover.request == expected,
            expected.post.cover.map({ $0.expiresAt > Date() }) == true {
             let post = expected.post
@@ -1585,9 +1591,7 @@ private struct LiveAtlasPlaceDrawer: View {
                                 credit: [post.platform, post.author].filter { !$0.isEmpty }.joined(separator: " · "),
                                 original: post.url, source: expected)
         }
-        guard let photo = detail.photo, let image = UIImage(contentsOfFile: photo.file.path) else { return nil }
-        return PhotoDisplay(image: image, alternative: photo.alternative, credit: photo.credit,
-                            original: photo.original, source: nil)
+        return nil
     }
     private func openOriginal(_ photo: PhotoDisplay) {
         guard scenePhase == .active, currentSession(), drawer.detail?.serial == detail.serial else { return }
