@@ -5,7 +5,7 @@ final class GalleryUITests: XCTestCase {
     func testLightSwitchDetailAndSearchPreserveGallery() {
         let app = XCUIApplication()
         app.launch()
-        let lights = app.buttons["gallery.lights"]
+        let lights = app.buttons["gallery.bulb"]
         XCTAssertTrue(lights.waitForExistence(timeout: 10))
         XCTAssertEqual(lights.value as? String, "On")
         capture("gallery-light")
@@ -37,7 +37,7 @@ final class GalleryUITests: XCTestCase {
         let first = app.buttons["live.library.place.00000000-0000-0000-0000-000000000001"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         XCTAssertTrue(first.isHittable)
-        XCTAssertTrue(app.buttons["gallery.lights"].isHittable)
+        XCTAssertTrue(app.buttons["gallery.bulb"].isHittable)
         capture("gallery-large-text")
         first.tap()
         XCTAssertTrue(app.buttons["preview.close"].waitForExistence(timeout: 3))
@@ -61,7 +61,7 @@ final class GalleryUITests: XCTestCase {
         XCTAssertTrue(bulb.waitForExistence(timeout: 10))
         let handle = bulb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 90))
         handle.press(forDuration: 0.1, thenDragTo: handle.withOffset(CGVector(dx: -12, dy: 65)))
-        XCTAssertEqual(app.buttons["gallery.lights"].value as? String, "Off")
+        XCTAssertEqual(app.buttons["gallery.bulb"].value as? String, "Off")
         let torch = app.descendants(matching: .any).matching(identifier: "gallery.torch").firstMatch
         let first = app.buttons["live.library.place.00000000-0000-0000-0000-000000000001"]
         torch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
