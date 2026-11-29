@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {connectIOSMap, visibleRegion} from '../ios-map.js';
-import {placePinType} from '../place-pins.js';
+import {placePinType, placeBadgeColors, placeLabelObscured} from '../place-pins.js';
 import {nativeExploreVenues} from '../savvy-place-sources.js';
 
 test('native pin selections track the current visible IDs without moving the camera on refresh', t => {
@@ -203,7 +203,7 @@ test('camera replay follows presentation, supersedes bounds, and reports the ack
   assert.equal(calls.at(-1), 'bounds');
 });
 
-test('an exact saved branch shares its source card, bookmark and thumbnail, and clears both layers on account change', t => {
+test('an exact saved branch shares its source card and bookmark without downloading pin thumbnails, and clears both layers on account change', t => {
   const venueKey='public:apple_maps:branch36';
   const otherKey='public:apple_maps:branch47';
   const placeId='poi/node/3007181095', otherId='poi/node/3007181096';
@@ -237,8 +237,9 @@ test('an exact saved branch shares its source card, bookmark and thumbnail, and 
   assert.equal(markers.size,2);
   const marker=[...markers].find(m=>m.button.placeIDs.includes(a.id)).button;
   const bare=[...markers].find(m=>m.button.placeIDs.includes(unknown.id)).button;
-  assert.match(marker.children[0].children[1].src,/mei-36\.jpg$/);
-  assert.equal(marker.children[0].children[2].className,'ios-pin-bookmark');
+  assert.equal(marker.children[0].children.some(c=>c.src),false);
+  assert.ok(marker.children[0].children[0].getContext);
+  assert.equal(marker.children[0].children[1].className,'ios-pin-bookmark');
   assert.equal(bare.children[0].children.some(c=>c.src),false);
   assert.deepEqual(filterChanges.at(-1),['pocketaccountpins',{placeIds:[placeId]}]);
   marker.click({stopPropagation(){}});
@@ -248,7 +249,7 @@ test('an exact saved branch shares its source card, bookmark and thumbnail, and 
   assert.equal(button.textContent,'查看我的收藏');
   assert.equal(friendButton.hidden,false);friendButton.click();
   assert.deepEqual(selections.pop(),{event:'select',ids:[friend.id]});
-  assert.equal(marker.children[0].children[3].className,'ios-pin-friend');
+  assert.equal(marker.children[0].children[2].className,'ios-pin-friend');
   button.click();
   assert.deepEqual(selections.pop(),{event:'select',ids:[a.id]});
   bridge.update({pins:[a],presentation:{showsPublicPins:false}});
@@ -267,9 +268,7 @@ test('an exact saved branch shares its source card, bookmark and thumbnail, and 
   assert.deepEqual(filterChanges.at(-1)[1].placeIds,[]);
   bridge.update({pins:[{...a,selected:true}]});
   const art=[...markers][0].button.children[0];
-  assert.match(art.children[1].src,/mei-36\.jpg$/);
-  art.children[1].onerror();
-  assert.equal(art.children[1].removed,true);
+  assert.equal(art.children.some(c=>c.src),false);
   assert.ok(art.children[0].getContext);
   const samePointOtherBranch={...other,point:a.point,id:'search-47',kind:'search',selected:true};
   bridge.update({pins:[a,samePointOtherBranch]});
@@ -307,4 +306,91 @@ test('floor change hides only in-wing native pins before grouping, and restores 
   turn('B1');assert.deepEqual(ids(),['known','outside']);
   turn(null);assert.deepEqual(ids(),['known','outside','unknown']);
   assert.deepEqual(messages,[]);
+});
+
+test('creator identity deduplicates atlas, saved and shared pins without a live-post snapshot', t => {
+  const previous=globalThis.document, markers=new Set(), messages=[], events=[];
+  globalThis.document={createElement:()=>({dataset:{},classList:{toggle(){}},setAttribute(){},
+    addEventListener(type,handler){this[type]=handler;}})};
+  t.after(()=>{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;});
+  class Marker {
+    constructor({element}){this.button=element;}
+    getElement(){return this.button;} setLngLat(){return this;}
+    addTo(){markers.add(this);return this;} remove(){markers.delete(this);}
+  }
+  const map={on(){},fire(type,data){events.push([type,data]);},
+    getBounds:()=>({getEast:()=>122,getWest:()=>120,getSouth:()=>24,getNorth:()=>26})};
+  const bridge=connectIOSMap(map,Marker,{postMessage:m=>messages.push(m)});
+  const pin={id:'saved-local',name:'Branch A',label:'Saved A',kind:'saved',point:[121.54,25.04],creatorPlaceID:'poi/node/123'};
+  bridge.update({pins:[pin,{...pin,id:'friend-local',kind:'shared',point:[121.54001,25.04001]}]});
+  assert.equal(markers.size,1);
+  assert.deepEqual(map.savvyAccountPlaceIds,['poi/node/123']);
+  [...markers][0].button.click({stopPropagation(){}});
+  assert.deepEqual(messages.at(-1),{event:'select',ids:['saved-local','friend-local']});
+  bridge.update({pins:[pin,{...pin,id:'branch-b',creatorPlaceID:'poi/node/456',point:[121.541,25.04]}]});
+  assert.equal(markers.size,2);
+  bridge.update({pins:[]});
+  assert.equal(markers.size,0);assert.deepEqual(map.savvyAccountPlaceIds,[]);
+});
+
+// Saved state retains a bookmark; color supplements rather than replaces it.
+test('category and saved badges preserve a quiet disc in both appearances',()=>{
+  for(const dark of [false,true]){
+    const food=placeBadgeColors('food',{dark});
+    const cafe=placeBadgeColors('cafe',{dark});
+    const saved=placeBadgeColors('food',{dark,saved:true});
+    assert.equal(food.disc,cafe.disc);
+    assert.equal(food.disc,saved.disc);
+    assert.notEqual(food.glyph,cafe.glyph);
+    assert.notEqual(food.glyph,saved.glyph);
+    assert.notEqual(food.glyph,food.disc);
+    assert.notEqual(saved.glyph,saved.disc);
+  }
+});
+
+test('appearance changes repaint existing marker and map symbol artwork without recreating pins', async t => {
+  const saved={document:globalThis.document,matchMedia:globalThis.matchMedia,Path2D:globalThis.Path2D};
+  t.after(()=>{for(const [key,value] of Object.entries(saved)){
+    if(value===undefined)delete globalThis[key];else globalThis[key]=value;
+  }});
+  let changed,listeners=0,removed;
+  const appearance={matches:false,addEventListener(event,fn){listeners++;changed=fn;}};
+  globalThis.matchMedia=()=>appearance;
+  globalThis.Path2D=class {};
+  globalThis.document={createElement(){
+    const context={scale(){},beginPath(){},arc(){},fill(){},stroke(){},
+      getImageData(){return {glyph:this.fillStyle};}};
+    return {setAttribute(){},getContext(){return context;}};
+  }};
+  const {placeButtonIcon,registerPlaceBadge}=await import('../place-pins.js?appearance-test');
+  const {canvas}=placeButtonIcon('food',{saved:true});
+  assert.equal(canvas.getContext('2d').fillStyle,'#4F43B9');
+  const symbols=new Map();let updates=0;
+  const map={hasImage:id=>symbols.has(id),addImage:(id,image)=>symbols.set(id,image),
+    updateImage(id,image){updates++;symbols.set(id,image);},once(event,fn){removed=fn;}};
+  registerPlaceBadge(map,'test-food',{solid:'',lines:'',label:'#a34506',disc:'#ff9c42'},'food');
+  registerPlaceBadge(map,'custom-trade',{solid:'',lines:'',label:'#123456',disc:'#abcdef'});
+  assert.equal(symbols.get('custom-trade').glyph,'#123456');
+  appearance.matches=true;changed();
+  assert.equal(listeners,1);
+  assert.equal(canvas.getContext('2d').fillStyle,'#B6ACFF');
+  assert.equal(symbols.get('test-food').glyph,'#ff9c42');
+  assert.equal(symbols.get('custom-trade').glyph,'#abcdef');
+  assert.equal(updates,2);
+  appearance.matches=false;changed();
+  assert.equal(canvas.getContext('2d').fillStyle,'#4F43B9');
+  removed();changed();
+  assert.equal(symbols.get('custom-trade').glyph,'#123456');
+  assert.equal(updates,4,'removed map stops receiving image updates');
+});
+
+
+test('landmark title yields to basemap text but not buildings or icon-only symbols', () => {
+  const rectangle=[20,30,160,54];let seen;
+  const map={queryRenderedFeatures(box){seen=box;return [
+    {layer:{type:'fill-extrusion'}},{layer:{type:'symbol',layout:{'icon-image':'shop'}}}];}};
+  assert.equal(placeLabelObscured(map,rectangle),false);
+  assert.deepEqual(seen,[[20,30],[160,54]]);
+  map.queryRenderedFeatures=()=>[{layer:{type:'symbol',layout:{'text-field':['get','name']}}}];
+  assert.equal(placeLabelObscured(map,rectangle),true);
 });

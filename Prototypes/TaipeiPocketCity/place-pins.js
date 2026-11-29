@@ -1,4 +1,4 @@
-// One category-coloured disc and a white glyph; no concentric outline competing with the map.
+// Compact category glyphs on a quiet disc. Photo content belongs in the place card.
 const badge=(disc,ink,label,solid,lines='')=>({disc,ink,label,solid,lines});
 const styles = {
   food: badge('#ff9c42','#542805','#a34506',
@@ -57,26 +57,60 @@ const byCategory = new Map(Object.entries(groups).flatMap(([type,values])=>value
 export function placePinType(category){return byCategory.get(category) ?? (Object.hasOwn(styles,category) ? category : 'other');}
 export function pinLabelColor(type){return styles[type].label;}
 
-function pinCanvas(type,style=styles[type]){
-  const canvas=document.createElement('canvas');
-  const {label,solid,lines}=style;
-  canvas.width=canvas.height=72;
-  const ctx=canvas.getContext('2d');
-  ctx.scale(3,3);
-  ctx.beginPath();ctx.arc(12,12,10.7,0,Math.PI*2);
-  ctx.fillStyle=label;ctx.fill();
-  ctx.lineWidth=1.5;ctx.strokeStyle='#fffcf3';ctx.stroke();
-  ctx.fillStyle=ctx.strokeStyle='#ffffff';
-  if(solid)ctx.fill(new Path2D(solid),'evenodd');
-  if(lines){
-    ctx.lineWidth=type==='bike'?1.45:1.8;
-    ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke(new Path2D(lines));
+export function placeBadgeColors(type,{saved=false,dark=false}={}){
+  return badgeColors(styles[type]??styles.other,{saved,dark});
+}
+function badgeColors(style,{saved=false,dark=false}={}){
+  return {disc:dark?'#302343':'#FFFAFD',border:dark?'#61516E':'#D7CFDC',
+    glyph:saved?(dark?'#B6ACFF':'#4F43B9'):(dark?style.disc:style.label)};
+}
+const themeCanvases=new Set();
+const symbolCanvases=new WeakMap();
+let appearance;
+function observeAppearance(canvas){
+  // Weak references let removed markers be collected; one listener for the map,
+  // rather than a retained media listener (or timer) for every pin.
+  if(!appearance&&typeof matchMedia==='function'){
+    appearance=matchMedia('(prefers-color-scheme: dark)');
+    appearance.addEventListener?.('change',()=>{
+      for(const reference of themeCanvases){
+        const target=reference.deref();
+        if(target)target.repaintBadge();else themeCanvases.delete(reference);
+      }
+    });
   }
+  if(themeCanvases.size%64===0){
+    for(const reference of themeCanvases)if(!reference.deref())themeCanvases.delete(reference);
+  }
+  themeCanvases.add(new WeakRef(canvas));
+}
+function pinCanvas(type,style=styles[type],{saved=false}={}){
+  const canvas=document.createElement('canvas');
+  const {solid,lines}=style;
+  canvas.repaintBadge=()=>{
+    const colors=badgeColors(style,{saved,dark:appearance?.matches??false});
+    // Reset also clears the transform before repainting an existing canvas.
+    canvas.width=canvas.height=72;
+    const ctx=canvas.getContext('2d');
+    ctx.scale(3,3);
+    ctx.beginPath();ctx.arc(12,12,10.7,0,Math.PI*2);
+    ctx.fillStyle=colors.disc;ctx.fill();
+    ctx.lineWidth=1;ctx.strokeStyle=colors.border;ctx.stroke();
+    ctx.fillStyle=ctx.strokeStyle=colors.glyph;
+    if(solid)ctx.fill(new Path2D(solid),'evenodd');
+    if(lines){
+      ctx.lineWidth=type==='bike'?1.45:1.8;
+      ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke(new Path2D(lines));
+    }
+    canvas.badgeDidPaint?.();
+  };
+  observeAppearance(canvas);
+  canvas.repaintBadge();
   return canvas;
 }
-export function placeButtonIcon(category){
+export function placeButtonIcon(category,options={}){
   const type=placePinType(category);
-  const canvas=pinCanvas(type);
+  const canvas=pinCanvas(type,styles[type],options);
   canvas.className='category-pin-art';
   canvas.setAttribute('aria-hidden','true');
   return {canvas,color:pinLabelColor(type)};
@@ -85,6 +119,18 @@ export function registerPlaceBadge(map,id,style,type){
   if(map.hasImage?.(id))return;
   const canvas=pinCanvas(type,style);
   map.addImage(id,canvas.getContext('2d').getImageData(0,0,72,72),{pixelRatio:3});
+  let registered=symbolCanvases.get(map);
+  if(!registered){
+    registered=new Map();symbolCanvases.set(map,registered);
+    map.once?.('remove',()=>{
+      for(const item of registered.values())item.badgeDidPaint=undefined;
+      registered.clear();symbolCanvases.delete(map);
+    });
+  }
+  registered.set(id,canvas);
+  canvas.badgeDidPaint=()=>{
+    if(map.hasImage(id))map.updateImage(id,canvas.getContext('2d').getImageData(0,0,72,72));
+  };
 }
 export function placePinStyle(map){
   for(const [type,style] of Object.entries(styles))registerPlaceBadge(map,'place-pin-'+type,style,type);
@@ -107,4 +153,11 @@ export function placePinStyle(map){
     },
     paint:{'text-color':byType(pinLabelColor),'text-halo-color':'#fffcf3','text-halo-width':1.1},
   };
+}
+
+// DOM landmark labels do not participate in MapLibre's symbol collision index.
+// Keep the tappable icon when a rendered basemap label occupies the title area.
+export function placeLabelObscured(map,rectangle){
+  return (map.queryRenderedFeatures?.([[rectangle[0],rectangle[1]],[rectangle[2],rectangle[3]]])??[])
+    .some(feature=>feature.layer?.type==='symbol'&&!!feature.layer.layout?.['text-field']);
 }

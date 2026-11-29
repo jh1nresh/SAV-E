@@ -1,4 +1,4 @@
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
 import Foundation
 import XCTest
 @testable import SAVE
@@ -91,6 +91,71 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
                        .available(try XCTUnwrap(URL(string: otherBusinessURL))))
     }
 
+    func testBundledPhotoRequiresExactAtlasBranchAndNearbyCoordinate() {
+        var place = fixture()
+        place.providerPlaceId = "osm-node-123"
+        let row = catalogRow()
+        XCTAssertEqual(LiveBundledBusinessPhoto.match(place, in: [row])?.id, row.id)
+        place.providerPlaceId = "poi/node/124"
+        XCTAssertNil(LiveBundledBusinessPhoto.match(place, in: [row]))
+        place.providerPlaceId = row.id
+        place.latitude += 0.01
+        XCTAssertNil(LiveBundledBusinessPhoto.match(place, in: [row]))
+    }
+
+    func testUnidentifiedBranchNeedsNameAddressAndWGS84NotOnlyProximity() {
+        var place = fixture()
+        let row = catalogRow()
+        XCTAssertEqual(LiveBundledBusinessPhoto.match(place, in: [row])?.id, row.id)
+        place.address = "Fixture Street 2"
+        XCTAssertNil(LiveBundledBusinessPhoto.match(place, in: [row]))
+        place.address = "Fixture Street 1"
+        place.name = "Other branch"
+        XCTAssertNil(LiveBundledBusinessPhoto.match(place, in: [row]))
+        place.name = row.name
+        place.coordinateSystem = .gcj02
+        XCTAssertNil(LiveBundledBusinessPhoto.match(place, in: [row]))
+    }
+
+    func testPhotoDoesNotBorrowAnotherFloorOrHouseSuffix() {
+        let row = catalogRow()
+        for address in ["Fixture Street 11", "Fixture Street 1 Floor 2", "Fixture Street 1-1"] {
+            var place = fixture(); place.address = address
+            XCTAssertNil(LiveBundledBusinessPhoto.match(place, in: [row]))
+        }
+    }
+
+    func testAmbiguousBranchesDoNotSelectAPhoto() {
+        XCTAssertNil(LiveBundledBusinessPhoto.match(fixture(), in: [catalogRow(), catalogRow()]))
+        XCTAssertNil(LiveBundledBusinessPhoto.match(fixture(), in: []))
+    }
+
+    func testSavedSourceCoverStaysSeparateFromBusinessPhotoAndDoesNotMutatePlace() throws {
+        let place = fixture(sourceImage: sourceURL)
+        let original = place
+        XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(place), .savedSource(try XCTUnwrap(URL(string: sourceURL))))
+        XCTAssertTrue(LiveSavedPlaceCoverSource.resolve(place).isSavedSource)
+        XCTAssertEqual(LiveBusinessPhotoSource.resolve(place), .missingMetadata)
+        XCTAssertEqual(place, original)
+    }
+
+    func testSavedCoverPrefersBusinessPhotoAndRejectsUnsafeOrRestrictedSource() throws {
+        XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(fixture(photos: [businessURL], sourceImage: sourceURL)),
+                       .business(.available(try XCTUnwrap(URL(string: businessURL)))))
+        for value in [googleURL, "https://lh3.googleusercontent.com/p/synthetic", "file:///tmp/private.jpg",
+                      "http://example.invalid/image.jpg", "https://user:secret@example.invalid/image.jpg", "relative.jpg", ""] {
+            XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(fixture(sourceImage: value)), .missing)
+        }
+        XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(fixture()), .missing)
+    }
+
+    private func catalogRow() -> LiveBundledBusinessPhoto {
+        LiveBundledBusinessPhoto(id: "poi/node/123", name: "Redacted Business", point: [121.54, 25.03],
+                                 file: "fixture.jpg", alt: "Fixture", credit: "Fixture attribution",
+                                 commonsFile: "Fixture.jpg", width: 600, height: 800,
+                                 streetAddress: "Fixture Street 1")
+    }
+
     private func fixture(photos: [String]? = nil, sourceImage: String? = nil) -> Place {
         Place(id: UUID(uuidString: "44444444-4444-4444-8444-444444444444")!,
               name: "Redacted Business", address: "Fixture Street 1", latitude: 25.03, longitude: 121.54,
@@ -100,6 +165,59 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
               extractedDishes: nil, priceRange: nil, recommender: nil, googleRating: nil,
               googlePriceLevel: nil, openingHours: nil,
               createdAt: Date(timeIntervalSince1970: 1_700_000_000))
+    }
+}
+#endif
+
+
+#if DEBUG
+import Foundation
+import XCTest
+@testable import SAVE
+
+@MainActor
+final class GooglePlacesNewPayloadTests: XCTestCase {
+    func testSearchMaskPreservesExistingEnrichmentInputs() {
+        let fields = Set(GooglePlacesNewPayload.searchFields.split(separator: ",").map(String.init))
+        XCTAssertTrue(Set(["places.id", "places.rating", "places.userRatingCount", "places.priceLevel", "places.photos"]).isSubset(of: fields))
+    }
+
+    func testNewPayloadPreservesBranchIdentityAndBusinessMetadata() throws {
+        let result = GooglePlacesNewPayload.legacyPlace([
+            "id": "fixture-branch", "displayName": ["text": "Fixture branch"],
+            "formattedAddress": "1 Fixture Street", "location": ["latitude": 25.03, "longitude": 121.54],
+            "rating": 4.5, "userRatingCount": 37, "priceLevel": "PRICE_LEVEL_MODERATE",
+            "regularOpeningHours": ["weekdayDescriptions": ["Mon: 09:05–17:30"],
+                "periods": [["open": ["day": 1, "hour": 9, "minute": 5], "close": ["day": 1, "hour": 17, "minute": 30]]]],
+            "photos": [["name": "places/fixture-branch/photos/fixture-photo", "authorAttributions": [["displayName": "Fixture author"]]]]
+        ])
+        XCTAssertEqual(result["place_id"] as? String, "fixture-branch")
+        XCTAssertEqual(result["name"] as? String, "Fixture branch")
+        XCTAssertEqual(result["user_ratings_total"] as? Int, 37)
+        XCTAssertEqual(result["rating"] as? Double, 4.5)
+        XCTAssertEqual(result["price_level"] as? Int, 2)
+        let hours = try XCTUnwrap(result["opening_hours"] as? [String: Any])
+        let periods = try XCTUnwrap(hours["periods"] as? [[String: Any]])
+        XCTAssertEqual((periods.first?["open"] as? [String: Any])?["time"] as? String, "0905")
+        let photos = try XCTUnwrap(result["photos"] as? [[String: Any]])
+        XCTAssertEqual(photos.first?["photo_reference"] as? String, "places/fixture-branch/photos/fixture-photo")
+        XCTAssertNotNil(photos.first?["authorAttributions"])
+    }
+
+    func testHTTPErrorDoesNotExposeProviderBody() throws {
+        let response = try XCTUnwrap(HTTPURLResponse(url: URL(string: "https://places.googleapis.com/v1/places/fixture")!,
+            statusCode: 403, httpVersion: nil, headerFields: nil))
+        XCTAssertThrowsError(try GooglePlacesNewPayload.object(data: Data("sensitive-response-fixture".utf8), response: response)) { error in
+            guard case GooglePlacesError.apiError(let message) = error else { return XCTFail("Expected redacted HTTP error") }
+            XCTAssertEqual(message, "HTTP 403")
+        }
+    }
+
+    func testNewPhotoURLIsCredentialFreeAndRejectsPathInjection() throws {
+        let url = try XCTUnwrap(GooglePlacesPhotoURL.persistableURL(reference: "places/fixture/photos/image", maxWidth: 9000))
+        XCTAssertEqual(url.host, "places.googleapis.com")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [URLQueryItem(name: "maxWidthPx", value: "4800")])
+        XCTAssertNil(GooglePlacesPhotoURL.persistableURL(reference: "places/fixture/photos/../image", maxWidth: 400))
     }
 }
 #endif
