@@ -117,6 +117,18 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
         XCTAssertNil(LiveBundledBusinessPhoto.match(place, in: [row]))
     }
 
+    func testSimplifiedProviderSpellingCanMatchTheSameTraditionalBranch() {
+        let row = LiveBundledBusinessPhoto(id: "poi/node/88", name: "台灣麵館", point: [121.54, 25.03],
+            file: "fixture.jpg", alt: "Fixture", credit: "Fixture", commonsFile: "Fixture.jpg",
+            width: 100, height: 100, streetAddress: "景美街5巷2號")
+        var place = fixture()
+        place.name = "台湾面馆"; place.address = "台北市文山区景美街5巷2号"
+        place.latitude = 25.03; place.longitude = 121.54
+        XCTAssertEqual(LiveBundledBusinessPhoto.match(place, in: [row])?.id, row.id)
+        place.address = "台北市文山区景美街5巷3号"
+        XCTAssertNil(LiveBundledBusinessPhoto.match(place, in: [row]))
+    }
+
     func testPhotoDoesNotBorrowAnotherFloorOrHouseSuffix() {
         let row = catalogRow()
         for address in ["Fixture Street 11", "Fixture Street 1 Floor 2", "Fixture Street 1-1"] {

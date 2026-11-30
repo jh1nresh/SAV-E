@@ -13,17 +13,17 @@ struct LivePlanningLibraryView: View {
     let onClearReviewBatch: () -> Void
     let sharedQuery: Binding<String>?
     let galleryLights: Binding<Bool>
+    let reviewOnly: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
     @State private var regionID: String?
     @State private var category: PlaceCategory?
-    @State private var reviewsExpanded = false
 
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
-         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, galleryLights: Binding<Bool> = .constant(true)) {
+         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, galleryLights: Binding<Bool> = .constant(true), reviewOnly: Bool = false) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -34,6 +34,7 @@ struct LivePlanningLibraryView: View {
         self.onClearReviewBatch = onClearReviewBatch
         self.sharedQuery = sharedQuery
         self.galleryLights = galleryLights
+        self.reviewOnly = reviewOnly
     }
 
     private var searchText: String { sharedQuery?.wrappedValue ?? query }
@@ -74,25 +75,20 @@ struct LivePlanningLibraryView: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                if reviewBatchIDs != nil {
-                    ScrollView { reviewSection(pending) }.frame(maxHeight: 180)
-                } else if !pending.eligible.isEmpty {
-                    Button { reviewsExpanded.toggle() } label: {
-                        HStack(spacing: 8) {
-                            Text(copy("To review · \(pending.eligible.count)", "待確認 · \(pending.eligible.count)"))
-                            Spacer()
-                            Image(systemName: reviewsExpanded ? "chevron.down" : "chevron.right")
-                                .accessibilityHidden(true)
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                if reviewOnly {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if reviewBatchIDs == nil {
+                                Text(copy("To review", "待確認"))
+                                    .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                                Text(copy("Check these clues before adding them to Saved.", "確認這些線索後，才會加入收藏。"))
+                                    .font(.subheadline).foregroundStyle(DateTheme.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            reviewSection(pending)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .savvyPressFeedback()
-                    .accessibilityValue(reviewsExpanded ? copy("Expanded", "已展開") : copy("Collapsed", "已收合"))
-                    .accessibilityIdentifier("live.library.review.disclosure")
-                    if reviewsExpanded { ScrollView { reviewSection(pending) }.frame(maxHeight: 180) }
-                }
+                } else {
                 collectionHeader(collection)
                 if isLoading {
                     ProgressView(copy("Loading saved places…", "載入收藏…"))
@@ -103,6 +99,7 @@ struct LivePlanningLibraryView: View {
                     emptyState
                 } else {
                     gallery(collection)
+                }
                 }
             }.padding(.bottom, 8)
 
@@ -140,7 +137,8 @@ struct LivePlanningLibraryView: View {
                 aspectRatio: bundled?.aspectRatio ?? 1.08,
                 photoCredit: bundled?.credit, photoSource: bundled?.original,
                 markedVisited: entry.place.status == .visited,
-                photoKindLabel: source.isSavedSource ? copy("Saved source image", "收藏來源圖片") : nil)
+                photoKindLabel: source.isSavedSource ? copy("Saved source image", "收藏來源圖片")
+                    : source.isPostPreview ? copy("Original post preview image", "原文預覽圖片") : nil)
         }
         return SavedGalleryWall(items: items,
             palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
@@ -203,7 +201,6 @@ struct LivePlanningLibraryView: View {
                     Label(copy("This capture · review before saving", "本次線索 · 確認後才會收藏"), systemImage: "magnifyingglass")
                         .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
                     Button(copy("Show all to review", "顯示全部待確認")) {
-                        reviewsExpanded = true
                         onClearReviewBatch()
                     }
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))

@@ -7,7 +7,9 @@ import json
 import os
 import re
 import shutil
+import shlex
 import sys
+from datetime import datetime
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / 'Prototypes/TaipeiPocketCity'
@@ -22,6 +24,40 @@ STARTUP = ('districts.geojson', 'survey-index.json', 'landmark-101.json',
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def local_reference_pins(native, projection):
+    """Debug-only place identity, never an expired feed or cached post content."""
+    if native.get('schemaVersion') != 1 or projection.get('schemaVersion') != 1:
+        raise ValueError('Invalid local reference input')
+    def date(value):
+        return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp() * 1000
+    blocked, deadlines, branches = set(), {}, {}
+    for post in native['posts']:
+        identity = post['id']
+        if post.get('visibility') != 'public' or post.get('locationEvidence') != 'reviewed_match':
+            blocked.add(identity)
+        if post.get('visibleUntil') is not None:
+            deadlines[identity] = min(deadlines.get(identity, float('inf')), date(post['visibleUntil']))
+        place = post['place']
+        branches.setdefault((place['provider'], place['providerPlaceID']), []).append(post)
+    rows = []
+    ids = [row['placeId'] for row in projection.get('venues', []) + projection.get('verifiedPins', [])]
+    for pin in projection.get('verifiedPins', []):
+        key = (pin.get('provider'), pin.get('providerPlaceID'))
+        posts = [p for p in branches.get(key, []) if p['id'] not in blocked]
+        if not posts or pin.get('method') != 'verified_savvy_location' or ids.count(pin['placeId']) != 1:
+            continue
+        # Only the exact pre-existing provider-scoped pin; no name/nearby inference.
+        if pin['placeId'] != 'savvy/' + key[0] + '/' + key[1]:
+            continue
+        if any(pin['point'] != [p['place']['longitude'], p['place']['latitude']] for p in posts):
+            continue
+        cutoff = max(deadlines.get(p['id'], float('inf')) for p in posts)
+        row = {k: pin[k] for k in ('placeId', 'point', 'name', 'detail', 'district', 'category', 'categoryLabel')}
+        row['referenceExpiresAt'] = None if cutoff == float('inf') else cutoff
+        rows.append(row)
+    return {'schemaVersion': 1, 'scope': 'local_reviewed_place_identities', 'pins': rows}
 
 
 def taipei200_pack_names(index):
@@ -187,6 +223,14 @@ def package(output):
             os.replace(staged, native)
         else:
             native.unlink(missing_ok=True)
+        # Local reviewed original links are native references, not public map feed data.
+        references = output.parent / 'ReviewedOriginalLinks.json'
+        reference_source = WEB.parent / 'DatePlanDemo/Main/ReviewedOriginalLinks.json'
+        if preview and reference_source.is_file():
+            shutil.copyfile(reference_source, cache / 'original-links.next')
+            os.replace(cache / 'original-links.next', references)
+        else:
+            references.unlink(missing_ok=True)
 
 
 def build(output, cache, preview):
@@ -205,6 +249,14 @@ def build(output, cache, preview):
             WEB.parent / 'CreatorLists/lala/CreatorPlaceSources.json')
         if source := os.environ.get('SAVVY_LOCAL_POCKET_CITY_SOURCES'):
             inputs['savvy-place-sources.json'] = Path(source)
+            conditions = os.environ.get('OTHER_SWIFT_FLAGS', '') + ' ' + os.environ.get('SWIFT_ACTIVE_COMPILATION_CONDITIONS', '')
+            native = os.environ.get('SAVVY_LOCAL_NATIVE_SOURCES')
+            flags = set(shlex.split(conditions))
+            if native and not flags.intersection({'SAVVY_PUBLIC_DISCOVERY_BACKEND', '-DSAVVY_PUBLIC_DISCOVERY_BACKEND'}):
+                references = local_reference_pins(json.loads(Path(native).read_text()), json.loads(Path(source).read_text()))
+                reference_file = cache / 'local-reviewed-place-references.json'
+                reference_file.write_text(json.dumps(references, ensure_ascii=False, separators=(',', ':')))
+                inputs['local-reviewed-place-references.json'] = reference_file
         if tiles := os.environ.get('SAVVY_LOCAL_TAIPEI_TILES'):
             inputs.update(preview_tile_inputs(Path(tiles)))
     runtime = {name: digest(path) for name, path in inputs.items()}

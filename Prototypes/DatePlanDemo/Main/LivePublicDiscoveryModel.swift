@@ -19,16 +19,26 @@ extension LivePublicDiscoveryBackend {
 
 extension SupabaseService: LivePublicDiscoveryBackend {}
 
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW && SAVVY_TAIPEI_SOURCE_SNAPSHOT
+#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
+/// The bundled index is a dated preview, never a permanent replacement for live
+/// discovery. Keep each model's continuation on its original backend.
 @MainActor
-private final class BundledTaipeiPublicDiscoveryBackend: LivePublicDiscoveryBackend {
-    static let shared = BundledTaipeiPublicDiscoveryBackend()
-    private let snapshot: LivePublicDiscoveryLocalSnapshot?
-
-    private init(bundle: Bundle = .main) {
-        snapshot = bundle.url(forResource: "TaipeiPublicSourceSnapshot", withExtension: "json")
+final class BundledTaipeiPublicDiscoveryBackend: LivePublicDiscoveryBackend {
+    static let shippedSnapshot: LivePublicDiscoveryLocalSnapshot? = {
+        Bundle.main.url(forResource: "TaipeiPublicSourceSnapshot", withExtension: "json")
             .flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
             .flatMap { try? LivePublicDiscoveryLocalSnapshot(data: $0) }
+    }()
+    private let snapshot: LivePublicDiscoveryLocalSnapshot?
+    private let fallback: any LivePublicDiscoveryBackend
+    private let now: () -> Date
+    private enum Source { case bundled, live }
+    private var source: Source?
+
+    init(snapshot: LivePublicDiscoveryLocalSnapshot? = shippedSnapshot,
+         fallback: any LivePublicDiscoveryBackend = SupabaseService.shared,
+         now: @escaping () -> Date = Date.init) {
+        self.snapshot = snapshot; self.fallback = fallback; self.now = now
     }
 
     func fetchPublicDiscovery(viewport: LivePublicDiscoveryViewport, cursor: String?) async throws -> LivePublicDiscoveryPage {
@@ -37,8 +47,25 @@ private final class BundledTaipeiPublicDiscoveryBackend: LivePublicDiscoveryBack
 
     func fetchPublicDiscovery(viewport: LivePublicDiscoveryViewport, cursor: String?,
                               venue: LivePublicDiscoveryVenueKey?) async throws -> LivePublicDiscoveryPage {
-        guard let snapshot else { throw LivePublicDiscoveryValidationError.invalidPage }
-        return try snapshot.page(viewport: viewport, cursor: cursor, venue: venue, at: Date())
+        try Task.checkCancellation()
+        if cursor == nil {
+            if let snapshot, let page = try? snapshot.page(viewport: viewport, cursor: nil, venue: venue, at: now()) {
+                source = .bundled
+                return page
+            }
+            source = .live
+        }
+        switch source {
+        case .bundled:
+            guard let snapshot else { throw LivePublicDiscoveryValidationError.invalidPage }
+            // Do not send a local cursor to the server, mix revisions, or renew
+            // expired content. A failed continuation requires a fresh read.
+            return try snapshot.page(viewport: viewport, cursor: cursor, venue: venue, at: now())
+        case .live:
+            return try await fallback.fetchPublicDiscovery(viewport: viewport, cursor: cursor, venue: venue)
+        case nil:
+            throw LivePublicDiscoveryValidationError.invalidContinuation
+        }
     }
 }
 #endif
@@ -62,7 +89,7 @@ final class LivePublicDiscoveryModel: ObservableObject {
 
     convenience init(ownerSubject: String, sessionGeneration: Int) {
 #if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW && SAVVY_TAIPEI_SOURCE_SNAPSHOT
-        let backend: any LivePublicDiscoveryBackend = BundledTaipeiPublicDiscoveryBackend.shared
+        let backend: any LivePublicDiscoveryBackend = BundledTaipeiPublicDiscoveryBackend()
 #else
         let backend: any LivePublicDiscoveryBackend = SupabaseService.shared
 #endif

@@ -332,6 +332,22 @@ struct ProfileView: View {
                     .accessibilityIdentifier("profile.memoryPreferences")
                 }.compactProfileCard()
 
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(passportPlaces.count, format: .number).font(.title2.weight(.semibold)).monospacedDigit()
+                        Text(languageSettings.localized(english: "Saved places", traditionalChinese: "已收藏"))
+                            .font(.caption).foregroundStyle(DateTheme.muted)
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(passportPlaces.filter { $0.status == .visited }.count, format: .number)
+                            .font(.title2.weight(.semibold)).monospacedDigit()
+                        Text(languageSettings.localized(english: "Marked visited", traditionalChinese: "標記去過"))
+                            .font(.caption).foregroundStyle(DateTheme.muted)
+                    }
+                }
+                .compactProfileCard()
+                .accessibilityIdentifier("profile.archiveCounts")
                 PassportCountingRulesPanel(stats: passportStats)
                 PassportVisibilityPanel(places: visibilityPlaces, onUpdate: updatePlaceVisibility)
                     .id("profile.sharingPrivacy")

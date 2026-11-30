@@ -6,6 +6,26 @@ import XCTest
 /// Redacted wire fixtures only: no transport, account, imagery or saved-place writes.
 @MainActor
 final class LivePublicDiscoveryDataTests: XCTestCase {
+    func testAtlasCrosswalkOnlySuppliesExactReviewedIdentity() throws {
+        let row: [String: Any] = ["placeId": "poi/node/123", "provider": "apple_maps",
+                                  "providerPlaceID": "branch-one", "method": "reviewed"]
+        func data(_ rows: [[String: Any]]) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "expiresAt": "2000-01-01T00:00:00Z",
+                                                         "venues": rows, "verifiedPins": []])
+        }
+        XCTAssertEqual(LivePublicDiscoveryVenueKey.pocketCity("poi/node/123", data: try data([row])),
+                       LivePublicDiscoveryVenueKey(provider: "apple_maps", id: "branch-one"))
+        XCTAssertNil(LivePublicDiscoveryVenueKey.pocketCity("poi/node/124", data: try data([row])))
+        XCTAssertNil(LivePublicDiscoveryVenueKey.pocketCity("poi/node/123", data: try data([row, row])))
+        var unreviewed = row; unreviewed["method"] = "name_only"
+        XCTAssertNil(LivePublicDiscoveryVenueKey.pocketCity("poi/node/123", data: try data([unreviewed])))
+        var exact = row; exact["method"] = "name_address_coordinates"
+        XCTAssertEqual(LivePublicDiscoveryVenueKey.pocketCity("poi/node/123", data: try data([exact])),
+                       LivePublicDiscoveryVenueKey(provider: "apple_maps", id: "branch-one"))
+        var conflicting = exact; conflicting["providerPlaceID"] = "other-branch"
+        XCTAssertNil(LivePublicDiscoveryVenueKey.pocketCity("poi/node/123", data: try data([exact, conflicting])))
+    }
+
     private let now = Date(timeIntervalSince1970: 1_794_657_600) // 2026-11-14 12:00 UTC
     private let revision = String(repeating: "a", count: 64)
     private let cursor = String(repeating: "c", count: 43)
@@ -379,6 +399,71 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         try JSONDecoder().decode(LivePublicDiscoveryPage.self, from: JSONSerialization.data(withJSONObject: object))
     }
     private func timestamp(_ value: Date) -> String { ISO8601DateFormatter().string(from: value) }
+    func testExpiredFeedOnlyProvidesReviewedOriginalReferences() throws {
+        let raw = page(posts: [post(), post(id: "Withdrawn", overrides: ["visibleUntil": timestamp(now.addingTimeInterval(20))]),
+                              post(id: "Private", overrides: ["visibility": "private"])])
+        let snapshot = try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: raw))
+        let later = now.addingTimeInterval(86400 * 3)
+        let references = snapshot.originalReferences(at: later)
+        XCTAssertEqual(references.map(\.id), ["threads:FixtureA"])
+        XCTAssertEqual(snapshot.suppressedOriginalIDs, ["threads:Withdrawn", "threads:Private"])
+        XCTAssertThrowsError(try snapshot.page(viewport: .init(west: -180, south: -90, east: 180, north: 90), cursor: nil, venue: nil, at: later))
+        XCTAssertEqual(LiveReviewedOriginals.matching(.init(provider: "apple_maps", id: "fixture-venue"), in: references).count, 1)
+        XCTAssertTrue(LiveReviewedOriginals.matching(.init(provider: "apple_maps", id: "fixture-other-branch"), in: references).isEmpty)
+    }
+
+    func testCatalogAreaDoesNotDiscardOtherBranchesInSnapshot() throws {
+        var area = place()
+        area["provider"] = "taipei_catalog"
+        area["providerPlaceID"] = "Attraction_379000000A_002265"
+        area["category"] = "area"
+        let raw = page(posts: [post(), post(id: "Area", overrides: ["place": area, "multiVenue": true])])
+        let snapshot = try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: raw))
+        XCTAssertEqual(snapshot.originalReferences(at: now.addingTimeInterval(86400)).map(\.id),
+                       ["threads:FixtureA", "threads:Area"])
+        area["providerPlaceID"] = "unknown-catalog"
+        XCTAssertThrowsError(try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject:
+            page(posts: [post(overrides: ["place": area])]))))
+    }
+
+    func testTimeLimitedOriginalRetainsDeadlineWithoutSupplementResurrection() throws {
+        let cutoff = now.addingTimeInterval(600)
+        let raw = page(posts: [post(id: "Event", overrides: ["visibleUntil": timestamp(cutoff)])])
+        let snapshot = try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: raw))
+        let reference = try XCTUnwrap(snapshot.originalReferences(at: now).first)
+        XCTAssertEqual(reference.visibleUntil, cutoff)
+        XCTAssertTrue(reference.isVisible(at: now))
+        XCTAssertFalse(reference.isVisible(at: cutoff))
+        var early = reference; early.visibleUntil = now.addingTimeInterval(30)
+        var past = reference; past.visibleUntil = now.addingTimeInterval(-1)
+        XCTAssertEqual(LiveReviewedOriginals.visibilityDates([reference, early, reference, past], at: now),
+                       [now, now.addingTimeInterval(30), cutoff])
+        XCTAssertTrue(snapshot.originalReferences(at: cutoff).isEmpty)
+        XCTAssertTrue(snapshot.suppressedOriginalIDs.contains(reference.id), "Unrestricted supplement must not override an event deadline")
+        let withdrawn = page(posts: [post(), post(overrides: ["visibility": "private"])])
+        XCTAssertTrue(try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: withdrawn))
+            .originalReferences(at: now).isEmpty)
+    }
+
+    func testPackagedFullSourceCatalogLoadsEveryEligibleBranch() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SAVE_VERIFY_FULL_SOURCE_CATALOG"] == "1")
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "TaipeiPublicSourceSnapshot", withExtension: "json"))
+        let data = try Data(contentsOf: url)
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let posts = try XCTUnwrap(raw["posts"] as? [[String: Any]])
+        XCTAssertEqual(posts.count, 987, "Verification fixture changed; re-audit coverage instead of guessing")
+        let snapshot = try LivePublicDiscoveryLocalSnapshot(data: data)
+        let references = snapshot.originalReferences(at: Date())
+        let identities = Set(references.map { $0.place.identity })
+        XCTAssertGreaterThan(identities.count, 750)
+        for identity in identities {
+            let ref = try XCTUnwrap(references.first { $0.place.identity == identity })
+            let key = try XCTUnwrap(LivePublicDiscoveryVenueKey(provider: ref.place.provider, id: ref.place.providerPlaceID))
+            XCTAssertFalse(LiveReviewedOriginals.matching(key).isEmpty, "Missing entire branch: \(identity)")
+        }
+        print("FULL_SOURCE_CATALOG references=\(references.count) branches=\(identities.count) mergedBranches=\(Set(LiveReviewedOriginals.rows.filter { $0.isVisible() }.map { $0.place.identity }).count)")
+    }
+
     private func page(posts: [[String: Any]]? = nil, overrides: [String: Any] = [:]) -> [String: Any] {
         var result: [String: Any] = ["schemaVersion": 1, "indexRevision": revision,
             "generatedAt": timestamp(now), "expiresAt": timestamp(now.addingTimeInterval(300)),

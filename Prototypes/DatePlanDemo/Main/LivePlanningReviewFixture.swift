@@ -142,6 +142,13 @@ final class LivePlanningReviewFixture {
             place.locationProvider = nil
             place.providerPlaceId = "poi/node/7175344617"
         }
+        if ProcessInfo.processInfo.environment["SAVE_UI_TEST_PUBLIC_PREVIEW"] == "1" {
+            place.name = "鼎泰豐 101店"
+            place.address = "台北市信義區市府路45號B1"
+            place.latitude = 25.0333371; place.longitude = 121.5646596
+            place.googlePlaceId = nil; place.locationProvider = .appleMaps
+            place.providerPlaceId = "H2710I3F996BBB24D53"
+        }
         return place
     }()
 }

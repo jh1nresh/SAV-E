@@ -7,6 +7,79 @@ import XCTest
 final class LiveBusinessWebsitePhotoTests: XCTestCase {
     private let website = URL(string: "https://cafe.example.com/")!
 
+    func testSocialPreviewRequiresSameCanonicalPostNotLoginOrAnotherBranch() throws {
+        let post = try XCTUnwrap(LiveSourcePostURL.parse(URL(string: "https://www.instagram.com/reel/DL1XY90vtPU/")!))
+        XCTAssertTrue(LiveSocialPreviewStore.samePost(URL(string: "https://www.instagram.com/isaacxelliot/reel/DL1XY90vtPU/"), as: post))
+        for raw in ["https://www.instagram.com/accounts/login/", "https://www.instagram.com/reel/OTHER/",
+                    "https://www.instagram.com.evil.test/reel/DL1XY90vtPU/", "https://user:pass@www.instagram.com/reel/DL1XY90vtPU/"] {
+            XCTAssertFalse(LiveSocialPreviewStore.samePost(URL(string: raw), as: post))
+        }
+    }
+
+    func testPublicPreviewRequiresExactOriginalAndProviderCDN() throws {
+        let source = try XCTUnwrap(LiveSourcePostURL.parse(URL(string: "https://www.threads.com/@author/post/Branch1")!))
+        func html(_ original: String, _ image: String) -> String {
+            "<head><meta content='\(original)' property='og:url'><meta property=\"og:image\" content=\"\(image)\"></head>"
+        }
+        let original = "https://www.threads.com/@author/post/Branch1"
+        XCTAssertEqual(LiveSocialPreviewStore.previewURL(html: html(original, "https://scontent.example.fbcdn.net/photo.jpg?a=1&amp;b=2"), source: source)?.query, "a=1&b=2")
+        XCTAssertNil(LiveSocialPreviewStore.previewURL(html: html("https://www.threads.com/@author/post/Other", "https://scontent.example.fbcdn.net/photo.jpg"), source: source))
+        for image in ["http://scontent.example.fbcdn.net/x", "https://fbcdn.net.evil.test/x", "https://127.0.0.1/x",
+                      "https://user:secret@scontent.example.fbcdn.net/x", "https://scontent.example.fbcdn.net:443/x"] {
+            XCTAssertNil(LiveSocialPreviewStore.previewURL(html: html(original, image), source: source))
+        }
+        XCTAssertNil(LiveSocialPreviewStore.previewURL(html: "<meta property='og:image' content='https://scontent.example.fbcdn.net/x'>", source: source))
+        XCTAssertNil(LiveSocialPreviewStore.previewURL(html: String(repeating: "a", count: 1_500_001), source: source))
+        let valid = html(original, "https://scontent.example.fbcdn.net/photo.jpg")
+        for escaped in ["&#064;", "&#x40;"] {
+            XCTAssertNotNil(LiveSocialPreviewStore.previewURL(html: valid.replacingOccurrences(of: "@", with: escaped), source: source))
+        }
+        XCTAssertNil(LiveSocialPreviewStore.previewURL(html: valid.replacingOccurrences(of: "@", with: "&amp;#064;"), source: source), "Decode HTML entities once, not recursively")
+        let other = "<meta property='og:url' content='https://www.threads.com/@author/post/Other'>"
+        XCTAssertNil(LiveSocialPreviewStore.previewURL(html: valid.replacingOccurrences(of: "<head>", with: "<head>" + other), source: source))
+        XCTAssertNil(LiveSocialPreviewStore.previewURL(html: "<head><!--" + valid + "--></head>", source: source))
+        XCTAssertNil(LiveSocialPreviewStore.previewURL(html: "<head><script>" + valid + "</script></head>", source: source))
+        XCTAssertNil(LiveSocialPreviewStore.previewURL(html: valid.replacingOccurrences(of: "head", with: "body"), source: source))
+    }
+
+    func testSavedAndDetailReuseSameSuccessfulOriginalImage() async throws {
+        let place = LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "fixture", name: "Fixture",
+            address: "1 Fixture Street", latitude: 25, longitude: 121, coordinateSystem: "WGS84", category: "food")
+        let candidates = try ["First", "Second", "Third", "Fourth"].map { id in
+            LiveReviewedOriginal(id: "instagram:" + id,
+                source: try XCTUnwrap(LiveSourcePostURL.parse(URL(string: "https://www.instagram.com/p/" + id + "/")!)),
+                place: place, keys: [], allowsPreview: true)
+        }
+        let store = LiveSocialPreviewStore()
+        let expected = UIImage(data: try imageData())!
+        var calls = 0
+        let saved = await store.selection(for: candidates) { _ in
+            calls += 1
+            return calls < 4 ? nil : expected
+        }
+        let detail = await store.selection(for: candidates) { _ in
+            XCTFail("Detail must reuse Saved's selected post without retrying a different original")
+            return UIImage()
+        }
+        XCTAssertEqual(saved?.id, candidates[3].id)
+        XCTAssertEqual(saved?.id, detail?.id)
+        XCTAssertTrue(saved?.image === detail?.image)
+        XCTAssertEqual(calls, 4)
+    }
+
+    func testRealIGAndThreadsPreviewImagesWithoutPaidProvider() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SAVE_LIVE_SOCIAL_PREVIEW"] == "1", "Explicit public metadata probe only")
+        for raw in ["https://www.instagram.com/reel/DL1XY90vtPU/",
+                    "https://www.threads.com/@natalie.veg/post/DYcJeWgAVc7",
+                    "https://www.instagram.com/p/DbV7rOmk2aq/",
+                    "https://www.threads.com/@xiuhua1687/post/DLex7IfzpBD"] {
+            let source = try XCTUnwrap(LiveSourcePostURL.parse(URL(string: raw)!))
+            let image = await LiveSocialPreviewStore.shared.image(for: source)
+            XCTAssertNotNil(image, raw)
+            if let image { XCTAssertLessThanOrEqual(max(image.size.width, image.size.height), 960) }
+        }
+    }
+
     func testMissingAndUnsafeWebsitesNeverStartReader() async throws {
         let reader = WebsiteFixtureReader(result: .success(nil))
         let model = model(reader)

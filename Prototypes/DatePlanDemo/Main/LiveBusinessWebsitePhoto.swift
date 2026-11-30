@@ -193,4 +193,216 @@ private final class LiveLinkPresentationPhotoReader: LiveBusinessWebsitePhotoRea
         pending?.resume(with: result)
     }
 }
+
+/// Free platform-provided link preview, held in memory only. Never writes Place
+/// metadata and never falls back to the publisher's avatar/icon provider.
+@MainActor
+final class LiveSocialPreviewStore {
+    static let shared = LiveSocialPreviewStore()
+    private final class Entry: NSObject {
+        let image: UIImage
+        let expiry = Date().addingTimeInterval(180)
+        init(_ image: UIImage) { self.image = image }
+    }
+    private let cache = NSCache<NSString, Entry>()
+    private var active = 0
+    init() { cache.countLimit = 24; cache.totalCostLimit = 12 * 1_024 * 1_024 }
+
+    private final class Selection: NSObject {
+        let id: String; let image: UIImage
+        let expiry = Date().addingTimeInterval(180)
+        init(_ id: String, _ image: UIImage) { self.id = id; self.image = image }
+    }
+    private let selections = NSCache<NSString, Selection>()
+    private var selecting = Set<String>()
+
+    // Saved and detail share the chosen post, including a second-choice image
+    // when the first source is unavailable. Only decoded images enter this cache.
+    func selection(for originals: [LiveReviewedOriginal],
+                   fetch: ((LiveSourcePostURL) async -> UIImage?)? = nil) async -> (id: String, image: UIImage)? {
+        let candidates = originals.filter { $0.isVisible() }
+        guard !candidates.isEmpty else { return nil }
+        let key = candidates.map { $0.place.provider + ":" + $0.place.providerPlaceID + ":" + $0.id }.joined(separator: "|")
+        let deadline = Date().addingTimeInterval(35)
+        while selecting.contains(key) {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+            guard Date() < deadline else { return nil }
+        }
+        guard !Task.isCancelled else { return nil }
+        if let hit = selections.object(forKey: key as NSString), hit.expiry > Date(),
+           candidates.contains(where: { $0.id == hit.id && $0.isVisible() }) { return (hit.id, hit.image) }
+        selecting.insert(key)
+        defer { selecting.remove(key) }
+        for original in candidates {
+            guard !Task.isCancelled else { return nil }
+            guard original.isVisible() else { continue }
+            let image: UIImage?
+            if let fetch { image = await fetch(original.source) }
+            else { image = await self.image(for: original.source) }
+            guard !Task.isCancelled else { return nil }
+            if let image, original.isVisible() {
+                selections.countLimit = 24; selections.totalCostLimit = 12 * 1_024 * 1_024
+                selections.setObject(Selection(original.id, image), forKey: key as NSString,
+                    cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
+                return (original.id, image)
+            }
+        }
+        return nil
+    }
+
+    nonisolated static func samePost(_ received: URL?, as requested: LiveSourcePostURL) -> Bool {
+        guard let received, var parts = URLComponents(url: received, resolvingAgainstBaseURL: false),
+              parts.scheme == "https", parts.user == nil, parts.password == nil, parts.port == nil else { return false }
+        // Instagram's metadata may add the author's username to the same post.
+        if ["instagram.com", "www.instagram.com"].contains(parts.host?.lowercased() ?? "") {
+            let segments = parts.path.split(separator: "/")
+            if segments.count == 3, ["p", "reel"].contains(String(segments[1])),
+               segments[0].range(of: #"^[A-Za-z0-9._]+$"#, options: .regularExpression) != nil {
+                parts.path = "/\(segments[1])/\(segments[2])"
+            }
+        }
+        switch parts.host?.lowercased() {
+        case "instagram.com", "www.instagram.com": parts.host = "www.instagram.com"
+        case "threads.com", "www.threads.com", "threads.net", "www.threads.net": parts.host = "www.threads.net"
+        default: return false
+        }
+        parts.query = nil; parts.fragment = nil
+        parts.path = "/" + parts.path.split(separator: "/").joined(separator: "/")
+        return parts.url == requested.canonicalURL
+    }
+
+    nonisolated static func previewURL(html: String, source: LiveSourcePostURL) -> URL? {
+        guard html.utf8.count <= 1_500_000,
+              let tags = try? NSRegularExpression(pattern: #"<meta\b[^>]{0,32768}>"#, options: .caseInsensitive),
+              let attributes = try? NSRegularExpression(pattern: #"\b(property|content)\s*=\s*(["'])(.*?)\2"#,
+                                                        options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return nil }
+        func unescape(_ value: String) -> String {
+            guard let entities = try? NSRegularExpression(pattern: #"&(amp|quot|apos|lt|gt|#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7});"#) else { return value }
+            let result = NSMutableString(string: value)
+            for match in entities.matches(in: value, range: NSRange(value.startIndex..., in: value)).reversed() {
+                guard let range = Range(match.range(at: 1), in: value) else { continue }
+                let entity = String(value[range])
+                let named = ["amp": "&", "quot": "\"", "apos": "'", "lt": "<", "gt": ">"]
+                if let replacement = named[entity] { result.replaceCharacters(in: match.range, with: replacement) }
+                else {
+                    let hexadecimal = entity.lowercased().hasPrefix("#x")
+                    let digits = entity.dropFirst(hexadecimal ? 2 : 1)
+                    if let number = UInt32(digits, radix: hexadecimal ? 16 : 10), number >= 32,
+                       let scalar = UnicodeScalar(number) {
+                        result.replaceCharacters(in: match.range, with: String(scalar))
+                    }
+                }
+            }
+            return result as String
+        }
+        // Only actual head metadata; comments/scripts can contain unrelated examples.
+        let cleaned = html.replacingOccurrences(of: #"(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>"#,
+                                                with: "", options: .regularExpression)
+        guard let headRange = cleaned.range(of: #"(?is)<head\b[^>]*>.*?</head\s*>"#, options: .regularExpression) else { return nil }
+        let head = String(cleaned[headRange])
+        var originals: [URL] = []
+        var pictures: [URL] = []
+        for match in tags.matches(in: head, range: NSRange(head.startIndex..., in: head)) {
+            guard let range = Range(match.range, in: head) else { continue }
+            let tag = String(head[range]); var values: [String: String] = [:]
+            for attribute in attributes.matches(in: tag, range: NSRange(tag.startIndex..., in: tag)) {
+                guard let key = Range(attribute.range(at: 1), in: tag),
+                      let value = Range(attribute.range(at: 3), in: tag) else { continue }
+                values[String(tag[key]).lowercased()] = unescape(String(tag[value]))
+            }
+            if values["property"] == "og:url" {
+                guard let raw = values["content"], let url = URL(string: raw), samePost(url, as: source) else { return nil }
+                originals.append(url)
+            }
+            if values["property"] == "og:image", let raw = values["content"], raw.utf8.count <= 8192,
+               let url = URL(string: raw) { pictures.append(url) }
+        }
+        guard !originals.isEmpty else { return nil }
+        return pictures.first { url in
+            guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+                  let host = url.host?.lowercased() else { return false }
+            return host.hasSuffix(".cdninstagram.com") || host.hasSuffix(".fbcdn.net")
+        }
+    }
+
+    func image(for source: LiveSourcePostURL) async -> UIImage? {
+        guard LiveSourcePostURL.parse(source.originalURL) == source else { return nil }
+        let key = source.canonicalURL.absoluteString as NSString
+        if let hit = cache.object(forKey: key), hit.expiry > Date() { return hit.image }
+        let deadline = Date().addingTimeInterval(10)
+        while active >= 2 {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+            guard Date() < deadline else { return nil }
+        }
+        guard !Task.isCancelled else { return nil }
+        if let hit = cache.object(forKey: key), hit.expiry > Date() { return hit.image }
+        active += 1
+        defer { active -= 1 }
+        let reader = LiveSocialPreviewReader()
+        do {
+            let bytes = try await withTaskCancellationHandler {
+                try await reader.read(source)
+            } onCancel: { Task { @MainActor in reader.cancel() } }
+            guard !Task.isCancelled, let bytes,
+                  let cg = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let image = CGImageSourceCreateThumbnailAtIndex(cg, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 960] as CFDictionary) else { return nil }
+            let result = UIImage(cgImage: image)
+            cache.setObject(Entry(result), forKey: key, cost: image.bytesPerRow * image.height)
+            return result
+        } catch { return nil }
+    }
+}
+
+@MainActor
+private final class LiveSocialPreviewReader {
+    private var session: URLSession?
+
+    func read(_ source: LiveSourcePostURL) async throws -> Data? {
+        try Task.checkCancellation()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil; configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false; configuration.urlCredentialStorage = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 10; configuration.timeoutIntervalForResource = 12
+        let session = URLSession(configuration: configuration)
+        self.session = session
+        defer { session.invalidateAndCancel(); self.session = nil }
+        let html = try await LiveSocialPreviewTransport.data(source.originalURL, session: session,
+            maximum: 1_500_000, image: false)
+        guard let text = String(data: html, encoding: .utf8),
+              let image = LiveSocialPreviewStore.previewURL(html: text, source: source) else { return nil }
+        try Task.checkCancellation()
+        return try await LiveSocialPreviewTransport.data(image, session: session, maximum: 8 * 1_024 * 1_024, image: true)
+    }
+    func cancel() { session?.invalidateAndCancel(); session = nil }
+}
+
+/// Public originals and their declared CDN image only. No cookies, credentials,
+/// private API, login bypass, redirects or persistent copy of social media.
+private final class LiveSocialPreviewTransport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    @concurrent nonisolated static func data(_ url: URL, session: URLSession, maximum: Int, image: Bool) async throws -> Data {
+        var request = URLRequest(url: url); request.httpShouldHandleCookies = false
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(image ? "image/*" : "text/html", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: request, delegate: LiveSocialPreviewTransport())
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == url,
+              http.expectedContentLength <= maximum,
+              image ? http.mimeType?.hasPrefix("image/") == true : http.mimeType == "text/html" else {
+            throw URLError(.badServerResponse)
+        }
+        var data = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            guard data.count < maximum else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        return data
+    }
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
+}
 #endif

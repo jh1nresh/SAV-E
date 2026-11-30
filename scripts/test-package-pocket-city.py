@@ -18,6 +18,26 @@ spec.loader.exec_module(pkg)
 
 
 class PocketCityPackageTests(unittest.TestCase):
+    def test_local_reference_pins_keep_identity_only_and_strongest_visibility(self):
+        place = {'provider': 'apple_maps', 'providerPlaceID': 'A', 'longitude': 121.5, 'latitude': 25}
+        post = {'id': 'threads:original', 'visibility': 'public', 'locationEvidence': 'reviewed_match', 'place': place}
+        pin = {'placeId': 'savvy/apple_maps/A', 'provider': 'apple_maps', 'providerPlaceID': 'A',
+               'method': 'verified_savvy_location', 'point': [121.5, 25], 'name': 'Branch A', 'detail': '1 Street',
+               'district': 'District', 'category': 'restaurant', 'categoryLabel': 'Food', 'posts': [{'title': 'Old body'}]}
+        def project(posts, pins=None):
+            return pkg.local_reference_pins({'schemaVersion': 1, 'posts': posts},
+                {'schemaVersion': 1, 'venues': [], 'verifiedPins': pins or [pin]})['pins']
+        rows = project([post])
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn('posts', rows[0])
+        self.assertIsNone(rows[0]['referenceExpiresAt'])
+        self.assertEqual(project([post, {**post, 'visibility': 'private'}]), [])
+        limited = project([post, {**post, 'visibleUntil': '2026-11-01T00:00:00Z'}])
+        self.assertLess(limited[0]['referenceExpiresAt'], 1796000000000)
+        self.assertEqual(project([post], [{**pin, 'point': [121.6, 25]}]), [])
+        self.assertEqual(project([post], [pin, pin]), [])
+        self.assertEqual(project([post], [{**pin, 'placeId': 'savvy/apple_maps/Other'}]), [])
+
     def test_runtime_includes_scene_worker_and_no_working_inputs(self):
         runtime = set(pkg.runtime_paths())
         self.assertTrue({'ios-map.js', 'taiwan-search-worker.js', 'assets/maplibre-gl-worker.mjs',
@@ -171,7 +191,10 @@ class PocketCityPackageTests(unittest.TestCase):
                     pkg.package(output)
                     self.assertEqual((output / 'CreatorPlaceSources.json').read_bytes(), creator.read_bytes())
                 snapshot = root / 'verified-sources.json'
-                snapshot.write_text('{"schemaVersion":1}')
+                snapshot.write_text('{"schemaVersion":1,"posts":[],"venues":[],"verifiedPins":[]}')
+                originals = web.parent / 'DatePlanDemo/Main/ReviewedOriginalLinks.json'
+                originals.parent.mkdir(parents=True)
+                originals.write_text('{"schemaVersion":1,"scope":"local_reviewed_original_links","references":[]}')
                 local = {'SAVVY_LOCAL_POCKET_CITY_SOURCES': str(snapshot),
                          'SAVVY_LOCAL_NATIVE_SOURCES': str(snapshot),
                          'SAVVY_LOCAL_CREATOR_SOURCES': str(snapshot)}
@@ -181,11 +204,25 @@ class PocketCityPackageTests(unittest.TestCase):
                     self.assertEqual((output / 'savvy-place-sources.json').read_bytes(), snapshot.read_bytes())
                     self.assertEqual((output / 'CreatorPlaceSources.json').read_bytes(), snapshot.read_bytes())
                     self.assertEqual((output.parent / 'TaipeiPublicSourceSnapshot.json').read_bytes(), snapshot.read_bytes())
+                    self.assertEqual((output.parent / 'ReviewedOriginalLinks.json').read_bytes(), originals.read_bytes())
+                    self.assertEqual(json.loads((output / 'local-reviewed-place-references.json').read_text())['pins'], [])
+                with patch.dict(os.environ, {**local, 'CONFIGURATION': 'Debug',
+                                             'SWIFT_ACTIVE_COMPILATION_CONDITIONS': 'DEBUG SAVVY_PUBLIC_DISCOVERY_BACKEND'}):
+                    pkg.package(output)
+                    self.assertFalse((output / 'local-reviewed-place-references.json').exists())
+                for flags in ('-D SAVVY_PUBLIC_DISCOVERY_BACKEND', '-DSAVVY_PUBLIC_DISCOVERY_BACKEND',
+                              '-D"SAVVY_PUBLIC_DISCOVERY_BACKEND"'):
+                    with patch.dict(os.environ, {**local, 'CONFIGURATION': 'Debug', 'OTHER_SWIFT_FLAGS': flags,
+                                                 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': 'DEBUG'}):
+                        pkg.package(output)
+                        self.assertFalse((output / 'local-reviewed-place-references.json').exists())
                 with patch.dict(os.environ, {**local, 'CONFIGURATION': 'Release'}):
                     pkg.package(output)
                     self.assertFalse((output / 'savvy-place-sources.json').exists())
                     self.assertFalse((output / 'CreatorPlaceSources.json').exists())
                     self.assertFalse((output.parent / 'TaipeiPublicSourceSnapshot.json').exists())
+                    self.assertFalse((output.parent / 'ReviewedOriginalLinks.json').exists())
+                    self.assertFalse((output / 'local-reviewed-place-references.json').exists())
                 data.unlink()
                 pkg.package(output)
                 self.assertEqual(gzip.decompress(data.read_bytes()), payload)

@@ -103,11 +103,13 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
             "--map-mode-personal", "--preview-account", "--uitest-force-light"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
         launch(isolated)
-        let passport = isolated.descendants(matching: .any)["live.passport"].firstMatch
-        XCTAssertTrue(passport.waitForExistence(timeout: launchTimeout))
-        let account = isolated.buttons["live.passport.account"]
+        let library = isolated.descendants(matching: .any)["live.library"].firstMatch
+        XCTAssertTrue(library.waitForExistence(timeout: launchTimeout))
+        let account = isolated.buttons["demo.tab.passport"]
         tap(account, in: isolated)
-        XCTAssertTrue(passport.exists)
+        XCTAssertTrue(library.exists)
+        XCTAssertFalse(isolated.descendants(matching: .any)["live.passport"].exists,
+                       "Profile must not introduce an intermediate Passport page")
         XCTAssertTrue(account.isHittable, "Fixture account action must keep the read-only fixture visible")
         XCTAssertFalse(isolated.descendants(matching: .any)["live.fixture.accountUnavailable"].exists)
         attach(isolated, name: "synthetic-live-review-account-action-blocked")
@@ -130,6 +132,22 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         let library = app.descendants(matching: .any)["live.library"].firstMatch
         XCTAssertTrue(library.waitForExistence(timeout: launchTimeout), "Exact fixture launch must reach the real Saved root")
         XCTAssertFalse(app.descendants(matching: .any)["live.fixture.unavailable"].exists)
+        for id in ["demo.tab.saved", "demo.tab.map", "demo.tab.passport", "gallery.roomSwitch", "live.library.add"] {
+            let control = app.buttons[id]
+            XCTAssertTrue(control.exists)
+            XCTAssertGreaterThanOrEqual(control.frame.minX, app.frame.minX)
+            XCTAssertLessThanOrEqual(control.frame.maxX, app.frame.maxX)
+        }
+        XCTAssertEqual(app.textFields["live.library.search"].frame.midY,
+                       app.buttons["live.library.add"].frame.midY, accuracy: 2)
+        XCTAssertFalse(app.buttons["live.library.review.disclosure"].exists,
+                       "Review belongs inside the Saved capsule, not a separate home row")
+        tap(app.buttons["demo.tab.saved"], in: app)
+        let reviewEntry = app.buttons["live.library.review.disclosure"]
+        XCTAssertTrue(reviewEntry.waitForExistence(timeout: stepTimeout))
+        XCTAssertGreaterThanOrEqual(reviewEntry.frame.minY, app.buttons["demo.tab.saved"].frame.maxY - 1)
+        attach(app, name: "saved-tab-expanded-\(theme)")
+        tap(reviewEntry, in: app)
         let older = reviewRows(app).matching(NSPredicate(format: "label CONTAINS %@", "Earlier fixture clue")).firstMatch
         XCTAssertTrue(older.waitForExistence(timeout: stepTimeout))
         attach(app, name: "synthetic-live-review-\(theme)-initial-root")
@@ -324,6 +342,41 @@ final class LiveMapSearchUXUITests: SAVEUITestCase {
 import XCTest
 
 final class LiveSavedGalleryCordUITests: SAVEUITestCase {
+    @MainActor
+    func testRealBranchOriginalLinksAndSocialPhotoInSavedAndDetail() {
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-reviewed-venue-posts", "--preview-tab-saved", "--uitest-force-light"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString, "SAVE_UI_TEST_PUBLIC_PREVIEW": "1"])
+        launch(app)
+        let frame = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertTrue(frame.label.contains("鼎泰豐"))
+        frame.tap()
+        XCTAssertTrue(app.buttons["live.place.close"].waitForExistence(timeout: stepTimeout))
+        let picture = app.images.matching(NSPredicate(format: "identifier BEGINSWITH %@", "live.post.preview.")).firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 50), "A real post image must decode; a category icon is not proof")
+        attach(app, name: "real-101-post-photo-detail")
+        // The Apple-style half sheet opens on the photo. Expand/scroll it to
+        // the original actions, just as a user would, before checking taps.
+        app.swipeUp()
+        for id in ["instagram:DL1XY90vtPU", "threads:DYcJeWgAVc7"] {
+            let link = app.descendants(matching: .any).matching(identifier: "live.reviewed.original." + id).firstMatch
+            for _ in 0..<3 {
+                if link.exists && link.isHittable { break }
+                app.swipeUp()
+            }
+            if !link.exists || !link.isHittable {
+                print("ORIGINAL_LINK_HIERARCHY\n" + app.debugDescription)
+                attach(app, name: "original-link-diagnostic")
+            }
+            XCTAssertTrue(link.exists && link.isHittable, "Each platform original action must be visible and tappable")
+        }
+        attach(app, name: "real-101-originals-and-post-photo")
+        app.buttons["live.place.close"].tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
+        attach(app, name: "real-101-post-photo-saved")
+    }
+
     @MainActor
     func testSavedAndDetailShowSameBundledBusinessPhoto() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",

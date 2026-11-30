@@ -73,6 +73,15 @@ struct LivePublicDiscoveryDetail: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if let pin = LiveMapPlace.discovery(venue), LiveBusinessPhotoSource.resolve(pin.place).hasPhoto {
+                        VStack(alignment: .leading, spacing: 4) {
+                            LiveBusinessPhoto(place: pin.place)
+                                .frame(height: 190).clipped().clipShape(RoundedRectangle(cornerRadius: 18))
+                            if case .bundled(let photo) = LiveBusinessPhotoSource.resolve(pin.place), let source = photo.original {
+                                Link(photo.credit, destination: source).font(.caption).foregroundStyle(DateTheme.muted)
+                            }
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         Label(copy("Public posts", "公開貼文"), systemImage: "globe.asia.australia")
                             .font(.caption.weight(.semibold)).foregroundStyle(DateTheme.blue)
@@ -228,7 +237,22 @@ struct LiveSavedVenuePostsEntry: View {
     @ObservedObject private var auth = PrivyAuthService.shared
 
     var body: some View {
-        if let key = LivePublicDiscoveryVenueKey(savedPlace: place) {
+        let originals = LiveReviewedOriginals.matching(place)
+        if !originals.isEmpty {
+            if case .authenticated(let owner) = auth.authState,
+               owner == ownerSubject, auth.sessionGeneration == sessionGeneration {
+                LiveReviewedOriginalLinks(originals: originals)
+            }
+#if targetEnvironment(simulator)
+            if LivePlanningReviewFixture.reviewedVenuePostsAreCurrent,
+               ProcessInfo.processInfo.environment["SAVE_UI_TEST_PUBLIC_PREVIEW"] == "1",
+               place.id == LivePlanningReviewFixture.reviewedVenue.id,
+               ownerSubject == LivePlanningReviewFixture.shared.ownerSubject,
+               sessionGeneration == LivePlanningReviewFixture.shared.sessionGeneration {
+                LiveReviewedOriginalLinks(originals: originals)
+            }
+#endif
+        } else if let key = LivePublicDiscoveryVenueKey(savedPlace: place) {
             if case .authenticated(let owner) = auth.authState,
                owner == ownerSubject, auth.currentUserId == ownerSubject,
                auth.sessionGeneration == sessionGeneration {
@@ -243,6 +267,47 @@ struct LiveSavedVenuePostsEntry: View {
                 LiveSavedVenuePosts(venue: key, fixture: LivePlanningReviewFixture.shared)
             }
 #endif
+        }
+    }
+}
+
+/// Original-link references remain separate from the expiring discovery feed.
+/// No cached post body, likes or old image URL is restored by this section.
+struct LiveReviewedOriginalLinks: View {
+    let originals: [LiveReviewedOriginal]
+    @State private var expanded = false
+    @Environment(\.appLanguageSettings) private var language
+    private func copy(_ en: String, _ zh: String) -> String { language.localized(english: en, traditionalChinese: zh) }
+    var body: some View {
+        TimelineView(.explicit(LiveReviewedOriginals.visibilityDates(originals))) { context in
+            links(originals.filter { $0.isVisible(at: context.date) })
+        }
+    }
+    @ViewBuilder private func links(_ visible: [LiveReviewedOriginal]) -> some View {
+        let primary = ["instagram", "threads"].compactMap { platform in visible.first { $0.source.platform.rawValue == platform } }
+        if !visible.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(copy("Original links", "原文連結")).font(.subheadline.weight(.semibold))
+                ForEach(expanded ? visible : primary) { original in
+                    Link(destination: original.source.originalURL) {
+                        Label(copy("Open original in \(original.source.platform.displayName)",
+                                   "在 \(original.source.platform.displayName) 開啟原文"), systemImage: "arrow.up.right.square")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 14))
+                    }.accessibilityIdentifier("live.reviewed.original." + original.id)
+                }
+                if visible.count > primary.count {
+                    Button(copy(expanded ? "Fewer mentions" : "Other mentions (\(visible.count - primary.count))",
+                                expanded ? "收起其他提及" : "其他提及（\(visible.count - primary.count)）")) { expanded.toggle() }
+                        .frame(minHeight: 44)
+                }
+                Text(copy("Previously matched to this branch. Originals may change.", "先前已核對此分店；原文可能更新。"))
+                    .font(.caption2).foregroundStyle(DateTheme.muted)
+            }.tint(DateTheme.blue)
+                .accessibilityElement(children: .contain)
+                .onChange(of: originals.map(\.id)) { _, _ in expanded = false }
         }
     }
 }
@@ -315,9 +380,15 @@ struct LiveSavedVenuePosts: View {
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                 .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 18))
             } else if discovery.unavailable, isCurrent() {
-                Button(copy("Retry public posts", "重新載入公開貼文")) { refresh &+= 1 }
-                    .font(.subheadline).frame(minHeight: 44)
-                    .accessibilityIdentifier("live.saved.venuePosts.retry")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(copy("Sources could not be refreshed", "暫時無法更新來源"))
+                        .font(.subheadline.weight(.semibold))
+                    Text(copy("Try again to load current Instagram and Threads links.", "重試以取得目前可用的 Instagram 與 Threads 原文連結。"))
+                        .font(.caption).foregroundStyle(DateTheme.muted)
+                    Button(copy("Retry public posts", "重新載入公開貼文")) { refresh &+= 1 }
+                        .font(.subheadline).frame(minHeight: 44)
+                        .accessibilityIdentifier("live.saved.venuePosts.retry")
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .task(id: refresh) {
