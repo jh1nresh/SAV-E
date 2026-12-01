@@ -4,15 +4,17 @@ import {gzipSync} from 'node:zlib';
 import {SurveyLayer,phoneTileEvictions} from '../survey-layer.js';
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-async function flush(){for(let i=0;i<15;i++)await tick();}
 async function until(predicate){
   const deadline=Date.now()+3000;
   while(!predicate()){assert(Date.now()<deadline,'async fixture timed out');await new Promise(r=>setTimeout(r,5));}
-  await flush();
 }
 function fixture(t,phone=true,landmarks=[]){
   const requests=[],events=new Map(),buffers=new Map();
-  let moving=false,bound=null,peak=0,uploads=0;
+  let moving=false,bound=null,peak=0,uploads=0,completedReads=0;
+  const arrayBuffer=Response.prototype.arrayBuffer;
+  t.mock.method(Response.prototype,'arrayBuffer',async function(...args){
+    try{return await arrayBuffer.apply(this,args);}finally{completedReads++;}
+  });
   const gl=new Proxy({
     createBuffer:()=>({}),bindBuffer:(_target,value)=>{bound=value;},
     bufferData:(_target,data)=>{buffers.set(bound,data.byteLength);uploads++;peak=Math.max(peak,[...buffers.values()].reduce((a,b)=>a+b,0));},
@@ -27,7 +29,13 @@ function fixture(t,phone=true,landmarks=[]){
   const layer=new SurveyLayer({levels:{200:[tile],1000:[tile]}},()=>{},null,false,[],null,null,false,landmarks,phone);
   layer.onAdd(map,gl);
   const render=()=>layer.render(gl,{defaultProjectionData:{mainMatrix:new Float32Array(16)}});
-  const resolve=(request,bytes)=>request.resolve(new Response(gzipSync(bytes)));
+  const resolve=async(request,bytes)=>{
+    const expected=completedReads+1;
+    request.resolve(new Response(gzipSync(bytes)));
+    await until(()=>completedReads>=expected);
+    // Decompression has finished; drain its promise consumers before assertions.
+    await tick();
+  };
   t.after(()=>layer.onRemove());
   return {layer,requests,render,resolve,tile,buffers,get uploads(){return uploads;},get peak(){return peak;},
     move:()=>{moving=true;events.get('movestart')?.();},
@@ -36,33 +44,33 @@ function fixture(t,phone=true,landmarks=[]){
 
 test('native response completing after movestart cannot allocate geometry',async t=>{
   const f=fixture(t);f.render();assert.equal(f.requests.length,2);
-  f.move();f.resolve(f.requests[0],new Uint8Array(72));await flush();
+  f.move();await f.resolve(f.requests[0],new Uint8Array(72));
   assert.equal(f.uploads,0);
   await f.settle();f.render();assert.equal(f.requests.length,4);
-  f.resolve(f.requests[2],new Uint8Array(72));await flush();assert.equal(f.uploads,2);
+  await f.resolve(f.requests[2],new Uint8Array(72));assert.equal(f.uploads,2);
 });
 
 test('native late facade upload waits for a settled camera',async t=>{
-  const f=fixture(t);f.render();f.resolve(f.requests[0],new Uint8Array(72));await flush();
-  assert.equal(f.uploads,2);f.move();f.resolve(f.requests[1],new Uint8Array(3));await flush();
+  const f=fixture(t);f.render();await f.resolve(f.requests[0],new Uint8Array(72));
+  assert.equal(f.uploads,2);f.move();await f.resolve(f.requests[1],new Uint8Array(3));
   assert.equal(f.uploads,2);
   await f.settle();f.render();assert.equal(f.uploads,3);
 });
 
 test('removed layer rejects late geometry',async t=>{
   const f=fixture(t);f.render();f.layer.onRemove();
-  f.resolve(f.requests[0],new Uint8Array(72));await flush();assert.equal(f.uploads,0);
+  await f.resolve(f.requests[0],new Uint8Array(72));assert.equal(f.uploads,0);
 });
 
 
 test('desktop still accepts responses during movement',async t=>{
   const f=fixture(t,false);f.render();f.move();
-  f.resolve(f.requests[0],new Uint8Array(72));await flush();assert.equal(f.uploads,2);
+  await f.resolve(f.requests[0],new Uint8Array(72));assert.equal(f.uploads,2);
 });
 
 test('late deferred facade is discarded on removal',async t=>{
-  const f=fixture(t);f.render();f.resolve(f.requests[0],new Uint8Array(72));await flush();
-  f.move();f.resolve(f.requests[1],new Uint8Array(3));await flush();f.layer.onRemove();
+  const f=fixture(t);f.render();await f.resolve(f.requests[0],new Uint8Array(72));
+  f.move();await f.resolve(f.requests[1],new Uint8Array(3));f.layer.onRemove();
   assert.equal(f.uploads,2);assert.equal(f.buffers.size,0);
 });
 
@@ -70,10 +78,10 @@ test('actual native GPU admission rejects an extra visible landmark before alloc
   const bytes=12*1024*1024;
   const landmarks=['a','b','c'].map(id=>({id,verts:bytes/24,box:[-1,-1,1,1],mx:0,my:0,m:1}));
   const f=fixture(t,true,landmarks);f.render();assert.equal(f.requests.length,2);
-  for(const r of f.requests)f.resolve(r,new Uint8Array(bytes));
+  for(const r of f.requests)await f.resolve(r,new Uint8Array(bytes));
   await until(()=>f.uploads===2);f.render();
   const third=f.requests.find(r=>r.url.includes('/c.bin.gz'));assert(third);
-  f.resolve(third,new Uint8Array(bytes));await until(()=>f.layer.diagnostics.failed===1);
+  await f.resolve(third,new Uint8Array(bytes));await until(()=>f.layer.diagnostics.failed===1);
   assert.equal(f.uploads,2);assert.equal(f.peak,24*1024*1024);f.render();
 });
 
@@ -111,8 +119,8 @@ test('native admission reserves optional facade bytes before geometry upload',as
   const bytes=24*1024*1024-168;
   const f=fixture(t,true,[{id:'large',verts:bytes/24,box:[-1,-1,1,1],mx:0,my:0,m:1}]);
   f.tile.verts=6;f.render();
-  f.resolve(f.requests[0],new Uint8Array(bytes));await until(()=>f.uploads===1);
+  await f.resolve(f.requests[0],new Uint8Array(bytes));await until(()=>f.uploads===1);
   // 144 geometry + 24 directions fits exactly; 6 future facade bytes do not.
-  f.resolve(f.requests[1],new Uint8Array(144));await until(()=>f.layer.diagnostics.failed===1);
+  await f.resolve(f.requests[1],new Uint8Array(144));await until(()=>f.layer.diagnostics.failed===1);
   assert.equal(f.uploads,1);assert.equal(f.peak,bytes);
 });
