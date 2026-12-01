@@ -102,27 +102,6 @@ private extension PlaceCategory {
     }
 }
 
-private struct PlaceMemoryChip: View {
-    let icon: String
-    let text: String
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.caption2.weight(.bold))
-            Text(text)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-        }
-        .foregroundColor(.saveCocoa)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Color.saveNotebookPage.opacity(0.50))
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(Color.saveNotebookLine.opacity(0.34), lineWidth: 1))
-    }
-}
-
 struct PlaceVerificationChip: Hashable {
     let icon: String
     let text: String
