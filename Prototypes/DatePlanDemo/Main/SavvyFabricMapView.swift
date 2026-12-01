@@ -941,7 +941,7 @@ struct SavvyFabricMapView: View {
                 selectedPin = pins.first { $0.id == selectedPin?.id } ?? pins.first
                 coordinator.selectedPin = selectedPin
                 showPopover = false
-                pinVisible = false
+                if selectedPin == nil { pinVisible = false }
                 coordinator.rebuildMaterials(pins: pins, title: copy("Saved Places", "我的收藏"))
             }
             .onAppear {
