@@ -8,6 +8,39 @@ import XCTest
 
 @MainActor
 final class SaveInkNotebookTests: XCTestCase {
+    func testVisitIndexMatchesStableScanForGeneratedHistories() {
+        var alphabet: [SaveInkVisitRecord] = []
+        for placeID in ["a", "b"] {
+            for day in [0.0, 1.0] {
+                for verification in [SaveInkVerification.verified, .unverified] {
+                    var visit = inkVisit(placeID: placeID, comment: "")
+                    visit.visitedAt = Date(timeIntervalSince1970: day)
+                    visit.verification = verification
+                    alphabet.append(visit)
+                }
+            }
+        }
+
+        func check(_ visits: [SaveInkVisitRecord]) {
+            let index = SaveInkVisitIndex(visits)
+            let newestFirst = visits.indices.sorted { visits[$0].visitedAt > visits[$1].visitedAt }
+            var seen = Set<String>()
+            let orderedIDs = newestFirst.map { visits[$0].placeID }.filter { seen.insert($0).inserted }
+            XCTAssertEqual(index.stampedIDs, orderedIDs)
+            XCTAssertEqual(Set(index.byPlace.keys), seen)
+            for placeID in seen {
+                let offsets = newestFirst.filter { visits[$0].placeID == placeID }
+                XCTAssertEqual(index.byPlace[placeID]?.count, offsets.count)
+                XCTAssertEqual(index.byPlace[placeID]?.verifiedCount, offsets.filter { visits[$0].verification == .verified }.count)
+                XCTAssertEqual(index.byPlace[placeID]?.latestOffset, offsets.first)
+            }
+            if visits.count < 4 {
+                for visit in alphabet { check(visits + [visit]) }
+            }
+        }
+        check([])
+    }
+
     func testSavedOnlyPassportPlaceDoesNotCreateAVisitOrStamp() {
         let place = inkRow(id: "saved-only", name: "Old saved place", street: "Real street")
         let store = livePlaceStore(places: [place])
@@ -323,7 +356,9 @@ final class SaveInkNotebookTests: XCTestCase {
             makeLocator: { SaveInkScriptedLocator(fix: .inRange(meters: 18)) }
         )
         let seededVisits = store.totalVisits()
+        let priorPlaceCount = store.visitCount(for: SaveInkFixture.dingtai)
         await store.checkIn(placeID: SaveInkFixture.dingtai)
+        XCTAssertEqual(store.visitCount(for: SaveInkFixture.dingtai), priorPlaceCount + 1)
         store.draftComment = "留下"
         store.draftVisibility = .private
         store.commitDraft()
