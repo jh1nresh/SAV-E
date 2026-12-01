@@ -5,7 +5,7 @@ final class GalleryUITests: XCTestCase {
     func testNightGalleryDetailAndSearch() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.buttons["gallery.bulb"].exists)
+        XCTAssertFalse(app.buttons["gallery.bulb"].exists)
         let first = app.buttons["live.library.place.00000000-0000-0000-0000-000000000001"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         first.tap()
