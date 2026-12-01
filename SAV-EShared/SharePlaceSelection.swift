@@ -98,7 +98,7 @@ struct SharePlaceSelectionView: View {
     private var surface: Color { adaptive("FFFAFD", "302343") }
     private var brand: Color { adaptive("4F43B9", "8481F5") }
     static var canvas: Color { adaptive("FDEBF2", "231835") }
-    private static func adaptive(_ light: String, _ dark: String) -> Color {
+    nonisolated private static func adaptive(_ light: String, _ dark: String) -> Color {
         func ui(_ value: String) -> UIColor {
             let hex = UInt32(value, radix: 16)!
             return UIColor(red: CGFloat((hex >> 16) & 255) / 255,
