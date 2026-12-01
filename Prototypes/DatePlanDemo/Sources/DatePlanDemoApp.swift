@@ -12,12 +12,22 @@ struct SavvyDateDemoApp: App {
 #endif
 
 enum DemoDestination: String, CaseIterable {
-    case saved = "收藏", map = "地圖", passport = "Passport"
+    case mosey = "漫步", saved = "收藏", map = "地圖", passport = "Passport"
     var symbol: String {
-        switch self { case .saved: "tray.fill"; case .map: "globe.asia.australia.fill"; case .passport: "book.closed.fill" }
+        switch self {
+        case .mosey: "figure.walk"
+        case .saved: "tray.fill"
+        case .map: "globe.asia.australia.fill"
+        case .passport: "book.closed.fill"
+        }
     }
     var key: String {
-        switch self { case .saved: "saved"; case .map: "map"; case .passport: "passport" }
+        switch self {
+        case .mosey: "mosey"
+        case .saved: "saved"
+        case .map: "map"
+        case .passport: "passport"
+        }
     }
 }
 
@@ -161,7 +171,7 @@ struct DemoDock: View {
 #endif
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(DemoDestination.allCases, id: \.self) { tab in
+            ForEach([DemoDestination.saved, .map, .passport], id: \.self) { tab in
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.79)) { selection = tab }
                 } label: {
@@ -190,6 +200,7 @@ struct DemoDock: View {
     private func label(for tab: DemoDestination) -> String {
 #if SAVVY_MAIN_APP
         switch tab {
+        case .mosey: language.localized(english: "Mosey", traditionalChinese: "漫步")
         case .saved: language.localized(english: "Saved", traditionalChinese: "收藏")
         case .map: language.localized(english: "Map", traditionalChinese: "地圖")
         case .passport: language.localized(english: "Passport", traditionalChinese: "Passport")

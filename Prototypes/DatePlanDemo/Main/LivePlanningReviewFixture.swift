@@ -82,7 +82,13 @@ final class LivePlanningReviewFixture {
             socialSemanticAnalyzer: LiveReviewDeniedSemanticAnalysis())
         var seedFailure: String?
         do {
-            if seedsReviewedVenue { _ = try vault.saveConfirmedPlace(Self.reviewedVenue) }
+            if seedsReviewedVenue {
+                var venue = Self.reviewedVenue
+                if ProcessInfo.processInfo.environment["SAVE_UI_TEST_UNVISITED_GALLERY"] == "1" {
+                    venue.status = .wantToGo
+                }
+                _ = try vault.saveConfirmedPlace(venue)
+            }
             let existing = try vault.reviewCandidates()
             if !existing.contains(where: { $0.name == "Earlier fixture clue" }) {
                 _ = try vault.saveReviewCandidate(PendingReviewCandidate(candidateName: "Earlier fixture clue", address: "",

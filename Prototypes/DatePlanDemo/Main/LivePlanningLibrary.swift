@@ -12,7 +12,6 @@ struct LivePlanningLibraryView: View {
     let onOpenReview: (UUID) -> Void
     let onClearReviewBatch: () -> Void
     let sharedQuery: Binding<String>?
-    let galleryLights: Binding<Bool>
     let reviewOnly: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -23,7 +22,7 @@ struct LivePlanningLibraryView: View {
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
-         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, galleryLights: Binding<Bool> = .constant(true), reviewOnly: Bool = false) {
+         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -33,7 +32,6 @@ struct LivePlanningLibraryView: View {
         self.onOpenReview = onOpenReview
         self.onClearReviewBatch = onClearReviewBatch
         self.sharedQuery = sharedQuery
-        self.galleryLights = galleryLights
         self.reviewOnly = reviewOnly
     }
 
@@ -132,6 +130,7 @@ struct LivePlanningLibraryView: View {
             return SavedGalleryItem(
                 id: entry.id,
                 title: entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name,
+                regionName: entry.region?.name,
                 location: entry.location.isEmpty ? copy("Location unavailable", "暫無位置資訊") : entry.location,
                 symbol: entry.place.category.iconName, photoURL: source.url,
                 aspectRatio: bundled?.aspectRatio ?? 1.08,
@@ -144,7 +143,7 @@ struct LivePlanningLibraryView: View {
             palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
                                          ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
                                          accent: SaveBrandUI.accent, pink: SaveBrandUI.soft),
-            chinese: copy("en", "zh") == "zh", lightsOn: galleryLights,
+            chinese: copy("en", "zh") == "zh",
             onOpen: { id in
                 // Resolve against the current account's collection before opening.
                 if let entry = entries[id] { onOpen(entry.place) }
@@ -156,9 +155,6 @@ struct LivePlanningLibraryView: View {
     private func collectionHeader(_ collection: LiveLibraryCollection) -> some View {
         let filtering = regionID != nil || category != nil
         return HStack(spacing: 8) {
-            Text(copy("Everything", "全部收藏"))
-                .font(.system(.title2, design: .rounded, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             if !collection.regions.isEmpty || !collection.categories.isEmpty {
                 Menu {
