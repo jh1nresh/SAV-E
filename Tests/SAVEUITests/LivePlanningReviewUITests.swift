@@ -82,6 +82,46 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
     }
 
     @MainActor
+    func testBottomNavigationAndCollapsedSavedSearch() throws {
+        executionTimeAllowance = 90
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--preview-tab-saved", "-save.appLanguage", "en"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
+        launch(app)
+        let searchButton = app.buttons["live.library.search"]
+        XCTAssertTrue(searchButton.waitForExistence(timeout: launchTimeout))
+        let add = app.buttons["live.library.add"]
+        for id in ["demo.tab.mosey", "demo.tab.saved", "demo.tab.map"] {
+            let tab = app.buttons[id]
+            XCTAssertTrue(tab.isHittable)
+            XCTAssertEqual(tab.frame.midY, add.frame.midY, accuracy: 2)
+        }
+        XCTAssertFalse(app.textFields["live.library.search"].exists)
+        attach(app, name: "bottom-navigation-collapsed")
+        tap(searchButton, in: app)
+        let input = app.textFields["live.library.search"]
+        XCTAssertTrue(input.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: stepTimeout))
+        XCTAssertFalse(app.buttons["demo.tab.map"].exists)
+        typeText("no matching saved place", into: input)
+        XCTAssertEqual(input.value as? String, "no matching saved place")
+        attach(app, name: "bottom-navigation-search-expanded")
+        tap(app.buttons["Close search"], in: app)
+        XCTAssertTrue(searchButton.waitForExistence(timeout: stepTimeout))
+        XCTAssertFalse(input.exists)
+        XCTAssertTrue(app.buttons["demo.tab.map"].isHittable)
+        tap(searchButton, in: app)
+        XCTAssertTrue(input.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(input.value as? String, "Search Saved", "Closing search clears its query")
+        tap(app.buttons["Close search"], in: app)
+        tap(app.buttons["demo.tab.map"], in: app)
+        XCTAssertTrue(app.buttons["live.search"].waitForExistence(timeout: stepTimeout))
+        tap(app.buttons["demo.tab.saved"], in: app)
+        XCTAssertTrue(searchButton.waitForExistence(timeout: stepTimeout))
+        XCTAssertFalse(input.exists)
+    }
+
+    @MainActor
     func testActualReviewRecoveryLight() throws { try verifyRecovery(dark: false) }
 
     @MainActor
@@ -138,7 +178,7 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
             XCTAssertGreaterThanOrEqual(control.frame.minX, app.frame.minX)
             XCTAssertLessThanOrEqual(control.frame.maxX, app.frame.maxX)
         }
-        XCTAssertEqual(app.textFields["live.library.search"].frame.midY,
+        XCTAssertEqual(app.buttons["live.library.search"].frame.midY,
                        app.buttons["live.library.add"].frame.midY, accuracy: 2)
         let reviewEntry = app.buttons["live.library.review.disclosure"]
         XCTAssertTrue(reviewEntry.waitForExistence(timeout: stepTimeout))
