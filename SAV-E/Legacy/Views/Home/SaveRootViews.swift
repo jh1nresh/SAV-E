@@ -700,59 +700,6 @@ private struct SaveAtlasMapStampTicket: View {
     }
 }
 
-nonisolated private struct SaveAtlasScallopedRectangle: Shape {
-    var depth: CGFloat = 4
-    var pitch: CGFloat = 11
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let radius = pitch / 2
-        path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY + depth))
-
-        var x = rect.minX + radius
-        while x < rect.maxX - radius {
-            path.addQuadCurve(
-                to: CGPoint(x: x + pitch, y: rect.minY + depth),
-                control: CGPoint(x: x + radius, y: rect.minY - depth)
-            )
-            x += pitch
-        }
-
-        path.addLine(to: CGPoint(x: rect.maxX - depth, y: rect.minY + radius))
-        var y = rect.minY + radius
-        while y < rect.maxY - radius {
-            path.addQuadCurve(
-                to: CGPoint(x: rect.maxX - depth, y: y + pitch),
-                control: CGPoint(x: rect.maxX + depth, y: y + radius)
-            )
-            y += pitch
-        }
-
-        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.maxY - depth))
-        x = rect.maxX - radius
-        while x > rect.minX + radius {
-            path.addQuadCurve(
-                to: CGPoint(x: x - pitch, y: rect.maxY - depth),
-                control: CGPoint(x: x - radius, y: rect.maxY + depth)
-            )
-            x -= pitch
-        }
-
-        path.addLine(to: CGPoint(x: rect.minX + depth, y: rect.maxY - radius))
-        y = rect.maxY - radius
-        while y > rect.minY + radius {
-            path.addQuadCurve(
-                to: CGPoint(x: rect.minX + depth, y: y - pitch),
-                control: CGPoint(x: rect.minX - depth, y: y - radius)
-            )
-            y -= pitch
-        }
-
-        path.closeSubpath()
-        return path
-    }
-}
-
 /// A capture receipt is evidence found, never confirmation of a saved place.
 struct SaveCaptureResultNotice: View {
     let count: Int
