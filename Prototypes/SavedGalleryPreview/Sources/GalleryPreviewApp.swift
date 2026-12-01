@@ -19,7 +19,6 @@ private struct PhotoFixture: Decodable {
 @MainActor
 private struct GalleryPreviewHome: View {
     @State private var query = ""
-    @State private var lightsOn = false
     @State private var selected: SavedGalleryItem?
     @State private var largeText = CommandLine.arguments.contains("--large-text")
     private let items: [SavedGalleryItem] = {
@@ -57,7 +56,7 @@ private struct GalleryPreviewHome: View {
             SavedGalleryWall(items: filtered,
                 palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
                     ink: SaveBrandUI.ink, muted: SaveBrandUI.muted, accent: SaveBrandUI.accent, pink: SaveBrandUI.soft),
-                chinese: true, lightsOn: $lightsOn, onOpen: { id in selected = items.first { $0.id == id } },
+                chinese: true, onOpen: { id in selected = items.first { $0.id == id } },
                 photo: { item in
                     if let url = item.photoURL, let image = UIImage(contentsOfFile: url.path) {
                         Image(uiImage: image).resizable().scaledToFill()
@@ -71,7 +70,7 @@ private struct GalleryPreviewHome: View {
         .padding(.horizontal, 20).padding(.bottom, 8)
         .background(SaveBrandUI.canvas.ignoresSafeArea())
         .foregroundStyle(SaveBrandUI.ink).tint(SaveBrandUI.accent)
-        .preferredColorScheme(lightsOn ? nil : .dark)
+        .preferredColorScheme(.dark)
         .dynamicTypeSize(largeText ? .accessibility2 : .large)
         .sheet(item: $selected) { item in
             NavigationStack {

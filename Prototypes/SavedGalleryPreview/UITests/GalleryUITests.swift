@@ -46,7 +46,7 @@ final class GalleryUITests: XCTestCase {
     }
 
     @MainActor
-    func testTorchGestureRevealsPhoto() {
+    func testReleasingTorchDimsPhoto() {
         let app = XCUIApplication()
         app.launch()
         let torch = app.descendants(matching: .any).matching(identifier: "gallery.torch").firstMatch
@@ -55,7 +55,7 @@ final class GalleryUITests: XCTestCase {
             .press(forDuration: 0.1, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(first.exists)
         XCTAssertFalse(app.buttons["preview.close"].exists)
-        XCTAssertEqual(first.value as? String, "Illuminated")
-        capture("gallery-torch-reveal")
+        XCTAssertEqual(first.value as? String, "Dim")
+        capture("gallery-torch-released")
     }
 }

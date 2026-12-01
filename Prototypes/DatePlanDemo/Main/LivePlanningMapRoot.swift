@@ -748,7 +748,7 @@ struct LivePlanningMapRoot: View {
             onOpenReview: { id in
                 guard sessionIsCurrent else { return }
                 onOpenReview(id)
-            }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery, galleryLights: .constant(false),
+            }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery,
             reviewOnly: reviewingClues)
     }
 
