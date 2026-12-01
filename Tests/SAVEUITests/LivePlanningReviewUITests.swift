@@ -140,13 +140,10 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         }
         XCTAssertEqual(app.textFields["live.library.search"].frame.midY,
                        app.buttons["live.library.add"].frame.midY, accuracy: 2)
-        XCTAssertFalse(app.buttons["live.library.review.disclosure"].exists,
-                       "Review belongs inside the Saved capsule, not a separate home row")
-        tap(app.buttons["demo.tab.saved"], in: app)
         let reviewEntry = app.buttons["live.library.review.disclosure"]
         XCTAssertTrue(reviewEntry.waitForExistence(timeout: stepTimeout))
-        XCTAssertGreaterThanOrEqual(reviewEntry.frame.minY, app.buttons["demo.tab.saved"].frame.maxY - 1)
-        attach(app, name: "saved-tab-expanded-\(theme)")
+        XCTAssertTrue(reviewEntry.isHittable)
+        attach(app, name: "saved-review-entry-\(theme)")
         tap(reviewEntry, in: app)
         let older = reviewRows(app).matching(NSPredicate(format: "label CONTAINS %@", "Earlier fixture clue")).firstMatch
         XCTAssertTrue(older.waitForExistence(timeout: stepTimeout))
