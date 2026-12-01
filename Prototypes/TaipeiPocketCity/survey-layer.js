@@ -474,6 +474,22 @@ function phoneNeighborhood(tiles){
   return chosen;
 }
 
+// Admission happens before bufferData. Include reserved facade bytes so an async
+// style response cannot take the native tile cache over its budget later.
+export function phoneTileEvictions(entries, protectedKeys, incomingBytes) {
+  const limit=24*MiB, countLimit=72;
+  if(!Number.isSafeInteger(incomingBytes)||incomingBytes<0||incomingBytes>limit)return null;
+  let bytes=incomingBytes, count=1;
+  for(const entry of entries.values()){bytes+=entry.bytes;count++;}
+  const evictions=[];
+  const stale=[...entries].filter(([key])=>!protectedKeys.has(key)).sort((a,b)=>a[1].seen-b[1].seen);
+  for(const [key,entry] of stale){
+    if(bytes<=limit&&count<=countLimit)break;
+    bytes-=entry.bytes;count--;evictions.push(key);
+  }
+  return bytes<=limit&&count<=countLimit?evictions:null;
+}
+
 // The survey format is an unindexed triangle list with six floats per vertex.
 // Give both halves of a planar wall the same direction even if their winding differs.
 export function surveyWallDirections(vertices) {
@@ -514,11 +530,13 @@ export class SurveyLayer {
   visibleWallTiles=new Set();
   #disposed=false;
   #phoneTiles;
+  #retainedKeys=new Set();
   #phoneSettleTimer;
   #phoneSettled=true;
   #pausePhoneTiles=()=>{
     clearTimeout(this.#phoneSettleTimer);
     this.#phoneSettled=false;
+    for(const ctl of this.#pending.values())ctl.abort();
   };
   #settlePhoneTiles=()=>{
     this.#pausePhoneTiles();
@@ -675,6 +693,7 @@ export class SurveyLayer {
   }
   #delete(entry){
     entry.styleController?.abort();
+    entry.uploadStyle=null;
     if(entry.styleBuffer)this.gl.deleteBuffer(entry.styleBuffer);
     if(entry.directionBuffer)this.gl.deleteBuffer(entry.directionBuffer);
     this.gl.deleteBuffer(entry.buffer);this.gl.deleteVertexArray(entry.vao);
@@ -703,13 +722,22 @@ export class SurveyLayer {
       if(this.#disposed||ctl.signal.aborted)return;
       const verts=data.byteLength/24;
       if(builder?verts===0||verts%3!==0:verts!==tile.verts)throw Error('Building tile has invalid size');
+      const hasDirections=level===200||level===1000;
+      const reservedBytes=data.byteLength+(hasDirections?verts*4:0)+(level===200?verts:0);
+      if(this.phone){
+        if(!this.#phoneSettled||this.map.isMoving())return;
+        const protectedKeys=new Set([...this.#retainedKeys,...this.#displayed.map(t=>t.key)]);
+        const evictions=phoneTileEvictions(this.#fetched,protectedKeys,reservedBytes);
+        if(evictions===null){this.#failures.set(k,performance.now()+4000);return;}
+        for(const key of evictions){this.#delete(this.#fetched.get(key));this.#fetched.delete(key);}
+      }
       const gl=this.gl, vao=gl.createVertexArray(), buffer=gl.createBuffer();
       gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
       gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(data),gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,24,0);
       gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.FLOAT,false,24,12);
       let directionBuffer=null, directionBytes=0;
-      if(level===200||level===1000){
+      if(hasDirections){
         const directions=surveyWallDirections(new Float32Array(data));
         directionBuffer=gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER,directionBuffer);
@@ -718,7 +746,7 @@ export class SurveyLayer {
         directionBytes=directions.byteLength;
       }
       gl.bindVertexArray(null);gl.bindBuffer(gl.ARRAY_BUFFER,null);
-      const entry={vao,buffer,directionBuffer,verts,bytes:data.byteLength+directionBytes,seen:performance.now(),styleController:ctl};
+      const entry={vao,buffer,directionBuffer,verts,bytes:this.phone?reservedBytes:data.byteLength+directionBytes,seen:performance.now(),styleController:ctl};
       this.#fetched.set(k,entry);
       stylePayload?.then(bytes=>{
         if(!bytes||this.#disposed||ctl.signal.aborted||this.#fetched.get(k)!==entry)return;
@@ -727,12 +755,16 @@ export class SurveyLayer {
         for(let i=0;i<verts;i+=3){
           if(families[i]>3||families[i]!==families[i+1]||families[i]!==families[i+2])return;
         }
-        const priorVAO=gl.getParameter(gl.VERTEX_ARRAY_BINDING),priorBuffer=gl.getParameter(gl.ARRAY_BUFFER_BINDING);
-        entry.styleBuffer=gl.createBuffer();gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,entry.styleBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER,families,gl.STATIC_DRAW);
-        gl.enableVertexAttribArray(3);gl.vertexAttribPointer(3,1,gl.UNSIGNED_BYTE,false,0,0);
-        gl.bindVertexArray(priorVAO);gl.bindBuffer(gl.ARRAY_BUFFER,priorBuffer);
-        entry.bytes+=families.byteLength;this.map.triggerRepaint();
+        entry.uploadStyle=()=>{
+          entry.uploadStyle=null;
+          const priorVAO=gl.getParameter(gl.VERTEX_ARRAY_BINDING),priorBuffer=gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+          entry.styleBuffer=gl.createBuffer();gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,entry.styleBuffer);
+          gl.bufferData(gl.ARRAY_BUFFER,families,gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(3);gl.vertexAttribPointer(3,1,gl.UNSIGNED_BYTE,false,0,0);
+          gl.bindVertexArray(priorVAO);gl.bindBuffer(gl.ARRAY_BUFFER,priorBuffer);
+          if(!this.phone)entry.bytes+=families.byteLength;this.map.triggerRepaint();
+        };
+        if(!this.phone||(this.#phoneSettled&&!this.map.isMoving()))entry.uploadStyle();
       });
       this.#failures.delete(k);
     }).catch(error=>{
@@ -746,6 +778,7 @@ export class SurveyLayer {
     });
   }
   #update(zoom){
+    for(const entry of this.#fetched.values())entry.uploadStyle?.();
     const eligible=zoom>=buildingZoom&&this.#enabled;
     const mid=eligible&&!this.phone?this.#select(1000):[];
     const use=eligible&&mid.length<=60;
@@ -770,6 +803,7 @@ export class SurveyLayer {
       ?{key:'city-streets/landmark/dihua-fronts',tile:this.dihua,level:'city-streets/landmark'}:null;
     const wanted=[...(dihua?[dihua]:[]),...(art?[art]:[]),...(songyan?[songyan]:[]),...heritage,...close,...distant];
     const keys=new Set(wanted.map(t=>t.key));
+    this.#retainedKeys=keys;
     for(const [key,ctl] of this.#pending)if(!keys.has(key))ctl.abort();
     const now=performance.now();
     for(const {key,tile,level} of wanted){
