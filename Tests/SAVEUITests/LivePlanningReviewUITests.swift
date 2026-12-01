@@ -154,6 +154,7 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
     @MainActor
     func testMemoryCardRemainsReadableAtAccessibilitySize() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-reviewed-venue-posts",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
         launch(app)
