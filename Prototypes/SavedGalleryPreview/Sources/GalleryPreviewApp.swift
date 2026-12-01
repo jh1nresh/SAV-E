@@ -19,7 +19,7 @@ private struct PhotoFixture: Decodable {
 @MainActor
 private struct GalleryPreviewHome: View {
     @State private var query = ""
-    @State private var lightsOn = true
+    @State private var lightsOn = false
     @State private var selected: SavedGalleryItem?
     @State private var largeText = CommandLine.arguments.contains("--large-text")
     private let items: [SavedGalleryItem] = {
