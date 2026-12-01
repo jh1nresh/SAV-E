@@ -530,6 +530,8 @@ export class SurveyLayer {
   visibleWallTiles=new Set();
   #disposed=false;
   #phoneTiles;
+  #facadeRequested=false;
+  #facadeDecoded=false;
   #retainedKeys=new Set();
   #phoneSettleTimer;
   #phoneSettled=true;
@@ -621,24 +623,41 @@ export class SurveyLayer {
     this.pocketLocation=gl.getUniformLocation(this.program,'u_pocketFacades');
     this.pocketReadyLocation=gl.getUniformLocation(this.program,'u_pocketReady');
     this.pocketTexture=createFacadeTexture(gl);this.pocketReady=false;
-    if(typeof Image!=='undefined'){
-    const image=this.pocketImage=new Image();
-    image.onload=()=>{
-      if(this.#disposed)return;
+    map.triggerRepaint();
+  }
+  #prepareFacades(){
+    if(this.#disposed)return;
+    if(this.#facadeDecoded){
+      this.#facadeDecoded=false;
+      const image=this.pocketImage;
+      this.pocketImage=null;
       try{
         const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
         const context=canvas.getContext('2d');context.drawImage(image,0,0);
-        uploadFacadeTexture(gl,this.pocketTexture,context.getImageData(0,0,image.width,image.height));
+        uploadFacadeTexture(this.gl,this.pocketTexture,context.getImageData(0,0,image.width,image.height));
         this.pocketReady=new URLSearchParams(globalThis.location?.search??'').get('facades')!=='before';
-        map.triggerRepaint();
       }catch(error){console.warn('Pocket City facade paint unavailable; retaining existing survey material.',error);}
-    };
-    image.onerror=()=>console.warn('Pocket City facade atlas unavailable; retaining existing survey material.');
-    image.src=new URL('./assets/pocket-survey/facades.png',import.meta.url);
+      return;
     }
-
-    map.triggerRepaint();
+    if(this.#facadeRequested||typeof Image==='undefined')return;
+    this.#facadeRequested=true;
+    const image=this.pocketImage=new Image();
+    image.onload=()=>{
+      image.onload=image.onerror=null;
+      if(this.#disposed)return;
+      // Image completion only requests a frame. Canvas copies and GPU upload
+      // wait until buildings are visible and the native camera has settled.
+      this.#facadeDecoded=true;
+      this.map.triggerRepaint();
+    };
+    image.onerror=()=>{
+      image.onload=image.onerror=null;
+      this.pocketImage=null;
+      console.warn('Pocket City facade atlas unavailable; retaining existing survey material.');
+    };
+    image.src=new URL('./assets/pocket-survey/facades.png',import.meta.url);
   }
+
   onRemove(){
     this.#disposed=true;
     this.ink?.dispose();
@@ -653,6 +672,7 @@ export class SurveyLayer {
     this.gl.deleteProgram(this.program);
     this.gl.deleteTexture(this.districtMaterialTexture);
     if(this.pocketImage)this.pocketImage.onload=this.pocketImage.onerror=null;
+    this.pocketImage=null;this.#facadeDecoded=false;
     this.gl.deleteTexture(this.pocketTexture);
   }
   setEnabled(value) {
@@ -883,6 +903,7 @@ export class SurveyLayer {
     // The settled view starts its own bounded requests on the next render.
     if(!this.phone||(this.#phoneSettled&&!this.map.isMoving()))this.#update(zoom);
     if(!this.#enabled||zoom<buildingZoom||!this.#displayed.length)return;
+    if(!this.phone||(this.#phoneSettled&&!this.map.isMoving()))this.#prepareFacades();
     gl.useProgram(this.program);
     gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.depthMask(true);
     gl.disable(gl.CULL_FACE);gl.disable(gl.BLEND);

@@ -1,3 +1,4 @@
+import {loadMapMaterialMasks} from './map-material-masks.js';
 import {installFreeCamera} from './free-camera.js';
 import {nativeMapPixelRatio,installNativeMapResolution} from './native-map-resolution.js';
 import {taipeiDome,addDomeApron} from './taipei-dome.js';
@@ -422,10 +423,9 @@ $('#world').addEventListener('click',worldOverview);
 
 message('載入地圖…');
 try{
-  const [base,districts,index,landmark,sharedMask,atlas,shadows,metro,walkingDetails,skillAtlas,cityIndex,tileIndex,bundledTaipeiTiles,previewTaipeiTiles,liveTiles,streetGradeTiles,...loadedStreets]=await Promise.all([
+  const [base,districts,index,landmark,atlas,shadows,metro,walkingDetails,skillAtlas,cityIndex,tileIndex,bundledTaipeiTiles,previewTaipeiTiles,liveTiles,streetGradeTiles,...loadedStreets]=await Promise.all([
     get('./assets/base-style.json'),get('./data/districts.geojson'),get('./data/survey-index.json'),
     get('./data/landmark-101.json').catch(()=>null),
-    loadImage(hybrid?'./data/street-hybrid-material-mask.png':'./data/street-atlas-material-mask.png').catch(()=>null),
     get('./data/street-atlas.json').catch(()=>null),
     hybrid?get('./data/street-shadows.json').catch(()=>null):null,
     get('./data/metro-preview.json').catch(()=>null),
@@ -445,10 +445,10 @@ try{
   districtsByName=new Map(index.counts.map(row=>[row.name,row]));
   cityDistricts=cityIndex?.districts??[];
   for(const {name,key} of cityDistricts)illustratedDistricts[name]=key;
-  const [cityMask,cityLandmarkModels]=cityIndex?.materialBounds?await Promise.all([
-    loadImage('./data/city170-material.png').catch(()=>loadImage('./data/city-streets/material-mask.png').catch(()=>null)),
-    get('./data/city-streets/landmarks.json').catch(()=>[]),
-  ]):[null,[]];
+  const [{cityMask,sharedMask},cityLandmarkModels]=await Promise.all([
+    loadMapMaterialMasks(loadImage,Boolean(cityIndex?.materialBounds),hybrid),
+    cityIndex?.materialBounds?get('./data/city-streets/landmarks.json').catch(()=>[]):[],
+  ]);
   for(const {geometry,properties} of districts.features){
     const {name}=properties, district=districtsByName.get(name);
     const polygons=geometry.type==='MultiPolygon'?geometry.coordinates:[geometry.coordinates];
