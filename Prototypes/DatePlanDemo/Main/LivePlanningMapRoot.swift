@@ -36,9 +36,9 @@ struct LivePlanningMapRoot: View {
     @StateObject private var outing: LiveOutingModel
     @StateObject private var plan: LiveRoutePlan
     @StateObject private var discovery: LivePublicDiscoveryModel
-    @State private var destination = DemoDestination.saved
+    @State private var destination = DemoDestination.mosey
     @State private var tabLanding: TabLanding?
-    @State private var previousRootDestination = DemoDestination.saved
+    @State private var previousRootDestination = DemoDestination.mosey
     @State private var savedQuery = ""
     @State private var savedTabExpanded = false
     @State private var reviewingClues = false
@@ -215,20 +215,31 @@ struct LivePlanningMapRoot: View {
                 if hasOpenedMap || destination == .map {
                     mapPage(height: geometry.size.height)
                         .transition(reduceMotion ? .identity : .move(edge: .trailing))
-                        .offset(x: destination == .saved ? geometry.size.width : 0)
+                        .offset(x: destination == .map ? 0 : geometry.size.width)
                         .opacity(destination == .passport ? 0 : 1)
                         .allowsHitTesting(destination == .map)
                         .accessibilityHidden(destination != .map)
                 }
                 savedPage
-                    .padding(.horizontal, 24).padding(.top, savedTabExpanded ? 112 : 62).padding(.bottom, 82)
+                    .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(red: 0.06, green: 0.09, blue: 0.18).ignoresSafeArea())
-                    .offset(x: destination == .map ? -geometry.size.width : 0)
+                    .offset(x: destination == .map ? -geometry.size.width : (destination == .mosey ? geometry.size.width : 0))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
                     .accessibilityHidden(destination != .saved)
                     .simultaneousGesture(pageSwipe)
+                SavvyMoseyHomeView(places: mapVM.places, onOpen: { place in
+                    if let pin = LiveMapPlace.saved(place) { selected = pin }
+                    else { onOpenSaved(place) }
+                }, onCapture: onCapture)
+                    .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(DateTheme.canvas.ignoresSafeArea())
+                    .offset(x: destination == .mosey ? 0 : -geometry.size.width)
+                    .opacity(destination == .passport ? 0 : 1)
+                    .allowsHitTesting(destination == .mosey)
+                    .accessibilityHidden(destination != .mosey)
                 if destination == .passport {
                     passport
                         .padding(.horizontal, 24).padding(.top, 62)
@@ -434,6 +445,8 @@ struct LivePlanningMapRoot: View {
             guard abs(horizontal) > abs(value.translation.height) * 1.5, abs(horizontal) > 55 else { return }
             let next: DemoDestination
             switch destination {
+            case .mosey where horizontal < 0: next = .saved
+            case .saved where horizontal > 0: next = .mosey
             case .saved where horizontal < 0: next = .map
             case .map where horizontal > 0: next = .saved
             default: return
@@ -561,11 +574,21 @@ struct LivePlanningMapRoot: View {
                             .liveFloatingGlass(in: Circle())
                     }.savvyPressFeedback().accessibilityLabel(copy("Account settings", "帳號設定"))
                         .accessibilityIdentifier("demo.tab.passport")
-                    HStack(alignment: .top, spacing: 8) {
-                        savedTab
-                        rootButton(.map, title: copy("Map", "地圖"))
-                    }
+                    expandableTabPill
                     Spacer(minLength: 0)
+                    if destination == .saved && pendingReviewCount > 0 {
+                        Button {
+                            savedQuery = ""
+                            onClearReviewBatch()
+                            reviewingClues.toggle()
+                        } label: {
+                            Image(systemName: reviewingClues ? "bookmark" : "tray.full")
+                                .frame(width: 44, height: 44)
+                                .liveFloatingGlass(in: Circle())
+                        }
+                        .accessibilityLabel(reviewingClues ? copy("Saved", "收藏") : copy("To review", "待確認"))
+                        .accessibilityIdentifier("live.library.review.disclosure")
+                    }
                     if destination == .map, !usesFixtureMap {
                         LiveMapWeatherCard(area: weatherArea,
                                            forecast: appliedWeatherArea == weatherArea ? mapForecast : nil)
@@ -581,69 +604,53 @@ struct LivePlanningMapRoot: View {
         LiveLibraryReviewProjection(candidates: mapVM.reviewCandidates, batchIDs: nil, query: "").eligible.count
     }
 
-    // One expanding capsule, anchored at the top. Review changes the displayed
-    // collection, never the saved records or their confirmation state.
-    private var savedTab: some View {
-        let selected = destination == .saved
-        let fill = colorScheme == .dark ? SaveBrandUI.darkTabFill : DateTheme.action
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                savedSearchFocused = false
-                if !selected || reviewingClues {
-                    reviewingClues = false
-                    savedTabExpanded = false
-                    onClearReviewBatch()
-                    navigate(to: .saved)
-                } else {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
-                        savedTabExpanded.toggle()
-                    }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(copy("Saved", "收藏"))
-                    Image(systemName: savedTabExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.semibold)).accessibilityHidden(true)
-                }
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1).minimumScaleFactor(0.65)
-                .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 45)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("demo.tab.saved")
-            .accessibilityValue(savedTabExpanded ? copy("Expanded", "已展開") : copy("Collapsed", "已收合"))
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            if savedTabExpanded {
+    // Horizontal 3-tab expandable row: Memory | Saved | Maps.
+    // All 3 tabs stay visible; the selected tab expands horizontally with icon + label.
+    private var expandableTabPill: some View {
+        let isDark = colorScheme == .dark || destination == .saved
+        let fill = isDark ? SaveBrandUI.darkTabFill : DateTheme.action
+        let ink = isDark ? DateTheme.ink : DateTheme.actionInk
+        let tabs: [(DemoDestination, String, String)] = [
+            (.mosey, copy("Memory", "記憶"), "figure.walk"),
+            (.saved, copy("Saved", "收藏"), "bookmark.fill"),
+            (.map, copy("Maps", "地圖"), "map.fill"),
+        ]
+        return HStack(spacing: 4) {
+            ForEach(tabs, id: \.0) { tab, title, icon in
+                let selected = destination == tab
                 Button {
-                    reviewingClues = true
-                    savedQuery = ""
-                    onClearReviewBatch()
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
-                        savedTabExpanded = false
+                    reviewingClues = false
+                    savedSearchFocused = false
+                    savedTabExpanded = false
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)) {
+                        navigate(to: tab)
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(copy("To review", "待確認"))
-                        Text(pendingReviewCount, format: .number).monospacedDigit()
+                        if selected {
+                            Image(systemName: icon)
+                                .font(.caption.weight(.bold))
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                        Text(title)
+                            .font(.subheadline.weight(selected ? .bold : .semibold))
+                            .lineLimit(1)
                     }
-                    .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                    .padding(.horizontal, 12).frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, selected ? 8 : 6)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .foregroundStyle(selected ? ink : DateTheme.muted)
+                    .background(selected ? fill : Color.clear, in: Capsule())
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("live.library.review.disclosure")
-                .accessibilityHint(copy("Review clues before saving them", "確認線索後才會加入收藏"))
-                .transition(.opacity)
+                .accessibilityIdentifier("demo.tab.\(tab.key)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(selected ? (colorScheme == .dark ? DateTheme.ink : DateTheme.actionInk) : DateTheme.muted)
-        .background(selected ? fill : DateTheme.surface, in: RoundedRectangle(cornerRadius: 24))
-        .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(DateTheme.ink.opacity(0.08)) }
-        .modifier(LiveTabLanding(start: selected && !reduceMotion && scenePhase == .active
-            && tabLanding?.destination == .saved ? tabLanding?.start : nil,
-            travelsRight: layoutDirection == .rightToLeft))
+        .padding(4)
+        .background(isDark ? Color(red: 0.12, green: 0.14, blue: 0.24).opacity(0.92) : DateTheme.surface, in: Capsule())
+        .overlay(Capsule().strokeBorder(DateTheme.ink.opacity(0.10)))
     }
 
     private struct TabLanding: Equatable {
