@@ -190,12 +190,12 @@ struct LivePlanningMapRoot: View {
     private var discoveryViewport: LivePublicDiscoveryViewport? {
         let span = searchRegion.span
         let center = searchRegion.center
-        func longitude(_ value: Double) -> Double { (value + 540).truncatingRemainder(dividingBy: 360) - 180 }
-        return try? LivePublicDiscoveryViewport(
-            west: span.longitudeDelta >= 360 ? -180 : longitude(center.longitude - span.longitudeDelta / 2),
-            south: max(-90, center.latitude - span.latitudeDelta / 2),
-            east: span.longitudeDelta >= 360 ? 180 : longitude(center.longitude + span.longitudeDelta / 2),
-            north: min(90, center.latitude + span.latitudeDelta / 2))
+        return LivePublicDiscoveryViewport.mapRegion(
+            latitude: center.latitude,
+            longitude: center.longitude,
+            latitudeSpan: span.latitudeDelta,
+            longitudeSpan: span.longitudeDelta
+        )
     }
     private var discoveryQuery: String {
         guard isMounted, scenePhase == .active, destination == .map, !savedOnly,
