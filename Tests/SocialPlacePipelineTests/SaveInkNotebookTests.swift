@@ -1699,7 +1699,7 @@ final class SaveInkNotebookTests: XCTestCase {
         XCTAssertTrue(liveMap.contains("ink.map.retry"))
         XCTAssertTrue(chrome.contains("SaveInkMapPin()"))
         XCTAssertTrue(chrome.contains("head.fill(SaveInkPalette.ink)"))
-        XCTAssertTrue(chrome.contains("PaperTexture"))
+        XCTAssertFalse(liveMap.contains("SaveInkWalkMap("), "Live map recovery must keep the fixture renderer off screen")
         XCTAssertTrue(chrome.contains("openInMaps"))
         XCTAssertTrue(chrome.contains("ink.home.map"))
         XCTAssertTrue(chrome.contains("ink.place.map"))
