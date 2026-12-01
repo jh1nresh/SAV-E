@@ -1,4 +1,5 @@
 import {installFreeCamera} from './free-camera.js';
+import {nativeMapPixelRatio,installNativeMapResolution} from './native-map-resolution.js';
 import {taipeiDome,addDomeApron} from './taipei-dome.js';
 import {connectIOSMap} from './ios-map.js?v=mall-1';
 import {addOfficialFloorGuide} from './taipei101-floor-guide.js';
@@ -511,8 +512,9 @@ try{
     transformRequest:url=>({url:localTerrain.get(url)??taiwanLocalDEM(url)??url}),
     attributionControl:false,renderWorldCopies:false,localIdeographFontFamily:'sans-serif',
     canvasContextAttributes:{antialias:!appChrome},
-    ...(appChrome?{pixelRatio:Math.min(window.devicePixelRatio,reducedLoad?1:1.5),maxTileCacheSize:reducedLoad?8:16}:{}),
+    ...(appChrome?{pixelRatio:nativeMapPixelRatio(stage.clientWidth,stage.clientHeight,window.devicePixelRatio,reducedLoad),maxTileCacheSize:reducedLoad?8:16}:{}),
   });
+  if(appChrome)installNativeMapResolution(map,stage,()=>window.devicePixelRatio,reducedLoad);
   const freeCamera=installFreeCamera(map,stage,{locate:record=>locate({...record,mobileZoom:record.zoom,mobilePitch:record.pitch})});
   if(!appChrome){
     map.addControl(new ml.NavigationControl({visualizePitch:true}),'top-right');

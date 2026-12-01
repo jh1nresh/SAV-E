@@ -258,6 +258,9 @@ h2 { margin:2px 0; font:700 1.26rem "Songti TC","Noto Serif TC",serif; line-heig
 .ios-map header, .ios-map .hint { display:none; }
 .ios-map main { padding:0; height:100%; }
 .ios-map #stage { height:100%; min-height:0; border:0; border-radius:0; }
+/* Weather already changes ground, shadows and rain. Keep the native map's
+   building edges and labels free of the additional full-screen color veil. */
+.ios-app-map #stage.street-scale[data-weather]::before { content:none; }
 .ios-app-map :is(.geography,.toolbar,.mobile,#progress,#fuxing-controls,#shuqi-view,#dihua-views,#street-motion) { display:none; }
 #map-credits { width:min(22rem,85vw); max-height:52dvh; overflow:auto; box-sizing:border-box; color:var(--ink); background:var(--pane); border:1px solid var(--line); border-radius:14px; padding:18px; }
 #map-credits::backdrop { background:#16181666; }

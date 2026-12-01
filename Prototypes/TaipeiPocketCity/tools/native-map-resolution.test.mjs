@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {nativeMapPixelRatio,installNativeMapResolution,nativePixelBudget} from '../native-map-resolution.js';
+
+test('native phone rendering is sharper while recovery never exceeds its previous 1x load',()=>{
+  assert.equal(nativeMapPixelRatio(390,844,3),2);
+  assert.equal(nativeMapPixelRatio(390,844,3,true),1);
+  assert.equal(nativeMapPixelRatio(390,844,1),1);
+  assert.equal(nativeMapPixelRatio(390,844,.75),.75);
+  for(const [width,height] of [[320,568],[390,844],[440,956],[844,390],[1024,1366],[3840,2160]]){
+    for(const dpr of [.75,1,2,3,4])for(const light of [false,true]){
+      const ratio=nativeMapPixelRatio(width,height,dpr,light);
+      assert(ratio>0 && ratio<=dpr && ratio<=(light?1:2));
+      assert(width*height*ratio**2<=nativePixelBudget+1e-6);
+    }
+  }
+});
+
+test('unmeasured containers use conservative finite startup values',()=>{
+  for(const size of [0,-1,NaN,Infinity]){
+    assert.equal(nativeMapPixelRatio(size,844,3),1.5);
+    assert.equal(nativeMapPixelRatio(390,size,3,true),1);
+  }
+  for(const dpr of [0,-1,NaN,Infinity])assert.equal(nativeMapPixelRatio(390,844,dpr),1);
+});
+
+test('only viewport resize changes resolution, without recursive resize or gesture churn',()=>{
+  const stage={clientWidth:390,clientHeight:844},events=new Map();
+  let dpr=3,ratio=nativeMapPixelRatio(390,844,3),updates=0;
+  const emit=type=>events.get(type)?.();
+  const map={on:(type,fn)=>events.set(type,fn),once:(type,fn)=>events.set(type,fn),off:type=>events.delete(type),
+    getPixelRatio:()=>ratio,setPixelRatio:value=>{ratio=value;updates++;assert(updates<10);emit('resize');}};
+  installNativeMapResolution(map,stage,()=>dpr,false);
+  emit('resize');emit('move');emit('zoom');assert.equal(updates,0);
+  stage.clientWidth=1024;stage.clientHeight=1366;emit('resize');
+  assert.equal(updates,1);assert(stage.clientWidth*stage.clientHeight*ratio**2<=nativePixelBudget+1e-6);
+  emit('resize');assert.equal(updates,1);
+  stage.clientWidth=390;stage.clientHeight=844;emit('resize');assert.equal(ratio,2);assert.equal(updates,2);
+  dpr=1;emit('resize');assert.equal(ratio,1);assert.equal(updates,3);
+  emit('remove');dpr=3;emit('resize');assert.equal(updates,3);
+});
