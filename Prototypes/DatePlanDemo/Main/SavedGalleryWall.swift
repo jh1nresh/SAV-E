@@ -219,19 +219,27 @@ struct SavedGalleryWall<Photo: View>: View {
                 Color.clear.aspectRatio(ratio, contentMode: .fit)
                     .overlay {
                         if item.photoURL != nil {
+                            GeometryReader { geometry in
+                            // Constrain both copies before masking: scaled-to-fill images
+                            // may otherwise propose a wider coordinate space than the frame.
                             photo(item)
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                                .clipped()
                                 .saturation(illuminated ? 1 : 0)
                                 .brightness(illuminated ? 0.08 : 0)
                                 .opacity(illuminated ? 1 : 0.32)
                                 .overlay {
                                     if !illuminated, torchOnPhoto, let spotlight, let rect = bounds[item.id] {
                                         photo(item)
+                                            .frame(width: geometry.size.width, height: geometry.size.height)
+                                            .clipped()
                                             .mask {
                                                 Circle().frame(width: 84, height: 84)
                                                     .position(x: spotlight.x - rect.minX, y: spotlight.y - rect.minY)
                                             }
                                     }
                                 }
+                            }
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: item.symbol).font(.title3)
