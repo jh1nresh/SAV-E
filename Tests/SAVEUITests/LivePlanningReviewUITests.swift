@@ -6,6 +6,36 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
 
 
     @MainActor
+    func testFivePlaceShareSelectionAndPartialRetry() throws {
+        executionTimeAllowance = 150
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-share-five", "--uitest-share-partial-failure"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
+        launch(app)
+        let confirm = app.buttons["share.selection.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: launchTimeout))
+        let fifth = app.buttons["share.selection.row.4"]
+        for _ in 0..<4 where !fifth.isHittable { app.swipeUp() }
+        XCTAssertTrue(fifth.isHittable, "The fifth venue must be reachable")
+        fifth.tap()
+        XCTAssertEqual(fifth.value as? String, "not selected")
+        fifth.tap()
+        XCTAssertEqual(fifth.value as? String, "selected")
+        attach(app, name: "share-five-all-rows")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["share.selection.error"].waitForExistence(timeout: 5))
+        let completed = app.staticTexts["share.selection.completed"]
+        XCTAssertTrue(completed.label.contains("2"))
+        attach(app, name: "share-five-partial-write")
+        confirm.tap()
+        XCTAssertFalse(confirm.isEnabled)
+        XCTAssertTrue(completed.label.contains("3"))
+        XCTAssertTrue(completed.label.contains("2"))
+        XCTAssertFalse(app.staticTexts["share.selection.error"].exists)
+        attach(app, name: "share-five-mixed-complete")
+    }
+
+    @MainActor
     func testReviewedVenueOriginalsFromSavedAndExplore() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SAVE_UI_TEST_LIVE_VENUE_ORIGINALS"] == "1",
                           "Explicit live test of the publisher frames in an isolated simulator fixture.")

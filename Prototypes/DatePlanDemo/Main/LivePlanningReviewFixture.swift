@@ -12,7 +12,7 @@ final class LivePlanningReviewFixture {
 
     nonisolated static func requestedNamespace(arguments: [String], environment: [String: String]) -> UUID? {
         let allowedTestFlags: Set<String> = ["--uitest-live-review-rail", "--uitest-review-demo-offline",
-            "--uitest-location-denied", "--uitest-force-dark", "--uitest-force-light", "--uitest-reviewed-venue-posts", "--uitest-native-creator-sources", "--uitest-map-search"]
+            "--uitest-share-five", "--uitest-share-partial-failure", "--uitest-location-denied", "--uitest-force-dark", "--uitest-force-light", "--uitest-reviewed-venue-posts", "--uitest-native-creator-sources", "--uitest-map-search"]
         guard hasLaunchIntent(arguments: arguments), arguments.contains("--uitest-review-demo-offline"),
               !arguments.contains(where: { $0.hasPrefix("--uitest-") && !allowedTestFlags.contains($0) }),
               let raw = environment["SAVE_UI_TEST_STORAGE_ID"], raw.count == 36 else { return nil }
@@ -169,7 +169,9 @@ struct LivePlanningReviewFixtureRoot: View {
             if LivePlanningReviewFixture.isRequested && LivePlanningReviewFixture.hasNoActiveIdentity {
                 let fixture = LivePlanningReviewFixture.shared
                 if fixture.isCurrent {
-                    if ProcessInfo.processInfo.arguments.contains("--uitest-native-creator-sources"),
+                    if ProcessInfo.processInfo.arguments.contains("--uitest-share-five") {
+                        LiveShareFiveFixture()
+                    } else if ProcessInfo.processInfo.arguments.contains("--uitest-native-creator-sources"),
                        ProcessInfo.processInfo.environment["SAVE_LIVE_APPLE_PLACE_PROBE"] == "1" {
                         LiveNativeCreatorSourceProbe(defaults: fixture.defaults)
                     } else { LivePlanningReviewFixtureContent(fixture: fixture) }
@@ -182,6 +184,40 @@ struct LivePlanningReviewFixtureRoot: View {
     private var unavailable: some View {
         Text("Synthetic review fixture unavailable. Use the exact isolated offline test flags.")
             .padding().accessibilityIdentifier("live.fixture.unavailable")
+    }
+}
+
+/// Uses the production picker and commit state; only the writer is synthetic.
+/// Never reads credentials, calls analysis, or writes a real account's queues.
+@MainActor
+private struct LiveShareFiveFixture: View {
+    @State private var selection = SharePlaceSelection(candidates: (0..<5).map { index in
+        ShareAnalysisCandidate(name: "Fixture 店家 \(index + 1)", address: "台北市測試路 \(index + 1) 號",
+            latitude: index < 3 ? 25.03 : nil, longitude: index < 3 ? 121.56 : nil,
+            placeId: index < 3 ? "fixture-\(index)" : nil,
+            evidence: ["Map identity: \(index < 3 ? "matched" : "unverified")"],
+            confidence: 0.8, missingInfo: index < 3 ? [] : ["Verified coordinates"])
+    }, sourceURL: "https://www.threads.com/@fixture/post/FivePlaces")
+    @State private var error: String?
+    @State private var failedOnce = false
+    @State private var written: Set<Int> = []
+    var body: some View {
+        SharePlaceSelectionView(selection: $selection, error: error) {
+            var updated = selection
+            do {
+                try updated.addSelected { row, url in
+                    precondition(url == "https://www.threads.com/@fixture/post/FivePlaces")
+                    if ProcessInfo.processInfo.arguments.contains("--uitest-share-partial-failure"),
+                       row.id == 2, !failedOnce {
+                        failedOnce = true
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    precondition(written.insert(row.id).inserted, "Duplicate handoff")
+                }
+                error = nil
+            } catch { error = "Synthetic write failed; retry remaining places." }
+            selection = updated
+        }
     }
 }
 
