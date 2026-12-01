@@ -64,26 +64,34 @@ final class LivePlanningInvariantPropertyTests: XCTestCase {
         }
     }
 
-    func testUTCParserMatchesCanonicalDatesAndRejectsMalformedInput() throws {
+    func testCoverExpiryMatchesCanonicalDatesAndRejectsMalformedInput() throws {
+        func cover(_ wire: String) -> LivePublicDiscoveryCover {
+            LivePublicDiscoveryCover(url: "https://scontent.cdninstagram.com/fixture.jpg",
+                                     expiresAt: wire, permission: "author")
+        }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var rng = SplitMix64(state: 0xDA7E_0489)
         for _ in 0..<2_000 {
             let original = Date(timeIntervalSince1970: Double(rng.int(in: -2_208_988_800...4_102_444_800)))
             let wire = formatter.string(from: original)
-            let parsed = try XCTUnwrap(LivePublicDiscoveryPolicy.date(wire), wire)
-            XCTAssertEqual(parsed.timeIntervalSince1970, original.timeIntervalSince1970, accuracy: 0.000_001)
+            XCTAssertNotNil(cover(wire).previewURL(at: original.addingTimeInterval(-0.001), platform: "instagram"), wire)
+            XCTAssertNil(cover(wire).previewURL(at: original, platform: "instagram"), wire)
         }
         for wire in ["1970-01-01T00:00:00Z", "2000-02-29T23:59:59.1Z",
                      "2000-02-29T23:59:59.12Z", "2000-02-29T23:59:59.123Z"] {
-            XCTAssertNotNil(LivePublicDiscoveryPolicy.date(wire), wire)
+            let wholeSeconds = ISO8601DateFormatter()
+            wholeSeconds.formatOptions = [.withInternetDateTime]
+            let expected = try XCTUnwrap(formatter.date(from: wire) ?? wholeSeconds.date(from: wire))
+            XCTAssertNotNil(cover(wire).previewURL(at: expected.addingTimeInterval(-0.001), platform: "instagram"), wire)
+            XCTAssertNil(cover(wire).previewURL(at: expected, platform: "instagram"), wire)
         }
         for wire in ["", "2026", "1900-02-29T00:00:00Z", "2026-02-30T00:00:00Z",
                      "2026-13-01T00:00:00Z", "2026-01-00T00:00:00Z", "2026-01-01T24:00:00Z",
                      "2026-01-01T00:60:00Z", "2026-01-01T00:00:60Z", "0000-01-01T00:00:00Z",
                      "2026-01-01T00:00:00.Z", "2026-01-01T00:00:00.1234Z", "2026-01-01T00:00:00+00:00",
                      "2026-01-01T00:00:00z", "2026-01-01T00:00:00Z\n", "２０２６-01-01T00:00:00Z"] {
-            XCTAssertNil(LivePublicDiscoveryPolicy.date(wire), wire)
+            XCTAssertNil(cover(wire).previewURL(at: .distantPast, platform: "instagram"), wire)
         }
     }
 
