@@ -38,6 +38,8 @@ the card; tapping outside dismisses it. Search composes with category selection.
 No automatic city sections or duplicate visit-status picker. The gallery starts
 with photos: no heading, collection count, or Review entry above them or in the menu.
 
+Saved Place detail exposes Want to go / Visited directly in its pinned bottom controls. Only an explicit choice updates the owner’s saved record; failed writes restore its previous state.
+
 Picture lights are on exactly when the place is visited. The flashlight temporarily
 reveals the photo under its beam; releasing it leaves the visit state unchanged.
 Frames keep their style by place identity, newest saved first with a UUID tie-break.

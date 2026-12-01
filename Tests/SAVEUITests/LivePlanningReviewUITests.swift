@@ -554,6 +554,57 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
     }
 
     @MainActor
+    func testPlaceVisitControlsLightGalleryAndPersist() { verifyPlaceVisitControls() }
+
+    @MainActor
+    func testPlaceVisitControlsAtAccessibilitySize() { verifyPlaceVisitControls(largeType: true) }
+
+    @MainActor
+    private func verifyPlaceVisitControls(largeType: Bool = false) {
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-reviewed-venue-posts", "--preview-tab-saved"]
+            + (largeType ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []),
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString,
+                                "SAVE_UI_TEST_UNVISITED_GALLERY": "1", "SAVE_UI_TEST_BUSINESS_COVER": "1",
+                                "SAVE_UI_TEST_LANGUAGE": "zh-Hant"])
+        launch(app)
+        let frame = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim")
+        frame.tap()
+        let visited = app.buttons["live.place.visit.visited"]
+        XCTAssertTrue(visited.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(visited.isHittable, "Visit action is reachable in the first detail sheet without opening another editor")
+        XCTAssertLessThanOrEqual(visited.frame.maxY, app.frame.maxY - 8, "The complete visit control stays on screen")
+        attach(app, name: largeType ? "place-visit-controls-large" : "place-visit-controls")
+        visited.tap()
+        let savedVisit = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true AND enabled == true"), object: visited)
+        XCTAssertEqual(XCTWaiter.wait(for: [savedVisit], timeout: stepTimeout), .completed)
+        app.buttons["live.place.close"].tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(frame.value as? String, "Illuminated")
+        attach(app, name: largeType ? "gallery-marked-visited-large" : "gallery-marked-visited")
+        terminate(app)
+        launch(app)
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Illuminated", "Visit writes persist across a real app relaunch")
+        frame.tap()
+        let wanted = app.buttons["live.place.visit.wantToGo"]
+        XCTAssertTrue(wanted.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(wanted.isHittable)
+        wanted.tap()
+        let savedWant = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true AND enabled == true"), object: wanted)
+        XCTAssertEqual(XCTWaiter.wait(for: [savedWant], timeout: stepTimeout), .completed)
+        app.buttons["live.place.close"].tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim")
+        terminate(app)
+        launch(app)
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim", "Returning to Want to go persists too")
+    }
+
+    @MainActor
     func testMuseumCollectionUsesExpandableCategories() { verifyMuseumCollection() }
 
     @MainActor

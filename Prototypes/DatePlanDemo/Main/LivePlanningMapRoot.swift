@@ -1000,9 +1000,14 @@ struct LivePlanningMapRoot: View {
 
     @ViewBuilder private func placeCard(_ pin: LiveMapPlace) -> some View {
         let key = LivePublicDiscoveryVenueKey(savedPlace: pin.place)
-        let owned = pin.origin == .saved ? pin.place : key.flatMap { key in
+        let owned = pin.origin == .saved ? mapVM.places.first(where: { $0.id == pin.place.id }) : key.flatMap { key in
             mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
         }
+        let detailPin: LiveMapPlace = {
+            guard pin.origin == .saved, let owned, var current = LiveMapPlace.saved(owned) else { return pin }
+            current.nativeMapItem = pin.nativeMapItem
+            return current
+        }()
         if pin.origin == .publicPost,
            let venue = discovery.page?.venues.first(where: { "public:\($0.id)" == pin.id }) {
             LivePublicDiscoveryDetail(venue: venue, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
@@ -1025,7 +1030,7 @@ struct LivePlanningMapRoot: View {
                 })
         } else if pin.origin != .publicPost {
           LivePlaceDetail(
-            pin: pin, isSaving: savingPinID != nil, saveError: saveError,
+            pin: detailPin, isSaving: savingPinID != nil, saveError: saveError,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
             onSave: owned != nil || pin.confirmationCandidate == nil ? nil : { save(pin) },
             onOpenSaved: owned.map { savedPlace in
@@ -1051,8 +1056,37 @@ struct LivePlanningMapRoot: View {
                 performOutingAction({ await outing.add(pin.listPayload) }, after: { selected = nil })
             } : nil,
             canAddToOuting: outing.canEditSelected && !outing.isWorking,
-            onClose: { selected = nil }
+            onClose: { selected = nil },
+            onChangeVisitStatus: pin.origin == .saved ? owned.map { place in
+                { status in updateVisitStatus(status, placeID: place.id) }
+            } : nil
         )
+        }
+    }
+
+    private func updateVisitStatus(_ status: PlaceStatus, placeID: UUID) {
+        guard sessionIsCurrent, scenePhase == .active, savingPinID == nil,
+              let pin = selected, pin.origin == .saved, pin.place.id == placeID,
+              var place = mapVM.places.first(where: { $0.id == placeID }),
+              place.status != status else { return }
+        place.status = status
+        savingPinID = pin.id
+        saveError = nil
+        saveOperation = Task { @MainActor in
+            defer { savingPinID = nil; saveOperation = nil }
+            do {
+                try Task.checkCancellation()
+                guard sessionIsCurrent else { throw ReviewCandidateError.signInRequired }
+                try await mapVM.updatePlace(place)
+                guard !Task.isCancelled, sessionIsCurrent, selected?.id == pin.id,
+                      let saved = mapVM.places.first(where: { $0.id == placeID }),
+                      var projection = LiveMapPlace.saved(saved) else { return }
+                projection.nativeMapItem = pin.nativeMapItem
+                selected = projection
+            } catch {
+                guard !Task.isCancelled, sessionIsCurrent, selected?.id == pin.id else { return }
+                saveError = error.localizedDescription
+            }
         }
     }
 

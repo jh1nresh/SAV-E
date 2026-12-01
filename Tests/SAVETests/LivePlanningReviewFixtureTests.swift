@@ -124,7 +124,44 @@ final class LivePlanningReviewFixtureTests: XCTestCase {
         XCTAssertEqual(vm.reviewCandidates.map(\.name), ["Earlier fixture clue"])
     }
 
-    private func makeFixture() throws -> LivePlanningReviewFixture {
+    func testVisitUpdatePersistsAndPreservesSavedIdentityAndSource() async throws {
+        let fixture = try makeFixture(seedsReviewedVenue: true)
+        let vm = fixture.mapViewModel
+        await vm.loadPlaces()
+        let original = try XCTUnwrap(vm.places.first)
+        var updated = original
+        updated.status = .wantToGo
+        try await vm.updatePlace(updated)
+        let reloaded = SaveLocalVaultService(overrideVaultURL: fixture.directoryURL.appendingPathComponent("save-memory-records.json"))
+        XCTAssertEqual(try reloaded.confirmedPlaces().first, updated)
+        updated.status = .visited
+        try await vm.updatePlace(updated)
+        XCTAssertEqual(try reloaded.confirmedPlaces().first, original,
+                       "Changing visit state does not replace identity, notes, coordinates or provenance")
+    }
+
+    func testVisitWriteFailureRestoresThePreviousStatus() async throws {
+        let fixture = try makeFixture(seedsReviewedVenue: true)
+        let vm = fixture.mapViewModel
+        await vm.loadPlaces()
+        let original = try XCTUnwrap(vm.places.first)
+        vm.selectedPlace = original
+        let url = fixture.directoryURL.appendingPathComponent("save-memory-records.json")
+        // Corrupt only this test's disposable vault destination to reproduce a write failure.
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        var updated = original
+        updated.status = .wantToGo
+        do {
+            try await vm.updatePlace(updated)
+            XCTFail("An unwritable vault must not report a successful visit update")
+        } catch {
+            XCTAssertEqual(vm.places.first, original)
+            XCTAssertEqual(vm.selectedPlace, original)
+        }
+    }
+
+    private func makeFixture(seedsReviewedVenue: Bool = false) throws -> LivePlanningReviewFixture {
         guard LivePlanningReviewFixture.hasNoActiveIdentity else {
             throw XCTSkip("This ownerless fixture requires no active identity in the native test host; never change its auth state")
         }
@@ -136,7 +173,7 @@ final class LivePlanningReviewFixtureTests: XCTestCase {
             try? FileManager.default.removeItem(at: directory)
             defaults.removePersistentDomain(forName: suite)
         }
-        return LivePlanningReviewFixture(namespace: id, directoryURL: directory, defaults: defaults, isCurrent: { true })
+        return LivePlanningReviewFixture(namespace: id, directoryURL: directory, defaults: defaults, seedsReviewedVenue: seedsReviewedVenue, isCurrent: { true })
     }
 }
 #endif
