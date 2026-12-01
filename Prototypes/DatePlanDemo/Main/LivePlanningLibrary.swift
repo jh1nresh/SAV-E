@@ -12,19 +12,16 @@ struct LivePlanningLibraryView: View {
     let onOpenReview: (UUID) -> Void
     let onClearReviewBatch: () -> Void
     let sharedQuery: Binding<String>?
-    let roomLighting: Binding<Bool>?
     let revealedPhotos: Binding<Set<UUID>>?
     let reviewOnly: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
-    @State private var regionID: String?
-    @State private var category: PlaceCategory?
 
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
-         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false, roomLighting: Binding<Bool>? = nil, revealedPhotos: Binding<Set<UUID>>? = nil) {
+         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false, revealedPhotos: Binding<Set<UUID>>? = nil) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -35,7 +32,6 @@ struct LivePlanningLibraryView: View {
         self.onClearReviewBatch = onClearReviewBatch
         self.sharedQuery = sharedQuery
         self.revealedPhotos = revealedPhotos
-        self.roomLighting = roomLighting
         self.reviewOnly = reviewOnly
     }
 
@@ -51,7 +47,7 @@ struct LivePlanningLibraryView: View {
     }
 
     var body: some View {
-        let collection = LiveLibraryCollection(places: places, query: searchText, regionID: regionID, category: category)
+        let collection = LiveLibraryCollection(places: places, query: searchText, regionID: nil, category: nil)
         let pending = review
         VStack(spacing: 12) {
             if sharedQuery == nil {
@@ -91,7 +87,6 @@ struct LivePlanningLibraryView: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
-                collectionHeader(collection)
                 if isLoading {
                     ProgressView(copy("Loading saved places…", "載入收藏…"))
                         .font(.system(.subheadline, design: .rounded)).padding(.vertical, 16)
@@ -147,7 +142,7 @@ struct LivePlanningLibraryView: View {
             palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
                                          ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
                                          accent: SaveBrandUI.accent, pink: SaveBrandUI.soft),
-            drawsBackdrop: false, roomLighting: roomLighting, revealedPhotos: revealedPhotos,
+            drawsBackdrop: false, revealedPhotos: revealedPhotos,
             chinese: copy("en", "zh") == "zh",
             onOpen: { id in
                 // Resolve against the current account's collection before opening.
@@ -155,41 +150,6 @@ struct LivePlanningLibraryView: View {
             }, photo: { item in
                 if let entry = entries[item.id] { LiveSavedPlaceCover(place: entry.place) }
             })
-    }
-
-    private func collectionHeader(_ collection: LiveLibraryCollection) -> some View {
-        let filtering = regionID != nil || category != nil
-        return HStack(spacing: 8) {
-            Spacer(minLength: 4)
-            if !collection.regions.isEmpty || !collection.categories.isEmpty {
-                Menu {
-                    Picker(copy("Region", "地區"), selection: $regionID) {
-                        Text(copy("All regions", "所有地區")).tag(nil as String?)
-                        ForEach(collection.regions) { region in
-                            Text(region.name).tag(Optional(region.id))
-                        }
-                    }
-                    Picker(copy("Category", "類別"), selection: $category) {
-                        Text(copy("All categories", "所有類別")).tag(nil as PlaceCategory?)
-                        ForEach(collection.categories, id: \.self) { value in
-                            Text(value.displayName(language: language.language)).tag(Optional(value))
-                        }
-                    }
-                    if filtering {
-                        Button(copy("Clear filters", "清除篩選"), action: clearFilters)
-                    }
-                } label: {
-                    Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .background(DateTheme.soft, in: Circle())
-                }
-                .tint(filtering ? DateTheme.blue : DateTheme.ink)
-                .accessibilityLabel(copy("Filter saved places", "篩選收藏"))
-                .accessibilityValue(filtering ? copy("Filters active", "已套用篩選") : copy("Showing everything", "顯示全部收藏"))
-                .accessibilityIdentifier("live.library.filter")
-            }
-        }
     }
 
     private func reviewSection(_ projection: LiveLibraryReviewProjection) -> some View {
@@ -257,10 +217,10 @@ struct LivePlanningLibraryView: View {
                 .font(.system(.headline, design: .rounded))
             Text(places.isEmpty
                  ? copy("Add a clue from a post or screenshot, then confirm the place.", "從貼文或截圖加入線索，再確認地點。")
-                 : copy("Try another name, address or filter.", "試試其他名稱、地址或篩選。"))
+                 : copy("Try another name or address.", "試試其他名稱或地址。"))
                 .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
-            if !searchText.isEmpty || regionID != nil || category != nil {
-                Button(copy("Clear filters", "清除篩選")) { clearSearch(); clearFilters() }
+            if !searchText.isEmpty {
+                Button(copy("Clear search", "清除搜尋"), action: clearSearch)
                     .font(.system(.body, design: .rounded, weight: .semibold))
                     .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
             }
@@ -268,10 +228,6 @@ struct LivePlanningLibraryView: View {
         .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
     }
 
-    private func clearFilters() {
-        regionID = nil
-        category = nil
-    }
 
     private func copy(_ english: String, _ chinese: String) -> String {
         language.localized(english: english, traditionalChinese: chinese)

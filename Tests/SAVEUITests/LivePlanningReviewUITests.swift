@@ -235,6 +235,8 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         XCTAssertEqual(app.buttons["live.library.search"].frame.midY,
                        app.buttons["live.library.add"].frame.midY, accuracy: 2)
         let reviewEntry = app.buttons["live.library.review.disclosure"]
+        XCTAssertFalse(reviewEntry.exists, "Saved has no upper-right review button")
+        app.buttons["demo.tab.saved"].press(forDuration: 1)
         XCTAssertTrue(reviewEntry.waitForExistence(timeout: stepTimeout))
         XCTAssertTrue(reviewEntry.isHittable)
         attach(app, name: "saved-review-entry-\(theme)")
@@ -489,16 +491,21 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
     }
 
     @MainActor
-    func testDarkGalleryVisitedStateDoesNotIlluminateAndTapOpensDetail() {
+    func testVisitedGalleryStartsLitWithoutUpperRightControls() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
             "--uitest-reviewed-venue-posts", "--preview-tab-saved"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString, "SAVE_UI_TEST_SOURCE_COVER": "1"])
         launch(app)
         let first = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
         XCTAssertTrue(first.waitForExistence(timeout: launchTimeout))
-        XCTAssertEqual(first.value as? String, "Dim", "Visited metadata does not switch on the picture lamp")
+        XCTAssertEqual(first.value as? String, "Illuminated", "Visited places start lit")
+        for id in ["gallery.bulb", "live.library.filter", "live.library.review.disclosure"] {
+            XCTAssertFalse(app.buttons[id].exists, "The upper-right controls are removed")
+        }
+        XCTAssertLessThan(first.frame.minY, app.buttons["demo.tab.passport"].frame.maxY + 80,
+                          "Removed controls must not leave blank toolbar rows")
         XCTAssertTrue(first.label.contains("Marked visited") || first.label.contains("標記去過"))
-        attach(app, name: "gallery-full-page-lights-off")
+        attach(app, name: "gallery-visited-clean-header")
         XCTAssertTrue(first.label.contains("收藏來源圖片") || first.label.contains("Saved source image"),
                       "The frame exposes source-image provenance to VoiceOver")
         first.tap()
@@ -506,21 +513,9 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         XCTAssertTrue(close.waitForExistence(timeout: stepTimeout), "A single tap opens details")
         close.tap()
         XCTAssertTrue(first.waitForExistence(timeout: stepTimeout))
-        XCTAssertEqual(first.value as? String, "Dim", "Opening detail does not illuminate a frame")
+        XCTAssertEqual(first.value as? String, "Illuminated", "Visited illumination survives opening detail")
         attach(app, name: "gallery-tap-light-after-detail")
-        let bulb = app.buttons["gallery.bulb"]
-        XCTAssertTrue(bulb.exists)
-        XCTAssertEqual(bulb.value as? String, "Off")
-        bulb.tap()
-        XCTAssertEqual(bulb.value as? String, "On")
-        XCTAssertEqual(first.value as? String, "Illuminated")
-        XCTAssertTrue(first.label.contains("Marked visited") || first.label.contains("標記去過"))
-        // Let UIKit's color-scheme transition settle before visual evidence.
-        Thread.sleep(forTimeInterval: 1)
-        attach(app, name: "gallery-full-page-lights-on")
-        bulb.tap()
-        XCTAssertEqual(bulb.value as? String, "Off")
-        XCTAssertEqual(first.value as? String, "Dim", "Turning off the room restores unexamined frames")
+
     }
 
     @MainActor
@@ -548,12 +543,8 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         close.tap()
         XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
         XCTAssertEqual(frame.value as? String, "Illuminated", "Returning from details preserves exploration")
-        let bulb = app.buttons["gallery.bulb"]
-        bulb.tap()
-        XCTAssertEqual(bulb.value as? String, "On")
+        XCTAssertFalse(app.buttons["gallery.bulb"].exists)
         XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
-        bulb.tap()
-        XCTAssertEqual(frame.value as? String, "Illuminated", "Room lighting does not erase explored frames")
         app.buttons["live.library.search"].tap()
         let search = app.textFields["live.library.search"]
         XCTAssertTrue(search.waitForExistence(timeout: stepTimeout))

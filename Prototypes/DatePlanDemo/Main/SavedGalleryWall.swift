@@ -29,7 +29,6 @@ struct SavedGalleryWall<Photo: View>: View {
     let items: [SavedGalleryItem]
     let palette: SavedGalleryPalette
     var drawsBackdrop = true
-    var roomLighting: Binding<Bool>? = nil
     var revealedPhotos: Binding<Set<UUID>>? = nil
     let chinese: Bool
     let onOpen: (UUID) -> Void
@@ -43,16 +42,12 @@ struct SavedGalleryWall<Photo: View>: View {
     @State private var bounds: [UUID: CGRect] = [:]
     @State private var torchOrigin = CGPoint.zero
     @State private var wallViewport = CGRect.zero
-    @State private var localLightsOn = false
     @State private var localRevealedIDs: Set<UUID> = []
 
     private var revealedIDs: Set<UUID> { revealedPhotos?.wrappedValue ?? localRevealedIDs }
 
-    private var lightsOn: Bool { roomLighting?.wrappedValue ?? localLightsOn }
-
     private var singleColumn: Bool { typeSize.isAccessibilitySize || voiceOver }
     private var spotlight: CGPoint? {
-        guard !lightsOn else { return nil }
         if let dragPoint { return wallViewport.contains(dragPoint) ? dragPoint : nil }
         guard torchFocused, let accessibleTarget, let rect = bounds[accessibleTarget] else { return nil }
         let visible = rect.intersection(wallViewport)
@@ -67,25 +62,6 @@ struct SavedGalleryWall<Photo: View>: View {
     var body: some View {
         let target = torchTarget
         return VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button {
-                    if let roomLighting { roomLighting.wrappedValue.toggle() }
-                    else { localLightsOn.toggle() }
-                } label: {
-                    Label(chinese ? (lightsOn ? "關燈" : "開燈") : (lightsOn ? "Lights off" : "Lights on"),
-                          systemImage: lightsOn ? "lightbulb.fill" : "lightbulb")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.ink)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(palette.surface, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("gallery.bulb")
-                .accessibilityValue(lightsOn ? "On" : "Off")
-            }
-            .padding(.bottom, 8)
             ScrollView {
                 if !singleColumn && items.count > 4 {
                     let grouped = Dictionary(grouping: items) { item in
@@ -159,9 +135,7 @@ struct SavedGalleryWall<Photo: View>: View {
 
             HStack(alignment: .bottom, spacing: 8) {
                 torchControl
-                Text(target?.title ?? (lightsOn
-                    ? (chinese ? "點照片開啟地點" : "Tap a photo to open the place.")
-                    : (chinese ? "拖動手電筒照亮照片，點照片開啟地點" : "Drag the flashlight to light a photo. Tap to open the place.")))
+                Text(target?.title ?? (chinese ? "拖動手電筒探索照片，點照片開啟地點" : "Drag the flashlight to explore. Tap a photo to open the place."))
                     .font(.system(.caption, design: .rounded, weight: .semibold))
                     .foregroundStyle(palette.ink)
                     .lineLimit(2)
@@ -183,9 +157,9 @@ struct SavedGalleryWall<Photo: View>: View {
 
         }
         .background {
-            if drawsBackdrop { SavedGalleryBackdrop(palette: palette, lightsOn: lightsOn) }
+            if drawsBackdrop { SavedGalleryBackdrop(palette: palette) }
         }
-        .environment(\.colorScheme, lightsOn ? .light : .dark)
+        .environment(\.colorScheme, .dark)
         .coordinateSpace(name: "saved.gallery")
         .onPreferenceChange(GalleryFrameBounds.self) { bounds = $0 }
         .onPreferenceChange(GalleryTorchOrigin.self) { torchOrigin = $0 }
@@ -206,7 +180,7 @@ struct SavedGalleryWall<Photo: View>: View {
     }
 
     private func frame(_ item: SavedGalleryItem, index: Int, torchOnPhoto: Bool) -> some View {
-        let illuminated = lightsOn || revealedIDs.contains(item.id)
+        let illuminated = item.markedVisited || revealedIDs.contains(item.id)
         let ratio: CGFloat = index % 5 == 4 ? 1.35 : (index % 2 == 0 ? 0.76 : 0.84)
         let style = index % 3
         let tilt: Double = style == 2 ? (index % 2 == 0 ? -1.4 : 1.4) : 0
@@ -347,8 +321,6 @@ struct SavedGalleryWall<Photo: View>: View {
                     accessibleTarget = visible.first?.id
                 }
             }
-            .accessibilityHidden(lightsOn)
-            .allowsHitTesting(!lightsOn)
             .accessibilityIdentifier("gallery.torch")
     }
     private func beam(to point: CGPoint) -> some View {
@@ -400,7 +372,6 @@ private struct GalleryPressStyle: ButtonStyle {
 
 struct SavedGalleryBackdrop: View {
     let palette: SavedGalleryPalette
-    var lightsOn = false
 
     var body: some View {
         ZStack {
@@ -409,7 +380,6 @@ struct SavedGalleryBackdrop: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            if !lightsOn {
             GeometryReader { geo in
                 Canvas { ctx, size in
                     let stars: [(CGFloat, CGFloat, CGFloat)] = [
@@ -433,7 +403,6 @@ struct SavedGalleryBackdrop: View {
                 }
             }
             .allowsHitTesting(false)
-            }
         }
     }
 }
