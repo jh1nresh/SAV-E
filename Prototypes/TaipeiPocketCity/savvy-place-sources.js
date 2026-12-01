@@ -1,4 +1,5 @@
 let snapshot;
+let localReferences;
 const file=new URL('./savvy-place-sources.json',import.meta.url);
 
 export function cityPlaceID(place){
@@ -88,7 +89,39 @@ export function verifiedSavvyMapProjection(rows,time,snapshotExpiry){
 
 export async function loadVerifiedSavvyMapPins(){
   const data=await loadSnapshot(Date.now());
-  return verifiedSavvyMapProjection(data?.verifiedPins??[],Date.now(),data?.expiresAt??0);
+  // This identity-only file exists in an explicitly configured local Debug
+  // package. It does not make expired feed bodies/covers available again.
+  localReferences??=fetch(new URL('./local-reviewed-place-references.json',import.meta.url),{credentials:'omit'})
+    .then(r=>r.ok?r.json():null).catch(()=>null);
+  const references=await localReferences;
+  return mergeLocalReviewedPins(verifiedSavvyMapProjection(data?.verifiedPins??[],Date.now(),data?.expiresAt??0),
+    references,Date.now());
+}
+
+export function mergeLocalReviewedPins(live,references,time){
+  if(references?.schemaVersion!==1||references?.scope!=='local_reviewed_place_identities'||!Array.isArray(references.pins))return live;
+  const features=new Map(live.featureCollection.features.map(f=>[f.id,f]));
+  const counts=new Map();
+  for(const row of references.pins)counts.set(row?.placeId,(counts.get(row?.placeId)??0)+1);
+  let nextExpiry=live.nextExpiry;
+  for(const row of references.pins){
+    if(!row||counts.get(row.placeId)!==1||features.has(row.placeId))continue;
+    const {placeId,point,name,detail,district,category,categoryLabel,referenceExpiresAt}=row;
+    const expiry=referenceExpiresAt===null?Infinity:referenceExpiresAt;
+    const catalog=placeId==='savvy/taipei_catalog/Attraction_379000000A_002265'
+      ||placeId==='savvy/taipei_catalog/Attraction_379000000A_000008';
+    if(typeof placeId!=='string'||(!catalog&&!/^savvy\/(apple_maps|google_places|amap)\//.test(placeId))
+      ||![name,detail,district,category,categoryLabel].every(v=>typeof v==='string')||!name.trim()
+      ||!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)
+      ||Math.abs(point[0])>180||Math.abs(point[1])>90
+      ||typeof expiry!=='number'||!(expiry>time))continue;
+    nextExpiry=Math.min(nextExpiry,expiry);
+    features.set(placeId,{type:'Feature',id:placeId,geometry:{type:'Point',coordinates:point},properties:{
+      placeId,name,detail,district,category,categoryLabel,
+      ...(Number.isFinite(expiry)?{sourcesExpireAt:expiry}:{}),source:'Reviewed place',
+    }});
+  }
+  return {featureCollection:{type:'FeatureCollection',features:[...features.values()]},nextExpiry};
 }
 
 // LiveMapPlace.discovery uses this exact provider-qualified ID. Only an active

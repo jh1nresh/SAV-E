@@ -92,3 +92,32 @@ test('equivalent OSM IDs may resolve a photo while a different OSM ID never borr
   assert.ok(originalPlacePhoto({id:'osm-node-2572568042',name:'阿宗麵線',point}));
   assert.equal(originalPlacePhoto({id:'osm-node-4194681689',name:'阿宗麵線',point}),null);
 });
+
+test('local reference pins remain selectable without reviving the expired live feed',async()=>{
+  const {mergeLocalReviewedPins}=await import('../savvy-place-sources.js');
+  const empty=verifiedSavvyMapProjection([],Date.parse(expiresAt),0);
+  const row={placeId:'savvy/apple_maps/Ref',point:[121.54,25.04],name:'Branch',detail:'1 Street',
+    district:'District',category:'restaurant',categoryLabel:'Food',referenceExpiresAt:null};
+  const refs=pins=>({schemaVersion:1,scope:'local_reviewed_place_identities',pins});
+  const result=mergeLocalReviewedPins(empty,refs([row]),Date.parse(expiresAt));
+  assert.equal(result.featureCollection.features.length,1);
+  assert.equal(result.featureCollection.features[0].properties.source,'Reviewed place');
+  assert.equal(result.featureCollection.features[0].properties.posts,undefined);
+  assert.equal(result.featureCollection.features[0].properties.sourcesExpireAt,undefined);
+  assert.equal(mergeLocalReviewedPins(result,refs([row]),Date.parse(expiresAt)).featureCollection.features.length,1);
+  assert.equal(mergeLocalReviewedPins(empty,refs([row,row]),0).featureCollection.features.length,0);
+  assert.equal(mergeLocalReviewedPins(empty,refs([{...row,referenceExpiresAt:10}]),10).featureCollection.features.length,0);
+  assert.equal(mergeLocalReviewedPins(empty,{...refs([row]),scope:'live'},0),empty);
+  assert.equal(mergeLocalReviewedPins(empty,refs([{...row,point:[0,100]}]),0).featureCollection.features.length,0);
+});
+
+test('local identities accept known government areas, not arbitrary catalog names',async()=>{
+  const {mergeLocalReviewedPins}=await import('../savvy-place-sources.js');
+  const row={point:[121.594043,25.105136],name:'白石湖休閒農業區',detail:'臺北市內湖區',district:'內湖區',
+    category:'area',categoryLabel:'景區',referenceExpiresAt:null};
+  const refs={schemaVersion:1,scope:'local_reviewed_place_identities',pins:[
+    {...row,placeId:'savvy/taipei_catalog/Attraction_379000000A_002265'},
+    {...row,placeId:'savvy/taipei_catalog/Unknown'}]};
+  const result=mergeLocalReviewedPins(verifiedSavvyMapProjection([],0,0),refs,0);
+  assert.deepEqual(result.featureCollection.features.map(f=>f.id),['savvy/taipei_catalog/Attraction_379000000A_002265']);
+});

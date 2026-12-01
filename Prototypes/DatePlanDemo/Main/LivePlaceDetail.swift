@@ -75,7 +75,7 @@ struct LivePlaceDetail: View {
                 VStack(alignment: .leading, spacing: 18) {
                     businessPhotos
                     identity
-                    if pin.origin == .saved, let ownerSubject, let sessionGeneration {
+                    if pin.origin != .shared, let ownerSubject, let sessionGeneration {
                         LiveSavedVenuePostsEntry(place: pin.place, ownerSubject: ownerSubject,
                                                 sessionGeneration: sessionGeneration)
                     }
@@ -243,7 +243,7 @@ struct LivePlaceDetail: View {
     // Saved and its map detail choose the same cover. Private source imagery is
     // never copied into business metadata or exposed on a public map pin.
     private var displayedPhoto: LiveSavedPlaceCoverSource {
-        if pin.origin == .saved { return LiveSavedPlaceCoverSource.resolve(pin.place) }
+        if pin.origin != .shared { return LiveSavedPlaceCoverSource.resolve(pin.place) }
         let business = LiveBusinessPhotoSource.resolve(pin.place)
         return business.hasPhoto ? .business(business) : .missing
     }
@@ -251,10 +251,13 @@ struct LivePlaceDetail: View {
     @ViewBuilder private var businessPhotos: some View {
         if displayedPhoto.url != nil {
             LiveSavedPlaceCover(place: pin.place).frame(height: 200)
+                .contentShape([.interaction, .accessibility], Rectangle())
+                .allowsHitTesting(false)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 .accessibilityIdentifier("live.place.businessPhoto")
-            if displayedPhoto.isSavedSource {
-                Label(copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+            if displayedPhoto.isSavedSource || displayedPhoto.isPostPreview {
+                Label(displayedPhoto.isPostPreview ? copy("Original post preview image", "原文預覽圖片")
+                      : copy("Saved source image", "收藏來源圖片"), systemImage: "link")
                     .font(.caption).foregroundStyle(DateTheme.muted)
                     .accessibilityIdentifier("live.place.sourcePhotoLabel")
             }

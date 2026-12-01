@@ -119,7 +119,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
                 onCapture: { XCTFail("Rendering must not start capture") },
                 reviewCandidates: [source, possible], reviewBatchIDs: [source.id, possible.id],
                 onOpenReview: { _ in XCTFail("Rendering must not confirm or open a clue") },
-                onClearReviewBatch: { XCTFail("Rendering must not clear the current batch") })
+                onClearReviewBatch: { XCTFail("Rendering must not clear the current batch") }, reviewOnly: true)
         }
         try await recordComponent("library-review-batch") { library() }
         try await recordComponent("library-review-batch-AX", dynamicTypeSize: .accessibility3) { library() }

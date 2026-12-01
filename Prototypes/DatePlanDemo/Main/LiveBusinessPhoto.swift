@@ -23,7 +23,10 @@ enum LiveBusinessPhotoSource: Equatable {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let bundled = LiveBundledBusinessPhoto.resolve(place)
-        guard !values.isEmpty else { return bundled.map(Self.bundled) ?? .missingMetadata }
+        // An already verified, packaged branch photo does not depend on an
+        // expiring remote URL and is shared by Saved and its map detail.
+        if let bundled { return .bundled(bundled) }
+        guard !values.isEmpty else { return .missingMetadata }
         let sourceImage = place.sourceImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
         var hasRestrictedPhoto = false
         for value in values {
@@ -49,17 +52,23 @@ enum LiveBusinessPhotoSource: Equatable {
 enum LiveSavedPlaceCoverSource: Equatable {
     case business(LiveBusinessPhotoSource)
     case savedSource(URL)
+    case postPreview(LiveReviewedOriginal)
     case missing
 
     var url: URL? {
         switch self {
         case .business(.available(let url)), .savedSource(let url): url
         case .business(.bundled(let photo)): photo.fileURL
+        case .postPreview(let original): original.source.originalURL
         default: nil
         }
     }
     var isSavedSource: Bool {
         if case .savedSource = self { return true }
+        return false
+    }
+    var isPostPreview: Bool {
+        if case .postPreview = self { return true }
         return false
     }
     static func resolve(_ place: Place) -> Self {
@@ -68,7 +77,9 @@ enum LiveSavedPlaceCoverSource: Equatable {
         guard let value = place.sourceImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
               let url = URL(string: value), url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              let safeURL = GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(url) else { return .missing }
+              let safeURL = GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(url) else {
+            return LiveReviewedOriginals.preview(in: LiveReviewedOriginals.matching(place)).map(Self.postPreview) ?? .missing
+        }
         return .savedSource(safeURL)
     }
 }
@@ -79,6 +90,10 @@ struct LiveSavedPlaceCover: View {
     @Environment(\.appLanguageSettings) private var language
     var body: some View {
         switch LiveSavedPlaceCoverSource.resolve(place) {
+        case .postPreview:
+            LiveSocialPostPhoto(originals: LiveReviewedOriginals.matching(place)) {
+                LiveBusinessPhoto(place: place)
+            }
         case .savedSource(let url):
             CachedAsyncImage(url: url) { phase in
                 if case .success(let image) = phase {
@@ -95,6 +110,41 @@ struct LiveSavedPlaceCover: View {
         default:
             LiveBusinessPhoto(place: place)
         }
+    }
+}
+
+@MainActor
+struct LiveSocialPostPhoto<Fallback: View>: View {
+    let originals: [LiveReviewedOriginal]
+    @ViewBuilder var fallback: () -> Fallback
+    @State private var result: (id: String, image: UIImage)?
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.appLanguageSettings) private var language
+    var body: some View {
+        TimelineView(.explicit(LiveReviewedOriginals.visibilityDates(originals))) { context in
+            photo(at: context.date)
+        }
+    }
+    private func photo(at now: Date) -> some View {
+        let candidates = originals.filter { $0.isVisible(at: now) && LiveReviewedOriginals.preview(in: [$0]) != nil }
+        let identity = candidates.map(\.id).joined(separator: "|")
+        return Group {
+            if let result, candidates.contains(where: { $0.id == result.id }), phase == .active {
+                Image(uiImage: result.image).resizable().scaledToFill()
+                    .accessibilityLabel(language.localized(english: "Original post preview image", traditionalChinese: "原文預覽圖片"))
+                    .accessibilityIdentifier("live.post.preview." + result.id)
+            } else { fallback() }
+        }
+        .accessibilityElement(children: .contain)
+        .allowsHitTesting(false)
+        .task(id: "\(identity):\(phase == .active)") {
+            result = nil
+            guard phase == .active else { return }
+            let selected = await LiveSocialPreviewStore.shared.selection(for: candidates)
+            guard !Task.isCancelled else { return }
+            result = selected
+        }
+        .onDisappear { result = nil }
     }
 }
 
@@ -218,7 +268,9 @@ struct LiveBundledBusinessPhoto: Decodable, Equatable {
         return matches.count == 1 ? matches[0] : nil
     }
     private static func normalized(_ text: String) -> String {
-        text.folding(options: [.widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_TW"))
+        // Fold both spellings to the same script; Hans→Hant cannot infer 麵 from 面 reliably.
+        let canonical = text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
+        return canonical.folding(options: [.widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_TW"))
             .replacingOccurrences(of: "臺", with: "台")
             .components(separatedBy: .whitespacesAndNewlines).joined()
     }

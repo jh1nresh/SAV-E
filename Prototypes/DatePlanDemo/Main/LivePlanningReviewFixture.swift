@@ -12,7 +12,7 @@ final class LivePlanningReviewFixture {
 
     nonisolated static func requestedNamespace(arguments: [String], environment: [String: String]) -> UUID? {
         let allowedTestFlags: Set<String> = ["--uitest-live-review-rail", "--uitest-review-demo-offline",
-            "--uitest-location-denied", "--uitest-force-dark", "--uitest-force-light", "--uitest-reviewed-venue-posts", "--uitest-native-creator-sources", "--uitest-map-search"]
+            "--uitest-share-five", "--uitest-share-partial-failure", "--uitest-location-denied", "--uitest-force-dark", "--uitest-force-light", "--uitest-reviewed-venue-posts", "--uitest-native-creator-sources", "--uitest-map-search"]
         guard hasLaunchIntent(arguments: arguments), arguments.contains("--uitest-review-demo-offline"),
               !arguments.contains(where: { $0.hasPrefix("--uitest-") && !allowedTestFlags.contains($0) }),
               let raw = environment["SAVE_UI_TEST_STORAGE_ID"], raw.count == 36 else { return nil }
@@ -82,7 +82,13 @@ final class LivePlanningReviewFixture {
             socialSemanticAnalyzer: LiveReviewDeniedSemanticAnalysis())
         var seedFailure: String?
         do {
-            if seedsReviewedVenue { _ = try vault.saveConfirmedPlace(Self.reviewedVenue) }
+            if seedsReviewedVenue {
+                var venue = Self.reviewedVenue
+                if ProcessInfo.processInfo.environment["SAVE_UI_TEST_UNVISITED_GALLERY"] == "1" {
+                    venue.status = .wantToGo
+                }
+                _ = try vault.saveConfirmedPlace(venue)
+            }
             let existing = try vault.reviewCandidates()
             if !existing.contains(where: { $0.name == "Earlier fixture clue" }) {
                 _ = try vault.saveReviewCandidate(PendingReviewCandidate(candidateName: "Earlier fixture clue", address: "",
@@ -142,6 +148,13 @@ final class LivePlanningReviewFixture {
             place.locationProvider = nil
             place.providerPlaceId = "poi/node/7175344617"
         }
+        if ProcessInfo.processInfo.environment["SAVE_UI_TEST_PUBLIC_PREVIEW"] == "1" {
+            place.name = "鼎泰豐 101店"
+            place.address = "台北市信義區市府路45號B1"
+            place.latitude = 25.0333371; place.longitude = 121.5646596
+            place.googlePlaceId = nil; place.locationProvider = .appleMaps
+            place.providerPlaceId = "H2710I3F996BBB24D53"
+        }
         return place
     }()
 }
@@ -156,7 +169,9 @@ struct LivePlanningReviewFixtureRoot: View {
             if LivePlanningReviewFixture.isRequested && LivePlanningReviewFixture.hasNoActiveIdentity {
                 let fixture = LivePlanningReviewFixture.shared
                 if fixture.isCurrent {
-                    if ProcessInfo.processInfo.arguments.contains("--uitest-native-creator-sources"),
+                    if ProcessInfo.processInfo.arguments.contains("--uitest-share-five") {
+                        LiveShareFiveFixture()
+                    } else if ProcessInfo.processInfo.arguments.contains("--uitest-native-creator-sources"),
                        ProcessInfo.processInfo.environment["SAVE_LIVE_APPLE_PLACE_PROBE"] == "1" {
                         LiveNativeCreatorSourceProbe(defaults: fixture.defaults)
                     } else { LivePlanningReviewFixtureContent(fixture: fixture) }
@@ -169,6 +184,40 @@ struct LivePlanningReviewFixtureRoot: View {
     private var unavailable: some View {
         Text("Synthetic review fixture unavailable. Use the exact isolated offline test flags.")
             .padding().accessibilityIdentifier("live.fixture.unavailable")
+    }
+}
+
+/// Uses the production picker and commit state; only the writer is synthetic.
+/// Never reads credentials, calls analysis, or writes a real account's queues.
+@MainActor
+private struct LiveShareFiveFixture: View {
+    @State private var selection = SharePlaceSelection(candidates: (0..<5).map { index in
+        ShareAnalysisCandidate(name: "Fixture 店家 \(index + 1)", address: "台北市測試路 \(index + 1) 號",
+            latitude: index < 3 ? 25.03 : nil, longitude: index < 3 ? 121.56 : nil,
+            placeId: index < 3 ? "fixture-\(index)" : nil,
+            evidence: ["Map identity: \(index < 3 ? "matched" : "unverified")"],
+            confidence: 0.8, missingInfo: index < 3 ? [] : ["Verified coordinates"])
+    }, sourceURL: "https://www.threads.com/@fixture/post/FivePlaces")
+    @State private var error: String?
+    @State private var failedOnce = false
+    @State private var written: Set<Int> = []
+    var body: some View {
+        SharePlaceSelectionView(selection: $selection, error: error) {
+            var updated = selection
+            do {
+                try updated.addSelected { row, url in
+                    precondition(url == "https://www.threads.com/@fixture/post/FivePlaces")
+                    if ProcessInfo.processInfo.arguments.contains("--uitest-share-partial-failure"),
+                       row.id == 2, !failedOnce {
+                        failedOnce = true
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    precondition(written.insert(row.id).inserted, "Duplicate handoff")
+                }
+                error = nil
+            } catch { self.error = "Synthetic write failed; retry remaining places." }
+            selection = updated
+        }
     }
 }
 
@@ -219,21 +268,23 @@ private struct LiveNativeCreatorSourceProbe: View {
 private struct LivePlanningReviewFixtureContent: View {
     let fixture: LivePlanningReviewFixture
     private let language: AppLanguageSettings
-    private let dark: Bool
+    private let colorScheme: ColorScheme?
 
     init(fixture: LivePlanningReviewFixture) {
         self.fixture = fixture
         let language = AppLanguageSettings(userDefaults: fixture.defaults, preferredLanguages: { ["en"] })
         language.preference = .english
         self.language = language
-        self.dark = ProcessInfo.processInfo.arguments.contains("--uitest-force-dark")
+        let arguments = ProcessInfo.processInfo.arguments
+        self.colorScheme = arguments.contains("--uitest-force-dark") ? .dark
+            : arguments.contains("--uitest-force-light") ? .light : nil
     }
 
     var body: some View {
         ContentView(storageScope: .livePlanningReviewFixture)
             .environmentObject(PrivyAuthService.shared)
             .environment(\.appLanguageSettings, language).environment(\.locale, Locale(identifier: "en"))
-            .preferredColorScheme(dark ? .dark : .light)
+            .preferredColorScheme(colorScheme)
     }
 }
 

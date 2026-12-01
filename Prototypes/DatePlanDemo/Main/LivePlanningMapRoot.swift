@@ -36,11 +36,15 @@ struct LivePlanningMapRoot: View {
     @StateObject private var outing: LiveOutingModel
     @StateObject private var plan: LiveRoutePlan
     @StateObject private var discovery: LivePublicDiscoveryModel
-    @State private var destination = DemoDestination.saved
-    @State private var galleryLightsOn = true
+    @State private var destination = DemoDestination.mosey
     @State private var tabLanding: TabLanding?
-    @State private var previousRootDestination = DemoDestination.saved
+    @State private var previousRootDestination = DemoDestination.mosey
+    @State private var savedLightsOn = false
+    @State private var savedRevealedPhotos: Set<UUID> = []
     @State private var savedQuery = ""
+    @State private var savedTabExpanded = false
+    @State private var savedSearchExpanded = false
+    @State private var reviewingClues = false
     @FocusState private var savedSearchFocused: Bool
     @State private var hasOpenedMap = false
     @State private var mapPresentation = PocketCityPresentation()
@@ -213,20 +217,38 @@ struct LivePlanningMapRoot: View {
                 if hasOpenedMap || destination == .map {
                     mapPage(height: geometry.size.height)
                         .transition(reduceMotion ? .identity : .move(edge: .trailing))
-                        .offset(x: destination == .saved ? geometry.size.width : 0)
+                        .offset(x: destination == .map ? 0 : geometry.size.width)
                         .opacity(destination == .passport ? 0 : 1)
                         .allowsHitTesting(destination == .map)
                         .accessibilityHidden(destination != .map)
                 }
                 savedPage
+                    .id([ownerSubject, String(sessionGeneration)])
                     .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(DateTheme.canvas.ignoresSafeArea())
-                    .offset(x: destination == .map ? -geometry.size.width : 0)
+                    .background {
+                        SavedGalleryBackdrop(palette: SavedGalleryPalette(
+                            canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
+                            ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
+                            accent: SaveBrandUI.accent, pink: SaveBrandUI.soft), lightsOn: savedLightsOn)
+                            .ignoresSafeArea()
+                    }
+                    .environment(\.colorScheme, savedLightsOn ? .light : .dark)
+                    .offset(x: destination == .map ? -geometry.size.width : (destination == .mosey ? geometry.size.width : 0))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
                     .accessibilityHidden(destination != .saved)
-                    .simultaneousGesture(pageSwipe)
+                SavvyMoseyHomeView(places: mapVM.places, onOpen: { place in
+                    if let pin = LiveMapPlace.saved(place) { selected = pin }
+                    else { onOpenSaved(place) }
+                }, onCapture: onCapture)
+                    .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(DateTheme.canvas.ignoresSafeArea())
+                    .offset(x: destination == .mosey ? 0 : -geometry.size.width)
+                    .opacity(destination == .passport ? 0 : 1)
+                    .allowsHitTesting(destination == .mosey)
+                    .accessibilityHidden(destination != .mosey)
                 if destination == .passport {
                     passport
                         .padding(.horizontal, 24).padding(.top, 62)
@@ -234,26 +256,29 @@ struct LivePlanningMapRoot: View {
                         .background(DateTheme.canvas.ignoresSafeArea())
                 }
                 VStack(spacing: 0) {
-                    rootHeader.simultaneousGesture(pageSwipe)
+                    rootHeader.dynamicTypeSize(...DynamicTypeSize.xxxLarge).simultaneousGesture(pageSwipe)
                     Spacer(minLength: 0)
                     if destination != .passport && !(destination == .map && atlasSheetOpen) {
-                        dock.simultaneousGesture(pageSwipe)
+                        dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge).simultaneousGesture(pageSwipe)
                             .transaction(value: destination) { $0.animation = nil }
                     }
                 }
                 .padding(.horizontal, 24).padding(.vertical, 8)
-            }.foregroundStyle(DateTheme.ink)
+                .environment(\.colorScheme, destination == .saved ? (savedLightsOn ? .light : .dark) : colorScheme)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .foregroundStyle(DateTheme.ink)
         }
         .onAppear {
             isMounted = true
             if ProcessInfo.processInfo.arguments.contains("--preview-tab-saved") { destination = .saved }
-            if ProcessInfo.processInfo.arguments.contains("--preview-tab-passport")
-                || ProcessInfo.processInfo.arguments.contains("--preview-account") { destination = .passport }
+
             if ProcessInfo.processInfo.arguments.contains("--map-mode-group") { showsFriends = true }
             if ProcessInfo.processInfo.arguments.contains("--map-mode-personal") { savedOnly = true }
         }
         .task {
-            if ProcessInfo.processInfo.arguments.contains("--preview-account") {
+            if ProcessInfo.processInfo.arguments.contains("--preview-account")
+                || ProcessInfo.processInfo.arguments.contains("--preview-tab-passport") {
                 await Task.yield()
                 guard !Task.isCancelled, sessionIsCurrent else { return }
                 onOpenAccount()
@@ -264,13 +289,16 @@ struct LivePlanningMapRoot: View {
             selected = nil
             searchPresented = false
             destination = .saved
+            reviewingClues = true
+            savedTabExpanded = false
+            savedSearchExpanded = false
         }
-        .preferredColorScheme(destination == .saved && !galleryLightsOn ? .dark : nil)
+        .preferredColorScheme(destination == .saved ? (savedLightsOn ? .light : .dark) : nil)
         .onChange(of: destination) { old, next in
             if next == .map { hasOpenedMap = true }
             else { atlasSheetOpen = false; atlasDrawer.dismiss() }
             if next == .passport, old != .passport { previousRootDestination = old }
-            if next != .saved { savedSearchFocused = false; galleryLightsOn = true }
+            if next != .saved { savedSearchFocused = false; savedSearchExpanded = false; savedTabExpanded = false }
         }
         .onChange(of: showsFriends) { _, enabled in
             if !enabled {
@@ -297,8 +325,8 @@ struct LivePlanningMapRoot: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { suspendPlanning() }
         }
-        .onChange(of: ownerSubject) { _, _ in clearMapSearch() }
-        .onChange(of: sessionGeneration) { _, _ in clearMapSearch() }
+        .onChange(of: ownerSubject) { _, _ in clearMapSearch(); savedLightsOn = false; savedRevealedPhotos.removeAll() }
+        .onChange(of: sessionGeneration) { _, _ in clearMapSearch(); savedLightsOn = false; savedRevealedPhotos.removeAll() }
         .onDisappear { clearMapSearch(); atlasSheetOpen = false; atlasDrawer.dismiss(); isMounted = false; suspendPlanning(); saveOperation?.cancel() }
         .task(id: tabLanding) {
             guard let landing = tabLanding else { return }
@@ -404,7 +432,7 @@ struct LivePlanningMapRoot: View {
             }
             .padding(.horizontal, 24).padding(.top, 64).padding(.bottom, 82)
             if destination == .map, let detail = atlasDrawer.detail {
-                LiveAtlasPlaceDrawer(detail: detail, drawer: atlasDrawer, currentSession: currentSession, maxHeight: min(height * 0.56, 530))
+                LiveAtlasPlaceDrawer(detail: detail, drawer: atlasDrawer, currentSession: currentSession, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration, maxHeight: min(height * 0.56, 530))
                     .padding(.horizontal, 12).padding(.bottom, 6)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
@@ -418,6 +446,8 @@ struct LivePlanningMapRoot: View {
             guard abs(horizontal) > abs(value.translation.height) * 1.5, abs(horizontal) > 55 else { return }
             let next: DemoDestination
             switch destination {
+            case .mosey where horizontal < 0: next = .saved
+            case .saved where horizontal > 0: next = .mosey
             case .saved where horizontal < 0: next = .map
             case .map where horizontal > 0: next = .saved
             default: return
@@ -523,7 +553,7 @@ struct LivePlanningMapRoot: View {
 
     private var rootHeader: some View {
         LiveFloatingGlassGroup {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 if destination == .passport {
                     Button { navigate(to: previousRootDestination) } label: {
                         Image(systemName: "chevron.left").frame(width: 44, height: 44)
@@ -538,32 +568,28 @@ struct LivePlanningMapRoot: View {
                     // title centered against the back button without another gear.
                     Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 } else {
-                    Button { navigate(to: .passport) } label: {
+                    Button { savedTabExpanded = false; savedSearchFocused = false; savedSearchExpanded = false; onOpenAccount() } label: {
                         Image(systemName: "person.crop.circle").font(.title3)
                             .frame(width: 44, height: 44)
                             .contentShape(Circle())
                             .liveFloatingGlass(in: Circle())
-                    }.savvyPressFeedback().accessibilityLabel("Passport")
+                    }.savvyPressFeedback().accessibilityLabel(copy("Account settings", "帳號設定"))
                         .accessibilityIdentifier("demo.tab.passport")
-                    HStack(spacing: 8) {
-                        rootButton(.saved, title: copy("Saved", "收藏"))
-                        rootButton(.map, title: copy("Map", "地圖"))
-                    }
                     Spacer(minLength: 0)
-                    if destination == .saved {
-                        Button { galleryLightsOn.toggle() } label: {
-                            Image(systemName: galleryLightsOn ? "lightbulb.fill" : "lightbulb")
-                                .font(.title3)
-                                .foregroundStyle(SaveBrandUI.accent)
+                    if destination == .saved && pendingReviewCount > 0 {
+                        Button {
+                            savedQuery = ""
+                            onClearReviewBatch()
+                            reviewingClues.toggle()
+                        } label: {
+                            Image(systemName: reviewingClues ? "bookmark" : "tray.full")
                                 .frame(width: 44, height: 44)
-                                .contentShape(Circle())
                                 .liveFloatingGlass(in: Circle())
                         }
-                        .savvyPressFeedback()
-                        .accessibilityLabel(galleryLightsOn ? copy("Turn lights off", "關燈") : copy("Turn lights on", "開燈"))
-                        .accessibilityValue(galleryLightsOn ? "On" : "Off")
-                        .accessibilityIdentifier("gallery.roomSwitch")
-                    } else if destination == .map, !usesFixtureMap {
+                        .accessibilityLabel(reviewingClues ? copy("Saved", "收藏") : copy("To review", "待確認"))
+                        .accessibilityIdentifier("live.library.review.disclosure")
+                    }
+                    if destination == .map, !usesFixtureMap {
                         LiveMapWeatherCard(area: weatherArea,
                                            forecast: appliedWeatherArea == weatherArea ? mapForecast : nil)
                             .id(weatherArea)
@@ -572,6 +598,51 @@ struct LivePlanningMapRoot: View {
             }.padding(.horizontal, 4).frame(minHeight: 44)
                 .padding(.vertical, 4)
         }
+    }
+
+    private var pendingReviewCount: Int {
+        LiveLibraryReviewProjection(candidates: mapVM.reviewCandidates, batchIDs: nil, query: "").eligible.count
+    }
+
+    // Compact bottom 3-icon destination capsule: Memory | Saved | Maps.
+    private var bottomTabPill: some View {
+        let isDark = destination == .saved ? !savedLightsOn : colorScheme == .dark
+        let fill = isDark ? SaveBrandUI.darkTabFill : DateTheme.action
+        let ink = isDark ? DateTheme.ink : DateTheme.actionInk
+        let tabs: [(DemoDestination, String, String)] = [
+            (.mosey, copy("Memory", "記憶"), "figure.walk"),
+            (.saved, copy("Saved", "收藏"), "bookmark.fill"),
+            (.map, copy("Maps", "地圖"), "map.fill"),
+        ]
+        return HStack(spacing: 2) {
+            ForEach(tabs, id: \.0) { tab, title, icon in
+                let selected = destination == tab
+                Button {
+                    reviewingClues = false
+                    savedSearchFocused = false
+                    savedSearchExpanded = false
+                    savedTabExpanded = false
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.80)) {
+                        navigate(to: tab)
+                    }
+                } label: {
+                    Image(systemName: icon)
+                        .font(.system(size: 19, weight: selected ? .semibold : .medium))
+                        .frame(width: 48, height: 48)
+                        .foregroundStyle(selected ? ink : DateTheme.muted)
+                        .background(selected ? fill : Color.clear, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier("demo.tab.\(tab.key)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .frame(height: 56)
+        .contentShape(Capsule())
+        .liveFloatingGlass(in: Capsule())
     }
 
     private struct TabLanding: Equatable {
@@ -688,7 +759,8 @@ struct LivePlanningMapRoot: View {
             onOpenReview: { id in
                 guard sessionIsCurrent else { return }
                 onOpenReview(id)
-            }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery, galleryLights: $galleryLightsOn)
+            }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery,
+            reviewOnly: reviewingClues, roomLighting: $savedLightsOn, revealedPhotos: $savedRevealedPhotos)
     }
 
     private var passport: some View {
@@ -800,47 +872,96 @@ struct LivePlanningMapRoot: View {
     }
 
     private var dock: some View {
-        let searchTitle = destination == .saved ? copy("Search Saved", "搜尋收藏") : copy("Search map", "搜尋地圖")
+        let searchTitle = destination == .saved
+            ? (reviewingClues ? copy("Search clues", "搜尋待確認") : copy("Search Saved", "搜尋收藏"))
+            : copy("Search map", "搜尋地圖")
+        let isSavedSearchOpen = destination == .saved && savedSearchExpanded
+        let hasActiveSavedQuery = destination == .saved && !savedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return LiveFloatingGlassGroup {
-            HStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    if destination == .saved {
-                        Button { savedSearchFocused = true } label: {
-                            Image(systemName: "magnifyingglass").font(.system(size: 20))
-                        }.savvyPressFeedback().accessibilityHidden(true)
+            HStack(spacing: 10) {
+                if isSavedSearchOpen {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(DateTheme.muted)
+                            .accessibilityHidden(true)
                         TextField(searchTitle, text: $savedQuery)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .focused($savedSearchFocused).submitLabel(.search)
+                            .foregroundStyle(DateTheme.ink)
                             .accessibilityIdentifier("live.library.search")
                             .savvyInputFeedback()
-                        if !savedQuery.isEmpty {
-                            Button {
-                                savedQuery = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                            }.savvyPressFeedback().accessibilityLabel(copy("Clear search", "清除搜尋"))
-                        }
-                    } else {
-                        Button { searchDetent = .medium; searchPresented = true } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "magnifyingglass").font(.system(size: 20)).accessibilityHidden(true)
-                                Text(searchTitle).lineLimit(1)
+                        Button {
+                            savedQuery = ""
+                            savedSearchFocused = false
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
+                                savedSearchExpanded = false
                             }
-                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }.savvyPressFeedback().accessibilityIdentifier("live.search")
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 18))
+                                .foregroundStyle(DateTheme.muted)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .savvyPressFeedback()
+                        .accessibilityLabel(copy("Close search", "關閉搜尋"))
                     }
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56, alignment: .leading)
+                    .padding(.leading, 18).padding(.trailing, 6)
+                    .contentShape(Capsule())
+                    .liveFloatingGlass(in: Capsule())
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .trailing).combined(with: .opacity))
+                } else {
+                    bottomTabPill
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .leading).combined(with: .opacity))
+                    Spacer(minLength: 0)
+                    Button {
+                        if destination == .saved {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+                                savedSearchExpanded = true
+                            }
+                            Task { @MainActor in savedSearchFocused = true }
+                        } else {
+                            searchDetent = .medium
+                            searchPresented = true
+                        }
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 20, weight: .medium))
+                                .frame(width: 56, height: 56)
+                                .foregroundStyle(hasActiveSavedQuery ? DateTheme.action : DateTheme.ink)
+                            if hasActiveSavedQuery {
+                                Circle()
+                                    .fill(DateTheme.action)
+                                    .frame(width: 8, height: 8)
+                                    .offset(x: -12, y: 12)
+                            }
+                        }
+                        .contentShape(Circle())
+                        .liveFloatingGlass(in: Circle())
+                    }
+                    .savvyPressFeedback()
+                    .accessibilityLabel(searchTitle)
+                    .accessibilityIdentifier(destination == .saved ? "live.library.search" : "live.search")
                 }
-                .font(.subheadline).foregroundStyle(DateTheme.muted)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .padding(.horizontal, 18).contentShape(Capsule()).liveFloatingGlass(in: Capsule())
                 Button(action: onCapture) {
                     Image(systemName: "plus").font(.title2.weight(.medium))
-                        .frame(width: 62, height: 62)
+                        .frame(width: 56, height: 56)
                         .foregroundStyle(DateTheme.actionInk).contentShape(Circle())
                         .liveFloatingGlass(in: Circle(), prominent: true)
                 }.savvyPressFeedback(prominent: true).accessibilityLabel(copy("Add clue", "新增線索"))
                     .accessibilityIdentifier("live.library.add")
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: isSavedSearchOpen)
+            .onChange(of: savedSearchFocused) { _, focused in
+                if !focused && savedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
+                        savedSearchExpanded = false
+                    }
+                }
             }
         }
     }
@@ -1546,6 +1667,8 @@ private struct LiveAtlasPlaceDrawer: View {
     let detail: PocketCityPlaceDetail
     let drawer: PocketCityPlaceDrawer
     let currentSession: @MainActor () -> Bool
+    let ownerSubject: String
+    let sessionGeneration: Int
     let maxHeight: CGFloat
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.openURL) private var openURL
@@ -1729,6 +1852,25 @@ private struct LiveAtlasPlaceDrawer: View {
             }
             if let creator = LiveCreatorCatalog.shared.entry(placeId: detail.placeId) {
                 LiveCreatorSourceSection(entry: creator)
+            }
+            if !detail.posts.contains(where: { $0.expiresAt > now }), currentSession(),
+               let venue = LivePublicDiscoveryVenueKey.pocketCity(detail.placeId) {
+                let originals = LiveReviewedOriginals.matching(venue)
+                if !originals.isEmpty {
+                    if photoDisplay == nil, LiveReviewedOriginals.preview(in: originals) != nil {
+                        LiveSocialPostPhoto(originals: originals) {
+                            Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .foregroundStyle(DateTheme.muted).background(DateTheme.soft)
+                        }
+                            .frame(height: 180).clipped().clipShape(RoundedRectangle(cornerRadius: 14))
+                        Text(copy("Original post preview image", "原文預覽圖片"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    LiveReviewedOriginalLinks(originals: originals)
+                } else {
+                    LiveSavedVenuePosts(venue: venue, owner: ownerSubject, generation: sessionGeneration)
+                        .id("\(ownerSubject):\(sessionGeneration):\(detail.placeId ?? "")")
+                }
             }
             if detail.posts.contains(where: { $0.expiresAt > now }) {
                 Divider()

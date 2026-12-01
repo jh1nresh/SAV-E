@@ -105,6 +105,43 @@ struct LivePublicDiscoveryVenueKey: Hashable, Sendable {
         self.init(provider: "google_places", id: savedPlace.googlePlaceId)
     }
 
+    // The reviewed crosswalk supplies identity only, never expired post content.
+    // A current provider-scoped read must still pass the normal session/TTL gates.
+    static func pocketCity(_ placeID: String?) -> Self? {
+        guard let placeID else { return nil }
+        return pocketCityCrosswalk[placeID]
+    }
+
+    static func pocketCity(_ placeID: String?, data: Data?) -> Self? {
+        guard let placeID else { return nil }
+        return decodePocketCityCrosswalk(data)[placeID]
+    }
+
+    private static func decodePocketCityCrosswalk(_ data: Data?) -> [String: Self] {
+        guard let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["schemaVersion"] as? Int == 1,
+              let venues = object["venues"] as? [[String: Any]] else { return [:] }
+        let rows = venues + (object["verifiedPins"] as? [[String: Any]] ?? [])
+        let groups = Dictionary(grouping: rows, by: { $0["placeId"] as? String ?? "" })
+        return groups.reduce(into: [:]) { result, group in
+            let (placeID, matching) = group
+            guard !placeID.isEmpty, matching.count == 1, let row = matching.first,
+                  let method = row["method"] as? String,
+                  // The exporter requires a unique name, full door/unit and
+                  // coordinate match for this method; it is not name-only search.
+                  ["reviewed", "verified_savvy_location", "name_address_coordinates"].contains(method),
+                  let key = Self(provider: row["provider"] as? String, id: row["providerPlaceID"] as? String) else { return }
+            result[placeID] = key
+        }
+    }
+
+    // Decode once, not during every map/drawer animation frame.
+    private static let pocketCityCrosswalk: [String: Self] = {
+        let data = Bundle.main.url(forResource: "savvy-place-sources", withExtension: "json", subdirectory: "PocketCity")
+            .flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        return decodePocketCityCrosswalk(data)
+    }()
+
     static func matchesCatalogCategory(id: String, category: String) -> Bool {
         catalogCategories[id] == category
     }
@@ -587,6 +624,39 @@ import Foundation
 /// Public source snapshot for an opt-in Debug build. The normal Saved/Explore
 /// model still validates each page and checks the current account session.
 struct LivePublicDiscoveryLocalSnapshot {
+    // Historical, reviewed references are not a live feed. Keep only identity
+    // and originals; never reuse expired captions, covers or engagement counts.
+    var suppressedOriginalIDs: Set<String> {
+        Set(manifest.posts.filter { $0.visibleUntil != nil || $0.post.visibility != "public"
+            || $0.post.locationEvidence != "reviewed_match" }.map { $0.post.id })
+    }
+    func originalReferences(at now: Date) -> [LiveReviewedOriginal] {
+        // Apply the strongest visibility restriction to every occurrence of a
+        // shared original. A second venue must not resurrect a withdrawn post.
+        let blocked = Set(manifest.posts.filter {
+            $0.post.visibility != "public" || $0.post.locationEvidence != "reviewed_match"
+                || ($0.visibleUntil != nil && (LivePublicDiscoveryPolicy.date($0.visibleUntil!) ?? .distantPast) <= now)
+        }.map { $0.post.id })
+        let cutoffs = Dictionary(grouping: manifest.posts, by: { $0.post.id }).mapValues {
+            $0.compactMap { $0.visibleUntil.flatMap(LivePublicDiscoveryPolicy.date) }.min()
+        }
+        return manifest.posts.compactMap { entry in
+            let post = entry.post
+            guard post.visibility == "public", post.locationEvidence == "reviewed_match",
+                  !blocked.contains(post.id),
+                  let url = post.sourceLink, let parsed = LiveSourcePostURL.parse(url),
+                  post.id == "\(parsed.platform.rawValue):\(url.lastPathComponent)",
+                  let place = try? post.place.normalized(),
+                  let checked = LivePublicDiscoveryPolicy.date(post.verifiedAt), checked <= now else { return nil }
+            var keys = [LivePublicDiscoveryVenueKey(provider: place.provider, id: place.providerPlaceID)].compactMap { $0 }
+            keys += (manifest.applePlaceAliases ?? []).filter { $0.providerPlaceID == place.providerPlaceID && place.provider == "apple_maps" }
+                .compactMap { LivePublicDiscoveryVenueKey(provider: "apple_maps", id: $0.applePlaceID) }
+            keys += (manifest.googlePlaceAliases ?? []).filter { $0.provider == place.provider && $0.providerPlaceID == place.providerPlaceID }
+                .compactMap { LivePublicDiscoveryVenueKey(provider: "google_places", id: $0.googlePlaceID) }
+            return LiveReviewedOriginal(id: post.id, source: parsed, place: place, keys: keys,
+                                        allowsPreview: post.multiVenue != true, visibleUntil: cutoffs[post.id] ?? nil)
+        }
+    }
     private struct Entry: Decodable {
         let post: LivePublicDiscoveryPost
         let visibleUntil: String?
@@ -637,8 +707,8 @@ struct LivePublicDiscoveryLocalSnapshot {
         deadline = expires
         sha = Self.digest(data).map { String(format: "%02x", $0) }.joined()
         rows = try manifest.posts.map { entry in
-            guard let key = LivePublicDiscoveryVenueKey(provider: entry.post.place.provider, id: entry.post.place.providerPlaceID),
-                  key.provider != "taipei_catalog",
+            guard LivePublicDiscoveryVenueKey(provider: entry.post.place.provider, id: entry.post.place.providerPlaceID) != nil,
+                  (try? entry.post.place.normalized()) != nil,
                   let verified = LivePublicDiscoveryPolicy.date(entry.post.verifiedAt), verified <= generated else {
                 throw LivePublicDiscoveryValidationError.invalidPost
             }
@@ -722,6 +792,106 @@ struct LivePublicDiscoveryLocalSnapshot {
             publishedAt: post.publishedAt, verifiedAt: post.verifiedAt, visibility: post.visibility,
             locationEvidence: post.locationEvidence, cover: post.cover, place: rewritten, highlightRank: post.highlightRank,
             multiVenue: post.multiVenue, publishedOn: post.publishedOn)
+    }
+}
+
+struct LiveReviewedOriginal: Identifiable, Equatable {
+    let id: String
+    let source: LiveSourcePostURL
+    let place: LivePublicDiscoveryPlace
+    let keys: [LivePublicDiscoveryVenueKey]
+    let allowsPreview: Bool
+    var visibleUntil: Date? = nil
+
+    func isVisible(at now: Date = Date()) -> Bool { visibleUntil.map { $0 > now } ?? true }
+}
+
+enum LiveReviewedOriginals {
+    static func visibilityDates(_ originals: [LiveReviewedOriginal], at now: Date = Date()) -> [Date] {
+        [now] + Set(originals.compactMap(\.visibleUntil).filter { $0 > now }).sorted()
+    }
+
+    static let rows: [LiveReviewedOriginal] = {
+#if SAVVY_PUBLIC_DISCOVERY_BACKEND
+        // A configured live service owns withdrawal and visibility. Never let
+        // this local historical-link catalog supersede its response or failure.
+        return []
+#else
+        var rows: [LiveReviewedOriginal] = []
+        var suppressed = Set<String>()
+        if let url = Bundle.main.url(forResource: "TaipeiPublicSourceSnapshot", withExtension: "json"),
+           let data = try? Data(contentsOf: url), data.count <= 6 * 1_024 * 1_024,
+           let snapshot = try? LivePublicDiscoveryLocalSnapshot(data: data) {
+            rows = snapshot.originalReferences(at: Date())
+            suppressed = snapshot.suppressedOriginalIDs
+        }
+        if let url = Bundle.main.url(forResource: "ReviewedOriginalLinks", withExtension: "json"),
+           let data = try? Data(contentsOf: url) {
+            // An unrestricted supplement cannot override snapshot withdrawal or
+            // a time-limited original. Snapshot references retain their cutoff.
+            rows += decode(data, at: Date()).filter { !suppressed.contains($0.id) }
+        }
+        return rows
+#endif
+    }()
+
+    static func decode(_ data: Data, at now: Date) -> [LiveReviewedOriginal] {
+        struct Key: Decodable { let provider: String; let id: String }
+        struct Row: Decodable {
+            let id: String; let sourceURL: String; let place: LivePublicDiscoveryPlace
+            let keys: [Key]; let allowsPreview: Bool; let checkedAt: String
+        }
+        struct Manifest: Decodable { let schemaVersion: Int; let scope: String; let references: [Row] }
+        guard data.count <= 2_000_000, let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
+              manifest.schemaVersion == 1, manifest.scope == "local_reviewed_original_links",
+              manifest.references.count <= 5000 else { return [] }
+        return manifest.references.compactMap { row in
+            guard let url = URL(string: row.sourceURL), let source = LiveSourcePostURL.parse(url),
+                  row.id == "\(source.platform.rawValue):\(url.lastPathComponent)",
+                  let checked = LivePublicDiscoveryPolicy.date(row.checkedAt), checked <= now,
+                  let place = try? row.place.normalized(), row.keys.count <= 20 else { return nil }
+            let keys = row.keys.compactMap { LivePublicDiscoveryVenueKey(provider: $0.provider, id: $0.id) }
+            guard keys.count == row.keys.count, keys.contains(where: { $0.matches(place) }) else { return nil }
+            return LiveReviewedOriginal(id: row.id, source: source, place: place, keys: keys, allowsPreview: row.allowsPreview)
+        }
+    }
+
+    static func matching(_ key: LivePublicDiscoveryVenueKey?, in rows: [LiveReviewedOriginal] = rows) -> [LiveReviewedOriginal] {
+        guard let key else { return [] }
+        let selected = rows.filter { $0.isVisible() && $0.keys.contains(key) }
+        // Conflicting aliases must not join different branches.
+        guard Set(selected.map { "\($0.place.provider):\($0.place.providerPlaceID)" }).count <= 1 else { return [] }
+        var seen = Set<String>()
+        return selected.filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
+    }
+
+    static func matching(_ place: Place) -> [LiveReviewedOriginal] {
+        if let key = LivePublicDiscoveryVenueKey(savedPlace: place) {
+            let selected = matching(key)
+            if !selected.isEmpty { return selected }
+        }
+        guard place.isMapKitMappable else { return [] }
+        func text(_ value: String) -> String {
+            (value.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? value)
+                .folding(options: [.widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_TW"))
+                .replacingOccurrences(of: "臺", with: "台").components(separatedBy: .whitespacesAndNewlines).joined()
+        }
+        let matched = rows.filter { row in
+            row.isVisible() && text(place.name) == text(row.place.name)
+                && text(LivePlaceAddress.display(place.address)) == text(LivePlaceAddress.display(row.place.address))
+                && hypot((place.latitude - row.place.latitude) * 110540,
+                         (place.longitude - row.place.longitude) * 111320 * cos(place.latitude * .pi / 180)) <= 35
+        }
+        guard let first = matched.first,
+              Set(matched.map { "\($0.place.provider):\($0.place.providerPlaceID)" }).count == 1 else { return [] }
+        return matching(LivePublicDiscoveryVenueKey(provider: first.place.provider, id: first.place.providerPlaceID))
+    }
+
+    static func preview(in originals: [LiveReviewedOriginal]) -> LiveReviewedOriginal? {
+        originals.first { candidate in
+            candidate.isVisible() && candidate.allowsPreview && Set(rows.filter { $0.id == candidate.id }
+                .map { "\($0.place.provider):\($0.place.providerPlaceID)" }).count == 1
+        }
     }
 }
 #endif

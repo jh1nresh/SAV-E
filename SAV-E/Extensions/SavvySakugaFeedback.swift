@@ -64,6 +64,9 @@ private struct SakugaTrackingStyle: ButtonStyle {
             .scaleEffect(x: active ? motion.transform.x : 1, y: active ? motion.transform.y : 1)
             .rotationEffect(.degrees(active ? motion.transform.angle : 0))
             .background { SakugaButtonBackLayer(motion: motion).padding(-160).allowsHitTesting(false).accessibilityHidden(true) }
+            // Particle bleed is decorative; keep touch and VoiceOver bounds on
+            // the original label instead of the 160-point drawing margin.
+            .contentShape([.interaction, .accessibility], Rectangle())
             .onChange(of: configuration.isPressed) { _, down in
                 if active { motion.press(down, primary: primary) }
             }

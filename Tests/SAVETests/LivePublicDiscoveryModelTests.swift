@@ -74,6 +74,79 @@ final class LivePublicDiscoveryModelTests: XCTestCase {
         XCTAssertNotNil(LivePublicPostCover.date("2026-11-14T12:00:00.000Z"))
     }
 
+    func testExpiredSnapshotUsesLiveBackendAndKeepsVenueScope() async throws {
+        let now = Date()
+        let snapshot = try snapshot(generated: now.addingTimeInterval(-172_800))
+        let live = SnapshotFallbackBackend(page: try Self.page(now: now))
+        let backend = BundledTaipeiPublicDiscoveryBackend(snapshot: snapshot, fallback: live, now: { now })
+        let venue = try XCTUnwrap(LivePublicDiscoveryVenueKey(provider: "apple_maps", id: "fixture-venue"))
+        let page = try await backend.fetchPublicDiscovery(viewport: Self.viewport(), cursor: nil, venue: venue)
+        XCTAssertEqual(live.calls.count, 1)
+        XCTAssertEqual(live.calls.first?.venue, venue)
+        XCTAssertEqual(page.posts.first?.title, "TEST ONLY · public source fixture")
+        _ = try page.validated(at: now, viewport: Self.viewport(), venue: venue)
+    }
+
+    func testMissingSnapshotUsesLiveBackendAndContinuesItsCursor() async throws {
+        let live = SnapshotFallbackBackend(page: try Self.page(now: Date()))
+        let backend = BundledTaipeiPublicDiscoveryBackend(snapshot: nil, fallback: live)
+        _ = try await backend.fetchPublicDiscovery(viewport: Self.viewport(), cursor: nil)
+        _ = try await backend.fetchPublicDiscovery(viewport: Self.viewport(), cursor: "server-cursor")
+        XCTAssertEqual(live.calls.count, 2)
+        XCTAssertEqual(live.calls.last?.cursor, "server-cursor")
+    }
+
+    func testFreshSnapshotDoesNotFetchLiveAndExpiryCannotMixContinuations() async throws {
+        var now = Date()
+        let snapshot = try snapshot(generated: now.addingTimeInterval(-1), count: 31)
+        let live = SnapshotFallbackBackend(page: try Self.page(now: now))
+        let backend = BundledTaipeiPublicDiscoveryBackend(snapshot: snapshot, fallback: live, now: { now })
+        let first = try await backend.fetchPublicDiscovery(viewport: Self.viewport(), cursor: nil)
+        XCTAssertEqual(first.posts.count, 30)
+        let cursor = try XCTUnwrap(first.nextCursor)
+        now.addTimeInterval(86_400)
+        do {
+            _ = try await backend.fetchPublicDiscovery(viewport: Self.viewport(), cursor: cursor)
+            XCTFail("Expired local content must not be replayed or mixed with a live continuation")
+        } catch { XCTAssertEqual(error as? LivePublicDiscoveryValidationError, .invalidPage) }
+        XCTAssertTrue(live.calls.isEmpty)
+        _ = try await backend.fetchPublicDiscovery(viewport: Self.viewport(), cursor: nil)
+        XCTAssertEqual(live.calls.count, 1)
+    }
+
+    func testLiveFailureAfterExpiredSnapshotRemainsUnavailable() async throws {
+        let now = Date()
+        let live = SnapshotFallbackBackend(page: try Self.page(now: now), fails: true)
+        let backend = BundledTaipeiPublicDiscoveryBackend(snapshot: try snapshot(generated: now.addingTimeInterval(-172_800)),
+                                                         fallback: live, now: { now })
+        let model = LivePublicDiscoveryModel(backend: backend, sessionIsCurrent: { true }, now: { now })
+        await model.refresh(try Self.viewport())
+        XCTAssertTrue(model.unavailable)
+        XCTAssertNil(model.page)
+        model.clear()
+    }
+
+    private func snapshot(generated: Date, count: Int = 1) throws -> LivePublicDiscoveryLocalSnapshot {
+        let parser = ISO8601DateFormatter(); parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let stamp = parser.string(from: generated)
+        let posts: [[String: Any]] = (0..<count).map { i in [
+            "id": "threads:SnapshotFixture\(i)", "platform": "threads",
+            "sourceURL": "https://www.threads.com/@fixture/post/SnapshotFixture\(i)",
+            "authorHandle": "fixture", "title": "Local fixture", "verifiedAt": stamp,
+            "visibility": "public", "locationEvidence": "reviewed_match", "cover": NSNull(),
+            "place": ["provider": "apple_maps", "providerPlaceID": "fixture-venue", "name": "Fixture venue",
+                      "address": "1 Fixture Road", "latitude": 25.03, "longitude": 121.54,
+                      "coordinateSystem": "WGS84", "category": "cafe"]
+        ] }
+        return try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1, "generatedAt": stamp,
+            "expiresAt": parser.string(from: generated.addingTimeInterval(86_400)),
+            "coverage": [["platform": "threads", "status": "connected"],
+                         ["platform": "instagram", "status": "not_connected"],
+                         ["platform": "xiaohongshu", "status": "not_connected"]], "posts": posts
+        ]))
+    }
+
     static func viewport(west: Double = 121.5, east: Double = 121.6) throws -> LivePublicDiscoveryViewport {
         try .init(west: west, south: 25, east: east, north: 25.1)
     }
@@ -116,6 +189,21 @@ private final class HeldDiscoveryBackend: LivePublicDiscoveryBackend {
     func complete(_ index: Int, page: LivePublicDiscoveryPage) {
         let continuation = continuations[index]; continuations[index] = nil
         continuation?.resume(returning: page)
+    }
+}
+@MainActor
+private final class SnapshotFallbackBackend: LivePublicDiscoveryBackend {
+    var calls: [(cursor: String?, venue: LivePublicDiscoveryVenueKey?)] = []
+    let page: LivePublicDiscoveryPage
+    let fails: Bool
+    init(page: LivePublicDiscoveryPage, fails: Bool = false) { self.page = page; self.fails = fails }
+    func fetchPublicDiscovery(viewport: LivePublicDiscoveryViewport, cursor: String?) async throws -> LivePublicDiscoveryPage {
+        try await fetchPublicDiscovery(viewport: viewport, cursor: cursor, venue: nil)
+    }
+    func fetchPublicDiscovery(viewport: LivePublicDiscoveryViewport, cursor: String?, venue: LivePublicDiscoveryVenueKey?) async throws -> LivePublicDiscoveryPage {
+        calls.append((cursor, venue))
+        if fails { throw URLError(.notConnectedToInternet) }
+        return page
     }
 }
 #endif

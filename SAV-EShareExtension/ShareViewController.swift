@@ -490,7 +490,9 @@ struct ShareExtensionView: View {
     @State private var offersAnalysisRetry = true
     @State private var selectedCategory: String = "food"
     @State private var analysisCredential: ShareAnalysisCredential?
-    @State private var verifiedChoices: [ShareAnalysisCandidate] = []
+    @State private var socialSelection: SharePlaceSelection?
+    @State private var selectionError: String?
+    @State private var isSavingSelection = false
     @State private var analysisAttempt = 0
     @State private var analysisID = UUID()
     @State private var analysisInputKey: String?
@@ -555,8 +557,10 @@ struct ShareExtensionView: View {
                     .frame(maxHeight: .infinity)
                     .padding(.horizontal, 20)
                     .accessibilityIdentifier("share.capture.error")
-                } else if !verifiedChoices.isEmpty {
-                    verifiedPlacesPreview
+                } else if socialSelection != nil {
+                    SharePlaceSelectionView(selection: Binding(
+                        get: { socialSelection! }, set: { socialSelection = $0 }),
+                        error: selectionError, isSaving: isSavingSelection, onConfirm: saveSocialSelection)
                 } else if !reviewCandidates.isEmpty {
                     reviewCandidatesPreview(reviewCandidates)
                 } else if let candidate = reviewCandidate {
@@ -566,18 +570,28 @@ struct ShareExtensionView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ShareScrapbookBackground().ignoresSafeArea())
+            .background {
+                if socialSelection != nil { SharePlaceSelectionView.canvas.ignoresSafeArea() }
+                else { ShareScrapbookBackground().ignoresSafeArea() }
+            }
             .navigationTitle("Savvy ✨")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") {
-                        extensionContext?.cancelRequest(withError: NSError(domain: "com.save", code: 0))
+                    Button(socialSelection?.completed.isEmpty == false ? shareText("完成", "Done") : shareText("取消", "Cancel")) {
+                        if socialSelection?.completed.isEmpty == false {
+                            extensionContext?.completeRequest(returningItems: nil)
+                        } else {
+                            extensionContext?.cancelRequest(withError: NSError(domain: "com.save", code: 0))
+                        }
                     }
                 }
             }
         }
-        .background(ShareScrapbookBackground().ignoresSafeArea())
+        .background {
+                if socialSelection != nil { SharePlaceSelectionView.canvas.ignoresSafeArea() }
+                else { ShareScrapbookBackground().ignoresSafeArea() }
+            }
         .toolbarBackground(.hidden, for: .navigationBar)
         .task(id: analysisAttempt) {
             // Saving during analysis cancels this task; its replacement must not restart work.
@@ -585,7 +599,8 @@ struct ShareExtensionView: View {
             isParsing = true
             parseError = nil
             parsedPlace = nil
-            verifiedChoices = []
+            socialSelection = nil
+            selectionError = nil
             reviewCandidates = []
             await extractAndParse()
         }
@@ -1495,22 +1510,10 @@ struct ShareExtensionView: View {
                 analysisID = UUID()
                 throw result.pendingError
             }
-            let verified = result.candidates.filter(\.isVerified)
-            if verified.count == 1, let candidate = verified.first {
-                chooseVerifiedPlace(candidate)
-            } else if !verified.isEmpty {
-                verifiedChoices = verified
-            } else if !result.candidates.isEmpty {
-                reviewCandidates = result.candidates.map { candidate in
-                    PendingReviewCandidate(ownerSubject: credential.ownerSubject,
-                        candidateName: candidate.name, address: candidate.address, category: candidate.category,
-                        sourceURL: sourceURL, sourceText: socialCaption, evidence: candidate.evidence,
-                        confidence: candidate.confidence, missingInfo: candidate.missingInfo,
-                        savedAt: Date(), reviewState: "unresolved_place_candidate")
-                }
-            } else {
-                throw ShareAnalysisError.noPlaceEvidence
-            }
+            guard !result.candidates.isEmpty else { throw ShareAnalysisError.noPlaceEvidence }
+            socialSelection = SharePlaceSelection(candidates: result.candidates, sourceURL: sourceURL)
+            selectionError = nil
+
         } catch is CancellationError {
             return
         } catch {
@@ -1521,37 +1524,54 @@ struct ShareExtensionView: View {
         }
     }
 
-    private func chooseVerifiedPlace(_ candidate: ShareAnalysisCandidate) {
-        guard candidate.isVerified else { return }
-        verifiedChoices = []
-        selectedCategory = candidate.category
-        parsedPlace = ParsedPlace(name: candidate.name, address: candidate.address,
-            category: candidate.category, iconName: iconForCategory(candidate.category),
-            latitude: candidate.latitude, longitude: candidate.longitude, dishes: [], priceRange: nil,
-            googlePlaceId: candidate.placeId)
-    }
-
-    private var verifiedPlacesPreview: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(shareText("選擇要保存的地點", "Choose a place to save"))
-                    .font(ShareAtlasType.display(25, relativeTo: .title2))
-                Text(shareText("已核對地圖位置；選擇後確認保存。", "Map locations verified. Choose a place, then confirm to save."))
-                    .foregroundStyle(SaveTheme.muted)
-                ForEach(Array(verifiedChoices.enumerated()), id: \.offset) { _, candidate in
-                    Button { chooseVerifiedPlace(candidate) } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(candidate.name).font(ShareAtlasType.strong(18))
-                            Text(candidate.address).font(ShareAtlasType.body(14))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(18)
-                        .background(SaveTheme.paper, in: RoundedRectangle(cornerRadius: 18))
+    private func saveSocialSelection() {
+        guard !isSaved, !isSavingSelection, var selection = socialSelection,
+              !selection.pendingSelection.isEmpty, shareSessionStillMatches() else { return }
+        isSavingSelection = true
+        selectionError = nil
+        defer { socialSelection = selection; isSavingSelection = false }
+        do {
+            try selection.addSelected { row, sourceURL in
+                guard shareSessionStillMatches() else { throw ShareAnalysisError.sessionChanged }
+                let candidate = row.candidate
+                if row.destination == .saved {
+                    // Reuse the canonical handoff: the app deduplicates and
+                    // enforces its current account's quota when importing.
+                    let place = PendingSharedPlace(ownerSubject: shareOwnerSubject,
+                        googlePlaceId: candidate.placeId, name: candidate.name,
+                        address: candidate.address, category: candidate.category,
+                        latitude: candidate.latitude!, longitude: candidate.longitude!,
+                        dishes: [], sourceURL: sourceURL,
+                        sourceText: socialCaption.isEmpty ? nil : socialCaption, savedAt: Date())
+                    guard let url = appGroupFileURL(named: SAVEProductionConfig.pendingPlacesFileName),
+                          appendPendingItems([place], to: url, as: PendingSharedPlace.self) else {
+                        throw CocoaError(.fileWriteUnknown)
                     }
-                    .buttonStyle(.plain)
+                } else {
+                    let review = PendingReviewCandidate(ownerSubject: shareOwnerSubject,
+                        candidateName: candidate.name, address: candidate.address, category: candidate.category,
+                        latitude: candidate.isVerified ? candidate.latitude : nil,
+                        longitude: candidate.isVerified ? candidate.longitude : nil,
+                        sourceURL: sourceURL, sourceText: socialCaption,
+                        evidence: candidate.evidence, confidence: candidate.confidence,
+                        missingInfo: candidate.missingInfo + ["User confirmation before saving as Map Stamp"],
+                        savedAt: Date(), googlePlaceId: candidate.placeId, reviewState: "unresolved_place_candidate")
+                    guard let url = appGroupFileURL(named: SAVEProductionConfig.pendingReviewCandidatesFileName),
+                          appendPendingItems([review], to: url, as: PendingReviewCandidate.self) else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
                 }
             }
-            .padding(18)
+            // Keep the per-row outcome visible until the user dismisses. Do not
+            // claim a cloud save: these are durable, owner-scoped app handoffs.
+            selectionError = shareText("已保存到分享佇列，開啟 Savvy 查看收藏與待確認。",
+                                       "Saved to the share queue. Open Savvy to view Saved and To review.")
+        } catch {
+            // Successful writes remain disabled; retry acts on unfinished rows.
+            // Keep the picker rather than replacing it with an empty error page.
+            selectionError = parseError ?? shareText("部分地點尚未加入。已加入的會保留，請重試剩餘項目。",
+                                                       "Some places were not added. Completed items are kept; retry the remaining selection.")
+            parseError = nil
         }
     }
 
