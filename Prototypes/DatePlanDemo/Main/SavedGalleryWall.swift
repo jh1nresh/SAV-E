@@ -29,6 +29,7 @@ struct SavedGalleryWall<Photo: View>: View {
     let items: [SavedGalleryItem]
     let palette: SavedGalleryPalette
     var drawsBackdrop = true
+    var roomLighting: Binding<Bool>? = nil
     let chinese: Bool
     let onOpen: (UUID) -> Void
     @ViewBuilder let photo: (SavedGalleryItem) -> Photo
@@ -41,9 +42,14 @@ struct SavedGalleryWall<Photo: View>: View {
     @State private var bounds: [UUID: CGRect] = [:]
     @State private var torchOrigin = CGPoint.zero
     @State private var wallViewport = CGRect.zero
+    @State private var localLightsOn = false
+    @State private var revealedIDs: Set<UUID> = []
+
+    private var lightsOn: Bool { roomLighting?.wrappedValue ?? localLightsOn }
 
     private var singleColumn: Bool { typeSize.isAccessibilitySize || voiceOver }
     private var spotlight: CGPoint? {
+        guard !lightsOn else { return nil }
         if let dragPoint { return wallViewport.contains(dragPoint) ? dragPoint : nil }
         guard torchFocused, let accessibleTarget, let rect = bounds[accessibleTarget] else { return nil }
         let visible = rect.intersection(wallViewport)
@@ -58,6 +64,25 @@ struct SavedGalleryWall<Photo: View>: View {
     var body: some View {
         let target = torchTarget
         return VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button {
+                    if let roomLighting { roomLighting.wrappedValue.toggle() }
+                    else { localLightsOn.toggle() }
+                } label: {
+                    Label(chinese ? (lightsOn ? "關燈" : "開燈") : (lightsOn ? "Lights off" : "Lights on"),
+                          systemImage: lightsOn ? "lightbulb.fill" : "lightbulb")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(palette.surface, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("gallery.bulb")
+                .accessibilityValue(lightsOn ? "On" : "Off")
+            }
+            .padding(.bottom, 8)
             ScrollView {
                 if !singleColumn && items.count > 4 {
                     let grouped = Dictionary(grouping: items) { item in
@@ -131,7 +156,9 @@ struct SavedGalleryWall<Photo: View>: View {
 
             HStack(alignment: .bottom, spacing: 8) {
                 torchControl
-                Text(target?.title ?? (chinese ? "拖動手電筒看照片，點照片開啟地點" : "Drag the flashlight to see a photo. Tap to open the place."))
+                Text(target?.title ?? (lightsOn
+                    ? (chinese ? "點照片開啟地點" : "Tap a photo to open the place.")
+                    : (chinese ? "拖動手電筒照亮照片，點照片開啟地點" : "Drag the flashlight to light a photo. Tap to open the place.")))
                     .font(.system(.caption, design: .rounded, weight: .semibold))
                     .foregroundStyle(palette.ink)
                     .lineLimit(2)
@@ -153,22 +180,32 @@ struct SavedGalleryWall<Photo: View>: View {
 
         }
         .background {
-            if drawsBackdrop { SavedGalleryBackdrop(palette: palette) }
+            if drawsBackdrop { SavedGalleryBackdrop(palette: palette, lightsOn: lightsOn) }
         }
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, lightsOn ? .light : .dark)
         .coordinateSpace(name: "saved.gallery")
         .onPreferenceChange(GalleryFrameBounds.self) { bounds = $0 }
         .onPreferenceChange(GalleryTorchOrigin.self) { torchOrigin = $0 }
         .overlay { if let spotlight, !reduceMotion { beam(to: spotlight).allowsHitTesting(false) } }
+        .task(id: target?.id) {
+            guard let id = target?.id else { return }
+            // A brief dwell reveals the whole photograph after the local spotlight.
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard !Task.isCancelled else { return }
+            revealedIDs.insert(id)
+        }
         .onChange(of: torchFocused) { _, focused in
             if !focused { accessibleTarget = nil }
         }
-        .onChange(of: items.map(\.id)) { _, _ in accessibleTarget = nil }
-        .onDisappear { accessibleTarget = nil }
+        .onChange(of: items.map(\.id)) { _, ids in
+            accessibleTarget = nil
+            revealedIDs.formIntersection(ids)
+        }
+        .onDisappear { accessibleTarget = nil; revealedIDs.removeAll() }
     }
 
     private func frame(_ item: SavedGalleryItem, index: Int, torchOnPhoto: Bool) -> some View {
-        let illuminated = item.markedVisited || torchOnPhoto
+        let illuminated = lightsOn || revealedIDs.contains(item.id)
         let ratio: CGFloat = index % 5 == 4 ? 1.35 : (index % 2 == 0 ? 0.76 : 0.84)
         let style = index % 3
         let tilt: Double = style == 2 ? (index % 2 == 0 ? -1.4 : 1.4) : 0
@@ -176,7 +213,7 @@ struct SavedGalleryWall<Photo: View>: View {
             onOpen(item.id)
         } label: {
             VStack(spacing: 4) {
-                GalleryPictureLight(lit: item.markedVisited, palette: palette)
+                GalleryPictureLight(lit: illuminated, palette: palette)
                     .frame(width: 44, height: 14).accessibilityHidden(true)
                 Color.clear.aspectRatio(ratio, contentMode: .fit)
                     .overlay {
@@ -185,6 +222,15 @@ struct SavedGalleryWall<Photo: View>: View {
                                 .saturation(illuminated ? 1 : 0)
                                 .brightness(illuminated ? 0.08 : 0)
                                 .opacity(illuminated ? 1 : 0.32)
+                                .overlay {
+                                    if !illuminated, torchOnPhoto, let spotlight, let rect = bounds[item.id] {
+                                        photo(item)
+                                            .mask {
+                                                Circle().frame(width: 84, height: 84)
+                                                    .position(x: spotlight.x - rect.minX, y: spotlight.y - rect.minY)
+                                            }
+                                    }
+                                }
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: item.symbol).font(.title3)
@@ -277,7 +323,7 @@ struct SavedGalleryWall<Photo: View>: View {
             .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("saved.gallery"))
                 .updating($dragPoint) { value, point, _ in point = value.location })
             .accessibilityLabel(chinese ? "小女孩的手電筒" : "Gallery guide flashlight")
-            .accessibilityHint(chinese ? "點兩下照向下一張照片，離開手電筒即關閉" : "Double tap to aim at the next photo. Move focus away to turn off the flashlight.")
+            .accessibilityHint(chinese ? "點兩下照亮下一張照片，照片會保持亮起" : "Double tap to light the next photo. Revealed photos stay lit.")
             .accessibilityValue(torchTarget?.title ?? "")
             .accessibilityAddTraits(.isButton)
             .accessibilityFocused($torchFocused)
@@ -292,6 +338,8 @@ struct SavedGalleryWall<Photo: View>: View {
                     accessibleTarget = visible.first?.id
                 }
             }
+            .accessibilityHidden(lightsOn)
+            .allowsHitTesting(!lightsOn)
             .accessibilityIdentifier("gallery.torch")
     }
     private func beam(to point: CGPoint) -> some View {
@@ -343,6 +391,7 @@ private struct GalleryPressStyle: ButtonStyle {
 
 struct SavedGalleryBackdrop: View {
     let palette: SavedGalleryPalette
+    var lightsOn = false
 
     var body: some View {
         ZStack {
@@ -351,6 +400,7 @@ struct SavedGalleryBackdrop: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
+            if !lightsOn {
             GeometryReader { geo in
                 Canvas { ctx, size in
                     let stars: [(CGFloat, CGFloat, CGFloat)] = [
@@ -374,6 +424,7 @@ struct SavedGalleryBackdrop: View {
                 }
             }
             .allowsHitTesting(false)
+            }
         }
     }
 }

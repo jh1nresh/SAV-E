@@ -167,7 +167,12 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         XCTAssertGreaterThanOrEqual(name.frame.minX, 0)
         XCTAssertLessThanOrEqual(name.frame.maxX, app.frame.maxX)
         XCTAssertLessThanOrEqual(name.frame.maxY, app.frame.maxY)
+        let savedDate = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "live.mosey.savedDate.")).firstMatch
+        XCTAssertTrue(savedDate.label.hasPrefix("Saved ") || savedDate.label.hasPrefix("收藏於 "),
+                      "A saved timestamp must not be presented as a visit timestamp")
         attach(app, name: "memory-card-accessibility-size")
+        card.tap()
+        XCTAssertTrue(app.buttons["live.place.close"].waitForExistence(timeout: stepTimeout))
     }
 
     @MainActor
@@ -484,14 +489,16 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
     }
 
     @MainActor
-    func testDarkGalleryTapIlluminatesAndOpensDetailImmediately() {
+    func testDarkGalleryVisitedStateDoesNotIlluminateAndTapOpensDetail() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
             "--uitest-reviewed-venue-posts", "--preview-tab-saved"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString, "SAVE_UI_TEST_SOURCE_COVER": "1"])
         launch(app)
         let first = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
         XCTAssertTrue(first.waitForExistence(timeout: launchTimeout))
-        XCTAssertEqual(first.value as? String, "Illuminated", "The fixture is marked visited")
+        XCTAssertEqual(first.value as? String, "Dim", "Visited metadata does not switch on the picture lamp")
+        XCTAssertTrue(first.label.contains("Marked visited") || first.label.contains("標記去過"))
+        attach(app, name: "gallery-full-page-lights-off")
         XCTAssertTrue(first.label.contains("收藏來源圖片") || first.label.contains("Saved source image"),
                       "The frame exposes source-image provenance to VoiceOver")
         first.tap()
@@ -499,9 +506,19 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         XCTAssertTrue(close.waitForExistence(timeout: stepTimeout), "A single tap opens details")
         close.tap()
         XCTAssertTrue(first.waitForExistence(timeout: stepTimeout))
-        XCTAssertEqual(first.value as? String, "Illuminated", "The tapped frame stays illuminated behind its detail")
+        XCTAssertEqual(first.value as? String, "Dim", "Opening detail does not illuminate a frame")
         attach(app, name: "gallery-tap-light-after-detail")
-        XCTAssertFalse(app.buttons["gallery.bulb"].exists)
+        let bulb = app.buttons["gallery.bulb"]
+        XCTAssertTrue(bulb.exists)
+        XCTAssertEqual(bulb.value as? String, "Off")
+        bulb.tap()
+        XCTAssertEqual(bulb.value as? String, "On")
+        XCTAssertEqual(first.value as? String, "Illuminated")
+        XCTAssertTrue(first.label.contains("Marked visited") || first.label.contains("標記去過"))
+        attach(app, name: "gallery-full-page-lights-on")
+        bulb.tap()
+        XCTAssertEqual(bulb.value as? String, "Off")
+        XCTAssertEqual(first.value as? String, "Dim", "Turning off the room restores unexamined frames")
     }
 
     @MainActor
@@ -518,7 +535,7 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         torch.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1,
             thenDragTo: frame.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.48)),
             withVelocity: .slow, thenHoldForDuration: 3)
-        XCTAssertEqual(frame.value as? String, "Dim", "Releasing the flashlight dims an unvisited photo")
+        XCTAssertEqual(frame.value as? String, "Illuminated", "A photo stays lit after flashlight exploration")
         XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
         attach(app, name: "gallery-full-page-unvisited")
         XCTAssertFalse(frame.label.contains("Marked visited") || frame.label.contains("標記去過"))
@@ -528,7 +545,18 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         XCTAssertTrue(close.waitForExistence(timeout: stepTimeout))
         close.tap()
         XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
-        XCTAssertEqual(frame.value as? String, "Dim", "Opening detail does not reveal the gallery photo")
+        XCTAssertEqual(frame.value as? String, "Illuminated", "Returning from details preserves exploration")
+        let bulb = app.buttons["gallery.bulb"]
+        bulb.tap()
+        XCTAssertEqual(bulb.value as? String, "On")
+        XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
+        bulb.tap()
+        XCTAssertEqual(frame.value as? String, "Illuminated", "Room lighting does not erase explored frames")
+        terminate(app)
+        launch(app)
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim", "Exploration is presentation state, not persisted visit data")
+        XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
     }
 
 }

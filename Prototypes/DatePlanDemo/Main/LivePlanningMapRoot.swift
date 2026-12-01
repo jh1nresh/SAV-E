@@ -39,6 +39,7 @@ struct LivePlanningMapRoot: View {
     @State private var destination = DemoDestination.mosey
     @State private var tabLanding: TabLanding?
     @State private var previousRootDestination = DemoDestination.mosey
+    @State private var savedLightsOn = false
     @State private var savedQuery = ""
     @State private var savedTabExpanded = false
     @State private var savedSearchExpanded = false
@@ -221,16 +222,17 @@ struct LivePlanningMapRoot: View {
                         .accessibilityHidden(destination != .map)
                 }
                 savedPage
+                    .id([ownerSubject, String(sessionGeneration)])
                     .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
                         SavedGalleryBackdrop(palette: SavedGalleryPalette(
                             canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
                             ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
-                            accent: SaveBrandUI.accent, pink: SaveBrandUI.soft))
+                            accent: SaveBrandUI.accent, pink: SaveBrandUI.soft), lightsOn: savedLightsOn)
                             .ignoresSafeArea()
                     }
-                    .environment(\.colorScheme, .dark)
+                    .environment(\.colorScheme, savedLightsOn ? .light : .dark)
                     .offset(x: destination == .map ? -geometry.size.width : (destination == .mosey ? geometry.size.width : 0))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
@@ -261,7 +263,7 @@ struct LivePlanningMapRoot: View {
                     }
                 }
                 .padding(.horizontal, 24).padding(.vertical, 8)
-                .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
+                .environment(\.colorScheme, destination == .saved ? (savedLightsOn ? .light : .dark) : colorScheme)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .foregroundStyle(DateTheme.ink)
@@ -290,7 +292,7 @@ struct LivePlanningMapRoot: View {
             savedTabExpanded = false
             savedSearchExpanded = false
         }
-        .preferredColorScheme(destination == .saved ? .dark : nil)
+        .preferredColorScheme(destination == .saved ? (savedLightsOn ? .light : .dark) : nil)
         .onChange(of: destination) { old, next in
             if next == .map { hasOpenedMap = true }
             else { atlasSheetOpen = false; atlasDrawer.dismiss() }
@@ -322,8 +324,8 @@ struct LivePlanningMapRoot: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { suspendPlanning() }
         }
-        .onChange(of: ownerSubject) { _, _ in clearMapSearch() }
-        .onChange(of: sessionGeneration) { _, _ in clearMapSearch() }
+        .onChange(of: ownerSubject) { _, _ in clearMapSearch(); savedLightsOn = false }
+        .onChange(of: sessionGeneration) { _, _ in clearMapSearch(); savedLightsOn = false }
         .onDisappear { clearMapSearch(); atlasSheetOpen = false; atlasDrawer.dismiss(); isMounted = false; suspendPlanning(); saveOperation?.cancel() }
         .task(id: tabLanding) {
             guard let landing = tabLanding else { return }
@@ -603,7 +605,7 @@ struct LivePlanningMapRoot: View {
 
     // Compact bottom 3-icon destination capsule: Memory | Saved | Maps.
     private var bottomTabPill: some View {
-        let isDark = colorScheme == .dark || destination == .saved
+        let isDark = destination == .saved ? !savedLightsOn : colorScheme == .dark
         let fill = isDark ? SaveBrandUI.darkTabFill : DateTheme.action
         let ink = isDark ? DateTheme.ink : DateTheme.actionInk
         let tabs: [(DemoDestination, String, String)] = [
@@ -757,7 +759,7 @@ struct LivePlanningMapRoot: View {
                 guard sessionIsCurrent else { return }
                 onOpenReview(id)
             }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery,
-            reviewOnly: reviewingClues)
+            reviewOnly: reviewingClues, roomLighting: $savedLightsOn)
     }
 
     private var passport: some View {

@@ -10,7 +10,7 @@ struct SavvyMoseyHomeView: View {
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var sketchedID: UUID?
+    @State private var activePlaceID: UUID?
     @State private var scrollProgress: CGFloat = 0
     @State private var lastScrollProgress: CGFloat = 0
     @State private var isWalking = false
@@ -34,23 +34,9 @@ struct SavvyMoseyHomeView: View {
         return fmt.string(from: date)
     }
 
+    // Place.createdAt records saving, not a visit. Keep that provenance explicit.
     private var walkDateRangeLabel: String {
-        guard let first = visitedPlaces.first?.createdAt,
-              let last = visitedPlaces.last?.createdAt else {
-            return copy("Your walk", "你的散步")
-        }
-        let cal = Calendar.current
-        if cal.isDate(first, inSameDayAs: last) {
-            return "\(visitedPlaces.count) " + copy("footprints", "個足跡")
-        }
-        let monthFmt = DateFormatter()
-        monthFmt.dateFormat = "MMM"
-        let dayFmt = DateFormatter()
-        dayFmt.dateFormat = "d"
-        if cal.isDate(first, equalTo: last, toGranularity: .month) {
-            return "\(monthFmt.string(from: first)) \(dayFmt.string(from: first)) to \(dayFmt.string(from: last))"
-        }
-        return "\(dateLabel(for: first)) to \(dateLabel(for: last))"
+        "\(visitedPlaces.count) " + copy("footprints · ordered by save date", "個足跡・依收藏日期排列")
     }
 
     var body: some View {
@@ -70,7 +56,7 @@ struct SavvyMoseyHomeView: View {
                 Button {
                     if let first = visitedPlaces.first {
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.65)) {
-                            sketchedID = first.id
+                            activePlaceID = first.id
                         }
                     }
                 } label: {
@@ -147,7 +133,7 @@ struct SavvyMoseyHomeView: View {
                     if !visitedPlaces.isEmpty {
                         let maxIdx = max(0, visitedPlaces.count - 1)
                         let activeIdx = min(maxIdx, max(0, Int(round(newProgress * CGFloat(maxIdx)))))
-                        sketchedID = visitedPlaces[activeIdx].id
+                        activePlaceID = visitedPlaces[activeIdx].id
                     }
 
                     if !isWalking {
@@ -173,7 +159,7 @@ struct SavvyMoseyHomeView: View {
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let stepBob: CGFloat = (isWalking && !reduceMotion) ? (1 - cos(t * 14.0)) * 2.4 : 0
                 let stepTilt: Double = (isWalking && !reduceMotion) ? sin(t * 7.0) * 3.0 : 0
-                let activePlace = visitedPlaces.first(where: { $0.id == sketchedID }) ?? visitedPlaces.first
+                let activePlace = visitedPlaces.first(where: { $0.id == activePlaceID }) ?? visitedPlaces.first
 
                 GeometryReader { geo in
                     ZStack(alignment: .bottom) {
@@ -287,15 +273,14 @@ struct SavvyMoseyHomeView: View {
     }
 
     private func moseyCard(_ place: Place, index: Int) -> some View {
-        let isSketched = sketchedID == place.id
+        let isActive = activePlaceID == place.id
         let yOffset: CGFloat = index % 2 == 0 ? -10 : 12
-        let tilt: Double = isSketched ? (index % 2 == 0 ? -2.2 : 2.2) : (index % 2 == 0 ? 1.0 : -1.0)
+        let tilt: Double = isActive ? (index % 2 == 0 ? -2.2 : 2.2) : (index % 2 == 0 ? 1.0 : -1.0)
         let cardWidth: CGFloat = dynamicTypeSize.isAccessibilitySize ? 280 : 170
 
         return Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.66)) {
-                sketchedID = place.id
-            }
+            activePlaceID = place.id
+            onOpen(place)
         } label: {
             VStack(alignment: .center, spacing: 7) {
                 ZStack(alignment: .topTrailing) {
@@ -305,17 +290,12 @@ struct SavvyMoseyHomeView: View {
                         .padding(8)
                         .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(isSketched ? SaveBrandUI.brand : SaveBrandUI.ink.opacity(0.2), lineWidth: 2))
+                            .stroke(isActive ? SaveBrandUI.brand : SaveBrandUI.ink.opacity(0.2), lineWidth: 2))
 
-                    if isSketched {
-                        Image(systemName: "pencil.tip.crop.circle.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(SaveBrandUI.brand, SaveBrandUI.surface)
-                            .offset(x: 6, y: -6)
-                    }
                 }
 
-                Text(dateLabel(for: place.createdAt))
+                Text(copy("Saved ", "收藏於 ") + dateLabel(for: place.createdAt))
+                    .accessibilityIdentifier("live.mosey.savedDate.\(place.id.uuidString)")
                     .font(.system(.caption, design: .rounded, weight: .bold))
                     .foregroundStyle(SaveBrandUI.ink)
                 Text(place.name)
@@ -329,8 +309,9 @@ struct SavvyMoseyHomeView: View {
             .rotationEffect(.degrees(tilt))
             .offset(y: yOffset)
         }
-        .savvyPressFeedback(prominent: isSketched)
+        .savvyPressFeedback(prominent: isActive)
         .accessibilityIdentifier("live.mosey.card.\(place.id.uuidString)")
+        .accessibilityHint(copy("Open place details", "開啟地點詳細資訊"))
     }
 }
 

@@ -12,6 +12,7 @@ struct LivePlanningLibraryView: View {
     let onOpenReview: (UUID) -> Void
     let onClearReviewBatch: () -> Void
     let sharedQuery: Binding<String>?
+    let roomLighting: Binding<Bool>?
     let reviewOnly: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -22,7 +23,7 @@ struct LivePlanningLibraryView: View {
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
-         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false) {
+         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false, roomLighting: Binding<Bool>? = nil) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -32,6 +33,7 @@ struct LivePlanningLibraryView: View {
         self.onOpenReview = onOpenReview
         self.onClearReviewBatch = onClearReviewBatch
         self.sharedQuery = sharedQuery
+        self.roomLighting = roomLighting
         self.reviewOnly = reviewOnly
     }
 
@@ -143,7 +145,7 @@ struct LivePlanningLibraryView: View {
             palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
                                          ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
                                          accent: SaveBrandUI.accent, pink: SaveBrandUI.soft),
-            drawsBackdrop: false,
+            drawsBackdrop: false, roomLighting: roomLighting,
             chinese: copy("en", "zh") == "zh",
             onOpen: { id in
                 // Resolve against the current account's collection before opening.
