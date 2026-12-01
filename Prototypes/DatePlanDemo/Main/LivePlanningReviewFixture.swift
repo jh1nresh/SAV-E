@@ -88,6 +88,18 @@ final class LivePlanningReviewFixture {
                     venue.status = .wantToGo
                 }
                 _ = try vault.saveConfirmedPlace(venue)
+                if ProcessInfo.processInfo.environment["SAVE_UI_TEST_MEMORY_WALK"] == "1" {
+                    for index in 1...5 {
+                        let memory = Place(id: UUID(uuidString: "C77AF9C1-064A-45D0-833D-E0C809C1F02\(index)")!,
+                            name: "Walk Fixture \(index)", address: "\(index) Offline St",
+                            latitude: 25 + Double(index) * 0.01, longitude: 121,
+                            googlePlaceId: nil, category: .food, status: .visited, rating: nil,
+                            note: nil, sourceUrl: nil, sourcePlatform: .other, sourceImageUrl: nil,
+                            extractedDishes: nil, priceRange: nil, recommender: nil, googleRating: nil,
+                            googlePriceLevel: nil, openingHours: nil, createdAt: Date(timeIntervalSince1970: Double(index + 1)))
+                        _ = try vault.saveConfirmedPlace(memory)
+                    }
+                }
             }
             let existing = try vault.reviewCandidates()
             if !existing.contains(where: { $0.name == "Earlier fixture clue" }) {
