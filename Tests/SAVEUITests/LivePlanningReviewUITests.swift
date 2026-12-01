@@ -132,7 +132,7 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         let library = app.descendants(matching: .any)["live.library"].firstMatch
         XCTAssertTrue(library.waitForExistence(timeout: launchTimeout), "Exact fixture launch must reach the real Saved root")
         XCTAssertFalse(app.descendants(matching: .any)["live.fixture.unavailable"].exists)
-        for id in ["demo.tab.saved", "demo.tab.map", "demo.tab.passport", "gallery.roomSwitch", "live.library.add"] {
+        for id in ["demo.tab.saved", "demo.tab.map", "demo.tab.passport", "live.library.add"] {
             let control = app.buttons[id]
             XCTAssertTrue(control.exists)
             XCTAssertGreaterThanOrEqual(control.frame.minX, app.frame.minX)
@@ -403,11 +403,8 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
             "--uitest-reviewed-venue-posts", "--preview-tab-saved", "--uitest-force-light"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString, "SAVE_UI_TEST_SOURCE_COVER": "1"])
         launch(app)
-        let bulb = app.buttons["gallery.bulb"]
-        XCTAssertTrue(bulb.waitForExistence(timeout: launchTimeout))
-        bulb.tap()
-        XCTAssertEqual(bulb.value as? String, "Off")
         let first = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
+        XCTAssertTrue(first.waitForExistence(timeout: launchTimeout))
         XCTAssertEqual(first.value as? String, "Dim")
         XCTAssertTrue(first.label.contains("收藏來源圖片") || first.label.contains("Saved source image"),
                       "The frame exposes source-image provenance to VoiceOver")
@@ -418,33 +415,22 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         XCTAssertTrue(first.waitForExistence(timeout: stepTimeout))
         XCTAssertEqual(first.value as? String, "Illuminated", "The tapped frame stays illuminated behind its detail")
         attach(app, name: "gallery-tap-light-after-detail")
-        bulb.tap(); bulb.tap()
-        XCTAssertEqual(first.value as? String, "Dim", "The room switch still resets the gallery")
+        XCTAssertFalse(app.buttons["gallery.bulb"].exists)
     }
 
     @MainActor
-    func testGalleryCordTracksPullAndResetsForRepeatedInput() {
+    func testGalleryTorchExploresWithoutOpeningDetail() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
-            "--uitest-reviewed-venue-posts", "--preview-tab-saved", "--uitest-force-light"],
+            "--uitest-reviewed-venue-posts", "--preview-tab-saved"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
         launch(app)
-        let lights = app.buttons["gallery.bulb"]
-        let bulb = app.buttons["gallery.bulb"]
-        XCTAssertTrue(bulb.waitForExistence(timeout: launchTimeout))
-        XCTAssertEqual(lights.value as? String, "On")
-        let handle = bulb.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
-            .withOffset(.init(dx: 0, dy: 90))
-        handle.press(forDuration: 0.1, thenDragTo: handle.withOffset(.init(dx: -12, dy: 65)))
-        XCTAssertEqual(lights.value as? String, "Off")
-        attach(app, name: "gallery-cord-off")
-        handle.press(forDuration: 0.1, thenDragTo: handle.withOffset(.init(dx: 5, dy: 12)))
-        XCTAssertEqual(lights.value as? String, "Off", "A short pull must not toggle")
-        handle.press(forDuration: 0.1, thenDragTo: handle.withOffset(.init(dx: 8, dy: 65)))
-        XCTAssertEqual(lights.value as? String, "On", "The returned handle remains draggable")
-        XCTAssertFalse(app.buttons["live.place.close"].exists, "Pulling must not open the underlying place")
-        attach(app, name: "gallery-cord-on")
-        bulb.tap()
-        XCTAssertEqual(lights.value as? String, "Off", "Direct button remains available")
+        let torch = app.descendants(matching: .any)["gallery.torch"].firstMatch
+        let frame = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
+        XCTAssertTrue(torch.waitForExistence(timeout: launchTimeout))
+        torch.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1,
+            thenDragTo: frame.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)))
+        XCTAssertEqual(frame.value as? String, "Illuminated")
+        XCTAssertFalse(app.buttons["live.place.close"].exists)
     }
 
 }

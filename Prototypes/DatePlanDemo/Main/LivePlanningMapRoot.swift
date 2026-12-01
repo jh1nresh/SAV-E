@@ -228,7 +228,6 @@ struct LivePlanningMapRoot: View {
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
                     .accessibilityHidden(destination != .saved)
-                    .simultaneousGesture(pageSwipe)
                 if destination == .passport {
                     passport
                         .padding(.horizontal, 24).padding(.top, 62)
