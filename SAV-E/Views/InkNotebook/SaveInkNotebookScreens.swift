@@ -671,16 +671,16 @@ struct SaveInkPassportScreen: View {
 
     private var ledger: [(placeID: String, mark: String, title: String, trailing: String)] {
         store.stampedPlaceIDs().compactMap { id in
-            guard let place = store.place(id) else { return nil }
-            let rows = store.visits.filter { $0.placeID == id }
-            let verified = rows.contains { $0.verification == .verified }
-            let date = rows.map(\.visitedAt).max().map(SaveInkClock.shortDate) ?? ""
+            guard let place = store.place(id), let latest = store.latestVisit(for: id) else { return nil }
+            let count = store.visitCount(for: id)
+            let verified = store.verifiedCount(for: id) > 0
+            let date = SaveInkClock.shortDate(latest.visitedAt)
             let title = verified ? "\(place.name)・\(place.street)" : languageSettings.localized(english: "\(place.name) · Unverified", traditionalChinese: "\(place.name)・未驗證")
             return (
                 placeID: id,
                 mark: verified ? "✓" : "△",
                 title: title,
-                trailing: languageSettings.localized(english: "\(SaveInkSystemCopy.visitCount(rows.count, language: .english)) · \(date)", traditionalChinese: "\(rows.count) 次・\(date)")
+                trailing: languageSettings.localized(english: "\(SaveInkSystemCopy.visitCount(count, language: .english)) · \(date)", traditionalChinese: "\(count) 次・\(date)")
             )
         }
     }

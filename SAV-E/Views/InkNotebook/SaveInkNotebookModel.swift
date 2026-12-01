@@ -122,6 +122,37 @@ struct SaveInkVisitRecord: Codable, Equatable, Identifiable {
     var anomaly: SaveInkAnomaly?
 }
 
+/// Offsets belong to exactly one snapshot of the visit array.
+struct SaveInkVisitIndex {
+    struct Summary {
+        var count = 0
+        var verifiedCount = 0
+        var latestOffset: Int
+    }
+
+    let byPlace: [String: Summary]
+    let stampedIDs: [String]
+
+    init(_ visits: [SaveInkVisitRecord]) {
+        var summaries: [String: Summary] = [:]
+        for (offset, visit) in visits.enumerated() {
+            var summary = summaries[visit.placeID] ?? Summary(latestOffset: offset)
+            summary.count += 1
+            if visit.verification == .verified { summary.verifiedCount += 1 }
+            if visits[summary.latestOffset].visitedAt < visit.visitedAt {
+                summary.latestOffset = offset
+            }
+            summaries[visit.placeID] = summary
+        }
+        byPlace = summaries
+        // Equal timestamps retain their first occurrence in the original array.
+        stampedIDs = summaries.values.map(\.latestOffset).sorted { lhs, rhs in
+            let left = visits[lhs].visitedAt, right = visits[rhs].visitedAt
+            return left == right ? lhs < rhs : left > right
+        }.map { visits[$0].placeID }
+    }
+}
+
 enum SaveInkAccountPurgeError: Error {
     case unreadablePlaces
 }
@@ -633,7 +664,16 @@ final class SaveInkScriptedLocator: SaveInkLocating {
 
 @MainActor
 final class SaveInkNotebookStore: ObservableObject {
-    @Published private(set) var visits: [SaveInkVisitRecord]
+    @Published private(set) var visits: [SaveInkVisitRecord] {
+        didSet { cachedVisitIndex = nil }
+    }
+    private var cachedVisitIndex: SaveInkVisitIndex?
+    private var visitIndex: SaveInkVisitIndex {
+        if let cachedVisitIndex { return cachedVisitIndex }
+        let index = SaveInkVisitIndex(visits)
+        cachedVisitIndex = index
+        return index
+    }
     @Published private(set) var places: [SaveInkPlace]
     @Published var path: [SaveInkRoute] = []
     @Published var sheet: SaveInkSheet?
@@ -842,11 +882,11 @@ final class SaveInkNotebookStore: ObservableObject {
     }
 
     func verifiedCount(for placeID: String) -> Int {
-        visits.filter { $0.placeID == placeID && $0.verification == .verified }.count
+        visitIndex.byPlace[placeID]?.verifiedCount ?? 0
     }
 
     func visitCount(for placeID: String) -> Int {
-        visits.filter { $0.placeID == placeID }.count
+        visitIndex.byPlace[placeID]?.count ?? 0
     }
 
     func homeSummary(count: Int, language: AppLanguage = .traditionalChinese) -> String {
@@ -879,15 +919,11 @@ final class SaveInkNotebookStore: ObservableObject {
     }
 
     func stampedPlaceIDs() -> [String] {
-        var seen: [String] = []
-        for visit in visits.sorted(by: { $0.visitedAt > $1.visitedAt }) where !seen.contains(visit.placeID) {
-            seen.append(visit.placeID)
-        }
-        return seen
+        visitIndex.stampedIDs
     }
 
     func latestVisit(for placeID: String) -> SaveInkVisitRecord? {
-        visits.filter { $0.placeID == placeID }.max { $0.visitedAt < $1.visitedAt }
+        visitIndex.byPlace[placeID].map { visits[$0.latestOffset] }
     }
 
     func checkIn(placeID: String) async {
