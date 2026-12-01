@@ -9470,7 +9470,14 @@ final class SAVEAnalysisTransportTests: XCTestCase {
         GoogleMapsPlatformAvailability.updateTerritory(regionCode: "TW")
         defer { GoogleMapsPlatformAvailability.updateTerritory(regionCode: nil) }
         let result = #"{"status":"OK","results":[{"place_id":"fixture","name":"Fixture","geometry":{"location":{"lat":25.03,"lng":121.56}}}]}"#
-        AnalysisRequestURLProtocol.handler = { _ in (200, result) }
+        let directResult = #"{"places":[{"id":"direct-fixture","displayName":{"text":"Direct fixture"},"location":{"latitude":25.03,"longitude":121.56}}]}"#
+        AnalysisRequestURLProtocol.handler = { request in
+            switch request.url?.host {
+            case "analysis.test": return (200, result)
+            case "places.googleapis.com": return (200, directResult)
+            default: throw URLError(.unsupportedURL)
+            }
+        }
         let places = GooglePlacesService(apiKey: "REPLACE_ME", session: session(), apiBaseURL: "https://analysis.test",
             accessTokenProvider: { "synthetic-token" })
         let context = SAVEAnalysisContext(id: UUID())
@@ -9484,9 +9491,12 @@ final class SAVEAnalysisTransportTests: XCTestCase {
         XCTAssertNil(request.url?.query)
         let ordinary = GooglePlacesService(apiKey: "synthetic-key", session: session(), apiBaseURL: "https://analysis.test",
             accessTokenProvider: { XCTFail("Ordinary search must keep its route"); return "unused" })
-        _ = try await ordinary.searchPlace(query: "Fixture", near: nil)
+        let directMatches = try await ordinary.searchPlace(query: "Fixture", near: nil)
+        XCTAssertEqual(directMatches.first?.id, "direct-fixture")
         let unscoped = try XCTUnwrap(AnalysisRequestURLProtocol.requests.last)
-        XCTAssertEqual(unscoped.url?.host, "maps.googleapis.com")
+        XCTAssertEqual(unscoped.url?.host, "places.googleapis.com")
+        XCTAssertEqual(unscoped.url?.path, "/v1/places:searchText")
+        XCTAssertEqual(unscoped.httpMethod, "POST")
         XCTAssertNil(unscoped.value(forHTTPHeaderField: "x-save-analysis-id"))
     }
 
