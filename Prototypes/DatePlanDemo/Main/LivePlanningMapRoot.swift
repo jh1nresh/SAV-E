@@ -237,7 +237,7 @@ struct LivePlanningMapRoot: View {
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
                     .accessibilityHidden(destination != .saved)
-                SavvyMoseyHomeView(places: mapVM.places, onOpen: { place in
+                SavvyMoseyHomeView(places: mapVM.places, isActive: destination == .mosey && scenePhase == .active, onOpen: { place in
                     if let pin = LiveMapPlace.saved(place) { selected = pin }
                     else { onOpenSaved(place) }
                 }, onCapture: onCapture)

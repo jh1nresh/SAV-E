@@ -5,6 +5,47 @@ import XCTest
 
 @MainActor
 final class LivePlanningReviewFixtureTests: XCTestCase {
+    func testMemoryWalkCycleProperties() {
+        for walking in [false, true] {
+            for active in [false, true] {
+                for reduceMotion in [false, true] {
+                    var seen = Set<Int>()
+                    for tick in 0..<1200 {
+                        let frame = MoseyWalkCycle.frame(at: Double(tick) / 100,
+                            walking: walking, active: active, reduceMotion: reduceMotion)
+                        if walking && active && !reduceMotion {
+                            XCTAssertNotNil(frame)
+                            if let frame { XCTAssertTrue((0..<8).contains(frame)); seen.insert(frame) }
+                        } else { XCTAssertNil(frame) }
+                    }
+                    if walking && active && !reduceMotion { XCTAssertEqual(seen.count, 8) }
+                }
+            }
+        }
+        for time in [Double.nan, .infinity, -.infinity, -1] {
+            XCTAssertNil(MoseyWalkCycle.frame(at: time, walking: true, active: true, reduceMotion: false))
+        }
+    }
+
+    func testMemoryScrollSelectionProperties() {
+        for count in [0, 1, 2, 12, 1000] {
+            for width in [CGFloat(164), 320, 768, 10000] {
+                var previous = 0
+                for offset in stride(from: CGFloat(-200), through: width + 200, by: 7) {
+                    let index = MoseyScrollSample(offset: offset, travel: width).index(count: count)
+                    if count == 0 { XCTAssertNil(index) }
+                    else if let index {
+                        XCTAssertTrue((0..<count).contains(index))
+                        XCTAssertGreaterThanOrEqual(index, previous)
+                        previous = index
+                    } else { XCTFail("Nonempty finite collection needs a valid index") }
+                }
+            }
+        }
+        XCTAssertEqual(MoseyScrollSample(offset: 50, travel: -20).index(count: 1), 0)
+        XCTAssertNil(MoseyScrollSample(offset: .nan, travel: 100).index(count: 3))
+    }
+
     func testRequestRequiresBothExactFlagsAndValidNamespace() {
         let flags = ["--uitest-live-review-rail", "--uitest-review-demo-offline"]
         let id = UUID()
