@@ -30,6 +30,7 @@ struct SavedGalleryWall<Photo: View>: View {
     let palette: SavedGalleryPalette
     var drawsBackdrop = true
     var roomLighting: Binding<Bool>? = nil
+    var revealedPhotos: Binding<Set<UUID>>? = nil
     let chinese: Bool
     let onOpen: (UUID) -> Void
     @ViewBuilder let photo: (SavedGalleryItem) -> Photo
@@ -43,7 +44,9 @@ struct SavedGalleryWall<Photo: View>: View {
     @State private var torchOrigin = CGPoint.zero
     @State private var wallViewport = CGRect.zero
     @State private var localLightsOn = false
-    @State private var revealedIDs: Set<UUID> = []
+    @State private var localRevealedIDs: Set<UUID> = []
+
+    private var revealedIDs: Set<UUID> { revealedPhotos?.wrappedValue ?? localRevealedIDs }
 
     private var lightsOn: Bool { roomLighting?.wrappedValue ?? localLightsOn }
 
@@ -192,16 +195,14 @@ struct SavedGalleryWall<Photo: View>: View {
             // A brief dwell reveals the whole photograph after the local spotlight.
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             guard !Task.isCancelled else { return }
-            revealedIDs.insert(id)
+            if let revealedPhotos { revealedPhotos.wrappedValue.insert(id) }
+            else { localRevealedIDs.insert(id) }
         }
         .onChange(of: torchFocused) { _, focused in
             if !focused { accessibleTarget = nil }
         }
-        .onChange(of: items.map(\.id)) { _, ids in
-            accessibleTarget = nil
-            revealedIDs.formIntersection(ids)
-        }
-        .onDisappear { accessibleTarget = nil; revealedIDs.removeAll() }
+        .onChange(of: items.map(\.id)) { _, _ in accessibleTarget = nil }
+        .onDisappear { accessibleTarget = nil; localRevealedIDs.removeAll() }
     }
 
     private func frame(_ item: SavedGalleryItem, index: Int, torchOnPhoto: Bool) -> some View {

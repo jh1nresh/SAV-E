@@ -40,6 +40,7 @@ struct LivePlanningMapRoot: View {
     @State private var tabLanding: TabLanding?
     @State private var previousRootDestination = DemoDestination.mosey
     @State private var savedLightsOn = false
+    @State private var savedRevealedPhotos: Set<UUID> = []
     @State private var savedQuery = ""
     @State private var savedTabExpanded = false
     @State private var savedSearchExpanded = false
@@ -324,8 +325,8 @@ struct LivePlanningMapRoot: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { suspendPlanning() }
         }
-        .onChange(of: ownerSubject) { _, _ in clearMapSearch(); savedLightsOn = false }
-        .onChange(of: sessionGeneration) { _, _ in clearMapSearch(); savedLightsOn = false }
+        .onChange(of: ownerSubject) { _, _ in clearMapSearch(); savedLightsOn = false; savedRevealedPhotos.removeAll() }
+        .onChange(of: sessionGeneration) { _, _ in clearMapSearch(); savedLightsOn = false; savedRevealedPhotos.removeAll() }
         .onDisappear { clearMapSearch(); atlasSheetOpen = false; atlasDrawer.dismiss(); isMounted = false; suspendPlanning(); saveOperation?.cancel() }
         .task(id: tabLanding) {
             guard let landing = tabLanding else { return }
@@ -759,7 +760,7 @@ struct LivePlanningMapRoot: View {
                 guard sessionIsCurrent else { return }
                 onOpenReview(id)
             }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery,
-            reviewOnly: reviewingClues, roomLighting: $savedLightsOn)
+            reviewOnly: reviewingClues, roomLighting: $savedLightsOn, revealedPhotos: $savedRevealedPhotos)
     }
 
     private var passport: some View {

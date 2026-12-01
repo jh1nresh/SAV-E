@@ -552,6 +552,15 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
         bulb.tap()
         XCTAssertEqual(frame.value as? String, "Illuminated", "Room lighting does not erase explored frames")
+        app.buttons["live.library.search"].tap()
+        let search = app.textFields["live.library.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: stepTimeout))
+        search.typeText("no matching saved place")
+        XCTAssertFalse(frame.exists, "The empty search tears down the gallery")
+        let closeSearch = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close search", "關閉搜尋")).firstMatch
+        closeSearch.tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(frame.value as? String, "Illuminated", "Filtering must preserve this session's explored photos")
         terminate(app)
         launch(app)
         XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))

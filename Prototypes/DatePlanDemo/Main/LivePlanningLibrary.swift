@@ -13,6 +13,7 @@ struct LivePlanningLibraryView: View {
     let onClearReviewBatch: () -> Void
     let sharedQuery: Binding<String>?
     let roomLighting: Binding<Bool>?
+    let revealedPhotos: Binding<Set<UUID>>?
     let reviewOnly: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -23,7 +24,7 @@ struct LivePlanningLibraryView: View {
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
-         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false, roomLighting: Binding<Bool>? = nil) {
+         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false, roomLighting: Binding<Bool>? = nil, revealedPhotos: Binding<Set<UUID>>? = nil) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -33,6 +34,7 @@ struct LivePlanningLibraryView: View {
         self.onOpenReview = onOpenReview
         self.onClearReviewBatch = onClearReviewBatch
         self.sharedQuery = sharedQuery
+        self.revealedPhotos = revealedPhotos
         self.roomLighting = roomLighting
         self.reviewOnly = reviewOnly
     }
@@ -145,7 +147,7 @@ struct LivePlanningLibraryView: View {
             palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
                                          ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
                                          accent: SaveBrandUI.accent, pink: SaveBrandUI.soft),
-            drawsBackdrop: false, roomLighting: roomLighting,
+            drawsBackdrop: false, roomLighting: roomLighting, revealedPhotos: revealedPhotos,
             chinese: copy("en", "zh") == "zh",
             onOpen: { id in
                 // Resolve against the current account's collection before opening.
