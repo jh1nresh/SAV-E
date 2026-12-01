@@ -48,7 +48,6 @@ struct LivePlanningMapRoot: View {
     @State private var appliedWeatherArea: PocketCityForecast.Area?
     @State private var mapForecast: PocketCityForecast.Result?
     @State private var pocketMapFailed = false
-    @State private var usesFabricMap = false
     @State private var showsFriends = false
     @State private var savedOnly = false
     @State private var creditsRequest = 0
@@ -386,19 +385,7 @@ struct LivePlanningMapRoot: View {
 
     private func mapPage(height: CGFloat) -> some View {
         ZStack {
-            if usesFabricMap {
-                if destination == .map && scenePhase == .active {
-                    SavvyFabricMapView(
-                        places: mapVM.places,
-                        autoUnfold: true,
-                        onOpenPlace: { place in
-                            if let pin = LiveMapPlace.saved(place) { selected = pin }
-                            else { onOpenSaved(place) }
-                        }
-                    )
-                    .ignoresSafeArea()
-                }
-            } else if usesFixtureMap {
+            if usesFixtureMap {
                 realMap
             } else if pocketMapFailed {
                 VStack(spacing: 12) {
@@ -747,21 +734,6 @@ struct LivePlanningMapRoot: View {
     private var mapControls: some View {
         LiveFloatingGlassGroup {
             VStack(spacing: 6) {
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
-                        usesFabricMap.toggle()
-                    }
-                } label: {
-                    Image(systemName: usesFabricMap ? "map.fill" : "square.stack.3d.up.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(usesFabricMap ? SaveBrandUI.brand : DateTheme.ink)
-                        .frame(width: 48, height: 48)
-                        .contentShape(Circle())
-                        .liveFloatingGlass(in: Circle())
-                }
-                .savvyPressFeedback()
-                .accessibilityLabel(usesFabricMap ? copy("City map", "城市地圖") : copy("Fabric map", "布料地圖"))
-                .accessibilityIdentifier("live.map.fabricToggle")
                 layerControl
                 LiveMapLocationControl(position: Binding(
                     get: { camera },
