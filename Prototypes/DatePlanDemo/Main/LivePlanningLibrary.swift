@@ -467,28 +467,42 @@ struct LiveLibraryCollection {
         let location: String
 
         @MainActor
+        private static var localityCache: [String: (region: Region?, location: String)] = [:]
+
+        @MainActor
         init(place: Place) {
             id = place.id
             self.place = place
             let address = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let cached = Self.localityCache[address] {
+                region = cached.region
+                location = cached.location
+                return
+            }
+            let resolvedRegion: Region?
+            let resolvedLocation: String
             let taiwanAddress = address.replacingOccurrences(of: "臺", with: "台")
             if let municipality = Self.taiwanMunicipality(in: taiwanAddress) {
                 let label = String(taiwanAddress[municipality])
-                region = Region(id: SaveAddressLocality.resolve(label)?.cityID ?? label, name: label)
-                location = Self.locationLabel(label, remainder: taiwanAddress[municipality.upperBound...])
+                resolvedRegion = Region(id: SaveAddressLocality.resolve(label)?.cityID ?? label, name: label)
+                resolvedLocation = Self.locationLabel(label, remainder: taiwanAddress[municipality.upperBound...])
             } else if let area = SaveAddressLocality.resolve(address),
                area.metroKey != nil || area.region != nil || area.country != nil
                 || area.label.last.map({ "市縣县都".contains($0) }) == true {
-                region = Region(id: area.cityID, name: area.label)
+                resolvedRegion = Region(id: area.cityID, name: area.label)
                 if let city = address.range(of: area.label) {
-                    location = Self.locationLabel(area.label, remainder: address[city.upperBound...])
+                    resolvedLocation = Self.locationLabel(area.label, remainder: address[city.upperBound...])
                 } else {
-                    location = area.label
+                    resolvedLocation = area.label
                 }
             } else {
-                region = nil
-                location = address
+                resolvedRegion = nil
+                resolvedLocation = address
             }
+            if Self.localityCache.count >= 2_000 { Self.localityCache.removeAll(keepingCapacity: true) }
+            Self.localityCache[address] = (resolvedRegion, resolvedLocation)
+            region = resolvedRegion
+            location = resolvedLocation
         }
 
         private static func taiwanMunicipality(in address: String) -> Range<String.Index>? {

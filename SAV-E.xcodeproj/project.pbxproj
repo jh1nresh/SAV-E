@@ -50,6 +50,7 @@
 		36711F3D00A6485778138A5C /* LivePlanningReviewFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20F33DDDA27A5FCFB4F188B0 /* LivePlanningReviewFixtureTests.swift */; };
 		54B8CE8842DA5CF8072E364F /* LivePlanningSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 265604D05D5006242E5C058B /* LivePlanningSurfaceTests.swift */; };
 		57E0F4C69AA62D316B0EE2FE /* LivePublicDiscoveryDataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25A8F38EDD50D9E66C89C6E5 /* LivePublicDiscoveryDataTests.swift */; };
+		A9E4F1B2C3D5061728394A5C /* LivePlanningInvariantPropertyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E4F1B2C3D5061728394A5B /* LivePlanningInvariantPropertyTests.swift */; };
 		17318F89C375E87F1E1ED29D /* LiveSourcePostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 252BEDB6656358433823BE96 /* LiveSourcePostTests.swift */; };
 		D815E83BDF03E54AC233EF5D /* LivePublicDiscoveryModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E16BAF563220BD6D8AF6DA72 /* LivePublicDiscoveryModelTests.swift */; };
 		CD9D954ED2419AE39C61E3F0 /* LivePublicGuideModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6967B34E702DB05E41E6592C /* LivePublicGuideModelTests.swift */; };
@@ -454,6 +455,7 @@
 		20F33DDDA27A5FCFB4F188B0 /* LivePlanningReviewFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePlanningReviewFixtureTests.swift; path = "Tests/SAVETests/LivePlanningReviewFixtureTests.swift"; sourceTree = SOURCE_ROOT; };
 		265604D05D5006242E5C058B /* LivePlanningSurfaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePlanningSurfaceTests.swift; path = "Tests/SAVETests/LivePlanningSurfaceTests.swift"; sourceTree = SOURCE_ROOT; };
 		25A8F38EDD50D9E66C89C6E5 /* LivePublicDiscoveryDataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePublicDiscoveryDataTests.swift; path = "Tests/SAVETests/LivePublicDiscoveryDataTests.swift"; sourceTree = SOURCE_ROOT; };
+		A9E4F1B2C3D5061728394A5B /* LivePlanningInvariantPropertyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePlanningInvariantPropertyTests.swift; path = "Tests/SAVETests/LivePlanningInvariantPropertyTests.swift"; sourceTree = SOURCE_ROOT; };
 		252BEDB6656358433823BE96 /* LiveSourcePostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LiveSourcePostTests.swift; path = "Tests/SAVETests/LiveSourcePostTests.swift"; sourceTree = SOURCE_ROOT; };
 		E16BAF563220BD6D8AF6DA72 /* LivePublicDiscoveryModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePublicDiscoveryModelTests.swift; path = "Tests/SAVETests/LivePublicDiscoveryModelTests.swift"; sourceTree = SOURCE_ROOT; };
 		6967B34E702DB05E41E6592C /* LivePublicGuideModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePublicGuideModelTests.swift; path = "Tests/SAVETests/LivePublicGuideModelTests.swift"; sourceTree = SOURCE_ROOT; };
@@ -775,6 +777,7 @@
 				265604D05D5006242E5C058B /* LivePlanningSurfaceTests.swift */,
 				BBD4285C523AAF94F17173BC /* LivePublicDiscoveryData.swift */,
 				25A8F38EDD50D9E66C89C6E5 /* LivePublicDiscoveryDataTests.swift */,
+				A9E4F1B2C3D5061728394A5B /* LivePlanningInvariantPropertyTests.swift */,
 				252BEDB6656358433823BE96 /* LiveSourcePostTests.swift */,
 				A830D4642E85E6055D3D73B3 /* LivePublicDiscoveryModel.swift */,
 				E16BAF563220BD6D8AF6DA72 /* LivePublicDiscoveryModelTests.swift */,
@@ -1887,6 +1890,7 @@
 				36711F3D00A6485778138A5C /* LivePlanningReviewFixtureTests.swift in Sources */,
 				54B8CE8842DA5CF8072E364F /* LivePlanningSurfaceTests.swift in Sources */,
 				57E0F4C69AA62D316B0EE2FE /* LivePublicDiscoveryDataTests.swift in Sources */,
+				A9E4F1B2C3D5061728394A5C /* LivePlanningInvariantPropertyTests.swift in Sources */,
 				17318F89C375E87F1E1ED29D /* LiveSourcePostTests.swift in Sources */,
 				D815E83BDF03E54AC233EF5D /* LivePublicDiscoveryModelTests.swift in Sources */,
 				CD9D954ED2419AE39C61E3F0 /* LivePublicGuideModelTests.swift in Sources */,
