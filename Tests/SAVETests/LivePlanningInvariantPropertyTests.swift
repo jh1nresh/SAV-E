@@ -1,4 +1,5 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+import Foundation
 import XCTest
 @testable import SAVE
 
@@ -18,15 +19,10 @@ final class LivePlanningInvariantPropertyTests: XCTestCase {
             let unit = Double(next() >> 11) * (1.0 / Double(1 << 53))
             return range.lowerBound + unit * (range.upperBound - range.lowerBound)
         }
-        mutating func int(in range: ClosedRange<Int>) -> Int {
-            let span = UInt64(range.upperBound - range.lowerBound + 1)
-            return range.lowerBound + Int(next() % span)
-        }
     }
 
     /// Regression + property test: Eastern/Western Hemisphere symmetry and valid [-180, 180] bounds.
     func testViewportMapRegionBoundsAndHemisphereSymmetry() {
-        // Explicit regression for the previously broken Eastern Hemisphere counterexample.
         let eastern = LivePublicDiscoveryViewport.mapRegion(
             latitude: 25.04, longitude: 90, latitudeSpan: 10, longitudeSpan: 180
         )
@@ -59,7 +55,6 @@ final class LivePlanningInvariantPropertyTests: XCTestCase {
             XCTAssertTrue((-90...90).contains(vp.south))
             XCTAssertTrue((-90...90).contains(vp.north))
             XCTAssertLessThan(vp.south, vp.north)
-            // Center point must always be contained in its own viewport.
             XCTAssertTrue(vp.contains(latitude: lat, longitude: lon))
         }
     }
@@ -107,13 +102,27 @@ final class LivePlanningInvariantPropertyTests: XCTestCase {
         ]
         let places = addresses.enumerated().map { idx, addr in
             Place(
-                id: UUID(),
+                id: UUID(uuidString: "00000000-0000-4000-8000-00000000010\(idx)")!,
                 name: "Spot \(idx)",
                 address: addr,
                 latitude: 25.03 + Double(idx) * 0.01,
                 longitude: 121.54 + Double(idx) * 0.01,
-                category: .cafe, status: .wantToGo, sourcePlatform: .other,
-                createdAt: Date(timeIntervalSince1970: 1_800_000_000)
+                googlePlaceId: nil,
+                category: .cafe,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .other,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000)
             )
         }
         let first = LiveLibraryCollection(places: places, query: "大安", regionID: nil, category: nil)
