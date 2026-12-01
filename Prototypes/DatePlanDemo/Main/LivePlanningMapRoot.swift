@@ -422,7 +422,8 @@ struct LivePlanningMapRoot: View {
 
                 }
             }
-            .padding(.horizontal, 24).padding(.top, 64).padding(.bottom, 82)
+            // The root safeAreaInset already reserves the dock height.
+            .padding(.horizontal, 24).padding(.top, 64).padding(.bottom, 8)
             if destination == .map, let detail = atlasDrawer.detail {
                 LiveAtlasPlaceDrawer(detail: detail, drawer: atlasDrawer, currentSession: currentSession, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration, maxHeight: min(height * 0.56, 530))
                     .padding(.horizontal, 12).padding(.bottom, 6)
