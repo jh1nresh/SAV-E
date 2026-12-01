@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct SavvyMoseyHomeView: View {
     let places: [Place]
+    let isActive: Bool
     let onOpen: (Place) -> Void
     let onCapture: () -> Void
 
@@ -11,8 +12,8 @@ struct SavvyMoseyHomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var activePlaceID: UUID?
-    @State private var scrollProgress: CGFloat = 0
-    @State private var lastScrollProgress: CGFloat = 0
+    @State private var viewportWidth: CGFloat = 0
+    @State private var lastScrollOffset: CGFloat?
     @State private var isWalking = false
     @State private var walkingLeft = false
     @State private var settleTask: Task<Void, Never>?
@@ -40,7 +41,9 @@ struct SavvyMoseyHomeView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let memories = visitedPlaces
+        let activePlace = memories.first(where: { $0.id == activePlaceID }) ?? memories.first
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(copy("Your\nwalk", "你的\n散步"))
@@ -55,7 +58,7 @@ struct SavvyMoseyHomeView: View {
                 // Mosey signature red-bordered sneaker/footprint stamp badge
                 Button {
                     if let first = visitedPlaces.first {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.65)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.65)) {
                             activePlaceID = first.id
                         }
                     }
@@ -77,7 +80,7 @@ struct SavvyMoseyHomeView: View {
                 .savvyPressFeedback()
             }
 
-            if visitedPlaces.isEmpty {
+            if memories.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Image(systemName: "figure.walk")
                         .font(.title2)
@@ -107,129 +110,123 @@ struct SavvyMoseyHomeView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .center, spacing: 10) {
-                        ForEach(Array(visitedPlaces.enumerated()), id: \.element.id) { idx, place in
+                        ForEach(Array(memories.enumerated()), id: \.element.id) { idx, place in
                             moseyCard(place, index: idx)
-                            if idx < visitedPlaces.count - 1 {
+                            if idx < memories.count - 1 {
                                 moseyStickerAccent(index: idx)
                             }
                         }
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 16)
-                    .background(GeometryReader { g in
-                        let minX = g.frame(in: .named("mosey.scroll")).minX
-                        let maxSpan = max(1, g.size.width - 320)
-                        Color.clear.preference(key: MoseyScrollProgressKey.self, value: min(1, max(0, -minX / maxSpan)))
-                    })
+                    .onGeometryChange(for: MoseyScrollSample.self) { geometry in
+                        MoseyScrollSample(offset: -geometry.frame(in: .named("mosey.scroll")).minX,
+                                          travel: geometry.size.width - viewportWidth)
+                    } action: { sample in
+                        guard isActive, viewportWidth > 0 else { return }
+                        defer { lastScrollOffset = sample.offset }
+                        guard let previous = lastScrollOffset,
+                              abs(sample.offset - previous) > 0.25 else { return }
+                        walkingLeft = sample.offset < previous
+                        if let index = sample.index(count: memories.count) {
+                            activePlaceID = memories[index].id
+                        }
+                        isWalking = true
+                        settleTask?.cancel()
+                        settleTask = Task { @MainActor in
+                            do { try await Task.sleep(for: .seconds(0.22)) }
+                            catch { return }
+                            guard !Task.isCancelled else { return }
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                                isWalking = false
+                            }
+                        }
+                    }
                 }
                 .coordinateSpace(name: "mosey.scroll")
-                .onPreferenceChange(MoseyScrollProgressKey.self) { newProgress in
-                    let delta = newProgress - lastScrollProgress
-                    guard abs(delta) > 0.002 else { return }
-                    walkingLeft = delta < 0
-                    lastScrollProgress = newProgress
-                    scrollProgress = newProgress
-
-                    if !visitedPlaces.isEmpty {
-                        let maxIdx = max(0, visitedPlaces.count - 1)
-                        let activeIdx = min(maxIdx, max(0, Int(round(newProgress * CGFloat(maxIdx)))))
-                        activePlaceID = visitedPlaces[activeIdx].id
-                    }
-
-                    if !isWalking {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                            isWalking = true
-                        }
-                    }
-
-                    settleTask?.cancel()
-                    settleTask = Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(0.22))
-                        guard !Task.isCancelled else { return }
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.72)) {
-                            isWalking = false
-                        }
-                    }
+                .accessibilityIdentifier("live.mosey.cards")
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    viewportWidth = width
+                    lastScrollOffset = nil
+                    stopWalking()
                 }
                 Spacer(minLength: 0)
             }
 
-            // Bottom Mosey Ground Line + Comic Speech Bubble + Horizontally Centered Walking Character
-            TimelineView(.animation(paused: !isWalking || reduceMotion)) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                let stepBob: CGFloat = (isWalking && !reduceMotion) ? (1 - cos(t * 14.0)) * 2.4 : 0
-                let stepTilt: Double = (isWalking && !reduceMotion) ? sin(t * 7.0) * 3.0 : 0
-                let activePlace = visitedPlaces.first(where: { $0.id == activePlaceID }) ?? visitedPlaces.first
-
-                GeometryReader { geo in
-                    ZStack(alignment: .bottom) {
-                        // Solid black ground line + dashed ruler ticks underneath
-                        VStack(spacing: 6) {
-                            Rectangle()
-                                .fill(SaveBrandUI.ink)
-                                .frame(height: 2)
-                            Path { p in
-                                for x in stride(from: CGFloat(12), to: geo.size.width - 12, by: 26) {
-                                    p.move(to: CGPoint(x: x, y: 0))
-                                    p.addLine(to: CGPoint(x: x + 10, y: 0))
-                                }
-                            }
-                            .stroke(SaveBrandUI.muted.opacity(0.45), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            // Keep the frame clock inside the walker, outside the collection/date work.
+            GeometryReader { geo in
+                ZStack(alignment: .bottom) {
+                    // Solid black ground line + dashed ruler ticks underneath
+                    VStack(spacing: 6) {
+                        Rectangle()
+                            .fill(SaveBrandUI.ink)
                             .frame(height: 2)
-                        }
-                        .padding(.bottom, 2)
-
-                        VStack(alignment: .center, spacing: 4) {
-                            if !isWalking, let active = activePlace {
-                                Button {
-                                    onOpen(active)
-                                } label: {
-                                    VStack(spacing: 0) {
-                                        HStack(spacing: 5) {
-                                            Text(active.name)
-                                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                                .lineLimit(1)
-                                            Text("→")
-                                                .font(.system(size: 12, weight: .bold))
-                                        }
-                                        .foregroundStyle(SaveBrandUI.ink)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .stroke(SaveBrandUI.ink, lineWidth: 2)
-                                        )
-                                        MoseyBubbleTail()
-                                            .fill(SaveBrandUI.surface)
-                                            .overlay(MoseyBubbleTail().stroke(SaveBrandUI.ink, lineWidth: 2))
-                                            .frame(width: 14, height: 8)
-                                    }
-                                }
-                                .savvyPressFeedback()
-                                .transition(.scale(scale: 0.85, anchor: .bottom).combined(with: .opacity))
+                        Path { p in
+                            for x in stride(from: CGFloat(12), to: geo.size.width - 12, by: 26) {
+                                p.move(to: CGPoint(x: x, y: 0))
+                                p.addLine(to: CGPoint(x: x + 10, y: 0))
                             }
-
-                            Image("GalleryGuide")
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 62, height: 88)
-                                .scaleEffect(x: walkingLeft ? -1 : 1, y: 1, anchor: .bottom)
-                                .rotationEffect(.degrees(stepTilt), anchor: .bottom)
-                                .offset(y: -stepBob)
                         }
-                        .frame(maxWidth: .infinity, alignment: .bottom)
-                        .offset(y: -8)
+                        .stroke(SaveBrandUI.muted.opacity(0.45), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .frame(height: 2)
                     }
+                    .padding(.bottom, 2)
+
+                    VStack(alignment: .center, spacing: 4) {
+                        if !isWalking || reduceMotion, let active = activePlace {
+                            Button {
+                                onOpen(active)
+                            } label: {
+                                VStack(spacing: 0) {
+                                    HStack(spacing: 5) {
+                                        Text(active.name)
+                                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                            .lineLimit(1)
+                                        Text("→")
+                                            .font(.system(size: 12, weight: .bold))
+                                    }
+                                    .foregroundStyle(SaveBrandUI.ink)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(SaveBrandUI.ink, lineWidth: 2)
+                                    )
+                                    MoseyBubbleTail()
+                                        .fill(SaveBrandUI.surface)
+                                        .overlay(MoseyBubbleTail().stroke(SaveBrandUI.ink, lineWidth: 2))
+                                        .frame(width: 14, height: 8)
+                                }
+                            }
+                            .savvyPressFeedback()
+                            .accessibilityIdentifier("live.mosey.caption")
+                            .transition(reduceMotion ? .identity : .opacity)
+                        }
+
+                        MoseyWalker(isWalking: isWalking, walkingLeft: walkingLeft,
+                                    isActive: isActive, reduceMotion: reduceMotion)
+                            .frame(width: 112, height: 146)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .bottom)
+                    .offset(y: -8)
                 }
-                .frame(height: 132)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
             }
+            .frame(height: 190)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.mosey")
-        .onDisappear {
-            settleTask?.cancel()
-            settleTask = nil
+        .onChange(of: isActive) { _, active in
+            if !active { stopWalking(); lastScrollOffset = nil }
         }
+        .onDisappear { stopWalking() }
+    }
+
+    private func stopWalking() {
+        settleTask?.cancel()
+        settleTask = nil
+        isWalking = false
     }
 
     @ViewBuilder
@@ -325,8 +322,54 @@ nonisolated private struct MoseyBubbleTail: Shape {
     }
 }
 
-nonisolated private struct MoseyScrollProgressKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+// Offsets stay in points: the walking trigger must not shrink with collection size.
+nonisolated struct MoseyScrollSample: Equatable {
+    let offset: CGFloat
+    let travel: CGFloat
+
+    func index(count: Int) -> Int? {
+        guard count > 0, offset.isFinite, travel.isFinite else { return nil }
+        let progress = travel > 0 ? min(1, max(0, offset / travel)) : 0
+        return min(count - 1, max(0, Int((progress * CGFloat(count - 1)).rounded())))
+    }
+}
+
+nonisolated enum MoseyWalkCycle {
+    static let frameCount = 8
+    static let frameDuration = 1.0 / 12
+
+    static func frame(at time: TimeInterval, walking: Bool, active: Bool, reduceMotion: Bool) -> Int? {
+        guard walking, active, !reduceMotion, time.isFinite, time >= 0 else { return nil }
+        let cycle = time.truncatingRemainder(dividingBy: Double(frameCount) * frameDuration)
+        return min(frameCount - 1, Int(cycle / frameDuration))
+    }
+}
+
+// Selected photo-outfit character: registered idle plus eight walking poses.
+private struct MoseyWalker: View {
+    @Environment(\.appLanguageSettings) private var language
+    let isWalking: Bool
+    let walkingLeft: Bool
+    let isActive: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: MoseyWalkCycle.frameDuration,
+                                paused: !isWalking || !isActive || reduceMotion)) { timeline in
+            let frame = MoseyWalkCycle.frame(at: timeline.date.timeIntervalSinceReferenceDate,
+                                            walking: isWalking, active: isActive, reduceMotion: reduceMotion)
+            Image(frame.map { String(format: "MemoryWalkerWalk%02d", $0) } ?? "MemoryWalkerIdle")
+                .resizable()
+                .scaledToFit()
+                .scaleEffect(x: walkingLeft && !reduceMotion ? -1 : 1, y: 1)
+                .transaction { $0.animation = nil }
+                .accessibilityHidden(false)
+                .accessibilityLabel(language.localized(english: "Memory walking illustration", traditionalChinese: "記憶散步插畫"))
+                .accessibilityValue(isWalking && isActive && !reduceMotion
+                    ? language.localized(english: "Walking", traditionalChinese: "走路中")
+                    : language.localized(english: "Standing", traditionalChinese: "站立"))
+                .accessibilityIdentifier("live.mosey.walker")
+        }
+    }
 }
 #endif

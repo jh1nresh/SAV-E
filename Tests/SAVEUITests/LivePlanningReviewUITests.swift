@@ -1,8 +1,60 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
 import XCTest
+import UIKit
 
 /// Actual ContentView/root/canonical modal rail; all input and screenshots are explicitly synthetic.
 final class LivePlanningReviewUITests: SAVEUITestCase {
+
+    @MainActor
+    func testMemoryWalkFollowsCardsAndStopsWithoutChangingTabs() throws {
+        try verifyMemoryWalk(reduceMotion: false)
+    }
+
+    @MainActor
+    func testMemoryWalkReducedMotionKeepsStandingPose() throws {
+        try verifyMemoryWalk(reduceMotion: true)
+    }
+
+    @MainActor
+    private func verifyMemoryWalk(reduceMotion: Bool) throws {
+        executionTimeAllowance = 240
+        let original = UIAccessibility.isReduceMotionEnabled
+        addTeardownBlock { @MainActor in
+            if UIAccessibility.isReduceMotionEnabled != original { try self.setSystemReduceMotion(original) }
+        }
+        if original != reduceMotion { try setSystemReduceMotion(reduceMotion) }
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-reviewed-venue-posts"], launchEnvironment: [
+                "SAVE_UI_TEST_STORAGE_ID": UUID().uuidString,
+                "SAVE_UI_TEST_MEMORY_WALK": "1"
+            ])
+        launch(app)
+        let walker = app.descendants(matching: .any)["live.mosey.walker"].firstMatch
+        guard walker.waitForExistence(timeout: stepTimeout) else {
+            print(app.debugDescription)
+            XCTFail("The rendered walker must expose its image accessibility identifier")
+            return
+        }
+        XCTAssertEqual(walker.value as? String, "Standing")
+        let caption = app.buttons["live.mosey.caption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: stepTimeout))
+        let initialCaption = caption.label
+        attach(app, name: reduceMotion ? "memory-reduced-idle" : "memory-walk-idle")
+        let cards = app.scrollViews["live.mosey.cards"]
+        XCTAssertTrue(cards.exists)
+        cards.swipeLeft(velocity: .slow)
+        cards.swipeLeft(velocity: .slow)
+        XCTAssertTrue(caption.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(caption.isHittable, "Card drags must keep the Memory caption reachable")
+        XCTAssertNotEqual(caption.label, initialCaption)
+        XCTAssertEqual(walker.value as? String, "Standing")
+        attach(app, name: reduceMotion ? "memory-reduced-scrolled" : "memory-walk-scrolled")
+        cards.swipeRight(velocity: .slow)
+        app.buttons["demo.tab.saved"].tap()
+        app.buttons["demo.tab.mosey"].tap()
+        XCTAssertTrue(caption.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(walker.value as? String, "Standing")
+    }
 
 
     @MainActor
