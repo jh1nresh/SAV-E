@@ -289,13 +289,6 @@ struct LivePlanningMapRoot: View {
             if next == .passport, old != .passport { previousRootDestination = old }
             if next != .saved { savedSearchFocused = false; savedSearchExpanded = false; savedTabExpanded = false }
         }
-        .onChange(of: savedSearchFocused) { _, focused in
-            if !focused && savedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
-                    savedSearchExpanded = false
-                }
-            }
-        }
         .onChange(of: showsFriends) { _, enabled in
             if !enabled {
                 lifecycleRevision &+= 1
@@ -952,6 +945,13 @@ struct LivePlanningMapRoot: View {
                     .accessibilityIdentifier("live.library.add")
             }
             .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: isSavedSearchOpen)
+            .onChange(of: savedSearchFocused) { _, focused in
+                if !focused && savedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
+                        savedSearchExpanded = false
+                    }
+                }
+            }
         }
     }
 
