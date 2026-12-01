@@ -132,6 +132,7 @@ struct LivePlanningLibraryView: View {
             return SavedGalleryItem(
                 id: entry.id,
                 title: entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name,
+                regionName: entry.region?.name,
                 location: entry.location.isEmpty ? copy("Location unavailable", "暫無位置資訊") : entry.location,
                 symbol: entry.place.category.iconName, photoURL: source.url,
                 aspectRatio: bundled?.aspectRatio ?? 1.08,
@@ -156,9 +157,6 @@ struct LivePlanningLibraryView: View {
     private func collectionHeader(_ collection: LiveLibraryCollection) -> some View {
         let filtering = regionID != nil || category != nil
         return HStack(spacing: 8) {
-            Text(copy("Everything", "全部收藏"))
-                .font(.system(.title2, design: .rounded, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             if !collection.regions.isEmpty || !collection.categories.isEmpty {
                 Menu {

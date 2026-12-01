@@ -37,7 +37,6 @@ struct LivePlanningMapRoot: View {
     @StateObject private var plan: LiveRoutePlan
     @StateObject private var discovery: LivePublicDiscoveryModel
     @State private var destination = DemoDestination.saved
-    @State private var galleryLightsOn = true
     @State private var tabLanding: TabLanding?
     @State private var previousRootDestination = DemoDestination.saved
     @State private var savedQuery = ""
@@ -223,7 +222,7 @@ struct LivePlanningMapRoot: View {
                 savedPage
                     .padding(.horizontal, 24).padding(.top, savedTabExpanded ? 112 : 62).padding(.bottom, 82)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(DateTheme.canvas.ignoresSafeArea())
+                    .background(Color(red: 0.06, green: 0.09, blue: 0.18).ignoresSafeArea())
                     .offset(x: destination == .map ? -geometry.size.width : 0)
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
@@ -271,12 +270,12 @@ struct LivePlanningMapRoot: View {
             reviewingClues = true
             savedTabExpanded = false
         }
-        .preferredColorScheme(destination == .saved && !galleryLightsOn ? .dark : nil)
+        .preferredColorScheme(destination == .saved ? .dark : nil)
         .onChange(of: destination) { old, next in
             if next == .map { hasOpenedMap = true }
             else { atlasSheetOpen = false; atlasDrawer.dismiss() }
             if next == .passport, old != .passport { previousRootDestination = old }
-            if next != .saved { savedSearchFocused = false; galleryLightsOn = true; savedTabExpanded = false }
+            if next != .saved { savedSearchFocused = false; savedTabExpanded = false }
         }
         .onChange(of: showsFriends) { _, enabled in
             if !enabled {
@@ -556,20 +555,7 @@ struct LivePlanningMapRoot: View {
                         rootButton(.map, title: copy("Map", "地圖"))
                     }
                     Spacer(minLength: 0)
-                    if destination == .saved {
-                        Button { galleryLightsOn.toggle() } label: {
-                            Image(systemName: galleryLightsOn ? "lightbulb.fill" : "lightbulb")
-                                .font(.title3)
-                                .foregroundStyle(SaveBrandUI.accent)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Circle())
-                                .liveFloatingGlass(in: Circle())
-                        }
-                        .savvyPressFeedback()
-                        .accessibilityLabel(galleryLightsOn ? copy("Turn lights off", "關燈") : copy("Turn lights on", "開燈"))
-                        .accessibilityValue(galleryLightsOn ? "On" : "Off")
-                        .accessibilityIdentifier("gallery.roomSwitch")
-                    } else if destination == .map, !usesFixtureMap {
+                    if destination == .map, !usesFixtureMap {
                         LiveMapWeatherCard(area: weatherArea,
                                            forecast: appliedWeatherArea == weatherArea ? mapForecast : nil)
                             .id(weatherArea)
@@ -763,7 +749,7 @@ struct LivePlanningMapRoot: View {
             onOpenReview: { id in
                 guard sessionIsCurrent else { return }
                 onOpenReview(id)
-            }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery, galleryLights: $galleryLightsOn,
+            }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery, galleryLights: .constant(false),
             reviewOnly: reviewingClues)
     }
 
