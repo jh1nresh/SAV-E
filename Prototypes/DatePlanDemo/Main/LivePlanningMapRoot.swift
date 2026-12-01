@@ -228,7 +228,6 @@ struct LivePlanningMapRoot: View {
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
                     .accessibilityHidden(destination != .saved)
-                    .simultaneousGesture(pageSwipe)
                 SavvyMoseyHomeView(places: mapVM.places, onOpen: { place in
                     if let pin = LiveMapPlace.saved(place) { selected = pin }
                     else { onOpenSaved(place) }
@@ -388,15 +387,17 @@ struct LivePlanningMapRoot: View {
     private func mapPage(height: CGFloat) -> some View {
         ZStack {
             if usesFabricMap {
-                SavvyFabricMapView(
-                    places: mapVM.places,
-                    autoUnfold: true,
-                    onOpenPlace: { place in
-                        if let pin = LiveMapPlace.saved(place) { selected = pin }
-                        else { onOpenSaved(place) }
-                    }
-                )
-                .ignoresSafeArea()
+                if destination == .map && scenePhase == .active {
+                    SavvyFabricMapView(
+                        places: mapVM.places,
+                        autoUnfold: true,
+                        onOpenPlace: { place in
+                            if let pin = LiveMapPlace.saved(place) { selected = pin }
+                            else { onOpenSaved(place) }
+                        }
+                    )
+                    .ignoresSafeArea()
+                }
             } else if usesFixtureMap {
                 realMap
             } else if pocketMapFailed {

@@ -184,7 +184,7 @@ struct SavedGalleryWall<Photo: View>: View {
             onOpen(item.id)
         } label: {
             VStack(spacing: 4) {
-                GalleryPictureLight(lit: illuminated || activeFrame == item.id, palette: palette)
+                GalleryPictureLight(lit: item.markedVisited, palette: palette)
                     .frame(width: 44, height: 14).accessibilityHidden(true)
                 Color.clear.aspectRatio(ratio, contentMode: .fit)
                     .overlay {

@@ -17,7 +17,7 @@ struct SavvyFabricPin: Identifiable, Equatable, Sendable {
 
     static func fromPlaces(_ places: [Place]) -> [SavvyFabricPin] {
         let located = places.filter { $0.latitude != nil && $0.longitude != nil }
-        guard !located.isEmpty else { return fallbackTaipei }
+        guard !located.isEmpty else { return [] }
 
         let lats = located.compactMap(\.latitude)
         let lons = located.compactMap(\.longitude)
@@ -46,12 +46,7 @@ struct SavvyFabricPin: Identifiable, Equatable, Sendable {
         }
     }
 
-    static let fallbackTaipei: [SavvyFabricPin] = [
-        SavvyFabricPin(id: "dtf", placeID: nil, name: "Din Tai Fung", subtitle: "Yongkang St · 0.0 km", description: "Steamed dumplings and tea before walking east.", u: 0.34, v: 0.52, labelOnLeft: false),
-        SavvyFabricPin(id: "qingtian", placeID: nil, name: "Qingtian 76", subtitle: "Qingtian St · 0.8 km", description: "Quiet Japanese-era wooden house shaded by banyan trees.", u: 0.48, v: 0.62, labelOnLeft: false),
-        SavvyFabricPin(id: "chifeng", placeID: nil, name: "Chifeng St", subtitle: "Datong · 3.4 km", description: "Independent bookshops, coffee roasters, and vintage lanes.", u: 0.28, v: 0.28, labelOnLeft: true),
-        SavvyFabricPin(id: "songshan", placeID: nil, name: "Songshan Park", subtitle: "Xinyi · 4.9 km", description: "Tobacco factory courtyard & evening design walk.", u: 0.72, v: 0.44, labelOnLeft: false),
-    ]
+
 }
 
 // MARK: - Woven Plum-Indigo Fabric Textures (SaveBrandUI Palette)
@@ -750,6 +745,17 @@ private struct SavvyFabricSceneView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: SCNView, context: Context) {}
+
+    static func dismantleUIView(_ view: SCNView, coordinator: SavvyClothCoordinator) {
+        view.isPlaying = false
+        view.delegate = nil
+        view.scene = nil
+        coordinator.onPinScreenUpdate = nil
+        coordinator.onSelectPin = nil
+        coordinator.onToggleUnfold = nil
+        coordinator.onDismissPopover = nil
+        coordinator.onPeelRelease = nil
+    }
 }
 
 // MARK: - SwiftUI Fabric Map View (Embedded in Saved Screen & Fullscreen)
@@ -930,6 +936,14 @@ struct SavvyFabricMapView: View {
                         .padding(.bottom, embedded ? 10 : 34)
                 }
             }
+            .onChange(of: resolvedPins) { _, pins in
+                guard let coordinator else { return }
+                selectedPin = pins.first { $0.id == selectedPin?.id } ?? pins.first
+                coordinator.selectedPin = selectedPin
+                showPopover = false
+                pinVisible = false
+                coordinator.rebuildMaterials(pins: pins, title: copy("Saved Places", "我的收藏"))
+            }
             .onAppear {
                 let pins = resolvedPins
                 selectedPin = pins.first
@@ -942,10 +956,10 @@ struct SavvyFabricMapView: View {
                 coord.onToggleUnfold = {
                     toggleFold(in: size)
                 }
-                coord.onSelectPin = { pin, pt in
+                coord.onSelectPin = { [weak coord] pin, pt in
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.62)) {
                         selectedPin = pin
-                        coord.selectedPin = pin
+                        coord?.selectedPin = pin
                         showPopover = true
                         pinScale = 1.25
                     }
