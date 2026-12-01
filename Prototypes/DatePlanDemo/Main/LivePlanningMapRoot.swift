@@ -223,7 +223,7 @@ struct LivePlanningMapRoot: View {
                 savedPage
                     .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(red: 0.06, green: 0.09, blue: 0.18).ignoresSafeArea())
+                    .background(DateTheme.canvas.ignoresSafeArea())
                     .offset(x: destination == .map ? -geometry.size.width : (destination == .mosey ? geometry.size.width : 0))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)

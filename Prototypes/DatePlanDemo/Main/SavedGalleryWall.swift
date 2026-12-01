@@ -148,7 +148,7 @@ struct SavedGalleryWall<Photo: View>: View {
 
         }
         .background {
-            UpstairsNightSkyBackdrop()
+            UpstairsNightSkyBackdrop(palette: palette)
         }
         .environment(\.colorScheme, .dark)
         .coordinateSpace(name: "saved.gallery")
@@ -220,6 +220,15 @@ struct SavedGalleryWall<Photo: View>: View {
                 Text(item.title).font(.caption2.weight(.medium))
                     .foregroundStyle(palette.ink).lineLimit(singleColumn ? nil : 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                Label(
+                    item.markedVisited
+                        ? (chinese ? "標記去過" : "Marked visited")
+                        : (chinese ? "尚未造訪" : "Not visited"),
+                    systemImage: item.markedVisited ? "checkmark.circle.fill" : "circle"
+                )
+                .font(.caption2)
+                .foregroundStyle(palette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if singleColumn {
                     Text(item.location).font(.caption).foregroundStyle(palette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -236,7 +245,8 @@ struct SavedGalleryWall<Photo: View>: View {
         .buttonStyle(GalleryPressStyle(reduceMotion: reduceMotion))
         .accessibilityIdentifier("live.library.place.\(item.id.uuidString)")
         .accessibilityLabel([item.title, item.location, item.photoKindLabel,
-                             item.markedVisited ? (chinese ? "標記去過" : "Marked visited") : nil]
+                             item.markedVisited ? (chinese ? "標記去過" : "Marked visited")
+                                : (chinese ? "尚未造訪" : "Not visited")]
             .compactMap { $0 }.joined(separator: chinese ? "，" : ", "))
         .accessibilityValue(illuminated ? "Illuminated" : "Dim")
         .accessibilityHint(chinese ? "開啟地點詳細資訊" : "Open place details")
@@ -327,10 +337,12 @@ private struct GalleryPressStyle: ButtonStyle {
 }
 
 private struct UpstairsNightSkyBackdrop: View {
+    let palette: SavedGalleryPalette
+
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(red: 0.06, green: 0.09, blue: 0.18), Color(red: 0.11, green: 0.13, blue: 0.27)],
+                colors: [palette.canvas, palette.surface],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -353,7 +365,7 @@ private struct UpstairsNightSkyBackdrop: View {
                     var moon = Path(ellipseIn: CGRect(x: mx - 11, y: my - 11, width: 22, height: 22))
                     ctx.fill(moon, with: .color(starColor.opacity(0.9)))
                     moon = Path(ellipseIn: CGRect(x: mx - 5, y: my - 14, width: 20, height: 20))
-                    ctx.fill(moon, with: .color(Color(red: 0.07, green: 0.10, blue: 0.20)))
+                    ctx.fill(moon, with: .color(palette.canvas))
                 }
             }
             .allowsHitTesting(false)
