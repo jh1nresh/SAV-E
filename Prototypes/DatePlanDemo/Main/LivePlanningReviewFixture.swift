@@ -215,7 +215,7 @@ private struct LiveShareFiveFixture: View {
                     precondition(written.insert(row.id).inserted, "Duplicate handoff")
                 }
                 error = nil
-            } catch { error = "Synthetic write failed; retry remaining places." }
+            } catch { self.error = "Synthetic write failed; retry remaining places." }
             selection = updated
         }
     }
