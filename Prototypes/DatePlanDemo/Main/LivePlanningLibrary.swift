@@ -143,6 +143,7 @@ struct LivePlanningLibraryView: View {
             palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
                                          ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
                                          accent: SaveBrandUI.accent, pink: SaveBrandUI.soft),
+            drawsBackdrop: false,
             chinese: copy("en", "zh") == "zh",
             onOpen: { id in
                 // Resolve against the current account's collection before opening.

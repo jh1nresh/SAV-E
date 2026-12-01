@@ -268,21 +268,23 @@ private struct LiveNativeCreatorSourceProbe: View {
 private struct LivePlanningReviewFixtureContent: View {
     let fixture: LivePlanningReviewFixture
     private let language: AppLanguageSettings
-    private let dark: Bool
+    private let colorScheme: ColorScheme?
 
     init(fixture: LivePlanningReviewFixture) {
         self.fixture = fixture
         let language = AppLanguageSettings(userDefaults: fixture.defaults, preferredLanguages: { ["en"] })
         language.preference = .english
         self.language = language
-        self.dark = ProcessInfo.processInfo.arguments.contains("--uitest-force-dark")
+        let arguments = ProcessInfo.processInfo.arguments
+        self.colorScheme = arguments.contains("--uitest-force-dark") ? .dark
+            : arguments.contains("--uitest-force-light") ? .light : nil
     }
 
     var body: some View {
         ContentView(storageScope: .livePlanningReviewFixture)
             .environmentObject(PrivyAuthService.shared)
             .environment(\.appLanguageSettings, language).environment(\.locale, Locale(identifier: "en"))
-            .preferredColorScheme(dark ? .dark : .light)
+            .preferredColorScheme(colorScheme)
     }
 }
 

@@ -28,6 +28,7 @@ struct SavedGalleryPalette {
 struct SavedGalleryWall<Photo: View>: View {
     let items: [SavedGalleryItem]
     let palette: SavedGalleryPalette
+    var drawsBackdrop = true
     let chinese: Bool
     let onOpen: (UUID) -> Void
     @ViewBuilder let photo: (SavedGalleryItem) -> Photo
@@ -116,12 +117,16 @@ struct SavedGalleryWall<Photo: View>: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .top) {
+                if drawsBackdrop {
                 LinearGradient(colors: [palette.canvas, palette.canvas.opacity(0)], startPoint: .top, endPoint: .bottom)
                     .frame(height: 16).allowsHitTesting(false)
+                }
             }
             .overlay(alignment: .bottom) {
+                if drawsBackdrop {
                 LinearGradient(colors: [palette.canvas.opacity(0), palette.canvas], startPoint: .top, endPoint: .bottom)
                     .frame(height: 16).allowsHitTesting(false)
+                }
             }
 
             HStack(alignment: .bottom, spacing: 8) {
@@ -148,7 +153,7 @@ struct SavedGalleryWall<Photo: View>: View {
 
         }
         .background {
-            UpstairsNightSkyBackdrop(palette: palette)
+            if drawsBackdrop { SavedGalleryBackdrop(palette: palette) }
         }
         .environment(\.colorScheme, .dark)
         .coordinateSpace(name: "saved.gallery")
@@ -336,7 +341,7 @@ private struct GalleryPressStyle: ButtonStyle {
     }
 }
 
-private struct UpstairsNightSkyBackdrop: View {
+struct SavedGalleryBackdrop: View {
     let palette: SavedGalleryPalette
 
     var body: some View {

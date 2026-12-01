@@ -9,6 +9,7 @@ struct SavvyMoseyHomeView: View {
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var sketchedID: UUID?
     @State private var scrollProgress: CGFloat = 0
     @State private var lastScrollProgress: CGFloat = 0
@@ -289,10 +290,7 @@ struct SavvyMoseyHomeView: View {
         let isSketched = sketchedID == place.id
         let yOffset: CGFloat = index % 2 == 0 ? -10 : 12
         let tilt: Double = isSketched ? (index % 2 == 0 ? -2.2 : 2.2) : (index % 2 == 0 ? 1.0 : -1.0)
-        let styleIdx = index % 3
-        let brassGold = Color(red: 0.94, green: 0.77, blue: 0.34)
-        let cobaltBlue = Color(red: 0.22, green: 0.42, blue: 0.84)
-        let moseyRed = Color(red: 0.84, green: 0.22, blue: 0.18)
+        let cardWidth: CGFloat = dynamicTypeSize.isAccessibilitySize ? 280 : 170
 
         return Button {
             withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.66)) {
@@ -302,58 +300,12 @@ struct SavvyMoseyHomeView: View {
             VStack(alignment: .center, spacing: 7) {
                 ZStack(alignment: .topTrailing) {
                     LiveSavedPlaceCover(place: place)
-                        .frame(width: 148, height: 158)
-                        .clipShape(RoundedRectangle(cornerRadius: styleIdx == 1 ? 4 : 8, style: .continuous))
+                        .frame(width: cardWidth - 22, height: dynamicTypeSize.isAccessibilitySize ? 110 : 158)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .padding(8)
-                        .background(
-                            Group {
-                                if styleIdx == 1 {
-                                    MoseyScallopedStampShape()
-                                        .fill(SaveBrandUI.surface)
-                                } else {
-                                    RoundedRectangle(cornerRadius: styleIdx == 2 ? 16 : 10, style: .continuous)
-                                        .fill(SaveBrandUI.surface)
-                                }
-                            }
-                        )
-                        .overlay(
-                            Group {
-                                switch styleIdx {
-                                case 0:
-                                    // Gold-beaded frame
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(isSketched ? SaveBrandUI.brand : brassGold, lineWidth: 5.5)
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(
-                                                SaveBrandUI.ink,
-                                                style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: isSketched ? [6, 5] : [1, 7])
-                                            )
-                                    }
-                                case 1:
-                                    // Cobalt scalloped stamp frame
-                                    ZStack {
-                                        MoseyScallopedStampShape()
-                                            .stroke(isSketched ? SaveBrandUI.brand : cobaltBlue, lineWidth: 4.5)
-                                        MoseyScallopedStampShape()
-                                            .stroke(SaveBrandUI.ink, lineWidth: 1.8)
-                                    }
-                                default:
-                                    // Red rounded frame
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .stroke(isSketched ? SaveBrandUI.brand : moseyRed, lineWidth: 5.5)
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .stroke(
-                                                SaveBrandUI.ink,
-                                                style: isSketched
-                                                    ? StrokeStyle(lineWidth: 2.4, lineCap: .round, dash: [6, 5])
-                                                    : StrokeStyle(lineWidth: 2)
-                                            )
-                                    }
-                                }
-                            }
-                        )
+                        .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(isSketched ? SaveBrandUI.brand : SaveBrandUI.ink.opacity(0.2), lineWidth: 2))
 
                     if isSketched {
                         Image(systemName: "pencil.tip.crop.circle.fill")
@@ -364,63 +316,21 @@ struct SavvyMoseyHomeView: View {
                 }
 
                 Text(dateLabel(for: place.createdAt))
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.system(.caption, design: .rounded, weight: .bold))
                     .foregroundStyle(SaveBrandUI.ink)
                 Text(place.name)
-                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
                     .foregroundStyle(SaveBrandUI.ink)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("live.mosey.name.\(place.id.uuidString)")
             }
-            .frame(width: 170)
+            .frame(width: cardWidth)
             .rotationEffect(.degrees(tilt))
             .offset(y: yOffset)
         }
         .savvyPressFeedback(prominent: isSketched)
-    }
-}
-
-nonisolated private struct MoseyScallopedStampShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let r = rect.insetBy(dx: 2, dy: 2)
-        let tooth: CGFloat = 10
-        let amp: CGFloat = 2.6
-
-        p.move(to: CGPoint(x: r.minX, y: r.minY))
-        // Top edge
-        var x = r.minX
-        while x < r.maxX {
-            let next = min(r.maxX, x + tooth)
-            let mid = (x + next) * 0.5
-            p.addQuadCurve(to: CGPoint(x: next, y: r.minY), control: CGPoint(x: mid, y: r.minY - amp))
-            x = next
-        }
-        // Right edge
-        var y = r.minY
-        while y < r.maxY {
-            let next = min(r.maxY, y + tooth)
-            let mid = (y + next) * 0.5
-            p.addQuadCurve(to: CGPoint(x: r.maxX, y: next), control: CGPoint(x: r.maxX + amp, y: mid))
-            y = next
-        }
-        // Bottom edge
-        x = r.maxX
-        while x > r.minX {
-            let next = max(r.minX, x - tooth)
-            let mid = (x + next) * 0.5
-            p.addQuadCurve(to: CGPoint(x: next, y: r.maxY), control: CGPoint(x: mid, y: r.maxY + amp))
-            x = next
-        }
-        // Left edge
-        y = r.maxY
-        while y > r.minY {
-            let next = max(r.minY, y - tooth)
-            let mid = (y + next) * 0.5
-            p.addQuadCurve(to: CGPoint(x: r.minX, y: next), control: CGPoint(x: r.minX - amp, y: mid))
-            y = next
-        }
-        p.closeSubpath()
-        return p
+        .accessibilityIdentifier("live.mosey.card.\(place.id.uuidString)")
     }
 }
 

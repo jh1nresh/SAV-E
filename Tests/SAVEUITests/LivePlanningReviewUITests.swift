@@ -152,6 +152,24 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
     }
 
     @MainActor
+    func testMemoryCardRemainsReadableAtAccessibilitySize() {
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
+        launch(app)
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "live.mosey.card.")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: launchTimeout))
+        XCTAssertTrue(card.isHittable)
+        let name = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "live.mosey.name.")).firstMatch
+        XCTAssertTrue(name.exists)
+        XCTAssertFalse(name.label.isEmpty)
+        XCTAssertGreaterThanOrEqual(name.frame.minX, 0)
+        XCTAssertLessThanOrEqual(name.frame.maxX, app.frame.maxX)
+        XCTAssertLessThanOrEqual(name.frame.maxY, app.frame.maxY)
+        attach(app, name: "memory-card-accessibility-size")
+    }
+
+    @MainActor
     func testActualReviewRecoveryLight() throws { try verifyRecovery(dark: false) }
 
     @MainActor
@@ -467,7 +485,7 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
     @MainActor
     func testDarkGalleryTapIlluminatesAndOpensDetailImmediately() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
-            "--uitest-reviewed-venue-posts", "--preview-tab-saved", "--uitest-force-light"],
+            "--uitest-reviewed-venue-posts", "--preview-tab-saved"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString, "SAVE_UI_TEST_SOURCE_COVER": "1"])
         launch(app)
         let first = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
@@ -500,6 +518,8 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
             thenDragTo: frame.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.48)),
             withVelocity: .slow, thenHoldForDuration: 3)
         XCTAssertEqual(frame.value as? String, "Dim", "Releasing the flashlight dims an unvisited photo")
+        XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
+        attach(app, name: "gallery-full-page-unvisited")
         XCTAssertFalse(frame.label.contains("Marked visited") || frame.label.contains("標記去過"))
         XCTAssertFalse(app.buttons["live.place.close"].exists)
         frame.tap()

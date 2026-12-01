@@ -223,7 +223,14 @@ struct LivePlanningMapRoot: View {
                 savedPage
                     .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(DateTheme.canvas.ignoresSafeArea())
+                    .background {
+                        SavedGalleryBackdrop(palette: SavedGalleryPalette(
+                            canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
+                            ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
+                            accent: SaveBrandUI.accent, pink: SaveBrandUI.soft))
+                            .ignoresSafeArea()
+                    }
+                    .environment(\.colorScheme, .dark)
                     .offset(x: destination == .map ? -geometry.size.width : (destination == .mosey ? geometry.size.width : 0))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
@@ -254,6 +261,7 @@ struct LivePlanningMapRoot: View {
                     }
                 }
                 .padding(.horizontal, 24).padding(.vertical, 8)
+                .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .foregroundStyle(DateTheme.ink)
