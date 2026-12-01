@@ -5,7 +5,7 @@ final class GalleryUITests: XCTestCase {
     func testNightGalleryDetailAndSearch() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertFalse(app.buttons["gallery.bulb"].exists)
+        XCTAssertTrue(app.buttons["gallery.bulb"].exists)
         let first = app.buttons["live.library.place.00000000-0000-0000-0000-000000000001"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         first.tap()
@@ -46,16 +46,17 @@ final class GalleryUITests: XCTestCase {
     }
 
     @MainActor
-    func testReleasingTorchDimsPhoto() {
+    func testReleasingTorchKeepsPhotoLit() {
         let app = XCUIApplication()
         app.launch()
         let torch = app.descendants(matching: .any).matching(identifier: "gallery.torch").firstMatch
         let first = app.buttons["live.library.place.00000000-0000-0000-0000-000000000001"]
         torch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.1, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            .press(forDuration: 0.1, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)),
+                   withVelocity: .slow, thenHoldForDuration: 1)
         XCTAssertTrue(first.exists)
         XCTAssertFalse(app.buttons["preview.close"].exists)
-        XCTAssertEqual(first.value as? String, "Dim")
+        XCTAssertEqual(first.value as? String, "Illuminated")
         capture("gallery-torch-released")
     }
 }
