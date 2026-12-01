@@ -8,6 +8,7 @@ import {isDuplicateMetroExit} from './taipei-metro-exits.js';
 import {StreetPeople} from './street-people.js';
 import {buildingZoom} from './survey-layer.js';
 import {StreetScenery} from './street-scenery.js?v=tree-clearance-1';
+import {installSettledMapUpdate} from './settled-map-update.js';
 
 const isDistrict=key=>key.endsWith('-district');
 const limitsStreetLabels=key=>isDistrict(key)||key==='xinyi-link';
@@ -82,7 +83,7 @@ function roadLabelsFor(streets){
   return {labelsByScene,coveredRoad};
 }
 
-export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstLabel,anatomy,hybrid,shadows,continuousRoads=false){
+export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstLabel,anatomy,hybrid,shadows,continuousRoads=false,settleCamera=false){
   const scenes=[],pins=[];
   let localLife=null;
   const allScenes=()=>localLife?[...scenes,localLife]:scenes;
@@ -127,6 +128,7 @@ export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstL
     },'survey');
   }
 
+  const update=installSettledMapUpdate(map,refreshPins,settleCamera);
   let accountPlaceIds=new Set();
   map.on('pocketaccountpins',event=>{
     accountPlaceIds=new Set(event.placeIds);
@@ -172,7 +174,7 @@ export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstL
     pin.marker=new Marker({element:button,anchor:photo?'center':'left',offset:photo?[0,0]:[-15.5,0]}).setLngLat(place.point);
   }
 
-  function update(){
+  function refreshPins(){
     const zoom=map.getZoom();
     const viewport=map.getContainer();
     const width=viewport.clientWidth;
@@ -245,9 +247,8 @@ export function addStreetDetail(map,{Marker,MercatorCoordinate},districts,firstL
     }
     update();
   }
-  map.on('move',update);
-  map.on('idle',update); // Recheck after asynchronous basemap symbols finish placement.
   motion.addEventListener('change',update);
+  map.once('remove',()=>motion.removeEventListener('change',update));
   pause.addEventListener('click',()=>{
     paused=!paused;
     pause.setAttribute('aria-pressed',String(paused));
