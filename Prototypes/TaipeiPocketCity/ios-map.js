@@ -237,19 +237,19 @@ export function connectIOSMap(map, Marker, channel, controls, explore, {floorEve
     cancelCheckpoint();
     const camera = cameraPose();
     if (!validCamera(camera)) return;
-    lastCheckpointAt = Date.now();
+    lastCheckpointAt = performance.now();
     const message = {event: 'camera', camera};
     if (viewportSerial !== undefined) message.viewportSerial = viewportSerial;
     channel.postMessage(message);
   }
   function scheduleCheckpoint() {
-    const remaining = 250 - (Date.now() - lastCheckpointAt);
+    const remaining = 250 - (performance.now() - lastCheckpointAt);
     if (remaining <= 0) checkpointCamera();
     else if (checkpointTimer === undefined) checkpointTimer = setTimeout(checkpointCamera, remaining);
   }
   function reportViewport() {
     cancelCheckpoint();
-    lastCheckpointAt = Date.now();
+    lastCheckpointAt = performance.now();
     refresh();
     const camera = cameraPose();
     const message = {event: 'move', region: visibleRegion(map.getBounds()).region};

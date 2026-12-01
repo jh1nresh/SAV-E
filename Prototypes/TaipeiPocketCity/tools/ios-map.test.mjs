@@ -187,6 +187,7 @@ test('the atlas owns reviewed branch pins, with a separate action for the live n
 
 test('pinch checkpoints are bounded, camera-only, flushed on loss and cancelled on teardown', t => {
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
+  t.mock.method(performance, 'now', () => Date.now());
   const handlers=new Map(), canvasHandlers=new Map(), messages=[];
   let zoom=17, boundsReads=0;
   const canvas={addEventListener:(type,fn)=>canvasHandlers.set(type,fn),removeEventListener:type=>canvasHandlers.delete(type)};
