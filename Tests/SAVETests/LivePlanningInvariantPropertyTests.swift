@@ -19,6 +19,10 @@ final class LivePlanningInvariantPropertyTests: XCTestCase {
             let unit = Double(next() >> 11) * (1.0 / Double(1 << 53))
             return range.lowerBound + unit * (range.upperBound - range.lowerBound)
         }
+        mutating func int(in range: ClosedRange<Int>) -> Int {
+            let span = UInt64(range.upperBound - range.lowerBound + 1)
+            return range.lowerBound + Int(next() % span)
+        }
     }
 
     /// Regression + property test: Eastern/Western Hemisphere symmetry and valid [-180, 180] bounds.
