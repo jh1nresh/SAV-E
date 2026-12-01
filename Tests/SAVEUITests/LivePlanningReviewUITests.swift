@@ -515,6 +515,8 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         XCTAssertEqual(bulb.value as? String, "On")
         XCTAssertEqual(first.value as? String, "Illuminated")
         XCTAssertTrue(first.label.contains("Marked visited") || first.label.contains("標記去過"))
+        // Let UIKit's color-scheme transition settle before visual evidence.
+        Thread.sleep(forTimeInterval: 1)
         attach(app, name: "gallery-full-page-lights-on")
         bulb.tap()
         XCTAssertEqual(bulb.value as? String, "Off")
