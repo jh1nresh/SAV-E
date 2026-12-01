@@ -402,7 +402,7 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         launch(app)
         let first = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
         XCTAssertTrue(first.waitForExistence(timeout: launchTimeout))
-        XCTAssertEqual(first.value as? String, "Dim")
+        XCTAssertEqual(first.value as? String, "Illuminated", "The fixture is marked visited")
         XCTAssertTrue(first.label.contains("收藏來源圖片") || first.label.contains("Saved source image"),
                       "The frame exposes source-image provenance to VoiceOver")
         first.tap()
@@ -419,14 +419,16 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
     func testGalleryTorchExploresWithoutOpeningDetail() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
             "--uitest-reviewed-venue-posts", "--preview-tab-saved"],
-            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString, "SAVE_UI_TEST_UNVISITED_GALLERY": "1"])
         launch(app)
         let torch = app.descendants(matching: .any)["gallery.torch"].firstMatch
         let frame = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
         XCTAssertTrue(torch.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim")
         torch.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1,
             thenDragTo: frame.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)))
         XCTAssertEqual(frame.value as? String, "Illuminated")
+        XCTAssertFalse(frame.label.contains("Marked visited") || frame.label.contains("標記去過"))
         XCTAssertFalse(app.buttons["live.place.close"].exists)
     }
 
