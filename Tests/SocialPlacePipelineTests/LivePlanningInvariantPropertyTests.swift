@@ -3,6 +3,7 @@ import XCTest
 @testable import SAVE
 
 /// Deterministic seeded property tests for core Savvy planning & discovery invariants.
+@MainActor
 final class LivePlanningInvariantPropertyTests: XCTestCase {
     private struct SplitMix64 {
         var state: UInt64
