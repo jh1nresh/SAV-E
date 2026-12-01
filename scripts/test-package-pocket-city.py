@@ -40,7 +40,7 @@ class PocketCityPackageTests(unittest.TestCase):
 
     def test_runtime_includes_scene_worker_and_no_working_inputs(self):
         runtime = set(pkg.runtime_paths())
-        self.assertTrue({'ios-map.js', 'taiwan-search-worker.js', 'assets/maplibre-gl-worker.mjs',
+        self.assertTrue({'ios-map.js', 'settled-map-update.js', 'taiwan-search-worker.js', 'assets/maplibre-gl-worker.mjs',
                          'taipei101-indoor.js', 'taipei101-indoor-data.js', 'taipei101-indoor.css',
                          'taipei101-floor-guide.js', 'taipei101-directory.js', 'taipei101-mall-tenants.js',
                          'taipei101-wayfinding.js', 'taipei101-wayfinding-data.js',

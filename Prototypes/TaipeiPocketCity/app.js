@@ -641,7 +641,7 @@ try{
   addDomeApron(map,firstLabel);
   map.addLayer(layer,firstLabel);
   map.getCanvas().setAttribute('aria-label','Pocket City 地圖，可拖曳、縮放及旋轉');
-  if(streets.length||cityDistricts.length)streetDetail=addStreetDetail(map,ml,streets,firstLabel,look==='anatomy',hybrid,shadows,rerun);
+  if(streets.length||cityDistricts.length)streetDetail=addStreetDetail(map,ml,streets,firstLabel,look==='anatomy',hybrid,shadows,rerun,appChrome);
   if(rerun && streetDetail){
     cityNature=new CityNature(loadTreeCanopies,planting101);
     map.addLayer(cityNature,firstLabel);
