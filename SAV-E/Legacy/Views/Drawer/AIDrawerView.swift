@@ -1634,7 +1634,7 @@ struct MapDetailDrawerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background {
-                    if usesBrandSearchResultStyle {
+                    if usesBrandSearchResultStyle || usesBrandCaptureStyle {
                         SaveBrandUI.canvas
                     } else {
                         AtlasPostcardDrawerBackground(colorScheme: colorScheme)
@@ -1654,7 +1654,8 @@ struct MapDetailDrawerView: View {
         case .savedPlace(let place):
             liftedPostcardHeader(place)
         case .reviewCandidate(let candidate):
-            reviewPostcardHeader(candidate)
+            if useBrandDetailStyle { brandCaptureHeader }
+            else { reviewPostcardHeader(candidate) }
         case .unsavedCandidate, .socialPlace:
             if usesBrandSearchResultStyle { brandSearchResultHeader }
             else { compactHeader }
@@ -1831,6 +1832,30 @@ struct MapDetailDrawerView: View {
         return address.isEmpty
             ? languageSettings.localized(english: "Saved in your Savvy", traditionalChinese: "已收藏到 Savvy")
             : address
+    }
+
+    private var usesBrandCaptureStyle: Bool {
+        guard useBrandDetailStyle else { return false }
+        if case .reviewCandidate = item { return true }
+        return false
+    }
+
+    private var brandCaptureHeader: some View {
+        HStack {
+            Text(languageSettings.localized(english: "Not saved", traditionalChinese: "尚未收藏"))
+                .font(.subheadline).foregroundStyle(SaveBrandUI.muted)
+            Spacer()
+            Button(action: onClose) {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+                    .background(SaveBrandUI.surface, in: Circle())
+            }
+            .buttonStyle(.plain).foregroundStyle(SaveBrandUI.ink)
+            .accessibilityLabel(languageSettings.localized(english: "Close place detail", traditionalChinese: "關閉地點詳情"))
+            .accessibilityIdentifier("drawer.place.close")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("capture.place.header")
     }
 
     private var usesBrandSearchResultStyle: Bool {
@@ -2027,7 +2052,7 @@ struct MapDetailDrawerView: View {
                     ReviewCandidateDetailCard(
                         candidate: candidate,
                         captureTripName: captureTripName,
-                        isWorking: isWorkingReviewCandidateID == candidate.id,
+                        isWorking: isWorkingReviewCandidateID != nil,
                         onFindExactPlace: { onFindExactPlaceCandidate(candidate) },
                         onFocusOnMap: { onFocusReviewCandidateOnMap(candidate) },
                         onAddClue: onAddReviewClue.map { action in { action(candidate) } },
@@ -2041,7 +2066,7 @@ struct MapDetailDrawerView: View {
                 case .unsavedCandidate(let candidate):
                     UnsavedMapCandidateCard(
                         candidate: candidate,
-                        isWorking: isWorkingMapCandidateID == candidate.id,
+                        isWorking: isWorkingMapCandidateID != nil,
                         onSave: { onSaveMapCandidate($0) }
                     )
                 case .socialPlace(let place):
@@ -3445,6 +3470,7 @@ private struct NotebookBandLabel: View {
 
 private struct ReviewCandidateDetailCard: View {
     @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.useSaveBrandDetailStyle) private var useBrandDetailStyle
     var candidate: PlaceReviewCandidate
     var captureTripName: String?
     var isWorking: Bool
@@ -3482,7 +3508,64 @@ private struct ReviewCandidateDetailCard: View {
         _displayNameDraft = State(initialValue: candidate.name)
     }
 
+    @ViewBuilder
     var body: some View {
+        if useBrandDetailStyle { capturePlaceCard }
+        else { legacyReviewCard }
+    }
+
+    private var capturePlaceCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Image(systemName: candidate.category?.iconName ?? "mappin.and.ellipse")
+                .font(.largeTitle).foregroundStyle(SaveBrandUI.accent)
+                .frame(width: 72, height: 72).background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 22))
+                .accessibilityHidden(true)
+            Text(candidate.name).font(.system(.title, design: .rounded, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("capture.place.title")
+            Text(presentationContextLine).font(.body).foregroundStyle(SaveBrandUI.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let summary = ReviewSourceReceiptPresentation(candidate: candidate).summary {
+                Text(summary).font(.subheadline).foregroundStyle(SaveBrandUI.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let source = ReviewSourceReceiptPresentation(candidate: candidate).sourceURL,
+               source.user == nil, source.password == nil, source.host != nil {
+                Link(languageSettings.localized(english: "View source", traditionalChinese: "查看來源"), destination: source)
+                    .font(.subheadline).frame(minHeight: 44)
+            }
+            if !primaryAction.confirmsMapStamp {
+                Text(languageSettings.localized(english: "Which place did you mean? Choose its exact location before saving.",
+                                                traditionalChinese: "你指的是哪個地點？選好確切位置就能收藏。"))
+                    .font(.body).foregroundStyle(SaveBrandUI.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(action: primaryAction.confirmsMapStamp ? performPrimaryAction : onFindExactPlace) {
+                HStack {
+                    if isWorking { ProgressView() }
+                    Text(primaryAction.confirmsMapStamp
+                         ? languageSettings.localized(english: "Save", traditionalChinese: "收藏")
+                         : languageSettings.localized(english: "Find this place", traditionalChinese: "選擇地點"))
+                }
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(SaveBrandUI.actionInk)
+                .background(SaveBrandUI.action, in: Capsule())
+            }
+            .buttonStyle(.plain).disabled(isWorking)
+            .accessibilityIdentifier("capture.place.save")
+            if primaryAction.confirmsMapStamp {
+                Button(languageSettings.localized(english: "Choose another place", traditionalChinese: "改選其他地點"), action: onFindExactPlace)
+                    .font(.subheadline).frame(minHeight: 44)
+                    .disabled(isWorking).accessibilityIdentifier("capture.place.change")
+            }
+        }
+        .foregroundStyle(SaveBrandUI.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("capture.place.card")
+    }
+
+    private var legacyReviewCard: some View {
         PostcardDetailPaper(
             tint: candidate.hasSavableLocation ? SaveAtlasPalette.sky : SaveAtlasPalette.coral,
             accessibilityIdentifier: "drawer.review.postcardBody"

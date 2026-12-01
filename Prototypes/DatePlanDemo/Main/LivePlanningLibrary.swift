@@ -12,7 +12,7 @@ struct LivePlanningLibraryView: View {
     let onOpenReview: (UUID) -> Void
     let onClearReviewBatch: () -> Void
     let sharedQuery: Binding<String>?
-    let revealedPhotos: Binding<Set<UUID>>?
+    let category: PlaceCategory?
     let reviewOnly: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -21,7 +21,7 @@ struct LivePlanningLibraryView: View {
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
-         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false, revealedPhotos: Binding<Set<UUID>>? = nil) {
+         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false, category: PlaceCategory? = nil) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -31,7 +31,7 @@ struct LivePlanningLibraryView: View {
         self.onOpenReview = onOpenReview
         self.onClearReviewBatch = onClearReviewBatch
         self.sharedQuery = sharedQuery
-        self.revealedPhotos = revealedPhotos
+        self.category = category
         self.reviewOnly = reviewOnly
     }
 
@@ -47,7 +47,7 @@ struct LivePlanningLibraryView: View {
     }
 
     var body: some View {
-        let collection = LiveLibraryCollection(places: places, query: searchText, regionID: nil, category: nil)
+        let collection = LiveLibraryCollection(places: places, query: searchText, regionID: nil, category: category)
         let pending = review
         VStack(spacing: 12) {
             if sharedQuery == nil {
@@ -130,7 +130,7 @@ struct LivePlanningLibraryView: View {
                 id: entry.id,
                 title: entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name,
                 regionName: entry.region?.name,
-                location: entry.location.isEmpty ? copy("Location unavailable", "暫無位置資訊") : entry.location,
+                location: entry.location,
                 symbol: entry.place.category.iconName, photoURL: source.url,
                 aspectRatio: bundled?.aspectRatio ?? 1.08,
                 photoCredit: bundled?.credit, photoSource: bundled?.original,
@@ -142,8 +142,7 @@ struct LivePlanningLibraryView: View {
             palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
                                          ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
                                          accent: SaveBrandUI.accent, pink: SaveBrandUI.soft),
-            drawsBackdrop: false, revealedPhotos: revealedPhotos,
-            chinese: copy("en", "zh") == "zh",
+            drawsBackdrop: false, chinese: copy("en", "zh") == "zh",
             onOpen: { id in
                 // Resolve against the current account's collection before opening.
                 if let entry = entries[id] { onOpen(entry.place) }
@@ -217,7 +216,7 @@ struct LivePlanningLibraryView: View {
                 .font(.system(.headline, design: .rounded))
             Text(places.isEmpty
                  ? copy("Add a clue from a post or screenshot, then confirm the place.", "從貼文或截圖加入線索，再確認地點。")
-                 : copy("Try another name or address.", "試試其他名稱或地址。"))
+                 : copy("Try another search, or tap Saved to choose a category.", "試試其他搜尋，或點下方收藏切換分類。"))
                 .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
             if !searchText.isEmpty {
                 Button(copy("Clear search", "清除搜尋"), action: clearSearch)
@@ -231,6 +230,32 @@ struct LivePlanningLibraryView: View {
 
     private func copy(_ english: String, _ chinese: String) -> String {
         language.localized(english: english, traditionalChinese: chinese)
+    }
+}
+
+/// Ephemeral capture identity survives exact-search presentation, but not dismissal or a new capture.
+struct LiveCaptureSession: Equatable {
+    let id = UUID()
+    let candidateIDs: [UUID]
+
+    func allowsCompletion(current: Self?, startedRouteID: String?, currentRouteID: String?) -> Bool {
+        id == current?.id && startedRouteID != nil && startedRouteID == currentRouteID
+    }
+
+    @MainActor
+    func next(after confirmedID: UUID?, candidates: [PlaceReviewCandidate]) -> PlaceReviewCandidate? {
+        LiveCaptureResultSelection.candidates(ids: candidateIDs, from: candidates).first { $0.id != confirmedID }
+    }
+}
+
+/// Only current capture IDs become cards. This projection never confirms or persists a place.
+@MainActor
+enum LiveCaptureResultSelection {
+    static func candidates(ids: [UUID], from candidates: [PlaceReviewCandidate]) -> [PlaceReviewCandidate] {
+        let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<UUID>()
+        return ids.filter { seen.insert($0).inserted }.compactMap { byID[$0] }
+            .filter(LiveLibraryReviewProjection.isPending)
     }
 }
 
@@ -484,7 +509,10 @@ struct LiveLibraryCollection {
 
     @MainActor
     init(places: [Place], query: String, regionID: String?, category: PlaceCategory?) {
-        let entries = places.map(Entry.init)
+        let entries = places.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }.map(Entry.init)
         var seen = Set<String>()
         regions = entries.compactMap(\.region).filter { seen.insert($0.id).inserted }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

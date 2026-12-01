@@ -30,6 +30,30 @@ Keep clean, rounded cards and native readable typography. The brush wordmark bel
 
 The founder explicitly selected the private-gallery reference for the local Saved collection: asymmetric picture frames, individual picture lights, a pull cord and the illustrated flashlight guide. These photo-frame treatments (including dotted and sawtooth edges) are a bounded exception to the rounded-card rule above, only inside `SavedGalleryWall`; they do not restore the archived notebook shell, alter the pink-purple tokens, or apply to Map, Passport, search, place detail or ordinary controls. Photos still require the correct branch and permitted source. To review remains distinct from confirmed saved places. Respect Dynamic Type and Reduce Motion.
 
+### Collection browsing revision — 2026-12-01
+
+The Saved tab expands into a category card: All, Food, Café, Bar, Attraction,
+Stay and Shopping. Selecting a category filters the same gallery and collapses
+the card; tapping outside dismisses it. Search composes with category selection.
+No automatic city sections or duplicate visit-status picker. The gallery starts
+with photos: no heading, collection count, or Review entry above them or in the menu.
+
+Picture lights are on exactly when the place is visited. The flashlight temporarily
+reveals the photo under its beam; releasing it leaves the visit state unchanged.
+Frames keep their style by place identity, newest saved first with a UUID tie-break.
+Filtering retains relative order and the two-column grid (one column for accessibility).
+The dark background fills the page; the upper-right corner stays empty.
+
+The live phone preview presents capture results directly as place cards, with an
+explicit Save action. Multiple results can be browsed within the current capture;
+older pending sources never join that set. An uncertain location asks for an exact
+place on the spot. There is no separate Review inbox in this surface. Opening,
+browsing, searching or closing a result never confirms it. Existing canonical save,
+account, duplicate and location-validation gates remain authoritative. Internal
+candidate/source records remain preserved; this is not an import-accuracy claim or
+permission to automatically promote uncertain matches. The standard Ink shell and
+its legacy recovery screens remain a separate compatibility surface.
+
 ## Visual authority
 
 - Main Ink palette, Iansui type and rough shape geometry are owned by `SaveInkPalette`, `SaveInkType` and the primitives in `SAV-E/Views/InkNotebook/SaveInkNotebookChrome.swift`. Use those existing values; do not approximate them with legacy theme names or copy a second palette into a new view.

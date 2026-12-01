@@ -89,6 +89,21 @@ final class LivePlanningReviewFixture {
                 }
                 _ = try vault.saveConfirmedPlace(venue)
             }
+            if ProcessInfo.processInfo.environment["SAVE_UI_TEST_GALLERY_COLLECTION"] == "1" {
+                for (index, photo) in LiveBundledBusinessPhoto.catalog.enumerated() {
+                    let place = Place(
+                        id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", index + 1))!,
+                        name: photo.name, address: photo.streetAddress,
+                        latitude: photo.point[1], longitude: photo.point[0], googlePlaceId: nil,
+                        category: photo.name == "富邦美術館" ? .attraction : .food, status: index.isMultiple(of: 2) ? .visited : .wantToGo,
+                        rating: nil, note: nil, sourceUrl: nil, sourcePlatform: .other,
+                        coordinateSystem: .wgs84, providerPlaceId: photo.id,
+                        sourceImageUrl: nil, extractedDishes: nil, priceRange: nil,
+                        recommender: nil, googleRating: nil, googlePriceLevel: nil,
+                        openingHours: nil, createdAt: Date(timeIntervalSince1970: Double(100 - index)))
+                    _ = try vault.saveConfirmedPlace(place)
+                }
+            }
             let existing = try vault.reviewCandidates()
             if !existing.contains(where: { $0.name == "Earlier fixture clue" }) {
                 _ = try vault.saveReviewCandidate(PendingReviewCandidate(candidateName: "Earlier fixture clue", address: "",
@@ -273,7 +288,7 @@ private struct LivePlanningReviewFixtureContent: View {
     init(fixture: LivePlanningReviewFixture) {
         self.fixture = fixture
         let language = AppLanguageSettings(userDefaults: fixture.defaults, preferredLanguages: { ["en"] })
-        language.preference = .english
+        language.preference = ProcessInfo.processInfo.environment["SAVE_UI_TEST_LANGUAGE"] == "zh-Hant" ? .traditionalChinese : .english
         self.language = language
         let arguments = ProcessInfo.processInfo.arguments
         self.colorScheme = arguments.contains("--uitest-force-dark") ? .dark
@@ -283,7 +298,7 @@ private struct LivePlanningReviewFixtureContent: View {
     var body: some View {
         ContentView(storageScope: .livePlanningReviewFixture)
             .environmentObject(PrivyAuthService.shared)
-            .environment(\.appLanguageSettings, language).environment(\.locale, Locale(identifier: "en"))
+            .environment(\.appLanguageSettings, language).environment(\.locale, Locale(identifier: language.language.rawValue))
             .preferredColorScheme(colorScheme)
     }
 }

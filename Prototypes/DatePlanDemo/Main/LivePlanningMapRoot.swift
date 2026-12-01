@@ -2,12 +2,6 @@
 import SwiftUI
 import MapKit
 
-/// A navigation request carries IDs only; MapViewModel remains the source of truth.
-struct LiveReviewInboxRequest: Equatable {
-    let id = UUID()
-    let candidateIDs: [UUID]
-}
-
 /// Runtime boundaries can be replaced by isolated simulator fixtures without
 /// changing authentication or reimplementing the root's presentation flow.
 @MainActor
@@ -28,9 +22,6 @@ struct LivePlanningMapRoot: View {
     let onOpenSaved: (Place) -> Void
     let onOpenAccount: () -> Void
     let onCapture: () -> Void
-    let reviewInboxRequest: LiveReviewInboxRequest?
-    let onOpenReview: (UUID) -> Void
-    let onClearReviewBatch: () -> Void
     private let currentSession: @MainActor () -> Bool
     private let usesFixtureMap: Bool
     @StateObject private var outing: LiveOutingModel
@@ -39,11 +30,12 @@ struct LivePlanningMapRoot: View {
     @State private var destination = DemoDestination.mosey
     @State private var tabLanding: TabLanding?
     @State private var previousRootDestination = DemoDestination.mosey
-    @State private var savedRevealedPhotos: Set<UUID> = []
+    @State private var savedCategory: PlaceCategory? = nil
     @State private var savedQuery = ""
     @State private var savedTabExpanded = false
+    @AccessibilityFocusState private var savedCategoriesFocused: Bool
+    @AccessibilityFocusState private var focusedDestination: DemoDestination?
     @State private var savedSearchExpanded = false
-    @State private var reviewingClues = false
     @FocusState private var savedSearchFocused: Bool
     @State private var hasOpenedMap = false
     @State private var mapPresentation = PocketCityPresentation()
@@ -93,17 +85,11 @@ struct LivePlanningMapRoot: View {
     init(mapVM: MapViewModel, ownerSubject: String, sessionGeneration: Int,
          onOpenSaved: @escaping (Place) -> Void, onOpenAccount: @escaping () -> Void,
          onCapture: @escaping () -> Void,
-         reviewInboxRequest: LiveReviewInboxRequest? = nil,
-         onOpenReview: @escaping (UUID) -> Void = { _ in },
-         onClearReviewBatch: @escaping () -> Void = {},
          dependencies: LivePlanningDependencies? = nil) {
         self.mapVM = mapVM; self.ownerSubject = ownerSubject; self.sessionGeneration = sessionGeneration
         self.onOpenSaved = onOpenSaved; self.onOpenAccount = onOpenAccount; self.onCapture = onCapture
         _mapSearch = StateObject(wrappedValue: dependencies?.mapSearch ?? LiveMapSearchModel())
         usesFixtureMap = dependencies != nil
-        self.reviewInboxRequest = reviewInboxRequest
-        self.onOpenReview = onOpenReview
-        self.onClearReviewBatch = onClearReviewBatch
         _outing = StateObject(wrappedValue: dependencies?.outing
             ?? LiveOutingModel(ownerSubject: ownerSubject, sessionGeneration: sessionGeneration))
         _plan = StateObject(wrappedValue: dependencies?.plan
@@ -223,8 +209,8 @@ struct LivePlanningMapRoot: View {
                 }
                 savedPage
                     .id([ownerSubject, String(sessionGeneration)])
-                    .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 10)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                     .background {
                         SavedGalleryBackdrop(palette: SavedGalleryPalette(
                             canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
@@ -236,13 +222,13 @@ struct LivePlanningMapRoot: View {
                     .offset(x: destination == .map ? -geometry.size.width : (destination == .mosey ? geometry.size.width : 0))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
-                    .accessibilityHidden(destination != .saved)
+                    .accessibilityHidden(destination != .saved || savedTabExpanded)
                 SavvyMoseyHomeView(places: mapVM.places, onOpen: { place in
                     if let pin = LiveMapPlace.saved(place) { selected = pin }
                     else { onOpenSaved(place) }
                 }, onCapture: onCapture)
-                    .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 82)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 24).padding(.top, 62).padding(.bottom, 10)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                     .background(DateTheme.canvas.ignoresSafeArea())
                     .offset(x: destination == .mosey ? 0 : -geometry.size.width)
                     .opacity(destination == .passport ? 0 : 1)
@@ -254,19 +240,35 @@ struct LivePlanningMapRoot: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(DateTheme.canvas.ignoresSafeArea())
                 }
+                if destination == .saved && savedTabExpanded {
+                    Color.black.opacity(0.12).ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { closeSavedCategories() }
+                        .accessibilityLabel(copy("Close categories", "關閉分類"))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("live.library.categories.dismiss")
+                }
                 VStack(spacing: 0) {
                     rootHeader.dynamicTypeSize(...DynamicTypeSize.xxxLarge).simultaneousGesture(pageSwipe)
                     Spacer(minLength: 0)
-                    if destination != .passport && !(destination == .map && atlasSheetOpen) {
-                        dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge).simultaneousGesture(pageSwipe)
-                            .transaction(value: destination) { $0.animation = nil }
-                    }
+
                 }
                 .padding(.horizontal, 24).padding(.vertical, 8)
                 .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .foregroundStyle(DateTheme.ink)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if destination != .passport && !(destination == .map && atlasSheetOpen) {
+                dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(height: 56, alignment: .bottom)
+                    .simultaneousGesture(pageSwipe)
+                    .transaction(value: destination) { $0.animation = nil }
+                    .padding(.horizontal, 24).padding(.vertical, 8)
+                    .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
+            }
         }
         .onAppear {
             isMounted = true
@@ -282,15 +284,6 @@ struct LivePlanningMapRoot: View {
                 guard !Task.isCancelled, sessionIsCurrent else { return }
                 onOpenAccount()
             }
-        }
-        .onChange(of: reviewInboxRequest?.id, initial: true) { _, requestID in
-            guard requestID != nil else { return }
-            selected = nil
-            searchPresented = false
-            destination = .saved
-            reviewingClues = true
-            savedTabExpanded = false
-            savedSearchExpanded = false
         }
         .preferredColorScheme(destination == .saved ? .dark : nil)
         .onChange(of: destination) { old, next in
@@ -324,8 +317,8 @@ struct LivePlanningMapRoot: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { suspendPlanning() }
         }
-        .onChange(of: ownerSubject) { _, _ in clearMapSearch(); savedRevealedPhotos.removeAll() }
-        .onChange(of: sessionGeneration) { _, _ in clearMapSearch(); savedRevealedPhotos.removeAll() }
+        .onChange(of: ownerSubject) { _, _ in clearMapSearch(); savedCategory = nil; savedTabExpanded = false }
+        .onChange(of: sessionGeneration) { _, _ in clearMapSearch(); savedCategory = nil; savedTabExpanded = false }
         .onDisappear { clearMapSearch(); atlasSheetOpen = false; atlasDrawer.dismiss(); isMounted = false; suspendPlanning(); saveOperation?.cancel() }
         .task(id: tabLanding) {
             guard let landing = tabLanding else { return }
@@ -586,11 +579,7 @@ struct LivePlanningMapRoot: View {
         }
     }
 
-    private var pendingReviewCount: Int {
-        LiveLibraryReviewProjection(candidates: mapVM.reviewCandidates, batchIDs: nil, query: "").eligible.count
-    }
-
-    // Compact bottom 3-icon destination capsule: Memory | Saved | Maps.
+    // Independent bottom destinations; the selected Saved tab expands its categories.
     private var bottomTabPill: some View {
         let isDark = colorScheme == .dark || destination == .saved
         let fill = isDark ? SaveBrandUI.darkTabFill : DateTheme.action
@@ -600,15 +589,15 @@ struct LivePlanningMapRoot: View {
             (.saved, copy("Saved", "收藏"), "bookmark.fill"),
             (.map, copy("Maps", "地圖"), "map.fill"),
         ]
-        return HStack(spacing: 2) {
+        return HStack(spacing: 6) {
             ForEach(tabs, id: \.0) { tab, title, icon in
                 let selected = destination == tab
                 Button {
-                    reviewingClues = false
                     savedSearchFocused = false
                     savedSearchExpanded = false
-                    savedTabExpanded = false
+                    let expand = tab == .saved && selected && !savedTabExpanded
                     withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.80)) {
+                        savedTabExpanded = expand
                         navigate(to: tab)
                     }
                 } label: {
@@ -618,32 +607,18 @@ struct LivePlanningMapRoot: View {
                         .foregroundStyle(selected ? ink : DateTheme.muted)
                         .background(selected ? fill : Color.clear, in: Circle())
                         .contentShape(Circle())
+                        .liveFloatingGlass(in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(title)
+                .accessibilityHint(tab == .saved ? copy("Tap again to browse categories", "再點一下展開收藏分類") : "")
+                .accessibilityFocused($focusedDestination, equals: tab)
                 .accessibilityIdentifier("demo.tab.\(tab.key)")
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .contextMenu {
-                    if tab == .saved && pendingReviewCount > 0 {
-                        Button {
-                            savedQuery = ""
-                            savedSearchExpanded = false
-                            savedSearchFocused = false
-                            onClearReviewBatch()
-                            navigate(to: .saved)
-                            reviewingClues = true
-                        } label: {
-                            Label(copy("To review", "待確認"), systemImage: "tray.full")
-                        }
-                        .accessibilityIdentifier("live.library.review.disclosure")
-                    }
-                }
+
             }
         }
-        .padding(4)
         .frame(height: 56)
-        .contentShape(Capsule())
-        .liveFloatingGlass(in: Capsule())
     }
 
     private struct TabLanding: Equatable {
@@ -755,13 +730,7 @@ struct LivePlanningMapRoot: View {
         LivePlanningLibraryView(places: mapVM.places, isLoading: mapVM.isLoading, onOpen: { place in
             if let pin = LiveMapPlace.saved(place) { selected = pin }
             else { onOpenSaved(place) }
-        }, onCapture: onCapture, reviewCandidates: mapVM.reviewCandidates,
-            reviewBatchIDs: reviewInboxRequest?.candidateIDs,
-            onOpenReview: { id in
-                guard sessionIsCurrent else { return }
-                onOpenReview(id)
-            }, onClearReviewBatch: onClearReviewBatch, sharedQuery: $savedQuery,
-            reviewOnly: reviewingClues, revealedPhotos: $savedRevealedPhotos)
+        }, onCapture: onCapture, sharedQuery: $savedQuery, category: savedCategory)
     }
 
     private var passport: some View {
@@ -872,90 +841,152 @@ struct LivePlanningMapRoot: View {
         selected = pin
     }
 
+    private func closeSavedCategories() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+            savedTabExpanded = false
+        }
+        savedCategoriesFocused = false
+        if destination == .saved { focusedDestination = .saved }
+    }
+
+    private var savedCategoryMenu: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(copy("Saved categories", "收藏分類")).font(.headline).padding(.horizontal, 12)
+                .accessibilityAddTraits(.isHeader).accessibilityFocused($savedCategoriesFocused)
+            ScrollView {
+                VStack(spacing: 2) {
+                    savedCategoryRow(nil)
+                    ForEach(PlaceCategory.allCases, id: \.self) { savedCategoryRow($0) }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: 308)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+        .liveFloatingGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.library.categories")
+        .onAppear { savedCategoriesFocused = true }
+        .accessibilityAction(.escape) { closeSavedCategories() }
+    }
+
+    private func savedCategoryRow(_ category: PlaceCategory?) -> some View {
+        let selected = savedCategory == category
+        return Button {
+            savedCategory = category
+            closeSavedCategories()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: category?.iconName ?? "square.grid.2x2")
+                    .frame(width: 24)
+                Text(category?.displayName(language: language.language) ?? copy("All", "全部"))
+                Spacer(minLength: 8)
+                if selected { Image(systemName: "checkmark").font(.subheadline.weight(.semibold)) }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12).frame(minHeight: 44)
+            .foregroundStyle(DateTheme.ink)
+            .background(selected ? DateTheme.soft : .clear, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("live.library.category.\(category?.rawValue ?? "all")")
+    }
+
     private var dock: some View {
         let searchTitle = destination == .saved
-            ? (reviewingClues ? copy("Search clues", "搜尋待確認") : copy("Search Saved", "搜尋收藏"))
+            ? copy("Search Saved", "搜尋收藏")
             : copy("Search map", "搜尋地圖")
         let isSavedSearchOpen = destination == .saved && savedSearchExpanded
         let hasActiveSavedQuery = destination == .saved && !savedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return LiveFloatingGlassGroup {
-            HStack(spacing: 10) {
-                if isSavedSearchOpen {
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(DateTheme.muted)
-                            .accessibilityHidden(true)
-                        TextField(searchTitle, text: $savedQuery)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .focused($savedSearchFocused).submitLabel(.search)
-                            .foregroundStyle(DateTheme.ink)
-                            .accessibilityIdentifier("live.library.search")
-                            .savvyInputFeedback()
+            VStack(alignment: .leading, spacing: 10) {
+                if destination == .saved && savedTabExpanded {
+                    savedCategoryMenu
+                        .dynamicTypeSize(dynamicTypeSize)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.25, anchor: .bottomLeading).combined(with: .opacity))
+                }
+                HStack(spacing: 10) {
+                    if isSavedSearchOpen {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(DateTheme.muted)
+                                .accessibilityHidden(true)
+                            TextField(searchTitle, text: $savedQuery)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .focused($savedSearchFocused).submitLabel(.search)
+                                .foregroundStyle(DateTheme.ink)
+                                .accessibilityIdentifier("live.library.search")
+                                .savvyInputFeedback()
+                            Button {
+                                savedQuery = ""
+                                savedSearchFocused = false
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
+                                    savedSearchExpanded = false
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(DateTheme.muted)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .savvyPressFeedback()
+                            .accessibilityLabel(copy("Close search", "關閉搜尋"))
+                        }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56, alignment: .leading)
+                        .padding(.leading, 18).padding(.trailing, 6)
+                        .contentShape(Capsule())
+                        .liveFloatingGlass(in: Capsule())
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .trailing).combined(with: .opacity))
+                    } else {
+                        bottomTabPill
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .leading).combined(with: .opacity))
+                        Spacer(minLength: 0)
                         Button {
-                            savedQuery = ""
-                            savedSearchFocused = false
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
-                                savedSearchExpanded = false
+                            if destination == .saved {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+                                    savedTabExpanded = false
+                                    savedSearchExpanded = true
+                                }
+                                Task { @MainActor in savedSearchFocused = true }
+                            } else {
+                                searchDetent = .medium
+                                searchPresented = true
                             }
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 18))
-                                .foregroundStyle(DateTheme.muted)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Circle())
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 20, weight: .medium))
+                                    .frame(width: 56, height: 56)
+                                    .foregroundStyle(hasActiveSavedQuery ? DateTheme.action : DateTheme.ink)
+                                if hasActiveSavedQuery {
+                                    Circle()
+                                        .fill(DateTheme.action)
+                                        .frame(width: 8, height: 8)
+                                        .offset(x: -12, y: 12)
+                                }
+                            }
+                            .contentShape(Circle())
+                            .liveFloatingGlass(in: Circle())
                         }
                         .savvyPressFeedback()
-                        .accessibilityLabel(copy("Close search", "關閉搜尋"))
+                        .accessibilityLabel(searchTitle)
+                        .accessibilityIdentifier(destination == .saved ? "live.library.search" : "live.search")
                     }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56, alignment: .leading)
-                    .padding(.leading, 18).padding(.trailing, 6)
-                    .contentShape(Capsule())
-                    .liveFloatingGlass(in: Capsule())
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .trailing).combined(with: .opacity))
-                } else {
-                    bottomTabPill
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .leading).combined(with: .opacity))
-                    Spacer(minLength: 0)
-                    Button {
-                        if destination == .saved {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
-                                savedSearchExpanded = true
-                            }
-                            Task { @MainActor in savedSearchFocused = true }
-                        } else {
-                            searchDetent = .medium
-                            searchPresented = true
-                        }
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 20, weight: .medium))
-                                .frame(width: 56, height: 56)
-                                .foregroundStyle(hasActiveSavedQuery ? DateTheme.action : DateTheme.ink)
-                            if hasActiveSavedQuery {
-                                Circle()
-                                    .fill(DateTheme.action)
-                                    .frame(width: 8, height: 8)
-                                    .offset(x: -12, y: 12)
-                            }
-                        }
-                        .contentShape(Circle())
-                        .liveFloatingGlass(in: Circle())
-                    }
-                    .savvyPressFeedback()
-                    .accessibilityLabel(searchTitle)
-                    .accessibilityIdentifier(destination == .saved ? "live.library.search" : "live.search")
+                    Button { closeSavedCategories(); onCapture() } label: {
+                        Image(systemName: "plus").font(.title2.weight(.medium))
+                            .frame(width: 56, height: 56)
+                            .foregroundStyle(DateTheme.actionInk).contentShape(Circle())
+                            .liveFloatingGlass(in: Circle(), prominent: true)
+                    }.savvyPressFeedback(prominent: true).accessibilityLabel(copy("Add clue", "新增線索"))
+                        .accessibilityIdentifier("live.library.add")
                 }
-                Button(action: onCapture) {
-                    Image(systemName: "plus").font(.title2.weight(.medium))
-                        .frame(width: 56, height: 56)
-                        .foregroundStyle(DateTheme.actionInk).contentShape(Circle())
-                        .liveFloatingGlass(in: Circle(), prominent: true)
-                }.savvyPressFeedback(prominent: true).accessibilityLabel(copy("Add clue", "新增線索"))
-                    .accessibilityIdentifier("live.library.add")
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: savedTabExpanded)
             .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: isSavedSearchOpen)
             .onChange(of: savedSearchFocused) { _, focused in
                 if !focused && savedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
