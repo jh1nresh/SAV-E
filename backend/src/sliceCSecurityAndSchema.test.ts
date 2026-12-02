@@ -1,86 +1,10 @@
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import pg from "pg";
 import { resolveExistingUserGooglePlace } from "./placeGoogleDedup.js";
-import { authenticateSendblueWebhook, verifySharedSecret, verifySignature } from "./sendblueBot.js";
 import { isPrivateIPAddress, isSafePublicHTTPURLByHostname } from "./sourceSearchWorker.js";
-
-test("authenticateSendblueWebhook verifies Sendblue sb-signing-secret (shared secret) and raw-body HMAC fail-closed", async () => {
-  const rawBody = Buffer.from(JSON.stringify({ from_number: "+14155550100", content: "hello" }), "utf8");
-  const secret = "test-sendblue-signing-secret-0123456789";
-  const validHex = createHmac("sha256", secret).update(rawBody).digest("hex");
-
-  // Fail closed when secret is unset or empty.
-  assert.equal(verifySharedSecret(secret, undefined), false);
-  assert.equal(verifySharedSecret(secret, ""), false);
-  assert.equal(verifySignature(rawBody, validHex, undefined), false);
-  assert.equal(verifySignature(rawBody, validHex, ""), false);
-  assert.deepEqual(authenticateSendblueWebhook(rawBody, { "sb-signing-secret": secret }, ""), {
-    ok: false,
-    status: 503,
-    error: "Sendblue webhook signing is not configured",
-  });
-
-  // Documented Sendblue header (`sb-signing-secret`) carries the raw shared secret (docs.sendblue.com/security).
-  assert.equal(verifySharedSecret(secret, secret), true);
-  assert.equal(verifySharedSecret("wrong-secret", secret), false);
-  assert.equal(verifySharedSecret(undefined, secret), false);
-  assert.deepEqual(authenticateSendblueWebhook(rawBody, { "sb-signing-secret": secret }, secret), {
-    ok: true,
-  });
-  assert.deepEqual(authenticateSendblueWebhook(rawBody, { "sb-signing-secret": "wrong-secret" }, secret), {
-    ok: false,
-    status: 401,
-    error: "Invalid Sendblue webhook signature",
-  });
-  assert.deepEqual(authenticateSendblueWebhook(rawBody, { "sb-signing-secret": [secret, secret] }, secret), {
-    ok: false,
-    status: 401,
-    error: "Invalid Sendblue webhook signature",
-  });
-
-  // Missing header fails closed with 401.
-  assert.deepEqual(authenticateSendblueWebhook(rawBody, {}, secret), {
-    ok: false,
-    status: 401,
-    error: "Invalid Sendblue webhook signature",
-  });
-
-  // Explicit HMAC headers (`x-sendblue-signature` / `sendblue-signature`) verify raw-body HMAC and reject tampering.
-  assert.equal(verifySignature(rawBody, undefined, secret), false);
-  assert.equal(verifySignature(rawBody, "not-hex", secret), false);
-  assert.equal(verifySignature(rawBody, validHex.slice(0, 62), secret), false);
-  assert.equal(
-    verifySignature(Buffer.from(JSON.stringify({ from_number: "+19999999999", content: "hello" })), validHex, secret),
-    false,
-  );
-  assert.equal(verifySignature(rawBody, validHex, secret), true);
-  assert.equal(verifySignature(rawBody, `sha256=${validHex.toUpperCase()}`, secret), true);
-  assert.deepEqual(authenticateSendblueWebhook(rawBody, { "x-sendblue-signature": validHex }, secret), {
-    ok: true,
-  });
-  assert.deepEqual(
-    authenticateSendblueWebhook(rawBody, { "x-sendblue-signature": [validHex, validHex] }, secret),
-    {
-      ok: false,
-      status: 401,
-      error: "Invalid Sendblue webhook signature",
-    },
-  );
-
-  const serverSource = await readFile(new URL("../src/server.ts", import.meta.url), "utf8");
-  const webhookSection = serverSource.slice(
-    serverSource.indexOf("async function handleSendblueWebhook"),
-    serverSource.indexOf("async function handlePlaces"),
-  );
-  assert.match(webhookSection, /authenticateSendblueWebhook\(rawBody,\s*request\.headers\)/);
-  assert.ok(
-    webhookSection.indexOf("authenticateSendblueWebhook") < webhookSection.indexOf("processSendblueInbound"),
-    "Webhook verification must run before processSendblueInbound",
-  );
-});
 
 test("SSRF guard blocks IPv4-mapped IPv6 (::ffff:*), private IPv6, 0.0.0.0/8, and transition ranges", () => {
   const blockedHosts = [

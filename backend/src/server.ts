@@ -4,7 +4,7 @@ import { capturedSourceTexts, recordCapturedSourceText, completeEmptySourceAnaly
 import { AnalysisControlError, AnalysisUsageStore, analysisID, analysisLimits, analysisPrices, geminiTokens, trackAnalysisOperation, withAnalysisUsage } from "./analysisUsage.js";
 import { runAnalysisRecovery } from "./analysisRecovery.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { decodeJwt, importSPKI, jwtVerify, type JWTPayload, type KeyLike } from "jose";
 import {
   APPLE_IDENTITY_ISSUER,
@@ -59,32 +59,7 @@ import {
   RelatedPlaceSourcesOwnerRateLimiter,
 } from "./relatedPlaceSourcesEndpoint.js";
 import { PgRelatedPlaceSourcesStore } from "./relatedPlaceSourcesStore.js";
-import {
-  authenticateSendblueWebhook,
-  defaultGeminiText,
-  defaultPlacesSearch,
-  defaultPlacesReviews,
-  processSendblueInbound,
-  PgBackedConversationStore,
-  conversationStateTableSql,
-  SendblueClient,
-} from "./sendblueBot.js";
 import { resolveExistingUserGooglePlace } from "./placeGoogleDedup.js";
-import { issueBuyerSession, placeOrder, nearby, createRecurring, pendingRuns, confirmRecurringRun, type SllrBuyer } from "./sllrCommerce.js";
-import { defaultGeocode, parseRecurringSchedule, recurringQuery } from "./sendblueBot.js";
-import type { StoredLocation } from "./sendbluePlaceStore.js";
-import { SllrBuyerStore, sllrBuyerTableSql, type NumberBuyer } from "./sllrBuyerStore.js";
-import { guardReply, claimLevelForOrderStatus } from "./claimGuard.js";
-import {
-  PgSendbluePlaceStore,
-  sendblueSavedPlacesTableSql,
-} from "./sendbluePlaceStore.js";
-import {
-  PgVerifiedVisitStore,
-  verifiedVisitsTableSql,
-} from "./sendblueReceiptStore.js";
-import { PgReviewStore, reviewsTableSql } from "./sendblueReviewStore.js";
-import { renderMySavesPage, type MySavesPayload } from "./mySavesPage.js";
 import { buildClearingBlockDraft } from "./clearingBlocks.js";
 import {
   formatPublicSharedPlaceLink,
@@ -322,224 +297,6 @@ const privyUserProvisioner = createPrivyUserProvisioner({
   appId: privyAppId,
   appSecret: privyAppSecret,
 });
-
-// Per-number place memory for the Sendblue bot. Backed by pool.query (injected,
-// not the pool itself, to avoid a circular import in the bot module).
-const sendbluePlaceStore = new PgSendbluePlaceStore({
-  query: (sql, values) => pool.query(sql, values as QueryValue[]),
-});
-
-// Per-number verified-visit memory: forwarded receipts → proof-of-visit.
-const sendblueReceiptStore = new PgVerifiedVisitStore({
-  query: (sql, values) => pool.query(sql, values as QueryValue[]),
-});
-
-// Per-number receipt-gated reviews.
-const sendblueReviewStore = new PgReviewStore({
-  query: (sql, values) => pool.query(sql, values as QueryValue[]),
-});
-
-// Durable conversation memory: in-memory speed, write-through to Postgres, and
-// hydrated at boot so multi-turn state survives deploys/restarts.
-const sendblueConversationStore = new PgBackedConversationStore({
-  query: (sql, values) => pool.query(sql, values as QueryValue[]),
-});
-
-export const userChannelsTableSql = `
-alter table profiles add column if not exists privy_user_id text;
-create unique index if not exists idx_profiles_privy_user_id
-  on profiles (privy_user_id) where privy_user_id is not null;
-
-create table if not exists user_channels (
-  id uuid primary key default gen_random_uuid(),
-  profile_id text references profiles(id) on delete cascade not null,
-  channel text not null,
-  channel_user_id text not null,
-  phone_e164 text,
-  verified_at timestamptz,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  constraint user_channels_channel_check check (channel in ('imessage', 'sms', 'line', 'whatsapp', 'sendblue'))
-);
-create unique index if not exists user_channels_channel_user_unique
-  on user_channels (channel, channel_user_id);
-create index if not exists user_channels_profile_idx
-  on user_channels (profile_id, channel);
-`;
-
-// One SLL-R buyer session per phone number, so orders/receipts accrue to a stable
-// buyer (the cross-merchant receipt graph). Persisted so a phone keeps the same
-// buyerId (and saved card / recurring) across restarts.
-const sllrBuyers = new SllrBuyerStore(pool);
-// Serialize buyer creation per fromNumber so two concurrent requests can't both
-// miss get(), both issueBuyerSession(), and split buyer identity via overwriting set().
-const sllrBuyerCreations = new Map<string, Promise<SllrBuyer>>();
-async function getOrCreateSllrBuyer(fromNumber: string): Promise<SllrBuyer> {
-  const existing = await sllrBuyers.get(fromNumber);
-  if (existing) return existing;
-  const inFlight = sllrBuyerCreations.get(fromNumber);
-  if (inFlight) return inFlight;
-  const creation = (async () => {
-    const buyer = await issueBuyerSession(`Savvy ${fromNumber}`);
-    await sllrBuyers.set(fromNumber, buyer);
-    return buyer;
-  })();
-  sllrBuyerCreations.set(fromNumber, creation);
-  try {
-    return await creation;
-  } finally {
-    sllrBuyerCreations.delete(fromNumber);
-  }
-}
-// Place an SLL-R order for an inbound number. Returned to the bot as deps.order.
-async function placeSllrOrder(query: string, fromNumber: string, location?: StoredLocation): Promise<string> {
-  const buyer = await getOrCreateSllrBuyer(fromNumber);
-  // Pick the nearest merchant to the user's area; fall back to the default.
-  let merchantId = process.env.SLLR_DEFAULT_MERCHANT?.trim() || "raposa-coffee";
-  if (location) {
-    try {
-      const near = await nearby(location.lat, location.lng, { limit: 1 });
-      if (near[0]) merchantId = near[0].id;
-    } catch (error) {
-      console.error(`[sendblue] nearby lookup failed, using default merchant kind=${safeErrorKind(error)}`);
-    }
-  }
-  try {
-    const order = await placeOrder(merchantId, query, buyer, { customerLabel: "Savvy" });
-    // Post-check: the reply may not claim more than the order's real state.
-    let reply = guardReply(
-      `✅ Ordered ${order.item.name} ($${order.item.subtotalUsd}) at ${order.merchantName ?? "the merchant"}. I'll text you when it's confirmed.`,
-      claimLevelForOrderStatus(order.status),
-      `✅ Order received at ${order.merchantName ?? "the merchant"}. I'll text you when it's confirmed.`,
-    );
-    // "SLL-R asks": offer to make this a recurring order.
-    if (order.suggestRecurring?.eligible) {
-      reply += `\n\n🔁 Want this regularly? Text e.g. "每天早上 8點 ${order.item.name}" and I'll ask before each one.`;
-    }
-    return reply;
-  } catch (error) {
-    console.error(`[sendblue] SLL-R order failed kind=${safeErrorKind(error)}`);
-    return "Sorry — I couldn't place that order right now. Try again in a moment.";
-  }
-}
-
-const SLLR_TZ = process.env.SLLR_DEFAULT_TZ?.trim() || "America/Los_Angeles";
-const SLLR_RECURRING_MAX_USD = process.env.SLLR_RECURRING_MAX_USD?.trim() || "20.00";
-
-// Set up a recurring order from a phrase like "每天早上 8點 cold brew". deps.setRecurring.
-async function setSllrRecurring(text: string, fromNumber: string, location?: StoredLocation): Promise<string> {
-  const buyer = await getOrCreateSllrBuyer(fromNumber);
-  let merchantId = process.env.SLLR_DEFAULT_MERCHANT?.trim() || "raposa-coffee";
-  if (location) {
-    try {
-      const near = await nearby(location.lat, location.lng, { limit: 1 });
-      if (near[0]) merchantId = near[0].id;
-    } catch (error) {
-      console.error(`[sendblue] nearby lookup failed for recurring, using default kind=${safeErrorKind(error)}`);
-    }
-  }
-  const schedule = parseRecurringSchedule(text, SLLR_TZ);
-  const usual = recurringQuery(text);
-  try {
-    const { subscription, cardOnFile } = await createRecurring(buyer, merchantId, usual, schedule, SLLR_RECURRING_MAX_USD);
-    void subscription;
-    const days = schedule.daysOfWeek.length === 7 ? "every day" : schedule.daysOfWeek.length === 5 ? "weekdays" : `${schedule.daysOfWeek.length} days/week`;
-    const time = `${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`;
-    let reply = `🔁 Set! I'll ask before ordering "${usual}" ${days} at ${time}. Reply "confirm my usual" when I check in.`;
-    if (!cardOnFile) reply += `\n\n💳 Heads up: no saved card yet — pay your next order with the Stripe link once and it'll be remembered for recurring.`;
-    return reply;
-  } catch (error) {
-    console.error(`[sendblue] SLL-R recurring setup failed kind=${safeErrorKind(error)}`);
-    return "Sorry — I couldn't set that up right now. Try again in a moment.";
-  }
-}
-
-// Confirm the buyer's pending recurring run → SLL-R charges the saved card. deps.confirmRecurring.
-async function confirmSllrRecurring(fromNumber: string): Promise<string> {
-  const buyer = await sllrBuyers.get(fromNumber);
-  if (!buyer) return "I don't have a recurring order set up for you yet.";
-  try {
-    const runs = await pendingRuns(buyer);
-    if (!runs.length) return "Nothing to confirm right now — no recurring order is pending.";
-    const result = await confirmRecurringRun(buyer, runs[0].id);
-    if (result.status === "charged" && result.order) {
-      return guardReply(
-        `✅ Done — ordered ${result.order.item.name} ($${result.order.item.subtotalUsd}). Receipt on the way.`,
-        claimLevelForOrderStatus(result.order.status),
-        `✅ Recurring order placed.`,
-      );
-    }
-    if (result.status === "no_card") return "I don't have a saved card yet — pay an order with the Stripe link once and I'll remember it.";
-    if (result.status === "over_cap") return "That order is over your per-run limit, so I didn't charge it.";
-    if (result.status === "declined") return "Your card was declined — please update it and try again.";
-    if (result.status === "requires_action") return "Your bank needs an extra confirmation — I'll send a payment link instead.";
-    return `Couldn't complete that (${result.status}).`;
-  } catch (error) {
-    console.error(`[sendblue] SLL-R recurring confirm failed kind=${safeErrorKind(error)}`);
-    return "Sorry — I couldn't confirm that right now. Try again in a moment.";
-  }
-}
-
-// Recurring notifier: SLL-R's cron opens confirm prompts (pending runs); Savvy
-// polls each known buyer and iMessages the prompt once per run (atomic dedup via
-// markNotified). The buyer replies "confirm my usual" → confirmSllrRecurring.
-const SLLR_NOTIFY_INTERVAL_MS = Number(process.env.SLLR_NOTIFY_INTERVAL_MS ?? 300_000);
-// Guard so a slow sweep doesn't overlap with the next interval tick.
-let sllrNotifySweepInFlight = false;
-async function sllrNotifySweep(): Promise<number> {
-  let buyers: NumberBuyer[];
-  try {
-    buyers = await sllrBuyers.all();
-  } catch (error) {
-    console.error(`[sendblue] sllr notify: list buyers failed kind=${safeErrorKind(error)}`);
-    return 0;
-  }
-  if (!buyers.length) return 0;
-  const client = new SendblueClient();
-  let sent = 0;
-  for (const { number, buyer } of buyers) {
-    let runs;
-    try {
-      runs = await pendingRuns(buyer);
-    } catch (error) {
-      console.error(`[sendblue] sllr notify: pendingRuns failed kind=${safeErrorKind(error)}`);
-      continue;
-    }
-    for (const run of runs) {
-      try {
-        await client.sendMessage(number, `🔁 ${run.summary} — order now? Reply "confirm my usual".`);
-      } catch (error) {
-        console.error(`[sendblue] sllr notify: send failed kind=${safeErrorKind(error)}`);
-        continue; // don't mark notified — let the next sweep retry
-      }
-      try {
-        const fresh = await sllrBuyers.markNotified(run.id);
-        if (fresh) sent++; // freshly prompted this run
-      } catch (error) {
-        console.error(`[sendblue] sllr notify: markNotified failed kind=${safeErrorKind(error)}`);
-      }
-    }
-  }
-  if (sent) console.log(`[sendblue] sllr notify: sent ${sent} recurring prompt(s)`);
-  return sent;
-}
-
-// Idempotent create-if-not-exists; awaited at startup. Failure is logged, not
-// fatal — the webhook still 200s and the save path degrades gracefully.
-async function ensureSendblueTable(): Promise<void> {
-  try {
-    await pool.query(sendblueSavedPlacesTableSql);
-    await pool.query(sllrBuyerTableSql);
-    await pool.query(verifiedVisitsTableSql);
-    await pool.query(reviewsTableSql);
-    await pool.query(userChannelsTableSql);
-    await pool.query(conversationStateTableSql);
-    // Hydrate durable conversation memory into the in-memory layer.
-    await sendblueConversationStore.hydrate();
-  } catch (error) {
-    console.error(`[sendblue] ensureSendblueTable failed kind=${safeErrorKind(error)}`);
-  }
-}
 
 const placeFields = [
   "id",
@@ -1008,10 +765,6 @@ createServer(async (request, response) => {
     const segments = isV0 ? rawSegments.slice(1) : rawSegments;
     const [resource, id] = segments;
 
-    if (!isV0 && request.method === "GET" && resource === "my" && id) {
-      return await handleMySavesPage(response, id);
-    }
-
     if (request.method === "GET" && resource === "referrals") {
       return await handleReferrals(request, response, id, url);
     }
@@ -1032,19 +785,6 @@ createServer(async (request, response) => {
     }
     if (isV0 && request.method === "POST" && resource === "guest-sessions" && !id) {
       return sendJson(response, createGuestSession(guestSessionSecret), 201);
-    }
-
-    // Sendblue iMessage bot webhook (unauthenticated — no Privy). Must be
-    // registered before resolveUserId(). Always returns 200 quickly.
-    if (isV0 && request.method === "POST" && resource === "sendblue" && id === "webhook") {
-      return await handleSendblueWebhook(request, response);
-    }
-
-    // Tokenized "my Savvy" read: a signed link lets a phone see ITS OWN saved
-    // places / verified visits / reviews — no Privy login (the number IS the
-    // account, see auto-account). The data layer a web view / app consumes.
-    if (isV0 && request.method === "GET" && resource === "my" && id) {
-      return await handleMySaves(response, id);
     }
 
     if (isV0 && request.method === "GET" && resource === "clip-apple-session" && !id) {
@@ -1176,10 +916,6 @@ createServer(async (request, response) => {
 
     if (!isV0 && resource === "place-resolve") {
       return await handlePlaceResolve(request, response, userId);
-    }
-
-    if (isV0 && resource === "user-channels") {
-      return await handleUserChannels(request, response, id, userId);
     }
 
     if (isV0 && resource === "places" && id === "recommend-by-claims") {
@@ -1370,20 +1106,6 @@ createServer(async (request, response) => {
   }
 }).listen(Number(process.env.PORT ?? 3000), () => {
   console.log(`Savvy backend listening on ${process.env.PORT ?? 3000}`);
-  void ensureSendblueTable();
-  // Recurring confirm-prompt notifier (in-process v0). Set SLLR_NOTIFY_INTERVAL_MS=0
-  // to disable (e.g. when an external cron drives it instead).
-  if (SLLR_NOTIFY_INTERVAL_MS > 0) {
-    const timer = setInterval(() => {
-      if (sllrNotifySweepInFlight) return; // previous sweep still running
-      sllrNotifySweepInFlight = true;
-      void sllrNotifySweep().finally(() => {
-        sllrNotifySweepInFlight = false;
-      });
-    }, SLLR_NOTIFY_INTERVAL_MS);
-    timer.unref();
-    console.log(`[sendblue] sllr recurring notifier every ${Math.round(SLLR_NOTIFY_INTERVAL_MS / 1000)}s`);
-  }
 });
 
 async function handlePlaceResolve(request: IncomingMessage, response: ServerResponse, userId: string): Promise<void> {
@@ -1412,236 +1134,6 @@ async function handlePlaceResolve(request: IncomingMessage, response: ServerResp
     }
     throw error;
   }
-}
-
-async function resolveSendblueMemoryKey(fromNumber: string): Promise<string> {
-  const normalized = normalizeChannelUserId(fromNumber);
-  if (!normalized) return fromNumber;
-  // 1. Already bound to a Savvy profile? Use it.
-  const { rows } = await pool.query(
-    `select uc.profile_id, p.privy_user_id
-     from user_channels uc
-     join profiles p on p.id = uc.profile_id
-     where uc.channel in ('sendblue', 'imessage', 'sms')
-       and uc.verified_at is not null
-       and (uc.channel_user_id = $1 or uc.phone_e164 = $1)
-     order by case uc.channel when 'sendblue' then 0 when 'imessage' then 1 else 2 end
-     limit 1`,
-    [normalized],
-  );
-  if (typeof rows[0]?.profile_id === "string") {
-    await ensurePrivyPhoneProfile(normalized, rows[0].profile_id, rows[0].privy_user_id);
-    return rows[0].profile_id;
-  }
-
-  // 2. First time this number texts us → texting IS registration. Auto-create a
-  //    Savvy profile + a VERIFIED iMessage binding (the message was delivered
-  //    FROM this number via Sendblue, so the channel is verified by possession).
-  //    The profile id is the normalized phone, so the memory key is UNCHANGED
-  //    (no re-keying of existing sendblue_* data) — we just give the number a
-  //    real account it previously lacked. Zero login. Merging into a pre-existing
-  //    app (Privy) account is a separate, opt-in step.
-  try {
-    await ensureProfile(normalized);
-    await pool.query(
-      `insert into user_channels (profile_id, channel, channel_user_id, phone_e164, verified_at, updated_at)
-       values ($1, 'imessage', $1, $1, now(), now())
-       on conflict (channel, channel_user_id)
-       do update set verified_at = coalesce(user_channels.verified_at, now()), updated_at = now()`,
-      [normalized],
-    );
-    await ensurePrivyPhoneProfile(normalized, normalized, null);
-    console.log(`[sendblue] auto-created Savvy account for inbound number`);
-  } catch (error) {
-    console.error(`[sendblue] auto-create account failed kind=${safeErrorKind(error)}`);
-  }
-  // Memory key is the phone either way (profile id == phone), so existing memory
-  // is preserved even if the insert above raced or failed.
-  return normalized;
-}
-
-function normalizeChannelUserId(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-// Signed private link for a phone's own Savvy data. A stable secret keeps the
-// link valid across deploys (set SAVE_MY_SAVES_SECRET on Railway).
-const mySavesSecret = process.env.SAVE_MY_SAVES_SECRET?.trim() || guestSessionSecret;
-
-export function signMyToken(phone: string): string {
-  const mac = createHmac("sha256", mySavesSecret).update(phone).digest("base64url");
-  return `${Buffer.from(phone).toString("base64url")}.${mac}`;
-}
-
-function verifyMyToken(token: string): string | null {
-  const [b64, mac] = token.split(".");
-  if (!b64 || !mac) return null;
-  let phone: string;
-  try {
-    phone = Buffer.from(b64, "base64url").toString("utf8");
-  } catch {
-    return null;
-  }
-  const expected = createHmac("sha256", mySavesSecret).update(phone).digest("base64url");
-  const a = Buffer.from(mac);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  return phone;
-}
-
-/**
- * Read-only "my Savvy" payload for a tokenized phone link: the account's saved
- * places + verified visits + reviews. This is the unified data layer a web view
- * or the app reads (step 3) — everything is keyed by the phone (= the account).
- */
-async function handleMySaves(response: ServerResponse, token: string): Promise<void> {
-  const phone = verifyMyToken(token);
-  if (!phone) return sendJson(response, { error: "Invalid or expired link" }, 403);
-  return sendJson(response, await readMySavesPayload(phone), 200);
-}
-
-async function readMySavesPayload(phone: string): Promise<MySavesPayload> {
-  const [places, visits, reviews] = await Promise.all([
-    sendbluePlaceStore.list(phone, 100).catch(() => []),
-    sendblueReceiptStore.list(phone, 100).catch(() => []),
-    sendblueReviewStore.list(phone, 100).catch(() => []),
-  ]);
-  return {
-    places,
-    visits,
-    reviews,
-    counts: { places: places.length, visits: visits.length, reviews: reviews.length },
-  };
-}
-
-async function handleMySavesPage(response: ServerResponse, token: string): Promise<void> {
-  const phone = verifyMyToken(token);
-  if (!phone) {
-    return sendHtml(response, "<!doctype html><title>Invalid Savvy link</title><p>Invalid or expired Savvy link.</p>", 403);
-  }
-  return sendHtml(response, renderMySavesPage(await readMySavesPayload(phone)), 200);
-}
-
-function mySavesLink(phone: string): string {
-  const configuredBase =
-    process.env.SAVE_MY_SAVES_BASE_URL?.trim() ||
-    "https://sav-e-app.vercel.app";
-  return `${configuredBase.replace(/\/+$/, "")}/my/${signMyToken(phone)}`;
-}
-
-async function handleUserChannels(
-  request: IncomingMessage,
-  response: ServerResponse,
-  channelId: string | undefined,
-  userId: string,
-): Promise<void> {
-  if (request.method === "GET" && !channelId) {
-    const { rows } = await pool.query(
-      `select id, channel, channel_user_id, phone_e164, verified_at, created_at, updated_at
-       from user_channels
-       where profile_id = $1
-       order by created_at desc`,
-      [userId],
-    );
-    return sendJson(response, rows.map(formatDates));
-  }
-
-  if (request.method === "POST" && !channelId) {
-    const body = await readJson(request);
-    const channelRaw = typeof body.channel === "string" ? body.channel.trim().toLowerCase() : "sendblue";
-    const supportedChannels = new Set(["imessage", "sms", "line", "whatsapp", "sendblue"]);
-    if (!supportedChannels.has(channelRaw)) {
-      return sendJson(response, { error: "Unsupported channel" }, 400);
-    }
-    const channel = channelRaw;
-    const channelUserId = normalizeChannelUserId(body.channel_user_id ?? body.phone ?? body.phone_e164);
-    if (!channelUserId) return sendJson(response, { error: "channel_user_id or phone is required" }, 400);
-    const phone = normalizeChannelUserId(body.phone_e164 ?? body.phone) || null;
-    const { rows } = await pool.query(
-      `insert into user_channels (profile_id, channel, channel_user_id, phone_e164, verified_at, updated_at)
-       values ($1, $2, $3, $4, null, now())
-       on conflict (channel, channel_user_id) do update
-         set phone_e164 = coalesce(excluded.phone_e164, user_channels.phone_e164),
-             updated_at = now()
-       where user_channels.profile_id = excluded.profile_id
-       returning id, profile_id, channel, channel_user_id, phone_e164, verified_at, created_at, updated_at`,
-      [userId, channel, channelUserId, phone],
-    );
-    if (!rows[0]) return sendJson(response, { error: "Channel is already linked to another profile" }, 409);
-    return sendJson(response, formatDates(rows[0]), 201);
-  }
-
-  if (request.method === "DELETE" && channelId) {
-    const { rows } = await pool.query(
-      `delete from user_channels where id = $1 and profile_id = $2 returning id`,
-      [channelId, userId],
-    );
-    if (!rows[0]) return sendJson(response, { error: "User channel not found" }, 404);
-    return sendJson(response, null, 204);
-  }
-
-  return sendJson(response, { error: "Unsupported user-channels route" }, 405);
-}
-
-// Sendblue inbound webhook. Verifies raw-body HMAC signature (`SENDBLUE_SIGNING_SECRET`,
-// fail-closed with 503/401) before accepting or enqueueing inbound processing.
-async function handleSendblueWebhook(
-  request: IncomingMessage,
-  response: ServerResponse,
-): Promise<void> {
-  if (!process.env.SENDBLUE_SIGNING_SECRET?.trim()) {
-    return sendJson(response, { error: "Sendblue webhook signing is not configured" }, 503);
-  }
-
-  const rawBody = await readRawBody(request);
-  const auth = authenticateSendblueWebhook(rawBody, request.headers);
-  if (!auth.ok) {
-    return sendJson(response, { error: auth.error }, auth.status);
-  }
-
-  let body: Record<string, unknown>;
-  try {
-    const rawText = rawBody.toString("utf8").trim();
-    body = rawText ? asObject(JSON.parse(rawText)) : {};
-  } catch (error) {
-    console.error(`[sendblue] readJson failed kind=${safeErrorKind(error)}`);
-    return sendJson(response, { error: "Invalid JSON payload" }, 400);
-  }
-
-  // Keep operational diagnostics metadata-only. Inbound bodies can contain
-  // phone numbers, private messages, media URLs, and location payloads.
-  console.log(`[sendblue] inbound keys=${Object.keys(body).sort().join(",")} message_type=${stringValue(body.message_type) ?? "unknown"}`);
-
-  // Respond 200 IMMEDIATELY so Sendblue's webhook never times out on a slow
-  // link fetch / Gemini call; process + reply in the background (fire-and-forget).
-  sendJson(response, { ok: true }, 200);
-
-  void (async () => {
-    try {
-      const client = new SendblueClient();
-      // Inject the LLM so no-URL messages get an agentic, grounded answer over
-      // the user's saved places (not just keyword-matched intents).
-      const result = await processSendblueInbound(body, {
-        client,
-        store: sendbluePlaceStore,
-        receiptStore: sendblueReceiptStore,
-        reviewStore: sendblueReviewStore,
-        conversation: sendblueConversationStore,
-        gemini: defaultGeminiText,
-        placesSearch: defaultPlacesSearch,
-        placesReviews: defaultPlacesReviews,
-        order: placeSllrOrder,
-        setRecurring: setSllrRecurring,
-        confirmRecurring: confirmSllrRecurring,
-        geocode: defaultGeocode,
-        resolveMemoryKey: resolveSendblueMemoryKey,
-        mySavesUrl: mySavesLink,
-      });
-      console.log(`[sendblue] done replied=${result.replied}`);
-    } catch (error) {
-      console.error(`[sendblue] background processing error kind=${safeErrorKind(error)}`);
-    }
-  })();
 }
 
 async function handlePlaces(
@@ -6834,23 +6326,6 @@ async function linkPrivyUserToProfile(profileId: string, privyUserId: string): P
   }
 }
 
-async function ensurePrivyPhoneProfile(
-  phoneE164: string,
-  profileId: string,
-  existingPrivyUserId: unknown,
-): Promise<void> {
-  if (typeof existingPrivyUserId === "string" && existingPrivyUserId.trim()) return;
-  if (!privyUserProvisioner) return;
-  try {
-    const privyUser = await privyUserProvisioner.ensureUserForPhone(phoneE164);
-    if (privyUser?.id) {
-      await linkPrivyUserToProfile(profileId, privyUser.id);
-    }
-  } catch (error) {
-    console.error(`[sendblue] privy phone provisioning failed kind=${safeErrorKind(error)}`);
-  }
-}
-
 async function lookupAppleLinkedPrivySubject(token: string): Promise<string> {
   const identity = await verifiedAppleIdentity(token);
   if (!privyUserProvisioner) {
@@ -7180,15 +6655,6 @@ function sendJson(response: ServerResponse, body: unknown, status = 200): void {
     "Content-Type": "application/json",
   });
   response.end(status === 204 ? undefined : JSON.stringify(body));
-}
-
-function sendHtml(response: ServerResponse, body: string, status = 200): void {
-  response.writeHead(status, {
-    "Content-Type": "text/html; charset=utf-8",
-    "Cache-Control": "private, no-store",
-    "X-Robots-Tag": "noindex, nofollow",
-  });
-  response.end(body);
 }
 
 function formatPlace(row: JsonBody): JsonBody {
