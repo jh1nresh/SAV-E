@@ -320,6 +320,20 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         var otherProvider = place(); otherProvider["provider"] = "amap"
         let separate = try decode(page(posts: [first, post(id: "FixtureB", overrides: ["place": otherProvider])])).validated(at: now)
         XCTAssertEqual(Set(separate.venues.map(\.id)), ["apple_maps:fixture-venue", "amap:fixture-venue"])
+        for gcjCode in ["GCJ02", "GCJ-02"] {
+            var amapGCJ = place()
+            amapGCJ["provider"] = "amap"
+            amapGCJ["latitude"] = 31.2304
+            amapGCJ["longitude"] = 121.4737
+            amapGCJ["coordinateSystem"] = gcjCode
+            let validated = try decode(page(posts: [post(overrides: ["place": amapGCJ])])).validated(at: now)
+            let venue = try XCTUnwrap(validated.venues.first)
+            XCTAssertEqual(venue.place.coordinateSystem, gcjCode)
+            let pin = try XCTUnwrap(LiveMapPlace.discovery(venue))
+            XCTAssertEqual(pin.place.resolvedCoordinateSystem, .gcj02)
+            XCTAssertEqual(pin.coordinate.latitude, 31.2304, accuracy: 1e-7)
+            XCTAssertEqual(pin.coordinate.longitude, 121.4737, accuracy: 1e-7)
+        }
         for field in ["name", "address", "category", "latitude"] {
             var inconsistent = place(); inconsistent[field] = field == "latitude" ? 25.031 as Any : "different" as Any
             XCTAssertThrowsError(try decode(page(posts: [first, post(id: "FixtureB", overrides: ["place": inconsistent])])).validated(at: now))

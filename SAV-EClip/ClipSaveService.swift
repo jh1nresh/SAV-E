@@ -51,9 +51,14 @@ struct ClipPlaceDraft: Equatable {
     func mapsURL() -> URL? {
         var components = URLComponents(string: "https://maps.apple.com/")
         if hasValidCoordinate {
+            let projected = ChinaCoordinateTransform.mapKitCoordinate(
+                latitude: latitude,
+                longitude: longitude,
+                coordinateSystem: coordinateSystem
+            )
             components?.queryItems = [
                 URLQueryItem(name: "q", value: name),
-                URLQueryItem(name: "ll", value: "\(latitude),\(longitude)"),
+                URLQueryItem(name: "ll", value: "\(projected.latitude),\(projected.longitude)"),
             ]
             return components?.url
         }

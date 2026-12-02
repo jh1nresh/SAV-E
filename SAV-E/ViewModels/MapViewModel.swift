@@ -230,7 +230,16 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
     private func chinaProviderSearch(seed: SearchSeed, near coordinate: CLLocationCoordinate2D?) async -> [SaveMapCandidate] {
         do {
             return try await placeResolverService.searchPlace(query: seed.query, near: coordinate)
-                .filter { $0.coordinateSystem == .wgs84 }
+                .filter { match in
+                    switch match.coordinateSystem {
+                    case .wgs84:
+                        return ChinaCoordinateTransform.isValid(latitude: match.latitude, longitude: match.longitude)
+                    case .gcj02:
+                        return match.provider == .amap && ChinaCoordinateTransform.isValid(latitude: match.latitude, longitude: match.longitude)
+                    case .bd09:
+                        return match.provider == .baidu && ChinaCoordinateTransform.isValid(latitude: match.latitude, longitude: match.longitude)
+                    }
+                }
                 .map { makeCandidate(from: $0, seed: seed, searchCenter: coordinate) }
         } catch {
             return []
@@ -242,7 +251,12 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
         seed: SearchSeed,
         searchCenter: CLLocationCoordinate2D?
     ) -> SaveMapCandidate {
-        let coordinate = CLLocationCoordinate2D(latitude: match.latitude, longitude: match.longitude)
+        let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: match.latitude,
+            longitude: match.longitude,
+            coordinateSystem: match.coordinateSystem.rawValue
+        )
+        let coordinate = CLLocationCoordinate2D(latitude: wgs84.latitude, longitude: wgs84.longitude)
         let distance = searchCenter.map { distanceMeters(from: $0, to: coordinate) }
         var evidence = [
             "\(match.provider.displayName) result",
@@ -262,8 +276,8 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
             id: "\(match.provider.rawValue):\(match.id)",
             title: match.name,
             subtitle: match.address.isEmpty ? "China place" : match.address,
-            latitude: match.latitude,
-            longitude: match.longitude,
+            latitude: wgs84.latitude,
+            longitude: wgs84.longitude,
             category: PlaceCategory.from(googleTypes: match.types) ??
                 PlaceCategory.inferred(from: "\(match.name) \(match.address)", fallback: seed.category),
             rating: match.rating,
@@ -4729,8 +4743,8 @@ final class MapViewModel: ObservableObject {
             // Preserve edits made while provider details were in flight.
             guard self.places[index].name == place.name,
                   self.places[index].address == place.address,
-                  self.places[index].coordinate.latitude == place.latitude,
-                  self.places[index].coordinate.longitude == place.longitude else { return }
+                  self.places[index].latitude == place.latitude,
+                  self.places[index].longitude == place.longitude else { return }
             self.places[index].businessPhotoUrls = enriched.businessPhotoUrls
             if self.places[index].googlePlaceId == place.googlePlaceId {
                 self.places[index].googlePlaceId = enriched.googlePlaceId
@@ -4773,8 +4787,8 @@ final class MapViewModel: ObservableObject {
         // Preserve check-in and other edits made while provider details were in flight.
         guard latest.name == place.name,
               latest.address == place.address,
-              latest.coordinate.latitude == place.latitude,
-              latest.coordinate.longitude == place.longitude else { return }
+              latest.latitude == place.latitude,
+              latest.longitude == place.longitude else { return }
         var merged = latest
         merged.businessPhotoUrls = updatedPlace.businessPhotoUrls
         if merged.googlePlaceId == place.googlePlaceId {
@@ -5518,8 +5532,9 @@ final class MapViewModel: ObservableObject {
     private func regionContaining(_ places: [Place]) -> MKCoordinateRegion? {
         let mapped = places.filter(\.isMapKitMappable)
         guard !mapped.isEmpty else { return nil }
-        let lats = mapped.map(\.latitude)
-        let lngs = mapped.map(\.longitude)
+        let projected = mapped.map(\.mapKitCoordinate)
+        let lats = projected.map(\.latitude)
+        let lngs = projected.map(\.longitude)
         guard let minLat = lats.min(),
               let maxLat = lats.max(),
               let minLng = lngs.min(),

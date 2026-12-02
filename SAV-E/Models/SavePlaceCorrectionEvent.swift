@@ -263,7 +263,7 @@ enum SaveCorrectionLearning {
     }
 
     static func matches(_ snapshot: SavePlaceCorrectionSnapshot, place: Place) -> Bool {
-        place.isMapKitMappable && snapshot.name == place.name && snapshot.address == place.address &&
+        place.hasWGS84Coordinate && snapshot.name == place.name && snapshot.address == place.address &&
         snapshot.latitude == place.latitude && snapshot.longitude == place.longitude
     }
 }

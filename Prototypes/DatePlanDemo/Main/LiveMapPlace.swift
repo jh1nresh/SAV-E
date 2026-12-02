@@ -54,7 +54,7 @@ struct LiveMapPlace: Identifiable {
     var publicSourcePlatform: SourcePlatform? = nil
     private let payload: SaveListItem
 
-    var coordinate: CLLocationCoordinate2D { place.coordinate }
+    var coordinate: CLLocationCoordinate2D { place.mapKitCoordinate }
     var listPayload: SaveListItem { payload }
 
     /// Reuse the canonical venue identity rule; preserve the account's real ID,
@@ -70,12 +70,14 @@ struct LiveMapPlace: Identifiable {
     /// the canonical MapViewModel save completes; no sender memory becomes evidence.
     var confirmationCandidate: SaveMapCandidate? {
         guard origin != .saved, place.isMapKitMappable else { return nil }
+        let mapKit = place.mapKitCoordinate
+        let wgs84 = place.wgs84Coordinate
         var components = URLComponents(string: "https://maps.apple.com/")!
         components.queryItems = [URLQueryItem(name: "q", value: place.name),
-                                 URLQueryItem(name: "ll", value: "\(place.latitude),\(place.longitude)")]
+                                 URLQueryItem(name: "ll", value: "\(mapKit.latitude),\(mapKit.longitude)")]
         return SaveMapCandidate(
             id: id, title: place.name, subtitle: place.address,
-            latitude: place.latitude, longitude: place.longitude,
+            latitude: wgs84.latitude, longitude: wgs84.longitude,
             category: payload.category,
             sourceURL: origin == .publicPost ? publicSourceURL : (origin == .search ? components.url?.absoluteString : nil),
             sourcePlatform: origin == .publicPost ? (publicSourcePlatform ?? .other) : (origin == .search ? .appleMaps : .other),
@@ -103,6 +105,13 @@ struct LiveMapPlace: Identifiable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
         let coordinate = item.placemark.coordinate
+        guard ChinaCoordinateTransform.isValid(latitude: coordinate.latitude, longitude: coordinate.longitude) else {
+            return nil
+        }
+        let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+            fromMapKitLatitude: coordinate.latitude,
+            longitude: coordinate.longitude
+        )
         let address = item.placemark.title ?? ""
         let providerID: String?
         if #available(iOS 18.0, *) {
@@ -117,7 +126,7 @@ struct LiveMapPlace: Identifiable {
         let payload = venuePayload(
             id: id, source: .mapCandidate, sourceID: providerID ?? id,
             name: name, address: address,
-            latitude: coordinate.latitude, longitude: coordinate.longitude,
+            latitude: wgs84.latitude, longitude: wgs84.longitude,
             category: PlaceCategory.from(pointOfInterestCategory: item.pointOfInterestCategory),
             coordinateSystem: .wgs84, provider: .appleMaps, googleID: nil,
             addedAt: unknownCreationDate
@@ -167,7 +176,7 @@ struct LiveMapPlace: Identifiable {
         let id = "public:\(venue.id)"
         let payload = venuePayload(id: id, source: .mapCandidate, sourceID: value.providerPlaceID,
             name: value.name, address: value.address, latitude: value.latitude, longitude: value.longitude,
-            category: PlaceCategory(rawValue: value.category), coordinateSystem: .wgs84,
+            category: PlaceCategory(rawValue: value.category), coordinateSystem: value.placeCoordinateSystem,
             provider: PlaceMatchProvider(rawValue: value.provider),
             googleID: value.provider == "google_places" ? value.providerPlaceID : nil, addedAt: unknownCreationDate)
         var place = candidatePlace(payload, markerID: id)

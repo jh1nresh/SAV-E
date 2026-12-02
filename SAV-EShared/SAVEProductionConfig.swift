@@ -355,3 +355,212 @@ enum SAVEGeminiTransportError: Error {
     case upstreamStatus(Int)
     case emptyResponse
 }
+
+/// Deterministic datum conversion between WGS-84, GCJ-02 (AutoNavi / Amap), and BD-09 (Baidu).
+///
+/// Apple MapKit uses AutoNavi's GCJ-02 road/POI basemap inside Mainland China and WGS-84
+/// everywhere else (including Taiwan, Hong Kong, Macau, and rest of world). Stored Place
+/// records keep their provider coordinates and `coordinateSystem` intact; callers project
+/// onto `mapKitCoordinate` for MapKit surfaces or `wgs84Coordinate` for CoreLocation/OSM math.
+nonisolated enum ChinaCoordinateTransform {
+    nonisolated struct Coordinate: Equatable, Sendable {
+        let latitude: Double
+        let longitude: Double
+    }
+
+    private static let krasovskySemiMajorAxis = 6_378_245.0
+    private static let krasovskyEccentricitySquared = 0.00669342162296594323
+    private static let baiduPi = Double.pi * 3_000.0 / 180.0
+
+    // Mainland China land & coastal polygon (longitude, latitude). Excludes Taiwan, HK, Macau, Korea, Japan, Vietnam.
+    private static let mainlandPolygon: [(Double, Double)] = [
+        (109.45, 18.12), (111.30, 19.85), (110.50, 20.30), (113.52, 22.10),
+        (113.88, 22.46), (114.03, 22.51), (114.13, 22.53), (114.62, 22.55),
+        (117.50, 23.40), (119.00, 24.80), (120.00, 25.55), (121.20, 27.50),
+        (122.60, 30.00), (122.40, 31.50), (121.20, 34.50), (122.80, 37.50),
+        (121.50, 39.00), (124.35, 40.00), (126.90, 41.80), (130.65, 42.70),
+        (131.30, 45.00), (134.80, 48.40), (130.70, 49.00), (127.50, 50.30),
+        (123.50, 53.55), (119.50, 50.00), (115.50, 48.00), (111.50, 45.00),
+        (105.00, 42.50), (96.40, 42.80), (91.00, 47.50), (86.50, 49.20),
+        (82.50, 47.20), (79.90, 42.20), (73.50, 39.40), (75.50, 36.80),
+        (79.00, 34.50), (81.50, 30.20), (88.90, 27.30), (92.00, 27.80),
+        (97.50, 28.40), (97.50, 24.00), (100.10, 21.40), (103.90, 22.50),
+        (106.70, 21.90), (108.00, 21.50), (108.55, 18.80),
+    ]
+
+    static func isValid(latitude: Double, longitude: Double) -> Bool {
+        latitude.isFinite && longitude.isFinite
+            && (-90.0...90.0).contains(latitude)
+            && (-180.0...180.0).contains(longitude)
+            && (latitude != 0.0 || longitude != 0.0)
+    }
+
+    static func isInsideMainlandChina(latitude: Double, longitude: Double) -> Bool {
+        guard isValid(latitude: latitude, longitude: longitude),
+              (18.1...53.6).contains(latitude),
+              (73.4...135.1).contains(longitude) else {
+            return false
+        }
+        // Taiwan + Penghu, Kinmen, Matsu
+        if (21.75...25.45).contains(latitude) && (119.30...122.30).contains(longitude) { return false }
+        if (24.38...24.53).contains(latitude) && (118.20...118.50).contains(longitude) { return false }
+        if (25.94...26.40).contains(latitude) && (119.88...120.55).contains(longitude) { return false }
+        // Hong Kong & Macau
+        if isInsideHongKong(latitude: latitude, longitude: longitude) { return false }
+        if (22.10...22.215).contains(latitude) && (113.52...113.60).contains(longitude) { return false }
+
+        var inside = false
+        var j = mainlandPolygon.count - 1
+        for i in mainlandPolygon.indices {
+            let (xi, yi) = mainlandPolygon[i]
+            let (xj, yj) = mainlandPolygon[j]
+            if ((yi > latitude) != (yj > latitude))
+                && (longitude < (xj - xi) * (latitude - yi) / (yj - yi) + xi) {
+                inside.toggle()
+            }
+            j = i
+        }
+        return inside
+    }
+
+    static func wgs84ToGCJ02(latitude: Double, longitude: Double) -> Coordinate {
+        guard isInsideMainlandChina(latitude: latitude, longitude: longitude) else {
+            return Coordinate(latitude: latitude, longitude: longitude)
+        }
+        let delta = gcj02Delta(latitude: latitude, longitude: longitude)
+        return Coordinate(latitude: latitude + delta.latitude, longitude: longitude + delta.longitude)
+    }
+
+    static func gcj02ToWGS84(latitude: Double, longitude: Double) -> Coordinate {
+        guard isInsideMainlandChina(latitude: latitude, longitude: longitude) else {
+            return Coordinate(latitude: latitude, longitude: longitude)
+        }
+        var wgsLat = latitude
+        var wgsLon = longitude
+        for _ in 0..<6 {
+            let delta = gcj02Delta(latitude: wgsLat, longitude: wgsLon)
+            let errLat = (wgsLat + delta.latitude) - latitude
+            let errLon = (wgsLon + delta.longitude) - longitude
+            wgsLat -= errLat
+            wgsLon -= errLon
+            if abs(errLat) < 1e-9 && abs(errLon) < 1e-9 { break }
+        }
+        return Coordinate(latitude: wgsLat, longitude: wgsLon)
+    }
+
+    static func bd09ToGCJ02(latitude: Double, longitude: Double) -> Coordinate {
+        guard isValid(latitude: latitude, longitude: longitude) else {
+            return Coordinate(latitude: latitude, longitude: longitude)
+        }
+        let x = longitude - 0.0065
+        let y = latitude - 0.006
+        let z = (x * x + y * y).squareRoot() - 0.00002 * sin(y * baiduPi)
+        let theta = atan2(y, x) - 0.000003 * cos(x * baiduPi)
+        return Coordinate(latitude: z * sin(theta), longitude: z * cos(theta))
+    }
+
+    static func gcj02ToBD09(latitude: Double, longitude: Double) -> Coordinate {
+        guard isValid(latitude: latitude, longitude: longitude) else {
+            return Coordinate(latitude: latitude, longitude: longitude)
+        }
+        let z = (longitude * longitude + latitude * latitude).squareRoot() + 0.00002 * sin(latitude * baiduPi)
+        let theta = atan2(latitude, longitude) + 0.000003 * cos(longitude * baiduPi)
+        return Coordinate(latitude: z * sin(theta) + 0.006, longitude: z * cos(theta) + 0.0065)
+    }
+
+    static func wgs84Coordinate(
+        latitude: Double,
+        longitude: Double,
+        coordinateSystem: String?
+    ) -> Coordinate {
+        guard isValid(latitude: latitude, longitude: longitude) else {
+            return Coordinate(latitude: latitude, longitude: longitude)
+        }
+        switch normalizedSystem(coordinateSystem) {
+        case "GCJ-02":
+            return gcj02ToWGS84(latitude: latitude, longitude: longitude)
+        case "BD-09":
+            let gcj = bd09ToGCJ02(latitude: latitude, longitude: longitude)
+            return gcj02ToWGS84(latitude: gcj.latitude, longitude: gcj.longitude)
+        default:
+            return Coordinate(latitude: latitude, longitude: longitude)
+        }
+    }
+
+    /// Projects stored coordinates onto Apple MapKit's active basemap datum:
+    /// GCJ-02 inside Mainland China, WGS-84 everywhere else.
+    static func mapKitCoordinate(
+        latitude: Double,
+        longitude: Double,
+        coordinateSystem: String?
+    ) -> Coordinate {
+        guard isValid(latitude: latitude, longitude: longitude) else {
+            return Coordinate(latitude: latitude, longitude: longitude)
+        }
+        switch normalizedSystem(coordinateSystem) {
+        case "GCJ-02":
+            if isInsideMainlandChina(latitude: latitude, longitude: longitude) {
+                return Coordinate(latitude: latitude, longitude: longitude)
+            }
+            return gcj02ToWGS84(latitude: latitude, longitude: longitude)
+        case "BD-09":
+            let gcj = bd09ToGCJ02(latitude: latitude, longitude: longitude)
+            if isInsideMainlandChina(latitude: gcj.latitude, longitude: gcj.longitude) {
+                return gcj
+            }
+            return gcj02ToWGS84(latitude: gcj.latitude, longitude: gcj.longitude)
+        default:
+            return wgs84ToGCJ02(latitude: latitude, longitude: longitude)
+        }
+    }
+
+    static func wgs84Coordinate(fromMapKitLatitude latitude: Double, longitude: Double) -> Coordinate {
+        gcj02ToWGS84(latitude: latitude, longitude: longitude)
+    }
+
+    private static func normalizedSystem(_ raw: String?) -> String {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "GCJ-02", "GCJ02":
+            return "GCJ-02"
+        case "BD-09", "BD09":
+            return "BD-09"
+        default:
+            return "WGS84"
+        }
+    }
+
+    private static func isInsideHongKong(latitude: Double, longitude: Double) -> Bool {
+        if (22.13...22.455).contains(latitude) && (113.82...114.03).contains(longitude) { return true }
+        if (22.13...22.522).contains(latitude) && (114.03...114.45).contains(longitude) { return true }
+        if (22.522...22.562).contains(latitude) && (114.135...114.45).contains(longitude) { return true }
+        return false
+    }
+
+    private static func gcj02Delta(latitude: Double, longitude: Double) -> Coordinate {
+        let dLat = transformLatitude(x: longitude - 105.0, y: latitude - 35.0)
+        let dLon = transformLongitude(x: longitude - 105.0, y: latitude - 35.0)
+        let radLat = latitude / 180.0 * .pi
+        var magic = sin(radLat)
+        magic = 1.0 - krasovskyEccentricitySquared * magic * magic
+        let sqrtMagic = magic.squareRoot()
+        let adjustedLat = (dLat * 180.0) / ((krasovskySemiMajorAxis * (1.0 - krasovskyEccentricitySquared)) / (magic * sqrtMagic) * .pi)
+        let adjustedLon = (dLon * 180.0) / (krasovskySemiMajorAxis / sqrtMagic * cos(radLat) * .pi)
+        return Coordinate(latitude: adjustedLat, longitude: adjustedLon)
+    }
+
+    private static func transformLatitude(x: Double, y: Double) -> Double {
+        var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * abs(x).squareRoot()
+        ret += (20.0 * sin(6.0 * x * .pi) + 20.0 * sin(2.0 * x * .pi)) * 2.0 / 3.0
+        ret += (20.0 * sin(y * .pi) + 40.0 * sin(y / 3.0 * .pi)) * 2.0 / 3.0
+        ret += (160.0 * sin(y / 12.0 * .pi) + 320.0 * sin(y * .pi / 30.0)) * 2.0 / 3.0
+        return ret
+    }
+
+    private static func transformLongitude(x: Double, y: Double) -> Double {
+        var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * abs(x).squareRoot()
+        ret += (20.0 * sin(6.0 * x * .pi) + 20.0 * sin(2.0 * x * .pi)) * 2.0 / 3.0
+        ret += (20.0 * sin(x * .pi) + 40.0 * sin(x / 3.0 * .pi)) * 2.0 / 3.0
+        ret += (150.0 * sin(x / 12.0 * .pi) + 300.0 * sin(x / 30.0 * .pi)) * 2.0 / 3.0
+        return ret
+    }
+}

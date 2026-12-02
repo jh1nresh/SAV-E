@@ -754,13 +754,14 @@ struct SaveInkLiveMap: View {
         if publicVenues != nil {
             return pocketPublicGroups.map { group in
                 let place = group.venues[0].place
+                let wgs84 = place.wgs84Coordinate
                 let name = group.venues.count == 1 ? place.name
                     : languageSettings.localized(english: "\(group.venues.count) public places", traditionalChinese: "\(group.venues.count) 個公開地點")
                 let label = languageSettings.localized(
                     english: "\(name) · Public posts", traditionalChinese: "\(name) · 公開貼文"
                 )
                 return PocketCityPin(id: group.id, name: name, label: label,
-                                     latitude: place.latitude, longitude: place.longitude, kind: .post)
+                                     latitude: wgs84.latitude, longitude: wgs84.longitude, kind: .post)
             }
         }
 #endif
@@ -941,7 +942,14 @@ struct SaveInkLiveMap: View {
             guard count >= 2 else { return nil }
             let pointer = path.polyline.points()
             return SaveInkMapRoute(
-                points: (0..<count).map { pointer[$0].coordinate },
+                points: (0..<count).map { index in
+                    let point = pointer[index].coordinate
+                    let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+                        fromMapKitLatitude: point.latitude,
+                        longitude: point.longitude
+                    )
+                    return CLLocationCoordinate2D(latitude: wgs84.latitude, longitude: wgs84.longitude)
+                },
                 seconds: path.expectedTravelTime,
                 meters: path.distance
             )

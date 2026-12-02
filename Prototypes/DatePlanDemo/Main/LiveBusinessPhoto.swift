@@ -251,7 +251,7 @@ struct LiveBundledBusinessPhoto: Decodable, Equatable {
         match(place, in: catalog).flatMap { $0.fileURL == nil ? nil : $0 }
     }
     static func match(_ place: Place, in rows: [Self]) -> Self? {
-        guard place.isMapKitMappable else { return nil }
+        guard place.hasWGS84Coordinate else { return nil }
         let providerID = place.providerPlaceId ?? ""
         let canonical = providerID.replacingOccurrences(of: #"^osm-(node|way|relation)-(\d+)$"#,
                                                         with: "poi/$1/$2", options: .regularExpression)

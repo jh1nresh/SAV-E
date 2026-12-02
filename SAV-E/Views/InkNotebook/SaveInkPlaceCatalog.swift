@@ -136,6 +136,7 @@ enum SaveInkPlaceCatalog {
         let source = nonempty(ink?.sourceLabel)
             ?? ((place.sourceUrl?.isEmpty == false) ? "來自 分享" : "來自 已存的地點")
         let mappable = place.isMapKitMappable
+        let wgs84 = place.wgs84Coordinate
         let row = SaveInkPlace(
             id: ink?.id ?? place.id.uuidString,
             name: name,
@@ -151,8 +152,8 @@ enum SaveInkPlaceCatalog {
             addressLine: address.isEmpty ? ink?.addressLine : address,
             videoTitle: ink?.videoTitle,
             videoSource: ink?.videoSource,
-            shopLatitude: mappable ? place.latitude : ink?.shopLatitude,
-            shopLongitude: mappable ? place.longitude : ink?.shopLongitude,
+            shopLatitude: mappable ? wgs84.latitude : ink?.shopLatitude,
+            shopLongitude: mappable ? wgs84.longitude : ink?.shopLongitude,
             aliasIDs: (place.mergedPlaceIDs ?? []).map(\.uuidString),
             blurbIsUserContent: nonempty(ink?.blurb) != nil ? (ink?.blurbIsUserContent ?? false) : note != nil,
             detailNoteIsUserContent: nonempty(ink?.detailNote) != nil ? (ink?.detailNoteIsUserContent ?? false) : note != nil
@@ -730,9 +731,23 @@ enum SaveInkMapKitLookup {
         from origin: CLLocationCoordinate2D,
         to destination: CLLocationCoordinate2D
     ) async -> MKRoute? {
+        let projectedOrigin = ChinaCoordinateTransform.mapKitCoordinate(
+            latitude: origin.latitude,
+            longitude: origin.longitude,
+            coordinateSystem: nil
+        )
+        let projectedDestination = ChinaCoordinateTransform.mapKitCoordinate(
+            latitude: destination.latitude,
+            longitude: destination.longitude,
+            coordinateSystem: nil
+        )
         let request = MKDirections.Request()
-        request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin))
-        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination))
+        request.source = MKMapItem(placemark: MKPlacemark(
+            coordinate: CLLocationCoordinate2D(latitude: projectedOrigin.latitude, longitude: projectedOrigin.longitude)
+        ))
+        request.destination = MKMapItem(placemark: MKPlacemark(
+            coordinate: CLLocationCoordinate2D(latitude: projectedDestination.latitude, longitude: projectedDestination.longitude)
+        ))
         request.transportType = .walking
         return try? await MKDirections(request: request).calculate().routes.first
     }

@@ -54,7 +54,12 @@ struct SaveListItem: Identifiable, Codable, Hashable {
     var googlePlaceId: String? = nil
 
     var coordinate: CLLocationCoordinate2D {
-        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        let projected = ChinaCoordinateTransform.mapKitCoordinate(
+            latitude: latitude,
+            longitude: longitude,
+            coordinateSystem: coordinateSystem?.rawValue
+        )
+        return CLLocationCoordinate2D(latitude: projected.latitude, longitude: projected.longitude)
     }
 
     var isMappable: Bool {

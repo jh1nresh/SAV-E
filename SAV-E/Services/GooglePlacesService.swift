@@ -458,6 +458,10 @@ final class AppleMapsPlaceSearchService: AppleMapsPlaceSearchServiceProtocol {
                 return nil
             }
 
+            let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+                fromMapKitLatitude: coordinate.latitude,
+                longitude: coordinate.longitude
+            )
             let address = Self.address(from: item.placemark)
             let id = "apple-\(name.lowercased())-\(coordinate.latitude)-\(coordinate.longitude)"
             return PlaceProviderMatch(
@@ -465,8 +469,8 @@ final class AppleMapsPlaceSearchService: AppleMapsPlaceSearchServiceProtocol {
                 id: id,
                 name: name,
                 address: address,
-                latitude: coordinate.latitude,
-                longitude: coordinate.longitude,
+                latitude: wgs84.latitude,
+                longitude: wgs84.longitude,
                 rating: nil,
                 reviewCount: nil,
                 priceLevel: nil,

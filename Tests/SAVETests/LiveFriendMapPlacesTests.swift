@@ -53,6 +53,16 @@ final class LiveFriendMapPlacesTests: XCTestCase {
         let values = LiveFriendMapPlace.projections(posts: [post(), nan, missing, zero, gcj, outside, post(visible: false)])
         XCTAssertEqual(values.count, 1)
         XCTAssertEqual(values.first?.postID, firstID)
+
+        var amapPost = post(id: secondID)
+        amapPost.latitude = 39.9163
+        amapPost.longitude = 116.3972
+        amapPost.coordinate_system = .gcj02
+        amapPost.location_provider = .amap
+        let amapValues = LiveFriendMapPlace.projections(posts: [amapPost])
+        XCTAssertEqual(amapValues.count, 1)
+        XCTAssertEqual(amapValues.first?.pin.coordinate.latitude ?? 0, 39.9163, accuracy: 1e-7)
+        XCTAssertEqual(amapValues.first?.pin.coordinate.longitude ?? 0, 116.3972, accuracy: 1e-7)
     }
 
     func testSenderMemoryAndAvatarNeverEnterRecipientPlaceOrSharePayload() throws {

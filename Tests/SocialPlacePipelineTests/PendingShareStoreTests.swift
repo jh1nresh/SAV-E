@@ -915,7 +915,8 @@ final class PendingShareStoreTests: XCTestCase {
         let gcjItem = gcj.asListItem()
         XCTAssertEqual(gcjItem.coordinateSystem, .gcj02)
         XCTAssertEqual(gcjItem.locationProvider, .amap)
-        XCTAssertFalse(gcjItem.asPlace(includeSenderMemory: false).isMapKitMappable)
+        XCTAssertTrue(gcjItem.asPlace(includeSenderMemory: false).isMapKitMappable)
+        XCTAssertFalse(gcjItem.asPlace(includeSenderMemory: false).hasWGS84Coordinate)
         XCTAssertEqual(ClipListHandoff.placeBody(from: gcjItem)["coordinate_system"] as? String, "GCJ-02")
         let gcjEncoded = try? JSONEncoder().encode(gcj)
         let gcjDecoded = gcjEncoded.flatMap { try? JSONDecoder().decode(PendingConfirmedPlace.self, from: $0) }
