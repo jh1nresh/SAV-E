@@ -507,9 +507,14 @@ struct SaveInkLivePlaceEngine {
                     queued.contains { place.matches(Place.from($0)) }
                 }
                 for place in localOnly where !retryable.contains(where: { $0.savedIDs.contains(place.id) }) {
-                    dropQueueStamp(place.id, owner: owner)
+                    guard stillHere() else {
+                        return SaveInkLivePlaceLoad(places: ink, userCoordinate: nil)
+                    }
+                    if await upload(place, owner: owner, generation: started.generation, remoteConfigured: remote.isConfigured) == .uploaded {
+                        remoteIDs.formUnion(place.savedIDs)
+                    }
                 }
-                confirmed = Place.consolidated(remotePlaces + retryable)
+                confirmed = Place.consolidated(remotePlaces + localOnly)
                 admitQueue = true
                 countIsAuthoritative = true
             } catch {

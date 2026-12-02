@@ -1932,4 +1932,42 @@ final class SharedRestaurantRatingsTests: XCTestCase {
         await anonymous.load()
         XCTAssertEqual(calls, 0)
     }
+
+    @MainActor
+    func testFinishPendingAccountDeletionCompletesLocalCleanupWhenExplicitlyInvoked() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pending-deletion-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let vaultURL = tempDir.appendingPathComponent("pending-deletion-recovery-vault.json")
+        let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
+        try vault.append(SaveMemoryRecord(state: .sourceOnly, title: "Private clue", ownerSubject: "account-a"))
+        let prepared = try vault.prepareAccountDeletion(belongingTo: "account-a")
+        _ = try vault.recordRemoteAccountDeletionSuccess(intentID: prepared.id)
+        let pendingQueue = PendingPlaceImportService(overrideContainerURL: tempDir.appendingPathComponent("queue"))
+        let avatars = ProfileAvatarStore(baseDirectory: tempDir.appendingPathComponent("avatars"))
+        let referenceStore = InMemoryAccountReferenceStore(value: "save_account_0123456789abcdef0123456789abcdef0123456789a")
+        let ownerDefaults = UserDefaults(suiteName: "save.test.owner.\(UUID().uuidString)")!
+        let ownerStore = UserDefaultsAccountVerifiedOwnerStore(defaults: ownerDefaults)
+        ownerStore.saveConfirmedOwner("account-b")
+
+        let model = ProfileViewModel(
+            supabaseService: SupabaseService(apiBaseURL: nil),
+            avatarStore: avatars,
+            saveLocalVaultService: vault,
+            pendingPlaceImportService: pendingQueue,
+            accountReferenceStore: referenceStore,
+            verifiedOwnerStore: ownerStore,
+            currentUserIDProvider: { "account-b" },
+            reviewerDemoProvider: { false }
+        )
+        model.refreshPendingAccountDeletionState()
+        XCTAssertTrue(model.hasPendingAccountDeletion)
+
+        let handled = await model.finishPendingAccountDeletionIfNeeded()
+        XCTAssertTrue(handled)
+        XCTAssertFalse(model.hasPendingAccountDeletion)
+        XCTAssertNil(try vault.pendingAccountDeletionIntent())
+        XCTAssertEqual(ownerStore.confirmedOwner(), "account-b")
+    }
 }

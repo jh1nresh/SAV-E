@@ -618,6 +618,9 @@ struct SaveInkPassportScreen: View {
                     SaveInkRoughRoundedRect(cornerRadius: 18, seed: 33)
                         .stroke(SaveInkPalette.ink, lineWidth: 2)
                 )
+                if !store.includesSampleCatalog {
+                    SaveInkPassportAccountSection()
+                }
             }
             .padding(24)
             }
@@ -739,6 +742,181 @@ private struct SaveInkPassportAccountIdentity: View {
         .task(id: owner) { await model.loadPassportIdentity() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ink.passport.account")
+    }
+}
+
+private struct SaveInkPassportAccountSection: View {
+    @ObservedObject private var auth = PrivyAuthService.shared
+
+    var body: some View {
+        SaveInkPassportAccountControls(
+            owner: auth.currentUserId,
+            isReviewerDemo: auth.isReviewerDemo
+        )
+        .id(auth.sessionGeneration)
+    }
+}
+
+private struct SaveInkPassportAccountControls: View {
+    let owner: String?
+    let isReviewerDemo: Bool
+    @StateObject private var model = ProfileViewModel()
+    @State private var showsDeleteConfirmation = false
+    @State private var isSigningOut = false
+    @Environment(\.appLanguageSettings) private var languageSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(languageSettings.localized(english: "Account", traditionalChinese: "帳號"))
+                .font(SaveInkType.body)
+                .foregroundStyle(SaveInkPalette.ink)
+
+            VStack(alignment: .leading, spacing: 0) {
+                if model.hasPendingAccountDeletion {
+                    Button {
+                        Task { _ = await model.finishPendingAccountDeletionIfNeeded() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(languageSettings.localized(
+                                    english: "Finish pending account cleanup",
+                                    traditionalChinese: "完成先前的帳號資料清除"
+                                ))
+                                .font(SaveInkType.body)
+                                Text(languageSettings.localized(
+                                    english: "Complete removing hidden local data from an earlier account deletion.",
+                                    traditionalChinese: "完成清除先前刪除帳號時留在本機的隱藏資料。"
+                                ))
+                                .font(SaveInkType.aux)
+                                .foregroundStyle(SaveInkPalette.inkSub)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                        }
+                        .foregroundStyle(SaveInkPalette.ink)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isDeletingAccount || isSigningOut)
+                    .accessibilityIdentifier("ink.passport.finishPendingDeletion")
+
+                    Divider().background(SaveInkPalette.ink.opacity(0.25))
+                }
+
+                Button {
+                    guard !isSigningOut, !model.isDeletingAccount else { return }
+                    isSigningOut = true
+                    Task {
+                        defer { isSigningOut = false }
+                        await model.signOut()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                        Text(languageSettings.localized(english: "Sign Out", traditionalChinese: "登出"))
+                            .font(SaveInkType.body)
+                        Spacer(minLength: 8)
+                        if isSigningOut {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "chevron.right")
+                        }
+                    }
+                    .foregroundStyle(SaveInkPalette.ink)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isSigningOut || model.isDeletingAccount)
+                .accessibilityIdentifier("ink.passport.signOut")
+
+                if !isReviewerDemo {
+                    Divider().background(SaveInkPalette.ink.opacity(0.25))
+
+                    Button {
+                        showsDeleteConfirmation = true
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "trash")
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(languageSettings.localized(english: "Delete Account", traditionalChinese: "刪除帳號"))
+                                    .font(SaveInkType.body)
+                                Text(languageSettings.localized(
+                                    english: "Permanently delete your account and saved data",
+                                    traditionalChinese: "永久刪除帳號與已儲存資料"
+                                ))
+                                .font(SaveInkType.aux)
+                                .foregroundStyle(SaveInkPalette.inkSub)
+                            }
+                            Spacer(minLength: 8)
+                            if model.isDeletingAccount {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "chevron.right")
+                            }
+                        }
+                        .foregroundStyle(SaveInkPalette.accent)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isDeletingAccount || isSigningOut)
+                    .accessibilityIdentifier("ink.passport.deleteAccount")
+                }
+
+                if let errorMessage = model.errorMessage, !errorMessage.isEmpty {
+                    Divider().background(SaveInkPalette.ink.opacity(0.25))
+                    Text(errorMessage)
+                        .font(SaveInkType.aux)
+                        .foregroundStyle(SaveInkPalette.inkSub)
+                        .padding(.top, 10)
+                        .accessibilityIdentifier("ink.passport.accountActionMessage")
+                }
+            }
+            .padding(16)
+            .overlay(
+                SaveInkRoughRoundedRect(cornerRadius: 18, seed: 37)
+                    .stroke(SaveInkPalette.ink, lineWidth: 2)
+            )
+        }
+        .onAppear {
+            model.refreshPendingAccountDeletionState()
+        }
+        .onChange(of: owner) { _, _ in
+            model.refreshPendingAccountDeletionState()
+        }
+        .confirmationDialog(
+            languageSettings.localized(
+                english: "Permanently delete your account?",
+                traditionalChinese: "要永久刪除帳號嗎？"
+            ),
+            isPresented: $showsDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(
+                languageSettings.localized(english: "Delete Account", traditionalChinese: "刪除帳號"),
+                role: .destructive
+            ) {
+                Task {
+                    _ = await model.deleteAccount()
+                    model.refreshPendingAccountDeletionState()
+                }
+            }
+            Button(languageSettings.localized(english: "Cancel", traditionalChinese: "取消"), role: .cancel) {}
+        } message: {
+            Text(languageSettings.localized(
+                english: "This deletes your Savvy account and saved places. This cannot be undone.",
+                traditionalChinese: "這會刪除你的 Savvy 帳號與已儲存地點，而且無法復原。"
+            ))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ink.passport.accountActions")
     }
 }
 

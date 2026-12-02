@@ -3232,15 +3232,15 @@ final class SaveInkNotebookTests: XCTestCase {
         XCTAssertEqual(queue.peekPendingPlaces(ownerSubject: "account-a").map(\.dishes), [["新菜"]])
     }
 
-    func testSuccessfulFetchDropsAStampDeletedElsewhere() async throws {
+    func testSuccessfulFetchPreservesAndUploadsLocalOnlyConfirmedVaultStamps() async throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ink-deleted-elsewhere-\(UUID().uuidString)")
+            .appendingPathComponent("ink-offline-vault-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let vault = SaveLocalVaultService(overrideVaultURL: directory.appendingPathComponent("vault.json"))
-        let deleted = Place.from(inkPending(name: "別台刪了", address: "戌路", latitude: 25.21, longitude: 121.71))
+        let offlineConfirmed = Place.from(inkPending(name: "上海離線小店", address: "戌路", latitude: 31.21, longitude: 121.44))
         let waiting = Place.from(inkPending(name: "還在排隊", address: "亥路", latitude: 25.22, longitude: 121.72))
-        _ = try vault.saveConfirmedPlace(deleted, ownerSubject: "account-a")
+        _ = try vault.saveConfirmedPlace(offlineConfirmed, ownerSubject: "account-a")
         _ = try vault.saveConfirmedPlace(waiting, ownerSubject: "account-a")
         var queued = inkPending(name: "還在排隊", address: "亥路", latitude: 25.22, longitude: 121.72, owner: "account-a")
         queued.dishes = ["待傳"]
@@ -3250,12 +3250,17 @@ final class SaveInkNotebookTests: XCTestCase {
         remote.saveError = URLError(.networkConnectionLost)
         let engine = liveEngine(owner: "account-a", vault: vault, queue: queue, remote: remote)
         let loaded = await engine.load(ink: [])
-        XCTAssertFalse(loaded.places.contains { $0.name == "別台刪了" })
+        XCTAssertTrue(loaded.places.contains { $0.name == "上海離線小店" })
         XCTAssertTrue(loaded.places.contains { $0.name == "還在排隊" })
         let stored = try vault.confirmedPlaces(limit: 20, belongingTo: "account-a")
-        XCTAssertFalse(stored.contains { $0.name == "別台刪了" })
+        XCTAssertTrue(stored.contains { $0.name == "上海離線小店" })
         XCTAssertTrue(stored.contains { $0.name == "還在排隊" })
         XCTAssertEqual(queue.peekPendingPlaces(ownerSubject: "account-a").map(\.name), ["還在排隊"])
+
+        remote.saveError = nil
+        let resynced = await engine.load(ink: [])
+        XCTAssertTrue(resynced.places.contains { $0.name == "上海離線小店" })
+        XCTAssertTrue(remote.saved.contains { $0.name == "上海離線小店" })
     }
 
     func testVaultRereadDoesNotRestoreASuppressedDeletedStamp() async throws {
@@ -3266,6 +3271,7 @@ final class SaveInkNotebookTests: XCTestCase {
         let vault = SaveLocalVaultService(overrideVaultURL: directory.appendingPathComponent("vault.json"))
         let removed = Place.from(inkPending(name: "已在遠端刪掉", address: "甲路", latitude: 25.1, longitude: 121.5))
         _ = try vault.saveConfirmedPlace(removed, ownerSubject: "account-a")
+        _ = vault.rememberCapRejectedStamp(removed.id, owner: "account-a")
         vault.removeConfirmedPlaceError = SaveLocalVaultError.storageUnavailable
         let queue = PendingPlaceImportService(overrideContainerURL: directory)
         queue.restorePendingPlaces([inkPending(name: "新分享", address: "乙路", latitude: 25.2, longitude: 121.6, owner: "account-a")])
@@ -3814,6 +3820,49 @@ final class SaveInkNotebookTests: XCTestCase {
         XCTAssertEqual(store.place("local-id")?.id, "remote-id")
         XCTAssertEqual(store.path, [.place("remote-id")])
         XCTAssertEqual(store.activePlaceID, "remote-id")
+    }
+
+    func testShareLinkGateAllowsSocialChinaMapAndWebSourcesForAnalysis() throws {
+        let shareURLs = [
+            "https://www.instagram.com/reel/C9xYz123/",
+            "https://www.threads.net/@foodie/post/DC12345",
+            "https://www.xiaohongshu.com/explore/66a1b2c3d4e5",
+            "http://xhslink.com/a/abc123",
+            "https://www.tiktok.com/@shanghai/video/7390000000",
+            "https://v.douyin.com/iYabc123/",
+            "https://uri.amap.com/marker?position=121.445,31.213&name=%E5%AF%8C%E6%98%A5%E5%B0%8F%E7%B1%A0",
+            "https://surl.amap.com/4bCdEf",
+            "https://j.map.baidu.com/12/34ab",
+            "https://m.dianping.com/shopshare/k1abc234",
+            "https://guide.example/shanghai-bib-gourmand",
+        ]
+        for urlString in shareURLs {
+            XCTAssertFalse(
+                SavePlaceLinkGate.rejects(
+                    urlString: urlString,
+                    evidence: "",
+                    knownPlaceNames: [],
+                    allowUnresolvedWebSources: true
+                ),
+                "Expected Share Extension gate to allow \(urlString)"
+            )
+        }
+        let amapURL = try XCTUnwrap(URL(string: "https://uri.amap.com/marker?position=121.445,31.213&name=Fuchun"))
+        let baiduURL = try XCTUnwrap(URL(string: "https://j.map.baidu.com/12/34ab"))
+        let xhsURL = try XCTUnwrap(URL(string: "https://www.xiaohongshu.com/explore/66a1b2c3d4e5"))
+        XCTAssertTrue(SavePlaceLinkGate.isMapLink(amapURL))
+        XCTAssertTrue(SavePlaceLinkGate.isMapLink(baiduURL))
+        XCTAssertTrue(SavePlaceLinkGate.isSupportedPlaceSourceURL(xhsURL))
+        XCTAssertFalse(SavePlaceLinkGate.rejects(urlString: amapURL.absoluteString, evidence: "", knownPlaceNames: []))
+    }
+
+    func testPassportExposesSignOutAndDeleteAccountControlsInInkScreens() throws {
+        let screens = try source("SAV-E/Views/InkNotebook/SaveInkNotebookScreens.swift")
+        XCTAssertTrue(screens.contains("ink.passport.signOut"))
+        XCTAssertTrue(screens.contains("ink.passport.deleteAccount"))
+        XCTAssertTrue(screens.contains("ink.passport.finishPendingDeletion"))
+        XCTAssertTrue(screens.contains("model.deleteAccount()"))
+        XCTAssertTrue(screens.contains("model.finishPendingAccountDeletionIfNeeded()"))
     }
 
     private func livePlaceStore(places: [SaveInkPlace]) -> SaveInkNotebookStore {

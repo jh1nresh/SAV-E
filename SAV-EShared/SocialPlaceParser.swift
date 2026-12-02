@@ -3179,12 +3179,22 @@ enum SavePlaceLinkGate {
         names(fromInkPlaces: sharedPlacesDefaults().data(forKey: placesKey))
     }
 
-    static func rejects(urlString: String, evidence: String, knownPlaceNames: [String]) -> Bool {
+    static func rejects(
+        urlString: String,
+        evidence: String,
+        knownPlaceNames: [String],
+        allowUnresolvedWebSources: Bool = false
+    ) -> Bool {
         let combined = [evidence, urlString].filter { !$0.isEmpty }.joined(separator: "\n")
         guard let url = httpURL(in: urlString) ?? httpURL(in: combined) else { return false }
         if isMapLink(url) { return false }
         if linkedPlaceName(in: combined, knownPlaceNames: knownPlaceNames) != nil { return false }
+        if allowUnresolvedWebSources { return false }
         return true
+    }
+
+    static func isSupportedPlaceSourceURL(_ url: URL) -> Bool {
+        isMapLink(url) || isSupportedSocialOrPlacePlatformURL(url)
     }
 
     static func linkedPlaceName(in text: String, knownPlaceNames: [String]) -> String? {
@@ -3214,8 +3224,27 @@ enum SavePlaceLinkGate {
         return (url.scheme == "http" || url.scheme == "https") ? url : nil
     }
 
-    private static func isMapLink(_ url: URL) -> Bool {
+    static func isMapLink(_ url: URL) -> Bool {
         let host = (url.host ?? "").lowercased()
-        return host.contains("maps.") || host.contains("openstreetmap.org") || url.path.contains("/maps")
+        if host.contains("maps.") || host == "goo.gl" || host == "g.co" || host.contains("openstreetmap.org") || url.path.lowercased().contains("/maps") {
+            return true
+        }
+        let chinaMapDomains = ["amap.com", "autonavi.com", "map.baidu.com"]
+        if chinaMapDomains.contains(where: { host == $0 || host.hasSuffix(".\($0)") }) {
+            return true
+        }
+        return SharedChinaMapLinkParser.match(from: url.absoluteString) != nil
+    }
+
+    private static func isSupportedSocialOrPlacePlatformURL(_ url: URL) -> Bool {
+        let host = (url.host ?? "").lowercased()
+        let domains = [
+            "xhslink.com", "xiaohongshu.com", "instagram.com", "threads.net", "threads.com",
+            "tiktok.com", "douyin.com", "iesdouyin.com", "dpurl.cn", "dianping.com",
+            "meituan.com", "ele.me", "pinterest.com", "pin.it"
+        ]
+        return domains.contains { domain in
+            host == domain || host.hasSuffix(".\(domain)")
+        }
     }
 }
