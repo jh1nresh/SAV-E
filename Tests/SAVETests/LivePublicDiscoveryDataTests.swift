@@ -320,6 +320,20 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         var otherProvider = place(); otherProvider["provider"] = "amap"
         let separate = try decode(page(posts: [first, post(id: "FixtureB", overrides: ["place": otherProvider])])).validated(at: now)
         XCTAssertEqual(Set(separate.venues.map(\.id)), ["apple_maps:fixture-venue", "amap:fixture-venue"])
+        for gcjCode in ["GCJ02", "GCJ-02"] {
+            var amapGCJ = place()
+            amapGCJ["provider"] = "amap"
+            amapGCJ["latitude"] = 31.2304
+            amapGCJ["longitude"] = 121.4737
+            amapGCJ["coordinateSystem"] = gcjCode
+            let validated = try decode(page(posts: [post(overrides: ["place": amapGCJ])])).validated(at: now)
+            let venue = try XCTUnwrap(validated.venues.first)
+            XCTAssertEqual(venue.place.coordinateSystem, gcjCode)
+            let pin = try XCTUnwrap(LiveMapPlace.discovery(venue))
+            XCTAssertEqual(pin.place.resolvedCoordinateSystem, .gcj02)
+            XCTAssertEqual(pin.coordinate.latitude, 31.2304, accuracy: 1e-7)
+            XCTAssertEqual(pin.coordinate.longitude, 121.4737, accuracy: 1e-7)
+        }
         for field in ["name", "address", "category", "latitude"] {
             var inconsistent = place(); inconsistent[field] = field == "latitude" ? 25.031 as Any : "different" as Any
             XCTAssertThrowsError(try decode(page(posts: [first, post(id: "FixtureB", overrides: ["place": inconsistent])])).validated(at: now))
@@ -462,6 +476,41 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
             XCTAssertFalse(LiveReviewedOriginals.matching(key).isEmpty, "Missing entire branch: \(identity)")
         }
         print("FULL_SOURCE_CATALOG references=\(references.count) branches=\(identities.count) mergedBranches=\(Set(LiveReviewedOriginals.rows.filter { $0.isVisible() }.map { $0.place.identity }).count)")
+    }
+
+    func testAmapGCJ02ViewportChecksUseNormalizedWGS84Coordinate() throws {
+        let gcjLat = 31.2016
+        let gcjLon = 121.4601
+        let wgs = ChinaCoordinateTransform.gcj02ToWGS84(latitude: gcjLat, longitude: gcjLon)
+        let tightWGSViewport = try LivePublicDiscoveryViewport(
+            west: wgs.longitude - 0.001,
+            south: wgs.latitude - 0.001,
+            east: wgs.longitude + 0.001,
+            north: wgs.latitude + 0.001
+        )
+        XCTAssertTrue(tightWGSViewport.contains(latitude: wgs.latitude, longitude: wgs.longitude))
+        XCTAssertFalse(tightWGSViewport.contains(latitude: gcjLat, longitude: gcjLon))
+
+        let amapPlace: [String: Any] = [
+            "provider": "amap",
+            "providerPlaceID": "B00155L4J9",
+            "name": "人和館",
+            "address": "上海市徐匯區肇嘉浜路407號",
+            "latitude": gcjLat,
+            "longitude": gcjLon,
+            "coordinateSystem": "GCJ02",
+            "category": "food",
+        ]
+        let amapPost = post(id: "ShanghaiEdge", overrides: ["place": amapPlace])
+        let rawPage = page(posts: [amapPost])
+
+        let decoded = try decode(rawPage)
+        let validated = try decoded.validated(at: now, viewport: tightWGSViewport)
+        XCTAssertEqual(validated.posts.map(\.id), ["threads:ShanghaiEdge"])
+
+        let snapshot = try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: rawPage))
+        let snapshotPage = try snapshot.page(viewport: tightWGSViewport, venue: nil, cursor: nil, limit: 20, at: now)
+        XCTAssertEqual(snapshotPage.posts.map(\.id), ["threads:ShanghaiEdge"])
     }
 
     private func page(posts: [[String: Any]]? = nil, overrides: [String: Any] = [:]) -> [String: Any] {

@@ -3740,7 +3740,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             "instance Amap helpers must qualify static providerLocation"
         )
         XCTAssertTrue(
-            pending.contains("let keepCoordinates = place.isMapKitMappable || !canReconstructProvider"),
+            pending.contains("let keepCoordinates = place.hasWGS84Coordinate || !canReconstructProvider"),
             "P2 4366358729: never nil lat/lon unless provider evidence can rebuild the venue"
         )
         XCTAssertFalse(
@@ -4494,7 +4494,8 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertEqual(parked[0].name, "Current cafe")
         XCTAssertEqual(parked[0].resolvedCoordinateSystem, .gcj02)
         XCTAssertEqual(parked[0].providerPlaceId, "amap-cafe")
-        XCTAssertFalse(parked[0].isMapKitMappable)
+        XCTAssertTrue(parked[0].isMapKitMappable)
+        XCTAssertFalse(parked[0].hasWGS84Coordinate)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let vault = SaveLocalVaultService(overrideVaultURL: directory.appendingPathComponent("vault.json"))

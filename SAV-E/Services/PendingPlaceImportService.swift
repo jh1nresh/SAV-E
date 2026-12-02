@@ -702,7 +702,7 @@ struct PlaceReviewCandidate: Identifiable, Codable, Hashable {
         let canReconstructProvider = Self.providerLocation(from: venueEvidence) != nil
         // Never drop lat/lon unless provider evidence can rebuild the venue.
         // GCJ-02 / BD-09 must not be promoted as MapKit WGS84.
-        let keepCoordinates = place.isMapKitMappable || !canReconstructProvider
+        let keepCoordinates = place.hasWGS84Coordinate || !canReconstructProvider
         return PlaceReviewCandidate(
             id: place.id,
             captureId: nil,
@@ -745,7 +745,7 @@ struct PlaceReviewCandidate: Identifiable, Codable, Hashable {
     /// provider identity, original coordinates + system, and the map URL
     /// when one exists. Amap-specific lines stay for existing receipts.
     static func providerVenueEvidence(from place: Place) -> [String] {
-        guard !place.isMapKitMappable else { return [] }
+        guard !place.hasWGS84Coordinate else { return [] }
         var lines: [String] = []
         if let provider = place.locationProvider {
             lines.append("Provider: \(provider.rawValue)")
@@ -1558,9 +1558,16 @@ extension Place {
         let leftName = name.normalizedVenueIdentity
         guard !leftName.isEmpty, leftName == other.name.normalizedVenueIdentity else { return false }
         if hasValidCoordinate && other.hasValidCoordinate {
-            guard resolvedCoordinateSystem == other.resolvedCoordinateSystem else { return false }
-            return CLLocation(latitude: latitude, longitude: longitude).distance(
-                from: CLLocation(latitude: other.latitude, longitude: other.longitude)
+            if resolvedCoordinateSystem == other.resolvedCoordinateSystem {
+                return CLLocation(latitude: latitude, longitude: longitude).distance(
+                    from: CLLocation(latitude: other.latitude, longitude: other.longitude)
+                ) < 120
+            }
+            guard isMapKitMappable && other.isMapKitMappable else { return false }
+            let left = wgs84Coordinate
+            let right = other.wgs84Coordinate
+            return CLLocation(latitude: left.latitude, longitude: left.longitude).distance(
+                from: CLLocation(latitude: right.latitude, longitude: right.longitude)
             ) < 120
         }
         let leftAddress = address.normalizedVenueIdentity

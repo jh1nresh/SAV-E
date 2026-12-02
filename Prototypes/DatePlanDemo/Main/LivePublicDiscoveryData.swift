@@ -219,6 +219,25 @@ struct LivePublicDiscoveryPlace: Codable, Equatable, Sendable {
 
     var identity: String { "\(provider):\(providerPlaceID)" }
 
+    var placeCoordinateSystem: PlaceCoordinateSystem {
+        switch coordinateSystem {
+        case "GCJ02", "GCJ-02":
+            return .gcj02
+        case "BD09", "BD-09":
+            return .bd09
+        default:
+            return .wgs84
+        }
+    }
+
+    var wgs84Coordinate: ChinaCoordinateTransform.Coordinate {
+        ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: latitude,
+            longitude: longitude,
+            coordinateSystem: coordinateSystem
+        )
+    }
+
     fileprivate func normalized() throws -> Self {
         let validProvider: Bool
         switch provider {
@@ -229,7 +248,9 @@ struct LivePublicDiscoveryPlace: Codable, Equatable, Sendable {
         default:
             validProvider = ["apple_maps", "amap"].contains(provider)
         }
-        guard validProvider, coordinateSystem == "WGS84",
+        let validCoordinateSystem = coordinateSystem == "WGS84"
+            || (provider == "amap" && (coordinateSystem == "GCJ02" || coordinateSystem == "GCJ-02"))
+        guard validProvider, validCoordinateSystem,
               LivePublicDiscoveryPolicy.text(providerPlaceID, limit: 200),
               LivePublicDiscoveryPolicy.text(name, limit: 80), LivePublicDiscoveryPolicy.text(address, limit: 500),
               LivePublicDiscoveryPolicy.text(category, limit: 80),
@@ -331,7 +352,8 @@ struct LivePublicDiscoveryPage: Codable, Sendable {
                 throw LivePublicDiscoveryValidationError.invalidPost
             }
             let normalizedPlace = try post.place.normalized()
-            if let viewport, !viewport.contains(latitude: post.place.latitude, longitude: post.place.longitude) {
+            let normalizedCoordinate = normalizedPlace.wgs84Coordinate
+            if let viewport, !viewport.contains(latitude: normalizedCoordinate.latitude, longitude: normalizedCoordinate.longitude) {
                 throw LivePublicDiscoveryValidationError.invalidPlace
             }
             let validated = LivePublicDiscoveryPost(id: post.id, platform: post.platform,
@@ -794,7 +816,8 @@ struct LivePublicDiscoveryLocalSnapshot {
         let inferred = LivePublicDiscoveryVenueKey(provider: google?.provider ?? venue?.provider,
                                                   id: google?.providerPlaceID ?? apple?.providerPlaceID ?? venue?.id)
         let matched = active.filter { row in
-            viewport.contains(latitude: row.post.place.latitude, longitude: row.post.place.longitude)
+            let wgs = row.post.place.wgs84Coordinate
+            return viewport.contains(latitude: wgs.latitude, longitude: wgs.longitude)
                 && (inferred?.matches(row.post.place) ?? (venue == nil))
         }
         let coverage = manifest.coverage.map { platform in
@@ -936,11 +959,13 @@ enum LiveReviewedOriginals {
                 .folding(options: [.widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_TW"))
                 .replacingOccurrences(of: "臺", with: "台").components(separatedBy: .whitespacesAndNewlines).joined()
         }
+        let targetWGS = place.wgs84Coordinate
         let matched = rows.filter { row in
-            row.isVisible() && text(place.name) == text(row.place.name)
+            let rowWGS = row.place.wgs84Coordinate
+            return row.isVisible() && text(place.name) == text(row.place.name)
                 && text(LivePlaceAddress.display(place.address)) == text(LivePlaceAddress.display(row.place.address))
-                && hypot((place.latitude - row.place.latitude) * 110540,
-                         (place.longitude - row.place.longitude) * 111320 * cos(place.latitude * .pi / 180)) <= 35
+                && hypot((targetWGS.latitude - rowWGS.latitude) * 110540,
+                         (targetWGS.longitude - rowWGS.longitude) * 111320 * cos(targetWGS.latitude * .pi / 180)) <= 35
         }
         guard let first = matched.first,
               Set(matched.map { "\($0.place.provider):\($0.place.providerPlaceID)" }).count == 1 else { return [] }

@@ -425,13 +425,27 @@ final class LiveOutingModel: ObservableObject {
                 (payload.locationProvider != .amap && payload.locationProvider != .baidu) else {
             throw OutingError.message("這個地點的座標系統尚未確認，無法加入地圖清單。")
         }
+        let system = payload.coordinateSystem ?? .wgs84
+        let validProvenance: Bool
+        switch system {
+        case .wgs84:
+            validProvenance = true
+        case .gcj02:
+            validProvenance = payload.locationProvider == .amap
+        case .bd09:
+            validProvenance = payload.locationProvider == .baidu
+        }
+        guard validProvenance else {
+            throw OutingError.message("這個地點的座標來源尚未確認，無法加入地圖清單。")
+        }
         return SaveListItem(
             id: id, source: .mapCandidate, sourceID: "outing:\(id.uuidString)",
             title: title, subtitle: payload.subtitle,
             latitude: payload.latitude, longitude: payload.longitude, category: payload.category,
             rating: nil, reviewCount: nil, sourceURL: nil, photoURLs: [], note: nil,
             addedByDisplayName: addedBy, addedAt: addedAt,
-            coordinateSystem: payload.coordinateSystem ?? .wgs84
+            coordinateSystem: system,
+            locationProvider: payload.locationProvider
         )
     }
 

@@ -754,13 +754,14 @@ struct SaveInkLiveMap: View {
         if publicVenues != nil {
             return pocketPublicGroups.map { group in
                 let place = group.venues[0].place
+                let wgs84 = place.wgs84Coordinate
                 let name = group.venues.count == 1 ? place.name
                     : languageSettings.localized(english: "\(group.venues.count) public places", traditionalChinese: "\(group.venues.count) 個公開地點")
                 let label = languageSettings.localized(
                     english: "\(name) · Public posts", traditionalChinese: "\(name) · 公開貼文"
                 )
                 return PocketCityPin(id: group.id, name: name, label: label,
-                                     latitude: place.latitude, longitude: place.longitude, kind: .post)
+                                     latitude: wgs84.latitude, longitude: wgs84.longitude, kind: .post)
             }
         }
 #endif
@@ -941,7 +942,14 @@ struct SaveInkLiveMap: View {
             guard count >= 2 else { return nil }
             let pointer = path.polyline.points()
             return SaveInkMapRoute(
-                points: (0..<count).map { pointer[$0].coordinate },
+                points: (0..<count).map { index in
+                    let point = pointer[index].coordinate
+                    let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+                        fromMapKitLatitude: point.latitude,
+                        longitude: point.longitude
+                    )
+                    return CLLocationCoordinate2D(latitude: wgs84.latitude, longitude: wgs84.longitude)
+                },
                 seconds: path.expectedTravelTime,
                 meters: path.distance
             )
@@ -966,11 +974,11 @@ struct SaveInkLiveMap: View {
 
 enum SaveInkAppleMaps {
     static func canOpen(_ place: SaveInkPlace) -> Bool {
-        coordinate(of: place) != nil
+        mapKitCoordinate(of: place) != nil
     }
 
     static func open(_ place: SaveInkPlace) {
-        guard let coordinate = coordinate(of: place) else { return }
+        guard let coordinate = mapKitCoordinate(of: place) else { return }
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
         item.name = place.name
         item.openInMaps(launchOptions: [
@@ -978,12 +986,17 @@ enum SaveInkAppleMaps {
         ])
     }
 
-    private static func coordinate(of place: SaveInkPlace) -> CLLocationCoordinate2D? {
+    static func mapKitCoordinate(of place: SaveInkPlace) -> CLLocationCoordinate2D? {
         guard let latitude = place.shopLatitude, let longitude = place.shopLongitude else { return nil }
         let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-        guard CLLocationCoordinate2DIsValid(coordinate) else { return nil }
-        guard latitude != 0 || longitude != 0 else { return nil }
-        return coordinate
+        guard CLLocationCoordinate2DIsValid(coordinate),
+              ChinaCoordinateTransform.isValid(latitude: latitude, longitude: longitude) else { return nil }
+        let projected = ChinaCoordinateTransform.mapKitCoordinate(
+            latitude: latitude,
+            longitude: longitude,
+            coordinateSystem: nil
+        )
+        return CLLocationCoordinate2D(latitude: projected.latitude, longitude: projected.longitude)
     }
 }
 

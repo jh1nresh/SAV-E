@@ -1797,7 +1797,8 @@ final class SocialPlacePipelineTests: XCTestCase {
         XCTAssertEqual(place.providerPlaceId, "B0FFFAKEQINGDAO")
         XCTAssertEqual(place.latitude, 36.064812)
         XCTAssertEqual(place.longitude, 120.421421)
-        XCTAssertFalse(place.isMapKitMappable)
+        XCTAssertTrue(place.isMapKitMappable)
+        XCTAssertFalse(place.hasWGS84Coordinate)
         XCTAssertNotNil(place.providerMapDestinationURL)
     }
 
