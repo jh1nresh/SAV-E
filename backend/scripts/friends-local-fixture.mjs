@@ -49,7 +49,7 @@ await seed();
 const child = spawn(process.execPath, ['--import', hook, new URL('../dist/server.js', import.meta.url).pathname], {
   env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test', PORT: String(port),
     DATABASE_URL: databaseURL, PGSSLMODE: 'disable', PRIVY_APP_ID: 'friends-local-test',
-    PRIVY_VERIFICATION_KEY: await exportSPKI(publicKey), SAVE_GUEST_SESSION_SECRET: 'local-fixture-only', SLLR_NOTIFY_INTERVAL_MS: '0' },
+    PRIVY_VERIFICATION_KEY: await exportSPKI(publicKey), SAVE_GUEST_SESSION_SECRET: 'local-fixture-only' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 const exited = once(child, 'exit');

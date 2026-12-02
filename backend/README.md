@@ -33,7 +33,7 @@ SAVE_MAAT_GEMINI_MODEL=gemini-3.5-flash
 YELP_API_KEY=
 ```
 
-Railway provides `DATABASE_URL` and `PORT`. Set the Privy values and a stable `SAVE_GUEST_SESSION_SECRET` on the backend service. `PRIVY_APP_SECRET` enables server-side import of iMessage phone users into Privy; if omitted, Sendblue users still get Savvy backend profiles and verified channel bindings, but no Privy user is pre-created. If the guest secret is omitted, the backend generates an ephemeral process-local secret, which is only suitable for local development because guest sessions will expire on restart. External Postgres TLS verifies certificates by default; use a Railway internal URL, set `DATABASE_CA_CERT`, or set `PGSSLMODE` to a valid libpq value (`disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`). Prefer `require`. Modern libpq / `psql` reject `no-verify` (including `sslmode=no-verify` on pooler URLs). For a founder-owned apply, strip the query string and override that process only: `PGSSLMODE=require psql "${DATABASE_URL%%\?*}" …`. Do not change an already-working Railway service `PGSSLMODE`; Node `pg` still accepts the legacy `no-verify` token so a live service variable is not a rollout blocker.
+Railway provides `DATABASE_URL` and `PORT`. Set the Privy values and a stable `SAVE_GUEST_SESSION_SECRET` on the backend service. `PRIVY_APP_SECRET` enables server-side Apple identity lookup/provisioning (App Clip Sign in with Apple) and Privy user deletion (`DELETE /v0/account`). If the guest secret is omitted, the backend generates an ephemeral process-local secret, which is only suitable for local development because guest sessions will expire on restart. External Postgres TLS verifies certificates by default; use a Railway internal URL, set `DATABASE_CA_CERT`, or set `PGSSLMODE` to a valid libpq value (`disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`). Prefer `require`. Modern libpq / `psql` reject `no-verify` (including `sslmode=no-verify` on pooler URLs). For a founder-owned apply, strip the query string and override that process only: `PGSSLMODE=require psql "${DATABASE_URL%%\?*}" …`. Do not change an already-working Railway service `PGSSLMODE`; Node `pg` still accepts the legacy `no-verify` token so a live service variable is not a rollout blocker.
 
 `SAVE_INTERNAL_AGENT_TOKEN` gates `GET /internal/r8/pilot-metrics?days=30&limit=100`. Generate at least 32 random bytes with an OS cryptographic random generator, store the value only in Railway's secret manager and approved server-side agent runtime, and never ship it to the app or browser. The endpoint is read-only and returns cohort totals plus HMAC-pseudonymous per-user analysis and outcome counts; it never returns raw user IDs or recommendation payloads. If the token is missing or too short, the route fails closed with `503`; invalid bearer credentials return `401`. Successful reads emit a metadata-only audit log with the window, requested limit, and aggregate user counts. Rotating the token also rotates the v0 pseudonymous user references.
 
@@ -407,8 +407,8 @@ For existing allowlisted tables it enables RLS without `FORCE` and revokes all
 table privileges from `PUBLIC` and existing `anon`/`authenticated` roles.
 It also revokes this creator's default sequence privileges from those roles,
 both globally and in the current schema, and revokes all grants on owned
-serial/identity sequences of managed tables (including runtime `sendblue_*`
-`serial` tables). The backend table owner keeps implicit sequence `USAGE` so
+serial/identity sequences of managed tables (including retired legacy `sendblue_*`
+`serial` tables retained in the privacy allowlist for non-destructive lockdown). The backend table owner keeps implicit sequence `USAGE` so
 inserts can still `nextval`; existing `service_role` sequence grants stay.
 Backend table-owner access and existing `service_role` grants are retained;
 the Supabase gateway must keep its service-role credential server-side and
@@ -467,7 +467,7 @@ storage shape, not this access boundary.
 The required disposable database gate tests every allowlisted table against
 real browser-role SELECT/INSERT/UPDATE/DELETE/TRUNCATE attempts and effective
 table privileges, then exercises private profile/place/capture/analysis,
-friend-rating, Sendblue, and payment paths as an ordinary table owner and a
+friend-rating, and payment paths as an ordinary table owner and a
 non-superuser `service_role` with `BYPASSRLS`. It also checks legacy data,
 idempotence, absent optional tables/roles, unrelated-table preservation, future
 private defaults, rejection of incompatible global defaults, inherited
