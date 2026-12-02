@@ -87,7 +87,9 @@ final class LivePlanningReviewFixture {
                 if ProcessInfo.processInfo.environment["SAVE_UI_TEST_UNVISITED_GALLERY"] == "1" {
                     venue.status = .wantToGo
                 }
-                _ = try vault.saveConfirmedPlace(venue)
+                if try !vault.confirmedPlaces().contains(where: { $0.id == venue.id }) {
+                    _ = try vault.saveConfirmedPlace(venue)
+                }
                 if ProcessInfo.processInfo.environment["SAVE_UI_TEST_MEMORY_WALK"] == "1" {
                     for index in 1...5 {
                         let memory = Place(id: UUID(uuidString: "C77AF9C1-064A-45D0-833D-E0C809C1F02\(index)")!,

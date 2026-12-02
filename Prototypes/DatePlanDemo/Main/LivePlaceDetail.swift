@@ -19,6 +19,7 @@ struct LivePlaceDetail: View {
     let onAddToOuting: (() -> Void)?
     let canAddToOuting: Bool
     let onClose: () -> Void
+    let onChangeVisitStatus: ((PlaceStatus) -> Void)?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @StateObject private var information: LivePlaceInformationModel
@@ -31,7 +32,8 @@ struct LivePlaceDetail: View {
          informationModel: LivePlaceInformationModel? = nil, websitePhotoModel: LiveBusinessWebsitePhotoModel? = nil,
          onSave: (() -> Void)?, onOpenSaved: (() -> Void)?,
          onShowPocketCity: (() -> Void)? = nil, onDirections: @escaping () -> Void, onAddToOuting: (() -> Void)?,
-         canAddToOuting: Bool, onClose: @escaping () -> Void) {
+         canAddToOuting: Bool, onClose: @escaping () -> Void,
+         onChangeVisitStatus: ((PlaceStatus) -> Void)? = nil) {
         self.pin = pin
         self.isSaving = isSaving
         self.saveError = saveError
@@ -46,6 +48,7 @@ struct LivePlaceDetail: View {
         self.onAddToOuting = onAddToOuting
         self.canAddToOuting = canAddToOuting
         self.onClose = onClose
+        self.onChangeVisitStatus = onChangeVisitStatus
     }
 
     var body: some View {
@@ -85,7 +88,7 @@ struct LivePlaceDetail: View {
                     neighborhoodMap
                     actions
                     businessInformation
-                    if let saveError, !saveError.isEmpty {
+                    if onChangeVisitStatus == nil, let saveError, !saveError.isEmpty {
                         Label(saveError, systemImage: "exclamationmark.circle")
                             .font(.subheadline).foregroundStyle(DateTheme.ink)
                             .fixedSize(horizontal: false, vertical: true)
@@ -126,6 +129,33 @@ struct LivePlaceDetail: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if pin.origin == .saved, let onChangeVisitStatus {
+                    VStack(spacing: 8) {
+                        if dynamicTypeSize.isAccessibilitySize {
+                            VStack(spacing: 10) {
+                                visitButton(.wantToGo, action: onChangeVisitStatus)
+                                visitButton(.visited, action: onChangeVisitStatus)
+                            }
+                        } else {
+                            HStack(spacing: 10) {
+                                visitButton(.wantToGo, action: onChangeVisitStatus)
+                                visitButton(.visited, action: onChangeVisitStatus)
+                            }
+                        }
+                        if isSaving { ProgressView().accessibilityLabel(copy("Saving…", "儲存中…")) }
+                        if let saveError, !saveError.isEmpty {
+                            Text(saveError).font(.subheadline)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("live.place.saveError")
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+                    .background(DateTheme.canvas)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("live.place.visitStatus")
+                }
             }
             .background(Color.clear)
             .foregroundStyle(DateTheme.ink).tint(DateTheme.blue)
@@ -226,6 +256,26 @@ struct LivePlaceDetail: View {
         .buttonStyle(.plain)
         .disabled(isSaving || (saved ? onOpenSaved == nil : onSave == nil))
         .accessibilityIdentifier(saved ? "live.place.openSaved" : "live.place.save")
+    }
+
+    private func visitButton(_ status: PlaceStatus, action: @escaping (PlaceStatus) -> Void) -> some View {
+        let selected = pin.place.status == status
+        return Button {
+            guard !isSaving, !selected else { return }
+            action(status)
+        } label: {
+            Label(status == .visited ? copy("Visited", "去過") : copy("Want to go", "想去"),
+                  systemImage: selected ? "checkmark.circle.fill" : "circle")
+                .font(.body.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundStyle(selected ? DateTheme.actionInk : DateTheme.ink)
+                .background(selected ? DateTheme.action : DateTheme.soft, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain).disabled(isSaving)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("live.place.visit.\(status.rawValue)")
     }
 
     private var directionsAction: some View {
