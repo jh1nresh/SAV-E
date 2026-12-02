@@ -14,7 +14,7 @@ struct LivePlaceDetail: View {
     let sessionGeneration: Int?
     let onSave: (() -> Void)?
     let onOpenSaved: (() -> Void)?
-    let onShowPocketCity: (() -> Void)?
+    let onShowOnMap: (() -> Void)?
     let onDirections: () -> Void
     let onAddToOuting: (() -> Void)?
     let canAddToOuting: Bool
@@ -31,7 +31,7 @@ struct LivePlaceDetail: View {
          ownerSubject: String? = nil, sessionGeneration: Int? = nil,
          informationModel: LivePlaceInformationModel? = nil, websitePhotoModel: LiveBusinessWebsitePhotoModel? = nil,
          onSave: (() -> Void)?, onOpenSaved: (() -> Void)?,
-         onShowPocketCity: (() -> Void)? = nil, onDirections: @escaping () -> Void, onAddToOuting: (() -> Void)?,
+         onShowOnMap: (() -> Void)? = nil, onDirections: @escaping () -> Void, onAddToOuting: (() -> Void)?,
          canAddToOuting: Bool, onClose: @escaping () -> Void,
          onChangeVisitStatus: ((PlaceStatus) -> Void)? = nil) {
         self.pin = pin
@@ -43,7 +43,7 @@ struct LivePlaceDetail: View {
         _websitePhoto = StateObject(wrappedValue: websitePhotoModel ?? LiveBusinessWebsitePhotoModel())
         self.onSave = onSave
         self.onOpenSaved = onOpenSaved
-        self.onShowPocketCity = onShowPocketCity
+        self.onShowOnMap = onShowOnMap
         self.onDirections = onDirections
         self.onAddToOuting = onAddToOuting
         self.canAddToOuting = canAddToOuting
@@ -175,9 +175,9 @@ struct LivePlaceDetail: View {
     @ViewBuilder
     private var neighborhoodMap: some View {
         if pin.place.isMapKitMappable {
-            if let onShowPocketCity {
-                Button(action: onShowPocketCity) {
-                    Label(copy("Show in Pocket City", "在 Pocket City 顯示"), systemImage: "map")
+            if let onShowOnMap {
+                Button(action: onShowOnMap) {
+                    Label(copy("Show on map", "在地圖顯示"), systemImage: "map")
                         .font(.subheadline.weight(.semibold))
                         .frame(minHeight: 44)
                 }
