@@ -234,6 +234,25 @@ final class LivePlanningLibraryTests: XCTestCase {
         let coLocated = try XCTUnwrap(LiveExplorePinGroup.group([a, sameSpot], span: wideSpan).first)
         XCTAssertEqual(coLocated.pins.count, 2)
         XCTAssertNil(coLocated.zoomRegion(currentSpan: wideSpan))
+
+        // Confirmation-state separation: saved, shared, search, and public pins at identical
+        // coordinates must NEVER merge into one cluster badge.
+        let sharedItem = SaveListItem(
+            id: UUID(), source: .mapCandidate, sourceID: "shared-a",
+            title: "共用店 A", subtitle: "台北市大安區永康街1號",
+            latitude: 25.0330, longitude: 121.5290, category: .food,
+            rating: nil, reviewCount: nil, sourceURL: nil, photoURLs: [],
+            note: nil, addedByDisplayName: "Sam", addedAt: Date(),
+            extraPlaceIds: nil, coordinateSystem: .wgs84, locationProvider: .appleMaps,
+            providerMapUrl: nil, googlePlaceId: nil
+        )
+        let sharedPin = try XCTUnwrap(LiveMapPlace.shared(sharedItem, listID: UUID()))
+        let searchItem = MKMapItem(placemark: MKPlacemark(coordinate: .init(latitude: 25.0330, longitude: 121.5290)))
+        searchItem.name = "搜尋店 A"
+        let searchPin = try XCTUnwrap(LiveMapPlace.search(searchItem))
+        let separated = LiveExplorePinGroup.group([a, sharedPin, searchPin, pub], span: wideSpan)
+        XCTAssertEqual(separated.count, 4)
+        XCTAssertEqual(separated.map(\.origin), [.saved, .shared, .search, .publicPost])
     }
 
     private func savedPlace(name: String, address: String, lat: Double, lon: Double,

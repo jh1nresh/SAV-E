@@ -6,14 +6,16 @@ enum LiveMapOrigin: Equatable {
     case saved, search, shared, publicPost
 }
 
-/// Spatial and same-coordinate pin clustering. Public discovery posts stay in their own
-/// cluster lane so confirmed saves/lists and unconfirmed social posts never merge into one marker.
+/// Spatial and same-coordinate pin clustering, strictly partitioned by confirmation origin
+/// (`.saved`, `.shared`, `.search`, `.publicPost`) so confirmed personal saves and unconfirmed
+/// candidates never merge into one ambiguous marker.
 struct LiveExplorePinGroup: Identifiable {
     private(set) var pins: [LiveMapPlace]
     var id: String { pins[0].id }
-    var isPublicOnly: Bool { pins.allSatisfy { $0.origin == .publicPost } }
-    var hasSavedPlace: Bool { pins.contains { $0.origin == .saved } }
-    var hasVisitedPlace: Bool { pins.contains { $0.origin == .saved && $0.place.status == .visited } }
+    var origin: LiveMapOrigin { pins[0].origin }
+    var isPublicOnly: Bool { origin == .publicPost }
+    var hasSavedPlace: Bool { origin == .saved }
+    var hasVisitedPlace: Bool { origin == .saved && pins.contains { $0.place.status == .visited } }
 
     var center: CLLocationCoordinate2D {
         guard !pins.isEmpty else { return .init(latitude: 0, longitude: 0) }
@@ -61,11 +63,10 @@ struct LiveExplorePinGroup: Identifiable {
         }
         var groups: [Self] = []
         for pin in pins {
-            let isPublic = pin.origin == .publicPost
             let coordinate = pin.coordinate
             var bestIndex: Int?
             var bestDistance = Double.greatestFiniteMagnitude
-            for (index, existing) in groups.enumerated() where existing.isPublicOnly == isPublic {
+            for (index, existing) in groups.enumerated() where existing.origin == pin.origin {
                 let existingCenter = existing.center
                 let dLat = abs(coordinate.latitude - existingCenter.latitude)
                 let dLon = abs(coordinate.longitude - existingCenter.longitude)
