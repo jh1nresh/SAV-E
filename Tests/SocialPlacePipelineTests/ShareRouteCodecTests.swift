@@ -1,3 +1,4 @@
+import MapKit
 import XCTest
 @testable import SAVE
 
@@ -740,6 +741,25 @@ final class ShareRouteCodecTests: XCTestCase {
         let inkRow = SaveInkPlaceCatalog.row(place: shanghai, ink: nil)
         XCTAssertEqual(try XCTUnwrap(inkRow.shopLatitude), expectedWGS.latitude, accuracy: 1e-7)
         XCTAssertEqual(try XCTUnwrap(inkRow.shopLongitude), expectedWGS.longitude, accuracy: 1e-7)
+        let inkAppleMaps = try XCTUnwrap(SaveInkAppleMaps.mapKitCoordinate(of: inkRow))
+        XCTAssertEqual(inkAppleMaps.latitude, 31.2016, accuracy: 1e-6)
+        XCTAssertEqual(inkAppleMaps.longitude, 121.4601, accuracy: 1e-6)
+
+        // MapCandidateSearchService normalizes Mainland MKMapItem GCJ-02 into WGS-84 without double-shift.
+        let mapSearch = MapCandidateSearchService()
+        let shanghaiItem = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: 31.2016, longitude: 121.4601)))
+        shanghaiItem.name = "人和館"
+        let mapCandidate = try XCTUnwrap(mapSearch.mapItemCandidate(
+            from: shanghaiItem,
+            query: "人和館",
+            searchCenter: CLLocationCoordinate2D(latitude: expectedWGS.latitude, longitude: expectedWGS.longitude)
+        ))
+        XCTAssertEqual(mapCandidate.latitude, expectedWGS.latitude, accuracy: 1e-7)
+        XCTAssertEqual(mapCandidate.longitude, expectedWGS.longitude, accuracy: 1e-7)
+        XCTAssertEqual(mapCandidate.coordinate.latitude, 31.2016, accuracy: 1e-6)
+        XCTAssertEqual(mapCandidate.coordinate.longitude, 121.4601, accuracy: 1e-6)
+        XCTAssertLessThan(try XCTUnwrap(mapCandidate.distanceMeters), 1.0)
+        XCTAssertTrue(mapCandidate.sourceURL?.contains("31.2016,121.4601") == true)
 
         shanghai.locationProvider = .googlePlaces
         XCTAssertFalse(shanghai.isMapKitMappable, "GCJ-02 requires Amap provider provenance")

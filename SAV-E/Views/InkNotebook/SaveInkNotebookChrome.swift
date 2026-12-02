@@ -974,11 +974,11 @@ struct SaveInkLiveMap: View {
 
 enum SaveInkAppleMaps {
     static func canOpen(_ place: SaveInkPlace) -> Bool {
-        coordinate(of: place) != nil
+        mapKitCoordinate(of: place) != nil
     }
 
     static func open(_ place: SaveInkPlace) {
-        guard let coordinate = coordinate(of: place) else { return }
+        guard let coordinate = mapKitCoordinate(of: place) else { return }
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
         item.name = place.name
         item.openInMaps(launchOptions: [
@@ -986,12 +986,17 @@ enum SaveInkAppleMaps {
         ])
     }
 
-    private static func coordinate(of place: SaveInkPlace) -> CLLocationCoordinate2D? {
+    static func mapKitCoordinate(of place: SaveInkPlace) -> CLLocationCoordinate2D? {
         guard let latitude = place.shopLatitude, let longitude = place.shopLongitude else { return nil }
         let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-        guard CLLocationCoordinate2DIsValid(coordinate) else { return nil }
-        guard latitude != 0 || longitude != 0 else { return nil }
-        return coordinate
+        guard CLLocationCoordinate2DIsValid(coordinate),
+              ChinaCoordinateTransform.isValid(latitude: latitude, longitude: longitude) else { return nil }
+        let projected = ChinaCoordinateTransform.mapKitCoordinate(
+            latitude: latitude,
+            longitude: longitude,
+            coordinateSystem: nil
+        )
+        return CLLocationCoordinate2D(latitude: projected.latitude, longitude: projected.longitude)
     }
 }
 

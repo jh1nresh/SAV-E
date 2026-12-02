@@ -10,7 +10,8 @@ final class LiveOutingModelTests: XCTestCase {
             OutingFixtures.entry(1, payload: OutingFixtures.payload()),
             OutingFixtures.entry(2, payload: #"{"legacy":"unlocated clue"}"#),
             OutingFixtures.entry(3, payload: OutingFixtures.payload(latitude: 0, longitude: 0)),
-            OutingFixtures.entry(4, payload: OutingFixtures.payload(system: "GCJ-02", provider: "amap")),
+            OutingFixtures.entry(4, payload: OutingFixtures.payload(latitude: 31.2397, longitude: 121.4998, system: "GCJ-02", provider: "amap")),
+            OutingFixtures.entry(5, payload: OutingFixtures.payload(latitude: 31.2397, longitude: 121.4998, system: "GCJ-02", provider: "apple_maps")),
         ].joined(separator: ",")
         let backend = try OutingFakeBackend(rows: [OutingFixtures.row(items: entries)])
         let model = makeModel(backend)
@@ -19,11 +20,15 @@ final class LiveOutingModelTests: XCTestCase {
 
         XCTAssertNil(model.error)
         XCTAssertEqual(model.selectedListID, OutingFixtures.a)
-        XCTAssertEqual(model.lists.first?.itemCount, 4)
+        XCTAssertEqual(model.lists.first?.itemCount, 5)
         XCTAssertEqual(model.members.count, 2)
         XCTAssertEqual(model.items.count, 2)
-        XCTAssertEqual(model.unmappedItemCount, 2)
+        XCTAssertEqual(model.unmappedItemCount, 3)
         XCTAssertEqual(model.items.last?.coordinateSystem, .gcj02)
+        XCTAssertEqual(model.items.last?.locationProvider, .amap)
+        let projectedOutingPin = try XCTUnwrap(LiveMapPlace.shared(try XCTUnwrap(model.items.last), listID: OutingFixtures.a))
+        XCTAssertEqual(projectedOutingPin.coordinate.latitude, 31.2397, accuracy: 1e-7)
+        XCTAssertEqual(projectedOutingPin.coordinate.longitude, 121.4998, accuracy: 1e-7)
         XCTAssertEqual(model.items.first?.addedByDisplayName, "實際分享者")
         XCTAssertNil(model.items.first?.note)
         XCTAssertNil(model.items.first?.rating)

@@ -289,18 +289,35 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
         )
     }
 
+    func mapItemCandidate(
+        from item: MKMapItem,
+        query: String,
+        category: PlaceCategory = .food,
+        searchCenter: CLLocationCoordinate2D? = nil
+    ) -> SaveMapCandidate? {
+        makeCandidate(from: item, seed: SearchSeed(query: query, category: category), searchCenter: searchCenter)
+    }
+
     private func makeCandidate(from item: MKMapItem, seed: SearchSeed, searchCenter: CLLocationCoordinate2D?) -> SaveMapCandidate? {
         let title = (item.name ?? item.placemark.name ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
 
         let coordinate = item.placemark.coordinate
+        guard ChinaCoordinateTransform.isValid(latitude: coordinate.latitude, longitude: coordinate.longitude) else {
+            return nil
+        }
+        let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+            fromMapKitLatitude: coordinate.latitude,
+            longitude: coordinate.longitude
+        )
+        let wgsCoordinate = CLLocationCoordinate2D(latitude: wgs84.latitude, longitude: wgs84.longitude)
         let subtitle = subtitle(for: item.placemark)
         var evidence = [
             "Apple Maps result",
             "Search: \(seed.query)"
         ]
-        let distance = searchCenter.map { distanceMeters(from: $0, to: coordinate) }
+        let distance = searchCenter.map { distanceMeters(from: $0, to: wgsCoordinate) }
         if let distance {
             evidence.append("Distance: \(distanceLabel(distance))")
         }
@@ -315,8 +332,8 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
         return SaveMapCandidate(
             title: title,
             subtitle: subtitle.isEmpty ? "Nearby unsaved place" : subtitle,
-            latitude: coordinate.latitude,
-            longitude: coordinate.longitude,
+            latitude: wgs84.latitude,
+            longitude: wgs84.longitude,
             category: PlaceCategory.inferredMapCategory(
                 title: title,
                 subtitle: subtitle,
@@ -414,7 +431,8 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
     private func isAlreadySaved(_ candidate: SaveMapCandidate, in savedPlaces: [Place]) -> Bool {
         let candidateLocation = CLLocation(latitude: candidate.latitude, longitude: candidate.longitude)
         return savedPlaces.contains { place in
-            let savedLocation = CLLocation(latitude: place.latitude, longitude: place.longitude)
+            let savedWGS = place.wgs84Coordinate
+            let savedLocation = CLLocation(latitude: savedWGS.latitude, longitude: savedWGS.longitude)
             let sameNearbyPlace = candidateLocation.distance(from: savedLocation) < 80
             let sameName = place.name.localizedCaseInsensitiveCompare(candidate.title) == .orderedSame
             return sameNearbyPlace || sameName
