@@ -1,5 +1,117 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+import MapKit
 import SwiftUI
+
+enum LiveCityFilter: String, CaseIterable, Identifiable, Equatable {
+    case all
+    case taipei
+    case shanghai
+    case beijing
+
+    var id: String { rawValue }
+
+    func displayName(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.all, .english): "All cities"
+        case (.all, .traditionalChinese): "全部城市"
+        case (.taipei, .english): "Taipei"
+        case (.taipei, .traditionalChinese): "台北"
+        case (.shanghai, .english): "Shanghai"
+        case (.shanghai, .traditionalChinese): "上海"
+        case (.beijing, .english): "Beijing"
+        case (.beijing, .traditionalChinese): "北京"
+        }
+    }
+
+    func pillTitle(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.all, .english): "City"
+        case (.all, .traditionalChinese): "城市"
+        default: displayName(language: language)
+        }
+    }
+
+    var defaultRegion: MKCoordinateRegion? {
+        switch self {
+        case .all:
+            nil
+        case .taipei:
+            MKCoordinateRegion(center: .init(latitude: 25.04, longitude: 121.54),
+                               span: .init(latitudeDelta: 0.07, longitudeDelta: 0.07))
+        case .shanghai:
+            MKCoordinateRegion(center: .init(latitude: 31.2304, longitude: 121.4737),
+                               span: .init(latitudeDelta: 0.08, longitudeDelta: 0.08))
+        case .beijing:
+            MKCoordinateRegion(center: .init(latitude: 39.9042, longitude: 116.4074),
+                               span: .init(latitudeDelta: 0.09, longitudeDelta: 0.09))
+        }
+    }
+
+    func contains(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        guard CLLocationCoordinate2DIsValid(coordinate),
+              coordinate.latitude.isFinite, coordinate.longitude.isFinite,
+              !(abs(coordinate.latitude) < 0.0001 && abs(coordinate.longitude) < 0.0001) else { return false }
+        switch self {
+        case .all:
+            return true
+        case .taipei:
+            return (24.82...25.32).contains(coordinate.latitude)
+                && (121.30...121.85).contains(coordinate.longitude)
+        case .shanghai:
+            return (30.68...31.88).contains(coordinate.latitude)
+                && (120.85...122.15).contains(coordinate.longitude)
+        case .beijing:
+            return (39.42...41.08).contains(coordinate.latitude)
+                && (115.40...117.52).contains(coordinate.longitude)
+        }
+    }
+
+    static func detect(address: String, coordinate: CLLocationCoordinate2D?) -> LiveCityFilter? {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let normalized = trimmed.replacingOccurrences(of: "臺", with: "台")
+            let lower = normalized.lowercased()
+            if normalized.contains("上海") || lower.contains("shanghai") {
+                return .shanghai
+            }
+            if normalized.contains("北京") || lower.contains("beijing") || lower.contains("peking") {
+                return .beijing
+            }
+            if normalized.contains("台北") || normalized.contains("新北") || normalized.contains("基隆")
+                || lower.contains("taipei") || lower.contains("keelung") {
+                return .taipei
+            }
+            if let resolved = SaveAddressLocality.resolve(trimmed) {
+                if resolved.metroKey == "taipei" || resolved.cityID.hasPrefix("taipei")
+                    || resolved.cityID.hasPrefix("new taipei") {
+                    return .taipei
+                }
+                if resolved.cityID.hasPrefix("shanghai") || resolved.label.contains("上海") {
+                    return .shanghai
+                }
+                if resolved.cityID.hasPrefix("beijing") || resolved.label.contains("北京") {
+                    return .beijing
+                }
+            }
+        }
+        if let coordinate {
+            for candidate in [LiveCityFilter.taipei, .shanghai, .beijing] where candidate.contains(coordinate) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    func matches(address: String, coordinate: CLLocationCoordinate2D?) -> Bool {
+        if self == .all { return true }
+        return Self.detect(address: address, coordinate: coordinate) == self
+    }
+
+    func matches(place: Place) -> Bool {
+        let coord: CLLocationCoordinate2D? = place.hasValidCoordinate ? place.coordinate : nil
+        return matches(address: place.address, coordinate: coord)
+    }
+}
 
 @MainActor
 struct LivePlanningLibraryView: View {
@@ -13,6 +125,9 @@ struct LivePlanningLibraryView: View {
     let onClearReviewBatch: () -> Void
     let sharedQuery: Binding<String>?
     let category: PlaceCategory?
+    let city: LiveCityFilter
+    let status: PlaceStatus?
+    let onClearFilters: (() -> Void)?
     let reviewOnly: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -21,7 +136,10 @@ struct LivePlanningLibraryView: View {
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
-         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil, reviewOnly: Bool = false, category: PlaceCategory? = nil) {
+         onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil,
+         reviewOnly: Bool = false, category: PlaceCategory? = nil,
+         city: LiveCityFilter = .all, status: PlaceStatus? = nil,
+         onClearFilters: (() -> Void)? = nil) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -32,10 +150,14 @@ struct LivePlanningLibraryView: View {
         self.onClearReviewBatch = onClearReviewBatch
         self.sharedQuery = sharedQuery
         self.category = category
+        self.city = city
+        self.status = status
+        self.onClearFilters = onClearFilters
         self.reviewOnly = reviewOnly
     }
 
     private var searchText: String { sharedQuery?.wrappedValue ?? query }
+    private var hasActiveFilters: Bool { city != .all || category != nil || status != nil }
 
     private func clearSearch() {
         if let sharedQuery { sharedQuery.wrappedValue = "" }
@@ -47,7 +169,8 @@ struct LivePlanningLibraryView: View {
     }
 
     var body: some View {
-        let collection = LiveLibraryCollection(places: places, query: searchText, regionID: nil, category: category)
+        let collection = LiveLibraryCollection(places: places, query: searchText, regionID: nil,
+                                               category: category, city: city, status: status)
         let pending = review
         VStack(spacing: 12) {
             if sharedQuery == nil {
@@ -223,6 +346,12 @@ struct LivePlanningLibraryView: View {
                     .font(.system(.body, design: .rounded, weight: .semibold))
                     .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
             }
+            if hasActiveFilters, let onClearFilters {
+                Button(copy("Clear filters", "清除篩選"), action: onClearFilters)
+                    .font(.system(.body, design: .rounded, weight: .semibold))
+                    .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                    .accessibilityIdentifier("live.library.clearFilters")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
     }
@@ -350,13 +479,18 @@ private struct LiveLibraryReviewRow: View {
 @MainActor
 struct LivePlanningPassportView: View {
     let places: [Place]
+    let pendingReviewCount: Int
+    let onOpenReviewInbox: (() -> Void)?
     let onOpenLibrary: () -> Void
     let onOpenAccount: () -> Void
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(places: [Place], onOpenLibrary: @escaping () -> Void, onOpenAccount: @escaping () -> Void) {
+    init(places: [Place], pendingReviewCount: Int = 0, onOpenReviewInbox: (() -> Void)? = nil,
+         onOpenLibrary: @escaping () -> Void, onOpenAccount: @escaping () -> Void) {
         self.places = places
+        self.pendingReviewCount = pendingReviewCount
+        self.onOpenReviewInbox = onOpenReviewInbox
         self.onOpenLibrary = onOpenLibrary
         self.onOpenAccount = onOpenAccount
     }
@@ -385,6 +519,12 @@ struct LivePlanningPassportView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
 
+                if pendingReviewCount > 0, let onOpenReviewInbox {
+                    archiveLink(title: copy("To review (\(pendingReviewCount))", "待確認 (\(pendingReviewCount))"),
+                                detail: copy("Check imported clues before adding them to Saved", "確認匯入的線索後，才會加入收藏"),
+                                icon: "tray.full", action: onOpenReviewInbox)
+                        .accessibilityIdentifier("live.passport.review")
+                }
                 archiveLink(title: copy("Open saved places", "查看收藏"),
                             detail: copy("Browse every place in your collection", "查看你存下的每個地方"),
                             icon: "tray", action: onOpenLibrary)
@@ -508,7 +648,8 @@ struct LiveLibraryCollection {
     let matches: [Entry]
 
     @MainActor
-    init(places: [Place], query: String, regionID: String?, category: PlaceCategory?) {
+    init(places: [Place], query: String, regionID: String?, category: PlaceCategory?,
+         city: LiveCityFilter = .all, status: PlaceStatus? = nil) {
         let entries = places.sorted {
             if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
             return $0.id.uuidString < $1.id.uuidString
@@ -521,7 +662,9 @@ struct LiveLibraryCollection {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         matches = entries.filter { entry in
             (regionID == nil || entry.region?.id == regionID)
+                && city.matches(place: entry.place)
                 && (category == nil || entry.place.category == category)
+                && (status == nil || entry.place.status == status)
                 && (text.isEmpty || entry.place.name.localizedStandardContains(text)
                     || entry.place.address.localizedStandardContains(text)
                     || entry.location.localizedStandardContains(text))
