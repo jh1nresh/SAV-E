@@ -3261,6 +3261,16 @@ final class SaveInkNotebookTests: XCTestCase {
         let resynced = await engine.load(ink: [])
         XCTAssertTrue(resynced.places.contains { $0.name == "上海離線小店" })
         XCTAssertTrue(remote.saved.contains { $0.name == "上海離線小店" })
+
+        // Once synced to the server, a subsequent deletion on another device
+        // (absent from remote.places) drops the local cache without resurrecting it.
+        remote.saved = []
+        remote.places = []
+        let afterRemoteDelete = await engine.load(ink: [])
+        XCTAssertFalse(afterRemoteDelete.places.contains { $0.name == "上海離線小店" })
+        XCTAssertFalse(remote.saved.contains { $0.name == "上海離線小店" })
+        let remaining = try vault.confirmedPlaces(limit: 20, belongingTo: "account-a")
+        XCTAssertFalse(remaining.contains { $0.name == "上海離線小店" })
     }
 
     func testVaultRereadDoesNotRestoreASuppressedDeletedStamp() async throws {
@@ -3929,6 +3939,9 @@ final class SaveInkNotebookTests: XCTestCase {
             location: { nil },
             walkingMinutes: { _, _ in nil },
             currentSession: { (owner, 1) },
+            syncedRemoteStore: SaveInkRemoteSyncedStampStore(
+                defaults: UserDefaults(suiteName: "save.ink.synced.\(UUID().uuidString)")!
+            ),
             canConfirmAnother: { _ in true }
         )
     }

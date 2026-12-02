@@ -17,6 +17,9 @@ protocol AccountVerifiedOwnerStoring {
     func saveConfirmedOwner(_ userId: String)
     func unverifiedInteractiveOwner() -> String?
     func markUnverifiedInteractiveOwner(_ userId: String?)
+    func isOfflineEligibilityRevoked() -> Bool
+    func revokeOfflineEligibility()
+    func restoreOfflineEligibility()
     func clear()
 }
 
@@ -26,6 +29,7 @@ final class UserDefaultsAccountVerifiedOwnerStore: AccountVerifiedOwnerStoring {
     private let defaults: UserDefaults
     private let confirmedOwnerKey = "save.accountGate.confirmedOwner.v1"
     private let unverifiedInteractiveOwnerKey = "save.accountGate.unverifiedInteractiveOwner.v1"
+    private let offlineEligibilityRevokedKey = "save.accountGate.offlineEligibilityRevoked.v1"
 
     init(defaults: UserDefaults = UserDefaults(suiteName: SAVEProductionConfig.appGroupSuiteName) ?? .standard) {
         self.defaults = defaults
@@ -44,6 +48,7 @@ final class UserDefaultsAccountVerifiedOwnerStore: AccountVerifiedOwnerStoring {
         guard !trimmed.isEmpty else { return }
         defaults.set(trimmed, forKey: confirmedOwnerKey)
         defaults.removeObject(forKey: unverifiedInteractiveOwnerKey)
+        defaults.removeObject(forKey: offlineEligibilityRevokedKey)
     }
 
     func unverifiedInteractiveOwner() -> String? {
@@ -63,9 +68,23 @@ final class UserDefaultsAccountVerifiedOwnerStore: AccountVerifiedOwnerStoring {
         }
     }
 
+    func isOfflineEligibilityRevoked() -> Bool {
+        defaults.bool(forKey: offlineEligibilityRevokedKey)
+    }
+
+    func revokeOfflineEligibility() {
+        defaults.removeObject(forKey: confirmedOwnerKey)
+        defaults.set(true, forKey: offlineEligibilityRevokedKey)
+    }
+
+    func restoreOfflineEligibility() {
+        defaults.removeObject(forKey: offlineEligibilityRevokedKey)
+    }
+
     func clear() {
         defaults.removeObject(forKey: confirmedOwnerKey)
         defaults.removeObject(forKey: unverifiedInteractiveOwnerKey)
+        defaults.removeObject(forKey: offlineEligibilityRevokedKey)
     }
 }
 
@@ -188,6 +207,7 @@ final class AccountSessionGate: ObservableObject {
             guard revision == verificationRevision else { return }
             pendingConfirmation = nil
             if Self.isAuthenticationError(error) {
+                verifiedOwnerStore.revokeOfflineEligibility()
                 state = .reauthenticationRequired
             } else if canEnterOfflineVault(
                 storedAccountRef: storedAccountRef,
@@ -275,6 +295,8 @@ final class AccountSessionGate: ObservableObject {
             try referenceStore.save(pendingConfirmation.accountRef)
             if let userId = pendingConfirmation.userId, !userId.isEmpty {
                 verifiedOwnerStore.saveConfirmedOwner(userId)
+            } else {
+                verifiedOwnerStore.restoreOfflineEligibility()
             }
             self.pendingConfirmation = nil
             state = .verified(sessionGeneration: sessionGeneration)
@@ -283,7 +305,12 @@ final class AccountSessionGate: ObservableObject {
         } catch {
             guard revision == verificationRevision else { return }
             self.pendingConfirmation = nil
-            state = Self.isAuthenticationError(error) ? .reauthenticationRequired : .unavailable
+            if Self.isAuthenticationError(error) {
+                verifiedOwnerStore.revokeOfflineEligibility()
+                state = .reauthenticationRequired
+            } else {
+                state = .unavailable
+            }
         }
     }
 
@@ -306,6 +333,8 @@ final class AccountSessionGate: ObservableObject {
             }
             if let currentUserId, !currentUserId.isEmpty {
                 verifiedOwnerStore.saveConfirmedOwner(currentUserId)
+            } else {
+                verifiedOwnerStore.restoreOfflineEligibility()
             }
             pendingConfirmation = nil
             state = .verified(sessionGeneration: sessionGeneration)
@@ -333,7 +362,8 @@ final class AccountSessionGate: ObservableObject {
         currentUserId: String?,
         error: Error
     ) -> Bool {
-        guard sessionOrigin == .restored,
+        guard !verifiedOwnerStore.isOfflineEligibilityRevoked(),
+              sessionOrigin == .restored,
               let storedAccountRef,
               AccountGatePolicy.isValidAccountRef(storedAccountRef),
               Self.isOfflineOrTimeoutError(error) else {
