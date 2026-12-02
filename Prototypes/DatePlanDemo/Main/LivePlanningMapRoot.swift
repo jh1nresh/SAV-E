@@ -37,6 +37,8 @@ struct LivePlanningMapRoot: View {
     @State private var savedSearchExpanded = false
     @FocusState private var savedSearchFocused: Bool
     @State private var hasOpenedMap = false
+    @State private var appliedWeatherArea: PocketCityForecast.Area?
+    @State private var mapForecast: PocketCityForecast.Result?
     @State private var showsFriends = false
     @State private var savedOnly = false
     @State private var discoveryReload = 0
@@ -136,6 +138,31 @@ struct LivePlanningMapRoot: View {
         currentSession()
     }
     private var shouldRefreshOuting: Bool { isMounted && scenePhase == .active && showsFriends }
+    private var weatherArea: PocketCityForecast.Area? {
+        guard isMounted, destination == .map, scenePhase == .active,
+              searchRegion.span.latitudeDelta < 4, searchRegion.span.longitudeDelta < 4 else { return nil }
+        return .init(latitude: searchRegion.center.latitude, longitude: searchRegion.center.longitude)
+    }
+
+    private func followWeather(in area: PocketCityForecast.Area?) async {
+        if appliedWeatherArea != area {
+            mapForecast = nil
+            appliedWeatherArea = area
+        }
+        guard let area else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(700))
+            while !Task.isCancelled {
+                let forecast = try await PocketCityForecast.shared.forecast(for: area)
+                guard !Task.isCancelled, area == weatherArea else { return }
+                let now = Date()
+                mapForecast = forecast
+                let nextHour = forecast.upcoming(at: now).first?.time ?? forecast.refreshAfter
+                let nextUpdate = min(nextHour, forecast.refreshAfter)
+                try await Task.sleep(for: .seconds(max(1, nextUpdate.timeIntervalSinceNow)))
+            }
+        } catch { /* Map moved or left the foreground. */ }
+    }
 
     private var discoveryViewport: LivePublicDiscoveryViewport? {
         let span = searchRegion.span
@@ -286,6 +313,7 @@ struct LivePlanningMapRoot: View {
             catch { return }
             if !Task.isCancelled, tabLanding == landing { tabLanding = nil }
         }
+        .task(id: weatherArea) { await followWeather(in: weatherArea) }
         .task(id: discoveryQuery) {
             guard discoveryQuery != "inactive", let viewport = discoveryViewport, sessionIsCurrent else {
                 discovery.clear(); return
@@ -473,6 +501,11 @@ struct LivePlanningMapRoot: View {
                     }.savvyPressFeedback().accessibilityLabel(copy("Account settings", "帳號設定"))
                         .accessibilityIdentifier("demo.tab.passport")
                     Spacer(minLength: 0)
+                    if destination == .map {
+                        LiveMapWeatherCard(area: weatherArea,
+                                           forecast: appliedWeatherArea == weatherArea ? mapForecast : nil)
+                            .id(weatherArea)
+                    }
                 }
             }.padding(.horizontal, 4).frame(minHeight: 44)
                 .padding(.vertical, 4)
@@ -1506,6 +1539,95 @@ private struct LiveTabLanding: ViewModifier {
             context.fill(path, with: .color(DateTheme.soft.opacity(Double(strength))))
             context.stroke(path, with: .color(DateTheme.blue.opacity(Double(strength) * 0.65)), lineWidth: 0.9)
         }
+    }
+}
+
+private struct LiveMapWeatherCard: View {
+    let area: PocketCityForecast.Area?
+    let forecast: PocketCityForecast.Result?
+    @Environment(\.appLanguageSettings) private var language
+    @State private var showsForecast = false
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            let reading = forecast?.current(at: context.date)
+            Button { showsForecast = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: reading.map(symbol) ?? "cloud")
+                    Text(reading?.celsius.map(degrees) ?? "—")
+                        .monospacedDigit()
+                }
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Capsule())
+                .liveFloatingGlass(in: Capsule())
+            }
+            .savvyPressFeedback()
+            .disabled(reading?.celsius == nil)
+            .accessibilityLabel(copy("Weather", "天氣"))
+            .accessibilityValue(reading?.celsius.map(degrees) ?? copy("Unavailable", "暫無資料"))
+            .accessibilityHint(copy("Shows the hourly forecast", "查看逐小時預報"))
+            .accessibilityIdentifier("live.map.weather")
+            .popover(isPresented: $showsForecast, arrowEdge: .top) {
+                hourlyForecast(at: context.date)
+                    .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    private func hourlyForecast(at now: Date) -> some View {
+        let taipeiZone = area.flatMap { value in
+            (249...253).contains(value.latitudeTenths) && (1213...1218).contains(value.longitudeTenths)
+                ? TimeZone(identifier: "Asia/Taipei") : nil
+        }
+        let format = Date.FormatStyle(locale: language.locale, timeZone: taipeiZone ?? .autoupdatingCurrent)
+            .hour().minute()
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(copy("Hourly forecast", "逐小時預報")).font(.headline)
+            Text(taipeiZone == nil ? copy("Device time", "裝置時間") : copy("Taipei time", "台北時間"))
+                .font(.caption).foregroundStyle(DateTheme.muted)
+            ForEach(forecast?.upcoming(at: now) ?? []) { hour in
+                HStack {
+                    Text(hour.time.formatted(format))
+                    Spacer()
+                    Image(systemName: symbol(hour))
+                    Text(hour.celsius.map(degrees) ?? "—").monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Link(copy("Data from MET Norway", "資料來源 MET Norway"),
+                 destination: URL(string: "https://docs.api.met.no/doc/locationforecast/")!)
+                .font(.caption)
+        }
+        .frame(idealWidth: 220)
+        .padding(16)
+    }
+
+    private func symbol(_ reading: PocketCityForecast.Reading) -> String {
+        if reading.symbol.contains("thunder") { return "cloud.bolt.rain.fill" }
+        if reading.symbol.contains("snow") || reading.symbol.contains("sleet") { return "cloud.snow.fill" }
+        if reading.symbol.contains("fog") { return "cloud.fog.fill" }
+        if reading.symbol.hasPrefix("partlycloudy") {
+            return reading.isNight ? "cloud.moon.fill" : "cloud.sun.fill"
+        }
+        switch PocketCityForecast.weather(for: reading.symbol) {
+        case .day: return reading.isNight ? "moon.stars.fill" : "sun.max.fill"
+        case .rain: return "cloud.rain.fill"
+        case .drizzle: return "cloud.drizzle.fill"
+        case .cloudy: return "cloud.fill"
+        default: return "cloud"
+        }
+    }
+
+    private func degrees(_ value: Double) -> String {
+        "\(value.formatted(.number.precision(.fractionLength(0))))°"
+    }
+
+    private func copy(_ english: String, _ chinese: String) -> String {
+        language.localized(english: english, traditionalChinese: chinese)
     }
 }
 
