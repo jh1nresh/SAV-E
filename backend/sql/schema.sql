@@ -398,6 +398,7 @@ create table if not exists places (
     user_id text references profiles(id) on delete cascade not null,
     name text not null,
     address text not null default '',
+    city text,
     latitude double precision not null,
     longitude double precision not null,
     google_place_id text,
@@ -407,6 +408,10 @@ create table if not exists places (
     note text,
     source_url text,
     source_platform text not null default 'other',
+    coordinate_system text not null default 'WGS84',
+    location_provider text,
+    provider_place_id text,
+    provider_map_url text,
     source_image_url text,
     business_photo_urls text[] default '{}',
     extracted_dishes text[] default '{}',
@@ -428,12 +433,27 @@ create index if not exists idx_places_status on places(user_id, status);
 create index if not exists idx_places_fts on places
     using gin(to_tsvector('english', coalesce(name, '') || ' ' || coalesce(address, '')));
 
+alter table places add column if not exists city text;
+alter table places add column if not exists coordinate_system text not null default 'WGS84';
+alter table places add column if not exists location_provider text;
+alter table places add column if not exists provider_place_id text;
+alter table places add column if not exists provider_map_url text;
 alter table places add column if not exists business_photo_urls text[] default '{}';
 alter table places add column if not exists origin_shared_place_link_id uuid;
 alter table places add column if not exists memory_meta jsonb;
+alter table places drop constraint if exists places_coordinate_system_check;
+alter table places add constraint places_coordinate_system_check
+    check (coordinate_system in ('WGS84', 'GCJ-02', 'BD-09'));
+alter table places drop constraint if exists places_location_provider_check;
+alter table places add constraint places_location_provider_check
+    check (location_provider is null or location_provider in ('apple_maps', 'google_places', 'amap', 'baidu'));
 alter table places drop constraint if exists places_memory_meta_object;
 alter table places add constraint places_memory_meta_object
     check (memory_meta is null or jsonb_typeof(memory_meta) = 'object');
+create index if not exists idx_places_user_city on places(user_id, city);
+create unique index if not exists places_user_google_place_id_unique
+    on places(user_id, google_place_id)
+    where google_place_id is not null and google_place_id <> '';
 
 -- One current owner-private discovery receipt per saved place. Re-searching
 -- replaces the row so storage growth remains bounded by the user's place count.

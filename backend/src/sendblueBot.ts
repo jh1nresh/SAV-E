@@ -2439,17 +2439,51 @@ export async function processSendblueInbound(
 }
 
 /**
- * Optional HMAC signature verification. If SENDBLUE_SIGNING_SECRET is not set,
- * verification is skipped (spike). Returns true when there is nothing to verify
- * or when the signature matches.
+ * Fail-closed HMAC-SHA256 webhook signature verification over the raw request body.
+ * Rejects requests whenever `SENDBLUE_SIGNING_SECRET` or the signature header is missing.
  */
-export function verifySignature(rawBody: string, signature: string | undefined): boolean {
-  const secret = process.env.SENDBLUE_SIGNING_SECRET?.trim();
-  if (!secret) return true; // spike: signing not configured
-  if (!signature) return false;
+export function verifySignature(
+  rawBody: string | Buffer,
+  signature: string | undefined,
+  secret = process.env.SENDBLUE_SIGNING_SECRET?.trim(),
+): boolean {
+  if (!secret || !signature) return false;
+  const candidate = signature.trim().replace(/^sha256=/i, "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(candidate)) return false;
   const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
-  const a = Buffer.from(expected);
-  const b = Buffer.from(signature);
+  const a = Buffer.from(expected, "hex");
+  const b = Buffer.from(candidate, "hex");
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
+}
+
+export function extractSendblueSignatureHeader(
+  headers: Record<string, string | string[] | undefined>,
+): string | undefined {
+  for (const name of ["x-sendblue-signature", "sendblue-signature", "sb-signing-secret"]) {
+    const raw = headers[name];
+    if (Array.isArray(raw)) return undefined;
+    const trimmed = raw?.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
+export type SendblueWebhookAuthResult =
+  | { ok: true }
+  | { ok: false; status: 401 | 503; error: string };
+
+export function authenticateSendblueWebhook(
+  rawBody: string | Buffer,
+  headers: Record<string, string | string[] | undefined>,
+  secret = process.env.SENDBLUE_SIGNING_SECRET?.trim(),
+): SendblueWebhookAuthResult {
+  if (!secret) {
+    return { ok: false, status: 503, error: "Sendblue webhook signing is not configured" };
+  }
+  const signature = extractSendblueSignatureHeader(headers);
+  if (!verifySignature(rawBody, signature, secret)) {
+    return { ok: false, status: 401, error: "Invalid Sendblue webhook signature" };
+  }
+  return { ok: true };
 }

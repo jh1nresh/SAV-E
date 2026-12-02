@@ -60,6 +60,7 @@ import {
 } from "./relatedPlaceSourcesEndpoint.js";
 import { PgRelatedPlaceSourcesStore } from "./relatedPlaceSourcesStore.js";
 import {
+  authenticateSendblueWebhook,
   defaultGeminiText,
   defaultPlacesSearch,
   defaultPlacesReviews,
@@ -68,6 +69,7 @@ import {
   conversationStateTableSql,
   SendblueClient,
 } from "./sendblueBot.js";
+import { resolveExistingUserGooglePlace } from "./placeGoogleDedup.js";
 import { issueBuyerSession, placeOrder, nearby, createRecurring, pendingRuns, confirmRecurringRun, type SllrBuyer } from "./sllrCommerce.js";
 import { defaultGeocode, parseRecurringSchedule, recurringQuery } from "./sendblueBot.js";
 import type { StoredLocation } from "./sendbluePlaceStore.js";
@@ -543,6 +545,7 @@ const placeFields = [
   "id",
   "name",
   "address",
+  "city",
   "latitude",
   "longitude",
   "google_place_id",
@@ -1580,19 +1583,29 @@ async function handleUserChannels(
   return sendJson(response, { error: "Unsupported user-channels route" }, 405);
 }
 
-// Sendblue inbound webhook. Spike: synchronous fetch -> caption -> venue ->
-// reply, always returns 200 to Sendblue (even on internal errors) so the
-// webhook is never retried/disabled. No Privy auth on this route.
+// Sendblue inbound webhook. Verifies raw-body HMAC signature (`SENDBLUE_SIGNING_SECRET`,
+// fail-closed with 503/401) before accepting or enqueueing inbound processing.
 async function handleSendblueWebhook(
   request: IncomingMessage,
   response: ServerResponse,
 ): Promise<void> {
+  if (!process.env.SENDBLUE_SIGNING_SECRET?.trim()) {
+    return sendJson(response, { error: "Sendblue webhook signing is not configured" }, 503);
+  }
+
+  const rawBody = await readRawBody(request);
+  const auth = authenticateSendblueWebhook(rawBody, request.headers);
+  if (!auth.ok) {
+    return sendJson(response, { error: auth.error }, auth.status);
+  }
+
   let body: Record<string, unknown>;
   try {
-    body = await readJson(request);
+    const rawText = rawBody.toString("utf8").trim();
+    body = rawText ? asObject(JSON.parse(rawText)) : {};
   } catch (error) {
     console.error(`[sendblue] readJson failed kind=${safeErrorKind(error)}`);
-    return sendJson(response, { ok: true }, 200);
+    return sendJson(response, { error: "Invalid JSON payload" }, 400);
   }
 
   // Keep operational diagnostics metadata-only. Inbound bodies can contain
@@ -1764,14 +1777,21 @@ async function handlePlaces(
       await client.query("begin");
       await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [userId]);
       const savedPlaceCountBefore = await savedPlaceGrowthSnapshot(client, userId);
-      const { rows } = await client.query(
-        `${insert.sql}
-         on conflict (id) do update
-         set id = excluded.id
-         where places.user_id = excluded.user_id
-         returning *`,
-        insert.values,
-      );
+      const dedup = await resolveExistingUserGooglePlace(client, userId, body);
+      if (dedup.kind === "id_conflict") {
+        await client.query("rollback");
+        return sendJson(response, { error: "Place id conflict" }, 409);
+      }
+      const { rows } = dedup.kind === "existing"
+        ? { rows: [dedup.row] }
+        : await client.query(
+            `${insert.sql}
+             on conflict (id) do update
+             set id = excluded.id
+             where places.user_id = excluded.user_id
+             returning *`,
+            insert.values,
+          );
       if (!rows[0]) {
         await client.query("rollback");
         return sendJson(response, { error: "Place id conflict" }, 409);
@@ -1780,7 +1800,7 @@ async function handlePlaces(
       // coordinates). Gate actual stored rows, not a raw-request approximation.
       await assertSavedPlaceGrowthAllowed(client, userId, savedPlaceCountBefore);
       await client.query("commit");
-      await publicSourceIntake?.afterSave(asObject(rows[0]));
+      if (dedup.kind !== "existing") await publicSourceIntake?.afterSave(asObject(rows[0]));
       return sendJson(response, formatPlace(rows[0]), 201);
     } catch (error) {
       await client.query("rollback");
@@ -1906,6 +1926,10 @@ async function saveClipListPlaces(
 }
 
 function providerCoordinateFieldError(body: JsonBody): string | undefined {
+  const city = body.city;
+  if (city !== undefined && city !== null && (typeof city !== "string" || city.length > 120)) {
+    return "Invalid city";
+  }
   const coordinateSystem = body.coordinate_system;
   const provider = body.location_provider;
   const providerPlaceId = body.provider_place_id;
@@ -6985,7 +7009,7 @@ function normalizePem(key: string): string {
   return `-----BEGIN PUBLIC KEY-----\n${value}\n-----END PUBLIC KEY-----`;
 }
 
-async function readJson(request: IncomingMessage, maxBytes = defaultJsonBodyMaxBytes): Promise<JsonBody> {
+async function readRawBody(request: IncomingMessage, maxBytes = defaultJsonBodyMaxBytes): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let byteLength = 0;
   for await (const chunk of request) {
@@ -6994,7 +7018,11 @@ async function readJson(request: IncomingMessage, maxBytes = defaultJsonBodyMaxB
     if (byteLength > maxBytes) throw new ApiError(413, "JSON payload is too large");
     chunks.push(buffer);
   }
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  return Buffer.concat(chunks);
+}
+
+async function readJson(request: IncomingMessage, maxBytes = defaultJsonBodyMaxBytes): Promise<JsonBody> {
+  const raw = (await readRawBody(request, maxBytes)).toString("utf8").trim();
   if (!raw) return {};
   return asObject(JSON.parse(raw));
 }

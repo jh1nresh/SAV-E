@@ -24,6 +24,8 @@ test("Gemini estimated output includes thinking, cache discount, and explicit un
   assert.equal(estimatedMicros(analysisPrices["gemini:gemini-3.5-flash"],{...usage,total:100}),null);
   assert.equal(estimatedMicros(analysisPrices["gemini:gemini-3.5-flash"],{...usage,cached:2000}),null);
   assert.equal(estimatedMicros(analysisPrices.google_places),32000);
+  assert.equal(estimatedMicros(analysisPrices.china_places),5000);
+  assert.equal(estimatedMicros(analysisPrices.rubric),2000);
   assert.equal(estimatedMicros(analysisPrices["gemini:gemini-3.5-flash"],geminiTokens({usageMetadata:{promptTokenCount:1000,candidatesTokenCount:100,totalTokenCount:1300}})),4200);
 });
 test("no analysis context retains ordinary operation behavior without metering",async()=>{
@@ -72,9 +74,19 @@ test("real PostgreSQL admission, reservations, retries, ownership and ledger com
     assert.equal(requests.filter(r=>r.status==="fulfilled").length,2);
     assert.equal(requests.filter(r=>r.status==="rejected" && r.reason.code==="analysis_limit_exceeded").length,8);
     assert.equal((await pool.query("select count(*)::int n from analysis_usage_events where analysis_id in($1,$2)",[a,b])).rows[0].n,2);
-    await assert.rejects(store.reserve(owner,a,{operation:"rubric"}),error=>error instanceof AnalysisControlError && error.code==="analysis_controls_unavailable");
+    await assert.rejects(store.reserve(owner,a,{operation:"gemini",model:"unpriced-fixture-model"}),error=>error instanceof AnalysisControlError && error.code==="analysis_controls_unavailable");
     await store.clientEvents(owner,a,[{event_id:randomUUID(),operation:"metadata",outcome:"success",duration_ms:0,estimated_micros:-999999999}]);
     await assert.rejects(store.reserve(owner,a,{operation:"google_places"}),error=>error instanceof AnalysisControlError && error.code==="analysis_limit_exceeded");
+    // Priced china_places + rubric operations succeed under active limits, and prior dormant rows with reserved_micros IS NULL do not globally lock out users.
+    limits={enabled:false};const dormant=randomUUID();await store.start(owner,dormant);
+    const dormantEvent=await store.reserve(owner,dormant,{operation:"gemini",model:"gemini-2.5-flash"});
+    await store.settle(owner,dormant,dormantEvent,{operation:"gemini",model:"gemini-2.5-flash",tokens:{input:1000,output:100,thinking:0,cached:0,total:1100}},"success",20);
+    limits={enabled:true,accountDailyAnalyses:10,analysisRequests:10,analysisMicros:100000,accountDailyMicros:100000,globalDailyMicros:100000};
+    const pricedSession=randomUUID();await otherStore.start(other,pricedSession);
+    const chinaEvt=await otherStore.reserve(other,pricedSession,{operation:"china_places"});
+    await otherStore.settle(other,pricedSession,chinaEvt,{operation:"china_places"},"success",30);
+    const rubricEvt=await otherStore.reserve(other,pricedSession,{operation:"rubric"});
+    await otherStore.settle(other,pricedSession,rubricEvt,{operation:"rubric"},"success",15);
     // Zero allowance is an explicit stop; rejected starts do not create sessions.
     limits={...limits,accountDailyAnalyses:0};const blocked=randomUUID();await assert.rejects(store.start(owner,blocked));
     assert.equal((await pool.query("select id from analysis_sessions where id=$1",[blocked])).rowCount,0);
