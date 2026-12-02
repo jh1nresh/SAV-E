@@ -848,7 +848,9 @@ struct LivePublicDiscoveryLocalSnapshot {
             multiVenue: post.multiVenue, publishedOn: post.publishedOn)
     }
 }
+#endif
 
+#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
 struct LiveReviewedOriginal: Identifiable, Equatable {
     let id: String
     let source: LiveSourcePostURL
@@ -873,12 +875,16 @@ enum LiveReviewedOriginals {
 #else
         var rows: [LiveReviewedOriginal] = []
         var suppressed = Set<String>()
+#if SAVVY_TAIPEI_SOURCE_SNAPSHOT
         if let url = Bundle.main.url(forResource: "TaipeiPublicSourceSnapshot", withExtension: "json"),
            let data = try? Data(contentsOf: url), data.count <= 6 * 1_024 * 1_024,
            let snapshot = try? LivePublicDiscoveryLocalSnapshot(data: data) {
             rows = snapshot.originalReferences(at: Date())
             suppressed = snapshot.suppressedOriginalIDs
         }
+#else
+        _ = suppressed
+#endif
         if let url = Bundle.main.url(forResource: "ReviewedOriginalLinks", withExtension: "json"),
            let data = try? Data(contentsOf: url) {
             // An unrestricted supplement cannot override snapshot withdrawal or
