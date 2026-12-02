@@ -6,15 +6,41 @@ enum LiveMapOrigin: Equatable {
     case saved, search, shared, publicPost
 }
 
-/// Separate venues in a mall can share one map coordinate, so expose a chooser for those pins.
+/// Spatial and same-coordinate pin clustering, strictly partitioned by confirmation origin
+/// (`.saved`, `.shared`, `.search`, `.publicPost`) so confirmed personal saves and unconfirmed
+/// candidates never merge into one ambiguous marker.
 struct LiveExplorePinGroup: Identifiable {
-    private struct Position: Hashable {
-        let latitude: Double
-        let longitude: Double
-    }
-
     private(set) var pins: [LiveMapPlace]
     var id: String { pins[0].id }
+    var origin: LiveMapOrigin { pins[0].origin }
+    var isPublicOnly: Bool { origin == .publicPost }
+    var hasSavedPlace: Bool { origin == .saved }
+    var hasVisitedPlace: Bool { origin == .saved && pins.contains { $0.place.status == .visited } }
+
+    var center: CLLocationCoordinate2D {
+        guard !pins.isEmpty else { return .init(latitude: 0, longitude: 0) }
+        if pins.count == 1 { return pins[0].coordinate }
+        let count = Double(pins.count)
+        let lat = pins.reduce(0.0) { $0 + $1.coordinate.latitude } / count
+        let lon = pins.reduce(0.0) { $0 + $1.coordinate.longitude } / count
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
+    func zoomRegion(currentSpan: MKCoordinateSpan) -> MKCoordinateRegion? {
+        guard pins.count > 1,
+              max(currentSpan.latitudeDelta, currentSpan.longitudeDelta) > 0.0016 else { return nil }
+        let lats = pins.map { $0.coordinate.latitude }
+        let lons = pins.map { $0.coordinate.longitude }
+        guard let minLat = lats.min(), let maxLat = lats.max(),
+              let minLon = lons.min(), let maxLon = lons.max() else { return nil }
+        let spreadLat = maxLat - minLat
+        let spreadLon = maxLon - minLon
+        guard max(spreadLat, spreadLon) > 0.00025 else { return nil }
+        let nextLat = min(max(spreadLat * 2.2, 0.0012), currentSpan.latitudeDelta * 0.45)
+        let nextLon = min(max(spreadLon * 2.2, 0.0012), currentSpan.longitudeDelta * 0.45)
+        return MKCoordinateRegion(center: center,
+                                  span: MKCoordinateSpan(latitudeDelta: nextLat, longitudeDelta: nextLon))
+    }
 
     func selectionTitle(for pin: LiveMapPlace) -> String {
         let name = pin.place.name
@@ -24,21 +50,118 @@ struct LiveExplorePinGroup: Identifiable {
         return hasSameNameNeighbor ? "\(name) · \(pin.place.address)" : name
     }
 
-    static func group(_ pins: [LiveMapPlace]) -> [Self] {
+    static func group(_ pins: [LiveMapPlace], span: MKCoordinateSpan? = nil) -> [Self] {
+        let latLimit: Double
+        let lonLimit: Double
+        if let span, span.latitudeDelta.isFinite, span.longitudeDelta.isFinite,
+           span.latitudeDelta > 0, span.longitudeDelta > 0 {
+            latLimit = max(0.00012, span.latitudeDelta * 0.11)
+            lonLimit = max(0.00012, span.longitudeDelta * 0.11)
+        } else {
+            latLimit = 0.00005
+            lonLimit = 0.00005
+        }
         var groups: [Self] = []
-        var publicPositions: [Position: Int] = [:]
         for pin in pins {
-            if pin.origin == .publicPost {
-                let position = Position(latitude: pin.coordinate.latitude, longitude: pin.coordinate.longitude)
-                if let index = publicPositions[position] {
-                    groups[index].pins.append(pin)
-                    continue
+            let coordinate = pin.coordinate
+            var bestIndex: Int?
+            var bestDistance = Double.greatestFiniteMagnitude
+            for (index, existing) in groups.enumerated() where existing.origin == pin.origin {
+                let existingCenter = existing.center
+                let dLat = abs(coordinate.latitude - existingCenter.latitude)
+                let dLon = abs(coordinate.longitude - existingCenter.longitude)
+                guard dLat <= latLimit, dLon <= lonLimit else { continue }
+                let dist = dLat * dLat + dLon * dLon
+                if dist < bestDistance {
+                    bestDistance = dist
+                    bestIndex = index
                 }
-                publicPositions[position] = groups.count
             }
-            groups.append(Self(pins: [pin]))
+            if let bestIndex {
+                groups[bestIndex].pins.append(pin)
+            } else {
+                groups.append(Self(pins: [pin]))
+            }
         }
         return groups
+    }
+}
+
+/// Deterministic List-First map pin projection shared between LivePlanningMapRoot and unit tests.
+@MainActor
+enum LiveMapPinScope {
+    static func resolve(
+        saved: [LiveMapPlace],
+        discovery: [LiveMapPlace],
+        friendEntries: [LiveFriendMapPlace],
+        groupPlaces: [LiveMapPlace],
+        savedPlaces: [Place],
+        searchPin: LiveMapPlace?,
+        savedOnly: Bool = true,
+        showsFriends: Bool = false,
+        hasActiveCollaborativeList: Bool = false,
+        broadenActiveList: Bool = false,
+        city: LiveCityFilter = .all,
+        category: PlaceCategory? = nil,
+        status: PlaceStatus? = nil
+    ) -> [LiveMapPlace] {
+        let savedStatusByKey: [LivePublicDiscoveryVenueKey: PlaceStatus] = Dictionary(
+            savedPlaces.compactMap { place in
+                LivePublicDiscoveryVenueKey(savedPlace: place).map { ($0, place.status) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        func matches(_ pin: LiveMapPlace, friendVisited: Bool? = nil) -> Bool {
+            guard city.matches(address: pin.place.address, coordinate: pin.coordinate) else { return false }
+            guard category == nil || pin.place.category == category else { return false }
+            if let status {
+                switch pin.origin {
+                case .saved:
+                    return pin.place.status == status
+                case .shared:
+                    if let friendVisited {
+                        return status == .visited ? friendVisited : !friendVisited
+                    }
+                    if let key = LivePublicDiscoveryVenueKey(savedPlace: pin.place),
+                       let ownedStatus = savedStatusByKey[key] {
+                        return ownedStatus == status
+                    }
+                    return status == .wantToGo
+                case .publicPost:
+                    return false
+                case .search:
+                    return true
+                }
+            }
+            return true
+        }
+
+        var values: [LiveMapPlace] = []
+        if showsFriends && hasActiveCollaborativeList && !broadenActiveList {
+            values = groupPlaces.filter { matches($0) }
+        } else {
+            values = saved.filter { matches($0) }
+            if !savedOnly {
+                values += discovery.filter { matches($0) }
+            }
+            if showsFriends {
+                let groupedFriends = LiveFriendMapPlace.groupedByVenue(friendEntries)
+                let friends: [LiveMapPlace] = groupedFriends.compactMap { group in
+                    guard let pin = group.first?.pin else { return nil }
+                    let anyVisited = group.contains(where: \.hasVisited)
+                    return matches(pin, friendVisited: anyVisited) ? pin : nil
+                }
+                let listCandidates = groupPlaces.filter { groupPin in
+                    !friends.contains { $0.place.matches(groupPin.place) } && matches(groupPin)
+                }
+                values += friends + listCandidates
+            }
+        }
+        if let searchPin, !values.contains(where: { $0.id == searchPin.id }) {
+            values.append(searchPin)
+        }
+        return values
     }
 }
 

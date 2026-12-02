@@ -1,5 +1,6 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
 import Foundation
+import MapKit
 import XCTest
 @testable import SAVE
 
@@ -96,6 +97,173 @@ final class LivePlanningLibraryTests: XCTestCase {
         XCTAssertTrue(LiveLibraryReviewProjection.isPending(unplaced), "Located Unplaced is retained until explicit recovery")
         XCTAssertEqual(unplaced.status, "review")
         XCTAssertEqual(located.status, "review")
+    }
+
+    func testCityFilterDetectsTaipeiShanghaiBeijingFromAddressesAndCoordinates() {
+        XCTAssertEqual(LiveCityFilter.detect(address: "臺北市大安區永康街15號", coordinate: nil), .taipei)
+        XCTAssertEqual(LiveCityFilter.detect(address: "上海市静安区南京西路1601号", coordinate: nil), .shanghai)
+        XCTAssertEqual(LiveCityFilter.detect(address: "北京市朝阳区三里屯太古里", coordinate: nil), .beijing)
+        XCTAssertEqual(LiveCityFilter.detect(address: "Jing'an, Shanghai, China", coordinate: nil), .shanghai)
+        XCTAssertEqual(LiveCityFilter.detect(address: "淮海中路1850号",
+                                             coordinate: .init(latitude: 31.2045, longitude: 121.4375)), .shanghai)
+        XCTAssertEqual(LiveCityFilter.detect(address: "三里屯路19号",
+                                             coordinate: .init(latitude: 39.9355, longitude: 116.4551)), .beijing)
+        XCTAssertNil(LiveCityFilter.detect(address: "Unknown Street",
+                                           coordinate: .init(latitude: 0, longitude: 0)))
+        XCTAssertTrue(LiveCityFilter.all.matches(address: "Tokyo, Japan", coordinate: nil))
+    }
+
+    func testCollectionComposesCityCategoryAndVisitStatusFilters() {
+        let taipeiCafeVisited = savedPlace(name: "永康街咖啡", address: "台北市大安區永康街10號",
+                                           lat: 25.032, lon: 121.529, category: .cafe, status: .visited)
+        let shanghaiCafeWant = savedPlace(name: "武康路咖啡", address: "上海市徐汇区武康路100号",
+                                          lat: 31.204, lon: 121.437, category: .cafe, status: .wantToGo)
+        let shanghaiFoodVisited = savedPlace(name: "萊萊小籠", address: "上海市黄浦区天津路506号",
+                                             lat: 31.235, lon: 121.478, category: .food, status: .visited)
+        let beijingFoodWant = savedPlace(name: "四季民福", address: "北京市东城区南池子大街11号",
+                                         lat: 39.914, lon: 116.403, category: .food, status: .wantToGo)
+        let places = [taipeiCafeVisited, shanghaiCafeWant, shanghaiFoodVisited, beijingFoodWant]
+
+        let shanghaiAll = LiveLibraryCollection(places: places, query: "", regionID: nil,
+                                                category: nil, city: .shanghai, status: nil)
+        XCTAssertEqual(Set(shanghaiAll.matches.map(\.id)), Set([shanghaiCafeWant.id, shanghaiFoodVisited.id]))
+
+        let shanghaiVisited = LiveLibraryCollection(places: places, query: "", regionID: nil,
+                                                    category: nil, city: .shanghai, status: .visited)
+        XCTAssertEqual(shanghaiVisited.matches.map(\.id), [shanghaiFoodVisited.id])
+
+        let cafesWant = LiveLibraryCollection(places: places, query: "", regionID: nil,
+                                              category: .cafe, city: .all, status: .wantToGo)
+        XCTAssertEqual(cafesWant.matches.map(\.id), [shanghaiCafeWant.id])
+
+        let beijingOnly = LiveLibraryCollection(places: places, query: "", regionID: nil,
+                                                category: .food, city: .beijing, status: .wantToGo)
+        XCTAssertEqual(beijingOnly.matches.map(\.id), [beijingFoodWant.id])
+    }
+
+    func testListFirstMapScopeIsolatesActiveCollaborativeListAndBroadensOnDemand() throws {
+        let personal = savedPlace(name: "個人台北早餐", address: "台北市中正區忠孝東路一段108號",
+                                  lat: 25.044, lon: 121.525, category: .food, status: .visited)
+        let personalPin = try XCTUnwrap(LiveMapPlace.saved(personal))
+        let listID = UUID()
+        let listItem = SaveListItem(
+            id: UUID(), source: .mapCandidate, sourceID: "list-shanghai-1",
+            title: "上海散步咖啡", subtitle: "上海市静安区富民路100号",
+            latitude: 31.219, longitude: 121.452, category: .cafe,
+            rating: nil, reviewCount: nil, sourceURL: nil, photoURLs: [],
+            note: nil, addedByDisplayName: "Alex", addedAt: Date(),
+            extraPlaceIds: nil, coordinateSystem: .wgs84, locationProvider: .appleMaps,
+            providerMapUrl: nil, googlePlaceId: nil
+        )
+        let listPin = try XCTUnwrap(LiveMapPlace.shared(listItem, listID: listID))
+        let publicVenue = LivePublicDiscoveryVenue(
+            id: "apple_maps:pub-1",
+            place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "pub-1",
+                                            name: "公開貼文店", address: "台北市信義區市府路45號",
+                                            latitude: 25.033, longitude: 121.564,
+                                            coordinateSystem: "WGS84", category: "food"),
+            posts: []
+        )
+        let publicPin = try XCTUnwrap(LiveMapPlace.discovery(publicVenue))
+
+        // Default List-First (savedOnly == true): shows personal saves, suppresses global public dump.
+        let defaultPins = LiveMapPinScope.resolve(
+            saved: [personalPin], discovery: [publicPin], friendEntries: [], groupPlaces: [listPin],
+            savedPlaces: [personal]
+        )
+        XCTAssertEqual(defaultPins.map(\.id), [personalPin.id])
+
+        // Active collaborative list selected: isolates strictly to that list's pins unless broadened.
+        let isolatedList = LiveMapPinScope.resolve(
+            saved: [personalPin], discovery: [publicPin], friendEntries: [], groupPlaces: [listPin],
+            savedPlaces: [personal], savedOnly: true, showsFriends: true,
+            hasActiveCollaborativeList: true, broadenActiveList: false
+        )
+        XCTAssertEqual(isolatedList.map(\.id), [listPin.id])
+
+        // Broadening active list adds personal saves (and Explore when savedOnly == false).
+        let broadened = LiveMapPinScope.resolve(
+            saved: [personalPin], discovery: [publicPin], friendEntries: [], groupPlaces: [listPin],
+            savedPlaces: [personal], savedOnly: false, showsFriends: true,
+            hasActiveCollaborativeList: true, broadenActiveList: true
+        )
+        XCTAssertEqual(Set(broadened.map(\.id)), Set([personalPin.id, listPin.id, publicPin.id]))
+
+        // Visited status filter never promotes unconfirmed public posts.
+        let visitedOnly = LiveMapPinScope.resolve(
+            saved: [personalPin], discovery: [publicPin], friendEntries: [], groupPlaces: [listPin],
+            savedPlaces: [personal], savedOnly: false, showsFriends: true,
+            hasActiveCollaborativeList: true, broadenActiveList: true, status: .visited
+        )
+        XCTAssertEqual(visitedOnly.map(\.id), [personalPin.id])
+    }
+
+    func testSpatialNumericClusteringSeparatesStateLanesAndComputesZoomRegion() throws {
+        let a = try XCTUnwrap(LiveMapPlace.saved(savedPlace(
+            name: "店 A", address: "台北市大安區永康街1號", lat: 25.0330, lon: 121.5290, category: .food, status: .visited)))
+        let b = try XCTUnwrap(LiveMapPlace.saved(savedPlace(
+            name: "店 B", address: "台北市大安區永康街50號", lat: 25.0345, lon: 121.5305, category: .cafe, status: .wantToGo)))
+        let pub = try XCTUnwrap(LiveMapPlace.discovery(LivePublicDiscoveryVenue(
+            id: "apple_maps:pub-a",
+            place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "pub-a",
+                                            name: "公開店", address: "台北市大安區永康街2號",
+                                            latitude: 25.0330, longitude: 121.5290,
+                                            coordinateSystem: "WGS84", category: "food"),
+            posts: []
+        )))
+
+        // Zoomed-out city span clusters nearby saved pins together while keeping public posts in their own lane.
+        let wideSpan = MKCoordinateSpan(latitudeDelta: 0.08, longitudeDelta: 0.08)
+        let wideGroups = LiveExplorePinGroup.group([a, b, pub], span: wideSpan)
+        XCTAssertEqual(wideGroups.count, 2)
+        let savedCluster = try XCTUnwrap(wideGroups.first { !$0.isPublicOnly })
+        XCTAssertEqual(savedCluster.pins.count, 2)
+        XCTAssertTrue(savedCluster.hasSavedPlace)
+        XCTAssertTrue(savedCluster.hasVisitedPlace)
+        let zoom = try XCTUnwrap(savedCluster.zoomRegion(currentSpan: wideSpan))
+        XCTAssertLessThan(zoom.span.latitudeDelta, wideSpan.latitudeDelta)
+
+        // Street-level zoom splits separated shops into individual pins.
+        let tightSpan = MKCoordinateSpan(latitudeDelta: 0.002, longitudeDelta: 0.002)
+        let splitGroups = LiveExplorePinGroup.group([a, b], span: tightSpan)
+        XCTAssertEqual(splitGroups.count, 2)
+
+        // Co-located same-building pins return nil zoomRegion so tapping opens the chooser dialog.
+        let sameSpot = try XCTUnwrap(LiveMapPlace.saved(savedPlace(
+            name: "店 A 二樓", address: "台北市大安區永康街1號2F", lat: 25.0330, lon: 121.5290, category: .cafe, status: .wantToGo)))
+        let coLocated = try XCTUnwrap(LiveExplorePinGroup.group([a, sameSpot], span: wideSpan).first)
+        XCTAssertEqual(coLocated.pins.count, 2)
+        XCTAssertNil(coLocated.zoomRegion(currentSpan: wideSpan))
+
+        // Confirmation-state separation: saved, shared, search, and public pins at identical
+        // coordinates must NEVER merge into one cluster badge.
+        let sharedItem = SaveListItem(
+            id: UUID(), source: .mapCandidate, sourceID: "shared-a",
+            title: "共用店 A", subtitle: "台北市大安區永康街1號",
+            latitude: 25.0330, longitude: 121.5290, category: .food,
+            rating: nil, reviewCount: nil, sourceURL: nil, photoURLs: [],
+            note: nil, addedByDisplayName: "Sam", addedAt: Date(),
+            extraPlaceIds: nil, coordinateSystem: .wgs84, locationProvider: .appleMaps,
+            providerMapUrl: nil, googlePlaceId: nil
+        )
+        let sharedPin = try XCTUnwrap(LiveMapPlace.shared(sharedItem, listID: UUID()))
+        let searchItem = MKMapItem(placemark: MKPlacemark(coordinate: .init(latitude: 25.0330, longitude: 121.5290)))
+        searchItem.name = "搜尋店 A"
+        let searchPin = try XCTUnwrap(LiveMapPlace.search(searchItem))
+        let separated = LiveExplorePinGroup.group([a, sharedPin, searchPin, pub], span: wideSpan)
+        XCTAssertEqual(separated.count, 4)
+        XCTAssertEqual(separated.map(\.origin), [.saved, .shared, .search, .publicPost])
+    }
+
+    private func savedPlace(name: String, address: String, lat: Double, lon: Double,
+                            category: PlaceCategory, status: PlaceStatus) -> Place {
+        Place(id: UUID(), name: name, address: address, latitude: lat, longitude: lon,
+              googlePlaceId: nil, category: category, status: status, rating: nil,
+              note: nil, sourceUrl: nil, sourcePlatform: .other,
+              coordinateSystem: .wgs84, locationProvider: .appleMaps,
+              sourceImageUrl: nil, extractedDishes: nil, priceRange: nil,
+              recommender: nil, googleRating: nil, googlePriceLevel: nil,
+              openingHours: nil, createdAt: Date(timeIntervalSince1970: 1_800_000_000))
     }
 
     private func candidate(id: UUID = UUID(), name: String = "Fixture clue", address: String = "1 Fixture Street",

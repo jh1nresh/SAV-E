@@ -18,10 +18,12 @@ struct LiveInteractiveMapSurface: View {
     let sessionGeneration: Int
     let onSelect: (LiveMapPlace) -> Void
     let onCameraSettled: (MapCamera, MKCoordinateRegion) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedFeature: MapFeature?
     @State private var cameraDistance: Double
+    @State private var visibleSpan: MKCoordinateSpan
     @State private var itemRequest: MKMapItemRequest?
     @State private var requestTask: Task<Void, Never>?
     @State private var revision = 0
@@ -49,6 +51,8 @@ struct LiveInteractiveMapSurface: View {
         self.onSelect = onSelect
         self.onCameraSettled = onCameraSettled
         _cameraDistance = State(initialValue: position.wrappedValue.camera?.distance ?? .infinity)
+        _visibleSpan = State(initialValue: position.wrappedValue.region?.span
+            ?? MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07))
     }
 
     var body: some View {
@@ -60,11 +64,11 @@ struct LiveInteractiveMapSurface: View {
         let topicPins = Set(publicByPinID.compactMap { id, venue in
             venue.recentTopicAccountCount(at: now).map { _ in id }
         })
-        let groups = LiveExplorePinGroup.group(pins)
+        let groups = LiveExplorePinGroup.group(pins, span: visibleSpan)
         return Map(position: $position, interactionModes: .all, selection: $selectedFeature) {
             ForEach(groups) { group in
                 let pin = group.pins[0]
-                Annotation(pin.place.name, coordinate: pin.coordinate, anchor: .bottom) {
+                Annotation(pin.place.name, coordinate: group.center, anchor: .bottom) {
                     if group.pins.count > 1 {
                         groupedPin(group, hasRecentTopic: group.pins.contains { topicPins.contains($0.id) })
                     } else {
@@ -87,9 +91,14 @@ struct LiveInteractiveMapSurface: View {
         .mapFeatureSelectionDisabled { $0.kind != .pointOfInterest }
         .mapControls { MapCompass() }
         .onMapCameraChange(frequency: .onEnd) { context in
-            guard isMounted, isInteractive, sessionIsCurrent else { return }
+            guard isMounted else { return }
             cameraDistance = context.camera.distance
+            visibleSpan = context.region.span
+            guard isInteractive, sessionIsCurrent else { return }
             onCameraSettled(context.camera, context.region)
+        }
+        .onChange(of: position) { _, next in
+            if let region = next.region { visibleSpan = region.span }
         }
         .onChange(of: selectedFeature) { _, feature in
             if let feature { resolve(feature) }
@@ -146,27 +155,62 @@ struct LiveInteractiveMapSurface: View {
     }
 
     private func groupedPin(_ group: LiveExplorePinGroup, hasRecentTopic: Bool) -> some View {
-        Button {
+        let symbol: String = {
+            switch group.origin {
+            case .publicPost: return hasRecentTopic ? "flame.fill" : "text.bubble.fill"
+            case .saved: return group.hasVisitedPlace ? "checkmark.circle.fill" : "bookmark.fill"
+            case .shared: return "person.2.fill"
+            case .search: return "magnifyingglass"
+            }
+        }()
+        let prominent = hasRecentTopic || group.origin == .saved
+        let clusterLabel: String = {
+            switch group.origin {
+            case .saved:
+                return copy("\(group.pins.count) saved places in this area", "這一帶有 \(group.pins.count) 個已收藏地點")
+            case .shared:
+                return copy("\(group.pins.count) shared places in this area", "這一帶有 \(group.pins.count) 個共同分享地點")
+            case .search:
+                return copy("\(group.pins.count) search candidates in this area", "這一帶有 \(group.pins.count) 個搜尋候選地點")
+            case .publicPost:
+                return copy("\(group.pins.count) places in this area", "這一帶有 \(group.pins.count) 個地點")
+            }
+        }()
+        return Button {
             guard isMounted, isInteractive, sessionIsCurrent else { return }
             cancelRequest(clearSelection: true)
-            pinGroupSelection = group
+            if let nextRegion = group.zoomRegion(currentSpan: visibleSpan) {
+                visibleSpan = nextRegion.span
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                    position = .region(nextRegion)
+                }
+                let distance = max(nextRegion.span.latitudeDelta, nextRegion.span.longitudeDelta) * 111_000 * 2.2
+                cameraDistance = distance
+                onCameraSettled(MapCamera(centerCoordinate: nextRegion.center, distance: distance), nextRegion)
+            } else {
+                pinGroupSelection = group
+            }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: hasRecentTopic ? "flame.fill" : "text.bubble.fill")
-                Text(group.pins.count, format: .number)
+                Image(systemName: symbol)
+                Text(group.pins.count, format: .number).monospacedDigit()
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(hasRecentTopic ? DateTheme.actionInk : DateTheme.ink)
-            .padding(.horizontal, 8)
-            .frame(minHeight: 28)
-            .background(hasRecentTopic ? DateTheme.action : DateTheme.surface, in: Capsule())
+            .font(.caption.weight(.bold))
+            .foregroundStyle(prominent ? DateTheme.actionInk : DateTheme.ink)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
+            .background(prominent ? DateTheme.action : DateTheme.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(DateTheme.blue, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
             .frame(minWidth: 44, minHeight: 44, alignment: .bottom)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(copy("\(group.pins.count) places at this spot", "這裡有 \(group.pins.count) 個地點"))
+        .accessibilityLabel(clusterLabel)
         .accessibilityValue(hasRecentTopic ? copy("Includes a recent topic", "包含近期話題店") : "")
+        .accessibilityHint(group.zoomRegion(currentSpan: visibleSpan) != nil
+                           ? copy("Zooms in to expand cluster", "放大地圖以展開地點群組")
+                           : copy("Shows places at this spot", "查看這個位置的地點清單"))
         .accessibilityIdentifier("live.map.pin.group.\(group.id)")
     }
 

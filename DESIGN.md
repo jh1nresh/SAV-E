@@ -49,12 +49,33 @@ The dark background fills the page; the upper-right corner stays empty.
 The live phone preview presents capture results directly as place cards, with an
 explicit Save action. Multiple results can be browsed within the current capture;
 older pending sources never join that set. An uncertain location asks for an exact
-place on the spot. There is no separate Review inbox in this surface. Opening,
-browsing, searching or closing a result never confirms it. Existing canonical save,
-account, duplicate and location-validation gates remain authoritative. Internal
-candidate/source records remain preserved; this is not an import-accuracy claim or
-permission to automatically promote uncertain matches. The standard Ink shell and
-its legacy recovery screens remain a separate compatibility surface.
+place on the spot. Opening, browsing, searching or closing a result never confirms
+it. Existing canonical save, account, duplicate and location-validation gates
+remain authoritative. Internal candidate/source records remain preserved; this is
+not an import-accuracy claim or permission to automatically promote uncertain
+matches. The standard Ink shell and its legacy recovery screens remain a separate
+compatibility surface.
+
+### List-first map, shared filters, clustering and review inbox — 2026-12-02
+
+Superseding the earlier restriction against exposing deferred clues in the phone
+preview, whenever `LiveLibraryReviewProjection.eligible` is non-empty, the
+floating header (and Passport) exposes a persistent `"To review (N)"` /
+`"待確認 (N)"` inbox chip (`live.review.inbox.open`) so Share Extension and
+Threads multi-place clues remain reachable. Tapping the chip opens a separate
+sheet (`reviewOnly: true`), and selecting a row resolves its current ID and
+hands it to the canonical review card without auto-confirming; live capture
+results remain scoped to the current capture, and no inline heading or collection
+count sits above the Saved gallery frames.
+
+The floating header also shares compact `City` (`All / Taipei / Shanghai /
+Beijing`), `Category`, and `Status` (`All / Want to go / Visited`) filter pills
+between Saved and Map while keeping the Saved tab's expandable category card
+intact. Map defaults to List-First (`savedOnly = true`), isolates an active
+collaborative list until explicitly broadened, and partitions spatial numeric
+clusters strictly by pin origin (`.saved`, `.shared`, `.search`, `.publicPost`)
+so confirmed personal saves and unconfirmed candidates never merge into one
+marker.
 
 ## Visual authority
 
