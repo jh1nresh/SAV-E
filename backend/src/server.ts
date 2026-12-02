@@ -1782,7 +1782,15 @@ async function handlePlaces(
         await client.query("rollback");
         return sendJson(response, { error: "Place id conflict" }, 409);
       }
-      const { rows } = dedup.kind === "existing"
+      if (dedup.kind === "duplicate_google_place_id") {
+        await client.query("rollback");
+        return sendJson(response, {
+          error: "Place already saved",
+          code: "duplicate_google_place_id",
+          existing_place: formatPlace(dedup.row),
+        }, 409);
+      }
+      const { rows } = dedup.kind === "existing_same_id"
         ? { rows: [dedup.row] }
         : await client.query(
             `${insert.sql}
@@ -1800,7 +1808,7 @@ async function handlePlaces(
       // coordinates). Gate actual stored rows, not a raw-request approximation.
       await assertSavedPlaceGrowthAllowed(client, userId, savedPlaceCountBefore);
       await client.query("commit");
-      if (dedup.kind !== "existing") await publicSourceIntake?.afterSave(asObject(rows[0]));
+      if (dedup.kind !== "existing_same_id") await publicSourceIntake?.afterSave(asObject(rows[0]));
       return sendJson(response, formatPlace(rows[0]), 201);
     } catch (error) {
       await client.query("rollback");

@@ -451,6 +451,23 @@ alter table places drop constraint if exists places_memory_meta_object;
 alter table places add constraint places_memory_meta_object
     check (memory_meta is null or jsonb_typeof(memory_meta) = 'object');
 create index if not exists idx_places_user_city on places(user_id, city);
+-- Non-destructively reconcile any pre-existing duplicate (user_id, google_place_id)
+-- rows on legacy backend DBs before enforcing the partial unique index: keep the
+-- earliest row's google_place_id and clear later duplicates' google_place_id so no
+-- saved row or FK-linked rating/note/visit is deleted by ON DELETE CASCADE.
+with ranked_google_places as (
+    select id,
+           row_number() over (
+               partition by user_id, google_place_id
+               order by created_at, id
+           ) as rn
+    from places
+    where google_place_id is not null and google_place_id <> ''
+)
+update places p
+set google_place_id = null
+from ranked_google_places r
+where p.id = r.id and r.rn > 1;
 create unique index if not exists places_user_google_place_id_unique
     on places(user_id, google_place_id)
     where google_place_id is not null and google_place_id <> '';

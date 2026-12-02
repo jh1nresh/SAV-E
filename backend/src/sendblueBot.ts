@@ -11,14 +11,14 @@
 // Required environment variables:
 //   SENDBLUE_API_KEY_ID       - Sendblue API key id (header: sb-api-key-id)
 //   SENDBLUE_API_SECRET       - Sendblue API secret (header: sb-api-secret-key)
-//   SENDBLUE_SIGNING_SECRET   - optional; if set, inbound webhooks are HMAC-verified
+//   SENDBLUE_SIGNING_SECRET   - required; inbound webhooks fail closed unless sb-signing-secret matches (timing-safe)
 //   GEMINI_API_KEY            - (or GOOGLE_GEMINI_API_KEY) for venue extraction
 //   SAVE_MAAT_GEMINI_MODEL    - optional Gemini model override
 //
 // Reused backend pieces (SSRF-safe fetch + OG metadata parsing) come from
 // sourceSearchWorker.ts so we don't duplicate the safe-fetch logic.
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   decodeHTML,
   defaultFetchMetadataHTML,
@@ -2439,6 +2439,22 @@ export async function processSendblueInbound(
 }
 
 /**
+ * Constant-time comparison for Sendblue's documented `sb-signing-secret` header
+ * (https://docs.sendblue.com/security), which carries the configured shared secret.
+ * Hashes both values to 32-byte digests before `timingSafeEqual` so secret length is not leaked.
+ */
+export function verifySharedSecret(
+  candidate: string | undefined,
+  secret = process.env.SENDBLUE_SIGNING_SECRET?.trim(),
+): boolean {
+  const trimmedCandidate = candidate?.trim();
+  if (!secret || !trimmedCandidate) return false;
+  const expectedDigest = createHash("sha256").update(secret, "utf8").digest();
+  const actualDigest = createHash("sha256").update(trimmedCandidate, "utf8").digest();
+  return timingSafeEqual(expectedDigest, actualDigest);
+}
+
+/**
  * Fail-closed HMAC-SHA256 webhook signature verification over the raw request body.
  * Rejects requests whenever `SENDBLUE_SIGNING_SECRET` or the signature header is missing.
  */
@@ -2460,7 +2476,7 @@ export function verifySignature(
 export function extractSendblueSignatureHeader(
   headers: Record<string, string | string[] | undefined>,
 ): string | undefined {
-  for (const name of ["x-sendblue-signature", "sendblue-signature", "sb-signing-secret"]) {
+  for (const name of ["x-sendblue-signature", "sendblue-signature"]) {
     const raw = headers[name];
     if (Array.isArray(raw)) return undefined;
     const trimmed = raw?.trim();
@@ -2480,6 +2496,13 @@ export function authenticateSendblueWebhook(
 ): SendblueWebhookAuthResult {
   if (!secret) {
     return { ok: false, status: 503, error: "Sendblue webhook signing is not configured" };
+  }
+  const sharedSecretHeader = headers["sb-signing-secret"];
+  if (sharedSecretHeader !== undefined) {
+    if (Array.isArray(sharedSecretHeader) || !verifySharedSecret(sharedSecretHeader, secret)) {
+      return { ok: false, status: 401, error: "Invalid Sendblue webhook signature" };
+    }
+    return { ok: true };
   }
   const signature = extractSendblueSignatureHeader(headers);
   if (!verifySignature(rawBody, signature, secret)) {
