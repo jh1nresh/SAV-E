@@ -195,7 +195,12 @@ def inventory(directory):
     return result
 
 
-def package(output):
+def skip_pocket_city(environ=None):
+    env = os.environ if environ is None else environ
+    return env.get('SAVVY_SKIP_POCKET_CITY', '').strip() == '1'
+
+
+def resolve_output_and_cache(output):
     if output.name != 'PocketCity' or output.is_symlink():
         raise ValueError('The output must be the PocketCity resource directory')
     output = output.resolve()
@@ -208,29 +213,84 @@ def package(output):
     key = hashlib.sha256(os.fsencode(output)).hexdigest()[:12]
     cache = build_dir / ('.pocket-city-build-' + key)
     cache.mkdir(exist_ok=True)
+    return output, cache
+
+
+def sync_native_references(output, cache, preview):
+    # Keep the native-only snapshot outside the directory served by WebKit.
+    if output.parent.suffix != '.app':
+        return
+    native = output.parent / 'TaipeiPublicSourceSnapshot.json'
+    source = os.environ.get('SAVVY_LOCAL_NATIVE_SOURCES') if preview else None
+    if source:
+        staged = cache / 'native-snapshot.next'
+        shutil.copyfile(source, staged)
+        os.replace(staged, native)
+    else:
+        native.unlink(missing_ok=True)
+    # Local reviewed original links are native references, not public map feed data.
+    references = output.parent / 'ReviewedOriginalLinks.json'
+    reference_source = WEB.parent / 'DatePlanDemo/Main/ReviewedOriginalLinks.json'
+    if preview and reference_source.is_file():
+        shutil.copyfile(reference_source, cache / 'original-links.next')
+        os.replace(cache / 'original-links.next', references)
+    else:
+        references.unlink(missing_ok=True)
+
+
+def package(output):
+    output, cache = resolve_output_and_cache(output)
     with (cache / 'package.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         preview = os.environ.get('CONFIGURATION') == 'Debug'
         build(output, cache, preview)
-        # Keep the native-only snapshot outside the directory served by WebKit.
-        if output.parent.suffix != '.app':
-            return
-        native = output.parent / 'TaipeiPublicSourceSnapshot.json'
-        source = os.environ.get('SAVVY_LOCAL_NATIVE_SOURCES') if preview else None
-        if source:
-            staged = cache / 'native-snapshot.next'
-            shutil.copyfile(source, staged)
-            os.replace(staged, native)
-        else:
-            native.unlink(missing_ok=True)
-        # Local reviewed original links are native references, not public map feed data.
-        references = output.parent / 'ReviewedOriginalLinks.json'
-        reference_source = WEB.parent / 'DatePlanDemo/Main/ReviewedOriginalLinks.json'
-        if preview and reference_source.is_file():
-            shutil.copyfile(reference_source, cache / 'original-links.next')
-            os.replace(cache / 'original-links.next', references)
-        else:
-            references.unlink(missing_ok=True)
+        sync_native_references(output, cache, preview)
+
+
+def package_stub(output):
+    output, cache = resolve_output_and_cache(output)
+    with (cache / 'package.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        preview = os.environ.get('CONFIGURATION') == 'Debug'
+        staging, previous, stamp = (cache / name for name in ('staging', 'previous', 'receipt.json'))
+        for abandoned in (staging, previous):
+            if abandoned.exists():
+                shutil.rmtree(abandoned)
+        stamp.unlink(missing_ok=True)
+        staging.mkdir()
+        try:
+            (staging / 'stub.json').write_text(
+                json.dumps({'packaged': False, 'flag': 'SAVVY_SKIP_POCKET_CITY'}, separators=(',', ':'))
+            )
+            if preview:
+                creator_env = os.environ.get('SAVVY_LOCAL_CREATOR_SOURCES')
+                creator = Path(creator_env) if creator_env else WEB.parent / 'CreatorLists/lala/CreatorPlaceSources.json'
+                if creator.is_file():
+                    shutil.copyfile(creator, staging / 'CreatorPlaceSources.json')
+                catalog_js = WEB / 'place-photo-data.js'
+                if catalog_js.is_file():
+                    shutil.copyfile(catalog_js, staging / 'place-photo-data.js')
+                    photos_dir = staging / 'assets/place-photos'
+                    photos_dir.mkdir(parents=True, exist_ok=True)
+                    for row in place_photo_catalog():
+                        src = WEB / 'assets/place-photos' / row['file']
+                        if src.is_file():
+                            shutil.copyfile(src, photos_dir / row['file'])
+            if output.exists():
+                os.rename(output, previous)
+            try:
+                os.rename(staging, output)
+            except BaseException:
+                if previous.exists():
+                    os.rename(previous, output)
+                raise
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
+        if previous.exists():
+            shutil.rmtree(previous)
+        sync_native_references(output, cache, preview)
+        print('Pocket City 3D bundle skipped via SAVVY_SKIP_POCKET_CITY=1.')
 
 
 def build(output, cache, preview):
@@ -323,7 +383,15 @@ def preview_tile_inputs(source):
     return {prefix + name: source / name for name in names}
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    package(parser.parse_args().output)
+    output = parser.parse_args(argv).output
+    if skip_pocket_city():
+        package_stub(output)
+    else:
+        package(output)
+
+
+if __name__ == '__main__':
+    main()

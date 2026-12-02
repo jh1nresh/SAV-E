@@ -977,7 +977,8 @@ private struct AuthenticatedRootView: View {
         await accountGate.resetDeviceBinding(
             sessionGeneration: sessionGeneration,
             sessionOrigin: sessionOrigin,
-            reviewerDemo: authService.isReviewerDemo
+            reviewerDemo: authService.isReviewerDemo,
+            currentUserId: authService.currentUserId
         )
     }
 
@@ -1031,7 +1032,8 @@ private struct AuthenticatedRootView: View {
         await accountGate.verify(
             sessionGeneration: sessionGeneration,
             sessionOrigin: sessionOrigin,
-            reviewerDemo: authService.isReviewerDemo
+            reviewerDemo: authService.isReviewerDemo,
+            currentUserId: authService.currentUserId
         )
     }
 

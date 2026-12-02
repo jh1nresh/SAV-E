@@ -231,6 +231,22 @@ class PocketCityPackageTests(unittest.TestCase):
                     pkg.package(output)
                 self.assertEqual((output / 'index.html').read_text(), 'second')
 
+    def test_cli_packages_full_by_default_and_stubs_only_when_opt_out_set(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / 'Product.app' / 'PocketCity'
+            with patch.dict(os.environ, {'SAVVY_SKIP_POCKET_CITY': ''}):
+                with patch.object(pkg, 'package') as full_pkg, patch.object(pkg, 'package_stub') as stub_pkg:
+                    pkg.main([str(output)])
+                    full_pkg.assert_called_once_with(output)
+                    stub_pkg.assert_not_called()
+            with patch.dict(os.environ, {'SAVVY_SKIP_POCKET_CITY': '1', 'CONFIGURATION': 'Release'}):
+                pkg.main([str(output)])
+                self.assertEqual(json.loads((output / 'stub.json').read_text()),
+                                 {'packaged': False, 'flag': 'SAVVY_SKIP_POCKET_CITY'})
+                self.assertFalse((output / 'index.html').exists())
+                self.assertFalse((output.parent / 'ReviewedOriginalLinks.json').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

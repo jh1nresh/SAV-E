@@ -73,6 +73,8 @@
 		C1A000000000000000000002 /* ClipDoodleTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A000000000000000000001 /* ClipDoodleTheme.swift */; };
 		C1A000000000000000000021 /* ClipPreviewFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A000000000000000000020 /* ClipPreviewFixtures.swift */; };
 		C1A000000000000000000023 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C1A000000000000000000022 /* Localizable.xcstrings */; };
+		D4A100000000000000000002 /* PrivacyInfo.xcprivacy in SAVEClip Resources */ = {isa = PBXBuildFile; fileRef = D4A100000000000000000001 /* PrivacyInfo.xcprivacy */; };
+		D4A100000000000000000004 /* PrivacyInfo.xcprivacy in SAVEShareExtension Resources */ = {isa = PBXBuildFile; fileRef = D4A100000000000000000003 /* PrivacyInfo.xcprivacy */; };
 		C1A000000000000000000025 /* Caveat-SemiBold.ttf in SAVEClip Resources */ = {isa = PBXBuildFile; fileRef = C1A000000000000000000024 /* Caveat-SemiBold.ttf */; };
 		C1A000000000000000000006 /* ClipAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C1A000000000000000000005 /* Assets.xcassets */; };
 		C1A00000000000000000000B /* SAVEClipScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A00000000000000000000A /* SAVEClipScreenshotTests.swift */; };
@@ -477,6 +479,8 @@
 		C1A000000000000000000005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C1A000000000000000000020 /* ClipPreviewFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipPreviewFixtures.swift; sourceTree = "<group>"; };
 		C1A000000000000000000022 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		D4A100000000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		D4A100000000000000000003 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		C1A000000000000000000024 /* Caveat-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Caveat-SemiBold.ttf"; path = "SAV-E/Resources/DisplayFont/Caveat-SemiBold.ttf"; sourceTree = SOURCE_ROOT; };
 		C1A000000000000000000008 /* SAVEClipUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SAVEClipUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C1A00000000000000000000A /* SAVEClipScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SAVEClipScreenshotTests.swift; sourceTree = "<group>"; };
@@ -797,6 +801,7 @@
 			isa = PBXGroup;
 			children = (
 				20C3E36D76FC12C5F397674A /* Info.plist */,
+				D4A100000000000000000003 /* PrivacyInfo.xcprivacy */,
 				425DBDCA43C59790CEA7BB2F /* SAV-EShareExtension.entitlements */,
 				D22D539942802E3845E8D2CE /* Secrets.plist */,
 				2BF2F96FC1EA2FD6AEF8E767 /* ShareViewController.swift */,
@@ -817,6 +822,7 @@
 				C1A000000000000000000001 /* ClipDoodleTheme.swift */,
 				C1A000000000000000000020 /* ClipPreviewFixtures.swift */,
 				C1A000000000000000000022 /* Localizable.xcstrings */,
+				D4A100000000000000000001 /* PrivacyInfo.xcprivacy */,
 				482E0F42191576E75DFAA558 /* SAV-EClip.entitlements */,
 				738ABD2C0F107820DE7B6E16 /* SAV-EClipApp.swift */,
 				088DFD7077650B834811C66B /* SharedTripData.swift */,
@@ -1739,6 +1745,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8746C09CA17512D2446230C3 /* Secrets.plist in Resources */,
+				D4A100000000000000000004 /* PrivacyInfo.xcprivacy in SAVEShareExtension Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1748,6 +1755,7 @@
 			files = (
 				C1A000000000000000000006 /* ClipAssets.xcassets in Resources */,
 				C1A000000000000000000023 /* Localizable.xcstrings in Resources */,
+				D4A100000000000000000002 /* PrivacyInfo.xcprivacy in SAVEClip Resources */,
 				C1A000000000000000000025 /* Caveat-SemiBold.ttf in SAVEClip Resources */,
 				C1A000000000000000000045 /* Iansui-ClipTitles.ttf in SAVEClip Resources */,
 			);

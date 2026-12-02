@@ -19,7 +19,7 @@ extension LivePublicDiscoveryBackend {
 
 extension SupabaseService: LivePublicDiscoveryBackend {}
 
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW && SAVVY_TAIPEI_SOURCE_SNAPSHOT
 /// The bundled index is a dated preview, never a permanent replacement for live
 /// discovery. Keep each model's continuation on its original backend.
 @MainActor

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   ChinaPlaceResolverConfigurationError,
   ChinaPlaceResolverInputError,
+  defaultChinaPlaceTypes,
   normalizeChinaPlaceResolveRequest,
   resolveChinaPlace,
 } from "./chinaPlaceResolver.js";
@@ -120,4 +121,92 @@ test("server exposes the place resolver only after bearer account resolution", a
   assert.match(server, /"location_provider"/);
   assert.match(server, /"provider_place_id"/);
   assert.match(server, /"provider_map_url"/);
+});
+
+test("supports non-food POIs (Shanghai Disneyland, hotels, shopping), preserves near bias, and returns pname/cityname", async () => {
+  const normalized = normalizeChinaPlaceResolveRequest({
+    query: "上海迪士尼乐园",
+    provider: "china",
+    near: { latitude: 31.1434, longitude: 121.6579 },
+  });
+  assert.deepEqual(normalized, {
+    query: "上海迪士尼乐园",
+    provider: "china",
+    near: { latitude: 31.1434, longitude: 121.6579 },
+  });
+  assert.throws(
+    () => normalizeChinaPlaceResolveRequest({ query: "上海", near: { latitude: 0, longitude: 0 } }),
+    ChinaPlaceResolverInputError,
+  );
+  assert.throws(
+    () => normalizeChinaPlaceResolveRequest({ query: "上海", near: { latitude: 95, longitude: 121 } }),
+    ChinaPlaceResolverInputError,
+  );
+
+  let capturedURL: URL | undefined;
+  const result = await resolveChinaPlace(normalized, {
+    usageAuthorized: true,
+    domesticApiKey: "domestic-test-key",
+    fetcher: async (input) => {
+      capturedURL = new URL(String(input));
+      return Response.json({
+        status: "1",
+        info: "OK",
+        pois: [
+          {
+            id: "B0FFREMOTE",
+            name: "迪士尼商店(北京三里屯店)",
+            pname: "北京市",
+            cityname: "北京市",
+            adname: "朝阳区",
+            address: "三里屯路19号",
+            location: "116.4551,39.9369",
+            type: "购物服务;专卖店",
+          },
+          {
+            id: "B0FFDISNEYSH",
+            name: "上海迪士尼度假区",
+            pname: "上海市",
+            cityname: [],
+            adname: "浦东新区",
+            address: [],
+            location: "121.667003,31.141337",
+            type: "风景名胜;风景名胜;主题乐园",
+          },
+          {
+            id: "B0FFHOTELSH",
+            name: "上海玩具总动员酒店",
+            pname: "上海市",
+            cityname: "上海市",
+            adname: "浦东新区",
+            address: "申迪西路360号",
+            location: "121.654012,31.145678",
+            type: "住宿服务;宾馆酒店;四星级宾馆",
+          },
+        ],
+      });
+    },
+  });
+
+  assert.ok(capturedURL);
+  assert.equal(capturedURL?.searchParams.get("types"), defaultChinaPlaceTypes);
+  assert.match(defaultChinaPlaceTypes, /050000/);
+  assert.match(defaultChinaPlaceTypes, /100000/);
+  assert.match(defaultChinaPlaceTypes, /110000/);
+  assert.match(defaultChinaPlaceTypes, /060000/);
+  assert.match(defaultChinaPlaceTypes, /150000/);
+  assert.equal(capturedURL?.searchParams.get("location"), "121.6579,31.1434");
+  assert.equal(capturedURL?.searchParams.get("region"), "上海市");
+  assert.equal(capturedURL?.searchParams.get("city_limit"), "false");
+
+  // Nearby Pudong POIs rank ahead of the distant Beijing POI when `near` is in Shanghai.
+  assert.equal(result.matches.length, 3);
+  assert.equal(result.matches[0]?.id, "B0FFHOTELSH");
+  assert.equal(result.matches[1]?.id, "B0FFDISNEYSH");
+  assert.equal(result.matches[1]?.pname, "上海市");
+  assert.equal(result.matches[1]?.cityname, "上海市");
+  assert.equal(result.matches[1]?.address, "上海市浦东新区");
+  assert.equal(result.matches[2]?.id, "B0FFREMOTE");
+  assert.equal(result.matches[2]?.pname, "北京市");
+  assert.equal(result.matches[2]?.cityname, "北京市");
 });

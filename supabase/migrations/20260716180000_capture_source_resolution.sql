@@ -1,16 +1,16 @@
 -- Preserve server-resolved source links so expiring short URLs do not erase
 -- canonical IDs or the public metadata already recovered for a capture.
 
-alter table public.captures
+alter table if exists public.captures
   add column if not exists source_resolution jsonb;
 
 do $$
 begin
-  if not exists (
+  if to_regclass('public.captures') is not null and not exists (
     select 1
     from pg_constraint
     where conname = 'captures_source_resolution_check'
-      and conrelid = 'public.captures'::regclass
+      and conrelid = to_regclass('public.captures')
   ) then
     alter table public.captures
       add constraint captures_source_resolution_check check (
