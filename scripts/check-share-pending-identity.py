@@ -18,7 +18,44 @@ def between(source: str, start: str, end: str) -> str:
     return source.split(start, 1)[1].split(end, 1)[0]
 
 
-def shared_session_support(source: str, client_source: str, policy_source: str) -> str:
+def extract_brace_block(source: str, start: str) -> str:
+    """Extract a single Swift declaration from `start` through its matching closing `}`."""
+    begin = source.index(start)
+    brace_open = source.index("{", begin)
+    depth = 0
+    in_string = False
+    in_line_comment = False
+    escaped = False
+    for idx in range(brace_open, len(source)):
+        ch = source[idx]
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            continue
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == "/" and idx + 1 < len(source) and source[idx + 1] == "/":
+            in_line_comment = True
+            continue
+        if ch == '"':
+            in_string = True
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[begin : idx + 1]
+    raise ValueError(f"Unbalanced braces for declaration starting with: {start!r}")
+
+
+def shared_session_support(source: str, client_source: str, policy_source: str) -> tuple[str, str]:
     active_owner = "enum SaveActiveOwnerError: Error, Equatable {" + between(
         policy_source,
         "nonisolated enum SaveActiveOwnerError: Error, Equatable {",
@@ -29,10 +66,12 @@ def shared_session_support(source: str, client_source: str, policy_source: str) 
         "struct ShareAnalysisCredential: Codable, Equatable, Sendable {",
         "enum ShareAnalysisKeychain {",
     )
-    session_guard = "    private var shareOwnerSubject: String? {" + between(
-        source,
-        "    private var shareOwnerSubject: String? {",
-        "    private func keepSocialSource() {",
+    session_guard = "\n\n".join(
+        [
+            extract_brace_block(source, "    private var shareOwnerSubject: String? {"),
+            extract_brace_block(source, "    private func bindShareSessionOwnerIfNeeded() {"),
+            extract_brace_block(source, "    private func shareSessionStillMatches("),
+        ]
     )
     stubs = r'''
 private enum SavePlaceLimitHandoff {
@@ -142,9 +181,7 @@ def handoff_fixture(source: str, client_source: str, policy_source: str) -> str:
         source, "private struct SocialPlaceEvidenceDiagnostic: Codable {", "private struct ShareMemoryRecord: Codable {"
     )
     support, session_guard = shared_session_support(source, client_source, policy_source)
-    keep = "    private func keepSocialSource() {" + between(
-        source, "    private func keepSocialSource() {", "    // MARK: - Gemini Parsing"
-    )
+    keep = extract_brace_block(source, "    private func keepSocialSource() {")
     return (
         "import Foundation\n"
         + support
