@@ -195,9 +195,9 @@ def inventory(directory):
     return result
 
 
-def include_pocket_city(environ=None):
+def skip_pocket_city(environ=None):
     env = os.environ if environ is None else environ
-    return env.get('SAVVY_INCLUDE_POCKET_CITY', '').strip() == '1'
+    return env.get('SAVVY_SKIP_POCKET_CITY', '').strip() == '1'
 
 
 def resolve_output_and_cache(output):
@@ -260,7 +260,7 @@ def package_stub(output):
         staging.mkdir()
         try:
             (staging / 'stub.json').write_text(
-                json.dumps({'packaged': False, 'flag': 'SAVVY_INCLUDE_POCKET_CITY'}, separators=(',', ':'))
+                json.dumps({'packaged': False, 'flag': 'SAVVY_SKIP_POCKET_CITY'}, separators=(',', ':'))
             )
             if preview:
                 creator_env = os.environ.get('SAVVY_LOCAL_CREATOR_SOURCES')
@@ -290,7 +290,7 @@ def package_stub(output):
         if previous.exists():
             shutil.rmtree(previous)
         sync_native_references(output, cache, preview)
-        print('Pocket City 3D bundle skipped (set SAVVY_INCLUDE_POCKET_CITY=1 to include full assets).')
+        print('Pocket City 3D bundle skipped via SAVVY_SKIP_POCKET_CITY=1.')
 
 
 def build(output, cache, preview):
@@ -387,10 +387,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     output = parser.parse_args(argv).output
-    if include_pocket_city():
-        package(output)
-    else:
+    if skip_pocket_city():
         package_stub(output)
+    else:
+        package(output)
 
 
 if __name__ == '__main__':
