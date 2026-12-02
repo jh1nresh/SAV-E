@@ -2147,11 +2147,12 @@ async function isSafePublicHTTPURL(url: URL): Promise<boolean> {
   }
 }
 
-function isSafePublicHTTPURLByHostname(url: URL): boolean {
+export function isSafePublicHTTPURLByHostname(url: URL): boolean {
   if (url.protocol !== "http:" && url.protocol !== "https:") return false;
   if (url.username || url.password) return false;
   const host = normalizedHostname(url);
   if (!host || host === "localhost" || host.endsWith(".localhost")) return false;
+  if (host.includes(":")) return isIP(host) === 6 && !isPrivateIPAddress(host);
   if (isIP(host)) return !isPrivateIPAddress(host);
   return true;
 }
@@ -2160,21 +2161,114 @@ function normalizedHostname(url: URL): string {
   return url.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
 }
 
-function isPrivateIPAddress(host: string): boolean {
-  if (host === "0.0.0.0" || host === "::" || host === "::1") return true;
-  if (host.includes(":")) {
-    const value = host.toLowerCase();
-    return value === "::1" || value.startsWith("fc") || value.startsWith("fd") || value.startsWith("fe80:");
+export function isPrivateIPAddress(host: string): boolean {
+  const trimmed = host.trim().replace(/^\[/, "").replace(/\]$/, "");
+  if (!trimmed || trimmed.includes("%")) return true;
+  const family = isIP(trimmed);
+  if (family === 4) {
+    const ipv4 = parseIPv4Uint32(trimmed);
+    return ipv4 === undefined || isPrivateIPv4Uint32(ipv4);
   }
-  return [
-    /^127\./,
-    /^10\./,
-    /^192\.168\./,
-    /^169\.254\./,
-    /^172\.(1[6-9]|2[0-9]|3[0-1])\./,
-    /^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\./,
-    /^198\.(1[8-9])\./,
-  ].some((pattern) => pattern.test(host));
+  if (family === 6) {
+    const words = parseIPv6Words(trimmed);
+    return words === undefined || isPrivateIPv6Words(words);
+  }
+  return true;
+}
+
+function parseIPv4Uint32(host: string): number | undefined {
+  const parts = host.split(".");
+  if (parts.length !== 4) return undefined;
+  let value = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return undefined;
+    const octet = Number(part);
+    if (!Number.isInteger(octet) || octet < 0 || octet > 255) return undefined;
+    value = ((value << 8) | octet) >>> 0;
+  }
+  return value;
+}
+
+function isPrivateIPv4Uint32(value: number): boolean {
+  return (
+    (value & 0xff000000) >>> 0 === 0x00000000 || // 0.0.0.0/8 ("this" network)
+    (value & 0xff000000) >>> 0 === 0x0a000000 || // 10.0.0.0/8 (RFC 1918)
+    (value & 0xffc00000) >>> 0 === 0x64400000 || // 100.64.0.0/10 (CGNAT)
+    (value & 0xff000000) >>> 0 === 0x7f000000 || // 127.0.0.0/8 (loopback)
+    (value & 0xffff0000) >>> 0 === 0xa9fe0000 || // 169.254.0.0/16 (link-local / metadata)
+    (value & 0xfff00000) >>> 0 === 0xac100000 || // 172.16.0.0/12 (RFC 1918)
+    (value & 0xffffff00) >>> 0 === 0xc0000000 || // 192.0.0.0/24 (IETF protocol)
+    (value & 0xffffff00) >>> 0 === 0xc0000200 || // 192.0.2.0/24 (TEST-NET-1)
+    (value & 0xffffff00) >>> 0 === 0xc0586300 || // 192.88.99.0/24 (6to4 relay)
+    (value & 0xffff0000) >>> 0 === 0xc0a80000 || // 192.168.0.0/16 (RFC 1918)
+    (value & 0xfffe0000) >>> 0 === 0xc6120000 || // 198.18.0.0/15 (benchmarking)
+    (value & 0xffffff00) >>> 0 === 0xc6336400 || // 198.51.100.0/24 (TEST-NET-2)
+    (value & 0xffffff00) >>> 0 === 0xcb007100 || // 203.0.113.0/24 (TEST-NET-3)
+    (value & 0xe0000000) >>> 0 === 0xe0000000    // 224.0.0.0/3 (multicast, reserved, broadcast)
+  );
+}
+
+function parseIPv6Words(host: string): number[] | undefined {
+  let normalized = host.toLowerCase();
+  const lastColon = normalized.lastIndexOf(":");
+  if (lastColon >= 0 && normalized.slice(lastColon + 1).includes(".")) {
+    const ipv4 = parseIPv4Uint32(normalized.slice(lastColon + 1));
+    if (ipv4 === undefined) return undefined;
+    const high = ((ipv4 >>> 16) & 0xffff).toString(16);
+    const low = (ipv4 & 0xffff).toString(16);
+    normalized = `${normalized.slice(0, lastColon)}:${high}:${low}`;
+  }
+  const halves = normalized.split("::");
+  if (halves.length > 2) return undefined;
+  const parsePart = (part: string): number[] | undefined => {
+    if (!part) return [];
+    const tokens = part.split(":");
+    const words: number[] = [];
+    for (const token of tokens) {
+      if (!/^[0-9a-f]{1,4}$/.test(token)) return undefined;
+      words.push(Number.parseInt(token, 16));
+    }
+    return words;
+  };
+  const left = parsePart(halves[0] ?? "");
+  if (!left) return undefined;
+  if (halves.length === 1) {
+    return left.length === 8 ? left : undefined;
+  }
+  const right = parsePart(halves[1] ?? "");
+  if (!right) return undefined;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return undefined;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function isPrivateIPv6Words(words: number[]): boolean {
+  const [w0, w1, w2, w3, w4, w5] = words;
+  // ::/96 (includes :: unspecified, ::1 loopback, and deprecated IPv4-compatible ::w6:w7)
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) return true;
+  // ::ffff:0:0/96 (IPv4-mapped IPv6, e.g. ::ffff:127.0.0.1 / ::ffff:7f00:1 / ::ffff:169.254.169.254)
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0xffff) return true;
+  // ::ffff:0:0:0/96 (SIIT IPv4-translated IPv6)
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0xffff && w5 === 0) return true;
+  // 64:ff9b::/96 & 64:ff9b:1::/48 (NAT64 IPv4/IPv6 translation)
+  if (w0 === 0x0064 && w1 === 0xff9b) return true;
+  // 0100::/64 (Discard-only)
+  if (w0 === 0x0100 && w1 === 0 && w2 === 0 && w3 === 0) return true;
+  // 2001::/32 (Teredo), 2001:2::/48 (Benchmarking), 2001:db8::/32 (Documentation)
+  if (w0 === 0x2001 && (w1 === 0x0000 || (w1 === 0x0002 && w2 === 0x0000) || w1 === 0x0db8)) return true;
+  // 2002::/16 (6to4 tunneling)
+  if (w0 === 0x2002) return true;
+  // 3fff::/20 (Documentation, RFC 9637)
+  if ((w0 & 0xfff0) === 0x3ff0) return true;
+  // fc00::/7 (Unique Local Addresses: fc00:: - fdff::)
+  if ((w0 & 0xfe00) === 0xfc00) return true;
+  // fe80::/10 (Link-Local Unicast: fe80:: - febf::)
+  if ((w0 & 0xffc0) === 0xfe80) return true;
+  // fec0::/10 (Deprecated Site-Local: fec0:: - feff::)
+  if ((w0 & 0xffc0) === 0xfec0) return true;
+  // ff00::/8 (Multicast)
+  if ((w0 & 0xff00) === 0xff00) return true;
+  return false;
 }
 
 function isRedirectResponse(response: Response): boolean {

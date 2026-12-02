@@ -1,9 +1,15 @@
 import { AnalysisControlError, trackAnalysisOperation } from "./analysisUsage.js";
 export type ChinaPlaceCoordinateSystem = "WGS84" | "GCJ-02";
 
+export interface ChinaPlaceNearCoordinate {
+  latitude: number;
+  longitude: number;
+}
+
 export interface ChinaPlaceResolveRequest {
   query: string;
   provider: "china";
+  near?: ChinaPlaceNearCoordinate;
 }
 
 export interface ChinaPlaceMatch {
@@ -11,6 +17,8 @@ export interface ChinaPlaceMatch {
   id: string;
   name: string;
   address: string;
+  pname: string | null;
+  cityname: string | null;
   latitude: number;
   longitude: number;
   rating: null;
@@ -33,6 +41,10 @@ export interface ChinaPlaceResolverConfig {
 export class ChinaPlaceResolverInputError extends Error {}
 export class ChinaPlaceResolverConfigurationError extends Error {}
 
+// Food (050000), Shopping (060000), Hotels (100000), Attractions/Disneyland (110000),
+// Landmarks/Compounds (120000), Culture/Museums (140000), Transport/Stations (150000).
+export const defaultChinaPlaceTypes = "050000|060000|100000|110000|120000|140000|150000";
+
 const internationalEndpoint = "https://sg-restapi.opnavi.com/v3/place/text";
 const domesticEndpoint = "https://restapi.amap.com/v5/place/text";
 const defaultTimeoutMs = 6_000;
@@ -44,6 +56,9 @@ type AmapPOI = {
   id?: unknown;
   name?: unknown;
   address?: unknown;
+  pname?: unknown;
+  cityname?: unknown;
+  adname?: unknown;
   location?: unknown;
   type?: unknown;
 };
@@ -64,7 +79,28 @@ export function normalizeChinaPlaceResolveRequest(raw: unknown): ChinaPlaceResol
   if (body.provider !== undefined && body.provider !== "china") {
     throw new ChinaPlaceResolverInputError("provider must equal china");
   }
-  return { query, provider: "china" };
+  const near = normalizeNearCoordinate(body.near);
+  return near ? { query, provider: "china", near } : { query, provider: "china" };
+}
+
+function normalizeNearCoordinate(raw: unknown): ChinaPlaceNearCoordinate | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ChinaPlaceResolverInputError("near must be an object with latitude and longitude");
+  }
+  const record = raw as Record<string, unknown>;
+  const latitude = typeof record.latitude === "number" ? record.latitude : Number.NaN;
+  const longitude = typeof record.longitude === "number" ? record.longitude : Number.NaN;
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new ChinaPlaceResolverInputError("near coordinates must be finite numbers");
+  }
+  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+    throw new ChinaPlaceResolverInputError("near coordinates are out of range");
+  }
+  if (latitude === 0 && longitude === 0) {
+    throw new ChinaPlaceResolverInputError("near coordinates cannot be 0,0");
+  }
+  return { latitude, longitude };
 }
 
 export async function resolveChinaPlace(
@@ -82,7 +118,7 @@ export async function resolveChinaPlace(
 
   if (internationalApiKey) {
     const matches = await requestAmapMatches(
-      request.query,
+      request,
       internationalApiKey,
       internationalEndpoint,
       "WGS84",
@@ -93,7 +129,7 @@ export async function resolveChinaPlace(
 
   if (domesticApiKey) {
     const matches = await requestAmapMatches(
-      request.query,
+      request,
       domesticApiKey,
       domesticEndpoint,
       "GCJ-02",
@@ -106,7 +142,7 @@ export async function resolveChinaPlace(
 }
 
 async function requestAmapMatches(
-  query: string,
+  request: ChinaPlaceResolveRequest,
   apiKey: string,
   endpoint: string,
   coordinateSystem: ChinaPlaceCoordinateSystem,
@@ -114,8 +150,21 @@ async function requestAmapMatches(
 ): Promise<ChinaPlaceMatch[]> {
   const url = new URL(endpoint);
   url.searchParams.set("key", apiKey);
-  url.searchParams.set("keywords", query);
-  url.searchParams.set("types", "050000");
+  url.searchParams.set("keywords", request.query);
+  url.searchParams.set("types", defaultChinaPlaceTypes);
+  if (request.near) {
+    url.searchParams.set("location", `${request.near.longitude},${request.near.latitude}`);
+    const regionHint = inferMainlandCityHint(request.near);
+    if (regionHint) {
+      if (coordinateSystem === "WGS84") {
+        url.searchParams.set("city", regionHint);
+        url.searchParams.set("citylimit", "false");
+      } else {
+        url.searchParams.set("region", regionHint);
+        url.searchParams.set("city_limit", "false");
+      }
+    }
+  }
   if (coordinateSystem === "WGS84") {
     url.searchParams.set("offset", "10");
     url.searchParams.set("page", "1");
@@ -133,30 +182,77 @@ async function requestAmapMatches(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await trackAnalysisOperation({operation:"china_places"}, async () => {
-    const response = await (config.fetcher ?? fetch)(url, {
-      method: "GET",
-      headers: { accept: "application/json" },
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error("Place provider unavailable");
-    const declaredLength = Number(response.headers.get("content-length") ?? 0);
-    if (declaredLength > maxResponseBytes) throw new Error("Place response too large");
-    const text = await response.text();
-    if (Buffer.byteLength(text, "utf8") > maxResponseBytes) throw new Error("Place response too large");
-    const body = JSON.parse(text) as AmapResponse;
-    if (body.status !== "1" || !Array.isArray(body.pois)) throw new Error("Place provider unavailable");
-    return body.pois
-      .slice(0, 10)
-      .map((poi) => parsePOI(poi, coordinateSystem))
-      .filter((match): match is ChinaPlaceMatch => match !== undefined);
+    return await trackAnalysisOperation({ operation: "china_places" }, async () => {
+      const response = await (config.fetcher ?? fetch)(url, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("Place provider unavailable");
+      const declaredLength = Number(response.headers.get("content-length") ?? 0);
+      if (declaredLength > maxResponseBytes) throw new Error("Place response too large");
+      const text = await response.text();
+      if (Buffer.byteLength(text, "utf8") > maxResponseBytes) throw new Error("Place response too large");
+      const body = JSON.parse(text) as AmapResponse;
+      if (body.status !== "1" || !Array.isArray(body.pois)) throw new Error("Place provider unavailable");
+      const parsed = body.pois
+        .slice(0, 10)
+        .map((poi) => parsePOI(poi, coordinateSystem))
+        .filter((match): match is ChinaPlaceMatch => match !== undefined);
+      return rankMatchesByNear(parsed, request.near);
     });
   } catch (error) {
-    if(error instanceof AnalysisControlError) throw error;
+    if (error instanceof AnalysisControlError) throw error;
     return [];
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function inferMainlandCityHint(near: ChinaPlaceNearCoordinate): string | undefined {
+  const { latitude, longitude } = near;
+  if (latitude >= 30.65 && latitude <= 31.88 && longitude >= 120.85 && longitude <= 122.15) {
+    return "上海市";
+  }
+  if (latitude >= 39.42 && latitude <= 41.06 && longitude >= 115.41 && longitude <= 117.52) {
+    return "北京市";
+  }
+  return undefined;
+}
+
+function rankMatchesByNear(
+  matches: ChinaPlaceMatch[],
+  near: ChinaPlaceNearCoordinate | undefined,
+): ChinaPlaceMatch[] {
+  if (!near || matches.length <= 1) return matches;
+  const withinLocalRadiusKm = 80;
+  const anyNearby = matches.some((match) => haversineKm(near, match) <= withinLocalRadiusKm);
+  if (!anyNearby) return matches;
+  return matches
+    .map((match, index) => ({ match, index, distanceKm: haversineKm(near, match) }))
+    .sort((left, right) => {
+      const leftLocal = left.distanceKm <= withinLocalRadiusKm;
+      const rightLocal = right.distanceKm <= withinLocalRadiusKm;
+      if (leftLocal !== rightLocal) return leftLocal ? -1 : 1;
+      if (Math.abs(left.distanceKm - right.distanceKm) > 0.25) {
+        return left.distanceKm - right.distanceKm;
+      }
+      return left.index - right.index;
+    })
+    .map((entry) => entry.match);
+}
+
+function haversineKm(
+  left: ChinaPlaceNearCoordinate,
+  right: ChinaPlaceNearCoordinate,
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(right.latitude - left.latitude);
+  const dLon = toRad(right.longitude - left.longitude);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(left.latitude)) * Math.cos(toRad(right.latitude)) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 }
 
 function parsePOI(raw: unknown, coordinateSystem: ChinaPlaceCoordinateSystem): ChinaPlaceMatch | undefined {
@@ -164,7 +260,14 @@ function parsePOI(raw: unknown, coordinateSystem: ChinaPlaceCoordinateSystem): C
   const poi = raw as AmapPOI;
   const id = boundedString(poi.id, 180);
   const name = boundedString(poi.name, 240);
-  const address = addressString(poi.address);
+  const pname = administrativeString(poi.pname);
+  const cityname = administrativeString(poi.cityname) ?? pname;
+  const adname = administrativeString(poi.adname);
+  const rawAddress = addressString(poi.address);
+  const fallbackRegion = [pname, cityname && cityname !== pname ? cityname : undefined, adname]
+    .filter((part): part is string => Boolean(part))
+    .join("");
+  const address = rawAddress || fallbackRegion;
   const coordinate = parseLocation(poi.location);
   if (!id || !name || !coordinate) return undefined;
   const mapURL = new URL("https://uri.amap.com/marker");
@@ -177,6 +280,8 @@ function parsePOI(raw: unknown, coordinateSystem: ChinaPlaceCoordinateSystem): C
     id,
     name,
     address,
+    pname: pname ?? null,
+    cityname: cityname ?? null,
     latitude: coordinate.latitude,
     longitude: coordinate.longitude,
     rating: null,
@@ -198,6 +303,10 @@ function parseLocation(value: unknown): { latitude: number; longitude: number } 
   if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return undefined;
   if (latitude === 0 && longitude === 0) return undefined;
   return { latitude, longitude };
+}
+
+function administrativeString(value: unknown): string | undefined {
+  return boundedString(value, 80);
 }
 
 function addressString(value: unknown): string {
