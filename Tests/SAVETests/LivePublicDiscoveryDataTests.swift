@@ -478,6 +478,41 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         print("FULL_SOURCE_CATALOG references=\(references.count) branches=\(identities.count) mergedBranches=\(Set(LiveReviewedOriginals.rows.filter { $0.isVisible() }.map { $0.place.identity }).count)")
     }
 
+    func testAmapGCJ02ViewportChecksUseNormalizedWGS84Coordinate() throws {
+        let gcjLat = 31.2016
+        let gcjLon = 121.4601
+        let wgs = ChinaCoordinateTransform.gcj02ToWGS84(latitude: gcjLat, longitude: gcjLon)
+        let tightWGSViewport = try LivePublicDiscoveryViewport(
+            west: wgs.longitude - 0.001,
+            south: wgs.latitude - 0.001,
+            east: wgs.longitude + 0.001,
+            north: wgs.latitude + 0.001
+        )
+        XCTAssertTrue(tightWGSViewport.contains(latitude: wgs.latitude, longitude: wgs.longitude))
+        XCTAssertFalse(tightWGSViewport.contains(latitude: gcjLat, longitude: gcjLon))
+
+        let amapPlace: [String: Any] = [
+            "provider": "amap",
+            "providerPlaceID": "B00155L4J9",
+            "name": "人和館",
+            "address": "上海市徐匯區肇嘉浜路407號",
+            "latitude": gcjLat,
+            "longitude": gcjLon,
+            "coordinateSystem": "GCJ02",
+            "category": "food",
+        ]
+        let amapPost = post(id: "ShanghaiEdge", overrides: ["place": amapPlace])
+        let rawPage = page(posts: [amapPost])
+
+        let decoded = try decode(rawPage)
+        let validated = try decoded.validated(at: now, viewport: tightWGSViewport)
+        XCTAssertEqual(validated.posts.map(\.id), ["threads:ShanghaiEdge"])
+
+        let snapshot = try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: rawPage))
+        let snapshotPage = try snapshot.page(viewport: tightWGSViewport, venue: nil, cursor: nil, limit: 20, at: now)
+        XCTAssertEqual(snapshotPage.posts.map(\.id), ["threads:ShanghaiEdge"])
+    }
+
     private func page(posts: [[String: Any]]? = nil, overrides: [String: Any] = [:]) -> [String: Any] {
         var result: [String: Any] = ["schemaVersion": 1, "indexRevision": revision,
             "generatedAt": timestamp(now), "expiresAt": timestamp(now.addingTimeInterval(300)),

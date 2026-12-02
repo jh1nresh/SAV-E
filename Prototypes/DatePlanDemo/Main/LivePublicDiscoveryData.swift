@@ -352,7 +352,8 @@ struct LivePublicDiscoveryPage: Codable, Sendable {
                 throw LivePublicDiscoveryValidationError.invalidPost
             }
             let normalizedPlace = try post.place.normalized()
-            if let viewport, !viewport.contains(latitude: post.place.latitude, longitude: post.place.longitude) {
+            let normalizedCoordinate = normalizedPlace.wgs84Coordinate
+            if let viewport, !viewport.contains(latitude: normalizedCoordinate.latitude, longitude: normalizedCoordinate.longitude) {
                 throw LivePublicDiscoveryValidationError.invalidPlace
             }
             let validated = LivePublicDiscoveryPost(id: post.id, platform: post.platform,
@@ -815,7 +816,8 @@ struct LivePublicDiscoveryLocalSnapshot {
         let inferred = LivePublicDiscoveryVenueKey(provider: google?.provider ?? venue?.provider,
                                                   id: google?.providerPlaceID ?? apple?.providerPlaceID ?? venue?.id)
         let matched = active.filter { row in
-            viewport.contains(latitude: row.post.place.latitude, longitude: row.post.place.longitude)
+            let wgs = row.post.place.wgs84Coordinate
+            return viewport.contains(latitude: wgs.latitude, longitude: wgs.longitude)
                 && (inferred?.matches(row.post.place) ?? (venue == nil))
         }
         let coverage = manifest.coverage.map { platform in
