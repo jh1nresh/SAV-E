@@ -540,8 +540,13 @@ struct ShareExtensionView: View {
                             Button(shareText("先保存來源", "Keep source")) { keepSocialSource() }
                                 .buttonStyle(.bordered)
                                 .accessibilityIdentifier("share.capture.keepSource")
+                        } else if canKeepSharedWebSource {
+                            Button(shareText("先保存來源", "Keep source")) { keepSharedWebSource() }
+                                .buttonStyle(.borderedProminent)
+                                .tint(SaveTheme.coral)
+                                .accessibilityIdentifier("share.capture.keepSource")
                         }
-                        Text(isSocialAnalysis ? shareText("來源尚未加入地圖。", "No place has been added to your map.") : "Try sharing a map link, a clearer caption, or a frame with the place name.")
+                        Text((isSocialAnalysis || canKeepSharedWebSource) ? shareText("來源尚未加入地圖。", "No place has been added to your map.") : "Try sharing a map link, a clearer caption, or a frame with the place name.")
                             .font(ShareAtlasType.body(12))
                             .foregroundColor(SaveTheme.muted)
                             .multilineTextAlignment(.center)
@@ -1312,20 +1317,19 @@ struct ShareExtensionView: View {
 
         let shareEvidence = [sharedTitle, sharedText].filter { !$0.isEmpty }.joined(separator: "\n")
         let shareURL = resolvedShareURLString.isEmpty ? content : resolvedShareURLString
+        if !resolvedShareURLString.isEmpty {
+            sharedURL = resolvedShareURLString
+        }
         let knownPlaceNames = SavePlaceLinkGate.knownPlaceNames()
-        if SavePlaceLinkGate.rejects(urlString: shareURL, evidence: shareEvidence, knownPlaceNames: knownPlaceNames) {
+        if SavePlaceLinkGate.rejects(
+            urlString: shareURL,
+            evidence: shareEvidence,
+            knownPlaceNames: knownPlaceNames,
+            allowUnresolvedWebSources: true
+        ) {
             parseError = SavePlaceLinkGate.notAPlaceMessage
             reviewCandidates = []
             parsedPlace = nil
-            isParsing = false
-            return
-        }
-        if let linkedName = SavePlaceLinkGate.linkedPlaceName(
-            in: shareEvidence + "\n" + shareURL,
-            knownPlaceNames: knownPlaceNames
-        ) {
-            reviewCandidates = [linkedShareCandidate(name: linkedName, sourceURL: shareURL, text: shareEvidence)]
-            selectedCategory = reviewCandidates.first?.category ?? "food"
             isParsing = false
             return
         }
@@ -1341,6 +1345,17 @@ struct ShareExtensionView: View {
 
         var metadata = await shareMetadata(from: resolvedShareURLString)
         let parseContent = metadata.resolvedURL.flatMap { $0.isEmpty ? nil : $0 } ?? content
+        if !resolvedShareURLString.isEmpty,
+           let resolvedURL = URL(string: parseContent),
+           resolvedURL.scheme == "http" || resolvedURL.scheme == "https" {
+            sharedURL = parseContent
+            if isSocialURL(resolvedURL) {
+                isSocialAnalysis = true
+                await analyzeSharedSocialURL(parseContent)
+                isParsing = false
+                return
+            }
+        }
         if metadata.publicListAnalysis == nil {
             metadata.publicListAnalysis = await GoogleMapsPublicListLoader.load(sourceURL: parseContent)
         }
@@ -1434,8 +1449,16 @@ struct ShareExtensionView: View {
                 throw NSError(domain: "save", code: 5, userInfo: [NSLocalizedDescriptionKey: "Savvy could not identify one exact place from this post. Share the map link or include the place name."])
             }
         } catch {
-            if saveSourceOnlyMemory(parseContent, reason: error.localizedDescription) {
+            if let linkedName = SavePlaceLinkGate.linkedPlaceName(
+                in: aiContent,
+                knownPlaceNames: knownPlaceNames
+            ) {
+                reviewCandidates = [linkedShareCandidate(name: linkedName, sourceURL: parseContent, text: shareEvidence)]
+                selectedCategory = reviewCandidates.first?.category ?? "food"
+            } else if canKeepSharedWebSource {
                 parseError = userFacingParseError(from: error)
+            } else if saveSourceOnlyMemory(parseContent, reason: error.localizedDescription) || parseError == nil {
+                parseError = parseError ?? userFacingParseError(from: error)
             }
         }
         isParsing = false
@@ -1607,6 +1630,29 @@ struct ShareExtensionView: View {
             return false
         }
         return true
+    }
+
+    private var canKeepSharedWebSource: Bool {
+        guard let url = URL(string: sharedURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased() else {
+            return false
+        }
+        return scheme == "http" || scheme == "https"
+    }
+
+    private func keepSharedWebSource() {
+        guard !isSaved, canKeepSharedWebSource else { return }
+        guard shareSessionStillMatches(requireAnalysisCredential: false) else { return }
+        let evidenceText = [sharedTitle, sharedText]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        var candidate = sourceOnlyReviewCandidate(sourceURLString: sharedURL, evidenceText: evidenceText)
+        candidate.ownerSubject = shareOwnerSubject
+        candidate.isSourceOnly = true
+        reviewCandidates = [candidate]
+        saveReviewCandidates([candidate], sourceFallback: true)
+        isParsing = false
     }
 
     private func keepSocialSource() {
