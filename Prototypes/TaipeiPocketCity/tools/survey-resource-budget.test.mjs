@@ -10,12 +10,13 @@ async function until(predicate){
 }
 function fixture(t,phone=true,landmarks=[]){
   const requests=[],events=new Map(),buffers=new Map();
-  let moving=false,bound=null,peak=0,uploads=0,completedReads=0;
+  let moving=false,bound=null,peak=0,uploads=0,completedReads=0,zoom=17,textureUploads=0;
   const arrayBuffer=Response.prototype.arrayBuffer;
   t.mock.method(Response.prototype,'arrayBuffer',async function(...args){
     try{return await arrayBuffer.apply(this,args);}finally{completedReads++;}
   });
   const gl=new Proxy({
+    texImage3D:(_target,_level,_format,width)=>{if(width>1)textureUploads++;},
     createBuffer:()=>({}),bindBuffer:(_target,value)=>{bound=value;},
     bufferData:(_target,data)=>{buffers.set(bound,data.byteLength);uploads++;peak=Math.max(peak,[...buffers.values()].reduce((a,b)=>a+b,0));},
     deleteBuffer:value=>buffers.delete(value),
@@ -24,7 +25,7 @@ function fixture(t,phone=true,landmarks=[]){
   },{get:(obj,key)=>key in obj?obj[key]:/^[A-Z_0-9]+$/.test(key)?key:()=>({})});
   const tile={id:'test',verts:3,lngLat:[0,0],box:[-1,-1,1,1],mx:0,my:0,m:1};
   const map={on:(key,fn)=>events.set(key,fn),off:key=>events.delete(key),triggerRepaint:()=>{},
-    getZoom:()=>17,isMoving:()=>moving,getCenter:()=>({lng:0,lat:0}),getBounds:()=>({toArray:()=>[[-1,-1],[1,1]]})};
+    getZoom:()=>zoom,isMoving:()=>moving,getCenter:()=>({lng:0,lat:0}),getBounds:()=>({toArray:()=>[[-1,-1],[1,1]]})};
   t.mock.method(globalThis,'fetch',(url,{signal})=>new Promise(resolve=>requests.push({url:String(url),signal,resolve})));
   const layer=new SurveyLayer({levels:{200:[tile],1000:[tile]}},()=>{},null,false,[],null,null,false,landmarks,phone);
   layer.onAdd(map,gl);
@@ -37,7 +38,7 @@ function fixture(t,phone=true,landmarks=[]){
     await tick();
   };
   t.after(()=>layer.onRemove());
-  return {layer,requests,render,resolve,tile,buffers,get uploads(){return uploads;},get peak(){return peak;},
+  return {layer,requests,render,resolve,tile,buffers,setZoom:value=>{zoom=value;},get textureUploads(){return textureUploads;},get uploads(){return uploads;},get peak(){return peak;},
     move:()=>{moving=true;events.get('movestart')?.();},
     settle:async()=>{moving=false;events.get('moveend')?.();await new Promise(r=>setTimeout(r,170));}};
 }
@@ -123,4 +124,37 @@ test('native admission reserves optional facade bytes before geometry upload',as
   // 144 geometry + 24 directions fits exactly; 6 future facade bytes do not.
   await f.resolve(f.requests[1],new Uint8Array(144));await until(()=>f.layer.diagnostics.failed===1);
   assert.equal(f.uploads,1);assert.equal(f.peak,bytes);
+});
+
+
+function facadeEnvironment(t){
+  const images=[];let canvases=0;
+  const priorImage=globalThis.Image,priorDocument=globalThis.document;
+  globalThis.Image=class {width=1024;height=1536;constructor(){images.push(this);}};
+  globalThis.document={createElement:()=>{canvases++;return {getContext:()=>({drawImage:()=>{},getImageData:()=>({width:1024,height:1536,data:new Uint8ClampedArray(1024*1536*4)})})};}};
+  t.after(()=>{
+    if(priorImage===undefined)delete globalThis.Image;else globalThis.Image=priorImage;
+    if(priorDocument===undefined)delete globalThis.document;else globalThis.document=priorDocument;
+  });
+  return {images,get canvases(){return canvases;}};
+}
+
+test('facade atlas loads once only for visible buildings and uploads after native movement settles',async t=>{
+  const env=facadeEnvironment(t),f=fixture(t);
+  f.setZoom(2);f.render();assert.equal(env.images.length,0);assert.equal(env.canvases,0);
+  f.setZoom(17);f.render();assert.equal(env.images.length,0,'no loaded buildings yet');
+  f.resolve(f.requests[0],new Uint8Array(72));await until(()=>f.uploads===2);f.render();
+  assert.equal(env.images.length,1);assert.equal(env.canvases,0);
+  f.move();env.images[0].onload();f.render();assert.equal(env.canvases,0);assert.equal(f.textureUploads,0);
+  await f.settle();f.setZoom(2);f.render();assert.equal(env.canvases,0,'offscreen image cannot upload');
+  f.setZoom(17);f.render();assert.equal(env.canvases,1);assert.equal(f.textureUploads,1);assert(f.layer.pocketReady);
+  assert.equal(f.layer.pocketImage,null);f.render();assert.equal(env.images.length,1);assert.equal(f.textureUploads,1);
+});
+
+test('late facade image completion after removal cannot copy or upload',async t=>{
+  const env=facadeEnvironment(t),f=fixture(t);f.render();
+  f.resolve(f.requests[0],new Uint8Array(72));await until(()=>f.uploads===2);f.render();
+  const image=env.images[0],lateLoad=image.onload;assert(image);
+  f.layer.onRemove();assert.equal(image.onload,null);assert.equal(image.onerror,null);
+  lateLoad();assert.equal(env.canvases,0);assert.equal(f.textureUploads,0);assert.equal(f.layer.pocketImage,null);
 });

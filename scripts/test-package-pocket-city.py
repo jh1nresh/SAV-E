@@ -91,7 +91,7 @@ class PocketCityPackageTests(unittest.TestCase):
     def test_pocket_facades_and_camera_are_packaged(self):
         runtime=set(pkg.runtime_paths())
         root='assets/pocket-survey/'
-        self.assertTrue({'free-camera.js','free-camera.css','native-map-resolution.js',root+'facades.png',root+'facades.json',root+'classes/index.json'} <= runtime)
+        self.assertTrue({'free-camera.js','free-camera.css','native-map-resolution.js','map-material-masks.js',root+'facades.png',root+'facades.json',root+'classes/index.json'} <= runtime)
         index=json.loads((pkg.WEB/root/'classes/index.json').read_text())
         self.assertEqual(len(index['tiles']),4816)
         self.assertEqual({p for p in runtime if p.startswith(root+'classes/')},
