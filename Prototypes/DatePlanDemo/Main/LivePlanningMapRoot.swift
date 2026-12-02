@@ -465,6 +465,7 @@ struct LivePlanningMapRoot: View {
             position: $camera, pins: pins, routes: canShowPlan ? plan.routes : [], isInteractive: mapCanSelect,
             activePinID: selected?.id, friends: showsFriends ? friendEntries : [],
             publicVenues: !savedOnly ? (discovery.page?.venues ?? []) : [],
+            savedVenueKeys: savedVenueKeys,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
             onSelect: selectMapPin,
             onCameraSettled: { _, region in

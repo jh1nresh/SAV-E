@@ -13,6 +13,7 @@ struct LiveInteractiveMapSurface: View {
     let activePinID: String?
     let friends: [LiveFriendMapPlace]
     let publicVenues: [LivePublicDiscoveryVenue]
+    let savedVenueKeys: Set<LivePublicDiscoveryVenueKey>
     let ownerSubject: String
     let sessionGeneration: Int
     let onSelect: (LiveMapPlace) -> Void
@@ -31,6 +32,7 @@ struct LiveInteractiveMapSurface: View {
 
     init(position: Binding<MapCameraPosition>, pins: [LiveMapPlace], routes: [MKRoute], isInteractive: Bool = true,
          activePinID: String?, friends: [LiveFriendMapPlace] = [], publicVenues: [LivePublicDiscoveryVenue] = [],
+         savedVenueKeys: Set<LivePublicDiscoveryVenueKey> = [],
          ownerSubject: String, sessionGeneration: Int,
          onSelect: @escaping (LiveMapPlace) -> Void,
          onCameraSettled: @escaping (MapCamera, MKCoordinateRegion) -> Void) {
@@ -41,6 +43,7 @@ struct LiveInteractiveMapSurface: View {
         self.activePinID = activePinID
         self.friends = friends
         self.publicVenues = publicVenues
+        self.savedVenueKeys = savedVenueKeys
         self.ownerSubject = ownerSubject
         self.sessionGeneration = sessionGeneration
         self.onSelect = onSelect
@@ -67,6 +70,7 @@ struct LiveInteractiveMapSurface: View {
                     } else {
                         LiveInteractivePinButton(pin: pin, showsDetails: cameraDistance < 20_000,
                                                  isActive: activePinID == pin.id,
+                                                 isSaved: isSavedByOwner(pin),
                                                  friends: friendsByPinID[pin.id] ?? [], publicVenue: publicByPinID[pin.id],
                                                  isRecentTopic: topicPins.contains(pin.id),
                                                  ownerSubject: ownerSubject, sessionGeneration: sessionGeneration) {
@@ -166,6 +170,10 @@ struct LiveInteractiveMapSurface: View {
         .accessibilityIdentifier("live.map.pin.group.\(group.id)")
     }
 
+    private func isSavedByOwner(_ pin: LiveMapPlace) -> Bool {
+        pin.origin == .saved || LivePublicDiscoveryVenueKey(savedPlace: pin.place).map(savedVenueKeys.contains) == true
+    }
+
     private func select(_ pin: LiveMapPlace) {
         guard isMounted, isInteractive, sessionIsCurrent else { return }
         invalidateInteraction()
@@ -261,6 +269,7 @@ private struct LiveInteractivePinButton: View {
     let pin: LiveMapPlace
     let showsDetails: Bool
     let isActive: Bool
+    let isSaved: Bool
     let friends: [LiveFriendMapPlace]
     let publicVenue: LivePublicDiscoveryVenue?
     let isRecentTopic: Bool
@@ -290,11 +299,36 @@ private struct LiveInteractivePinButton: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(pin.place.name), \(friends.isEmpty ? sourceTitle : friends.map { $0.statusTitle(language.language) }.joined(separator: ", "))")
+        .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(isRecentTopic
                             ? language.localized(english: "Recent topic", traditionalChinese: "近期話題") : "")
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityIdentifier("live.map.pin.\(pin.id)")
+    }
+
+    private var accessibilityTitle: String {
+        if friends.isEmpty {
+            return "\(pin.place.name), \(sourceTitle)"
+        }
+        let friendSummary = friends.map { $0.statusTitle(language.language) }.joined(separator: ", ")
+        if isSaved {
+            return "\(pin.place.name), \(friendSummary), \(language.localized(english: "Saved", traditionalChinese: "已收藏"))"
+        }
+        return "\(pin.place.name), \(friendSummary)"
+    }
+
+    private var showsOwnedBookmarkBadge: Bool {
+        isSaved && pin.origin != .saved
+    }
+
+    private var savedBookmarkBadge: some View {
+        Image(systemName: "bookmark.fill")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(DateTheme.actionInk)
+            .padding(4)
+            .background(DateTheme.action, in: Circle())
+            .overlay(Circle().stroke(DateTheme.surface, lineWidth: 1.5))
+            .accessibilityHidden(true)
     }
 
     private var artwork: some View {
@@ -317,6 +351,9 @@ private struct LiveInteractivePinButton: View {
                         .foregroundStyle(DateTheme.actionInk).padding(4).background(DateTheme.action, in: Circle())
                     }
                     .overlay(Circle().stroke(DateTheme.surface, lineWidth: 2))
+                    .overlay(alignment: .topTrailing) {
+                        if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 4, y: -4) }
+                    }
                     Text(pin.place.name).font(.system(size: 11, weight: .semibold))
                         .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
                         .background(DateTheme.surface, in: Capsule())
@@ -327,11 +364,17 @@ private struct LiveInteractivePinButton: View {
                         .frame(width: 28, height: 28)
                         .background(isRecentTopic ? DateTheme.action : DateTheme.surface, in: Circle())
                         .overlay(Circle().stroke(DateTheme.blue, lineWidth: 1.5))
+                        .overlay(alignment: .topTrailing) {
+                            if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 5, y: -5) }
+                        }
                 }
             } else if !friends.isEmpty {
                 LiveBusinessPhoto(place: pin.place)
                     .frame(width: 46, height: 46).clipShape(Circle())
                     .overlay(Circle().stroke(DateTheme.blue.opacity(isActive ? 1 : 0.55), lineWidth: 2))
+                    .overlay(alignment: .topTrailing) {
+                        if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 4, y: -4) }
+                    }
                     .scaleEffect(isActive ? Self.selectedPhotoDiameter / 46 : 1, anchor: .bottom)
                     .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
                 ForEach(Array(friends.prefix(2))) { friend in
@@ -348,6 +391,9 @@ private struct LiveInteractivePinButton: View {
                 LiveBusinessPhoto(place: pin.place)
                     .frame(width: 46, height: 46).clipShape(Circle())
                     .overlay(Circle().stroke(DateTheme.blue.opacity(isActive ? 1 : 0.55), lineWidth: 2))
+                    .overlay(alignment: .topTrailing) {
+                        if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 4, y: -4) }
+                    }
                     .scaleEffect(isActive ? Self.selectedPhotoDiameter / 46 : 1, anchor: .bottom)
                     .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
                 VStack(spacing: 2) {
@@ -357,7 +403,7 @@ private struct LiveInteractivePinButton: View {
                 .lineLimit(1).padding(.horizontal, 9).padding(.vertical, 5)
                 .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 11))
             } else {
-                Image(systemName: pin.origin == .saved ? "bookmark.fill" : "questionmark")
+                Image(systemName: isSaved ? "bookmark.fill" : "questionmark")
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .frame(width: 26, height: 26).background(DateTheme.surface, in: Circle())
                     .overlay(Circle().stroke(DateTheme.blue.opacity(0.65), lineWidth: 1.5))
@@ -373,12 +419,21 @@ private struct LiveInteractivePinButton: View {
 
     private var sourceTitle: String {
         switch pin.origin {
-        case .saved: language.localized(english: "Saved", traditionalChinese: "已收藏")
-        case .search: language.localized(english: "Search result · not saved", traditionalChinese: "搜尋結果候選")
-        case .shared: pin.sourceLabel == "朋友已分享"
-            ? language.localized(english: "Shared by friends", traditionalChinese: "朋友已分享")
-            : language.localized(english: "Group candidate", traditionalChinese: "隊伍候選")
-        case .publicPost: language.localized(english: "Public post · not saved", traditionalChinese: "公開貼文 · 尚未收藏")
+        case .saved:
+            return language.localized(english: "Saved", traditionalChinese: "已收藏")
+        case .search:
+            return isSaved
+                ? language.localized(english: "Saved", traditionalChinese: "已收藏")
+                : language.localized(english: "Search result · not saved", traditionalChinese: "搜尋結果候選")
+        case .shared:
+            let base = pin.sourceLabel == "朋友已分享"
+                ? language.localized(english: "Shared by friends", traditionalChinese: "朋友已分享")
+                : language.localized(english: "Group candidate", traditionalChinese: "隊伍候選")
+            return isSaved ? "\(base) · \(language.localized(english: "Saved", traditionalChinese: "已收藏"))" : base
+        case .publicPost:
+            return isSaved
+                ? language.localized(english: "Public post · Saved", traditionalChinese: "公開貼文 · 已收藏")
+                : language.localized(english: "Public post · not saved", traditionalChinese: "公開貼文 · 尚未收藏")
         }
     }
 }
