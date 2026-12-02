@@ -768,4 +768,35 @@ final class ShareRouteCodecTests: XCTestCase {
         shanghai.longitude = 0
         XCTAssertFalse(shanghai.isMapKitMappable, "(0, 0) coordinates must never become mappable")
     }
+
+    @MainActor
+    func testDalianMainlandBoundaryAndSelectMapPOINormalization() throws {
+        // Central Dalian on the Liaodong Peninsula must be inside Mainland China.
+        XCTAssertTrue(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 38.9140, longitude: 121.6147))
+        let dalianGCJ = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: 38.9140, longitude: 121.6147)
+        XCTAssertGreaterThan(abs(dalianGCJ.longitude - 121.6147), 0.002)
+        let dalianRoundTrip = ChinaCoordinateTransform.gcj02ToWGS84(latitude: dalianGCJ.latitude, longitude: dalianGCJ.longitude)
+        XCTAssertEqual(dalianRoundTrip.latitude, 38.9140, accuracy: 1e-5)
+        XCTAssertEqual(dalianRoundTrip.longitude, 121.6147, accuracy: 1e-5)
+
+        // Nearby Korea / Taiwan / Hong Kong / Macau remain outside Mainland China.
+        XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 37.5665, longitude: 126.9780))
+        XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 25.0339, longitude: 121.5645))
+        XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 22.2819, longitude: 114.1583))
+        XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 22.1987, longitude: 113.5439))
+
+        // MapViewModel.selectMapPOI normalizes MapKit GCJ-02 into WGS-84 before storing on SaveMapCandidate.
+        let vm = MapViewModel()
+        vm.selectMapPOI(
+            title: "人和館",
+            coordinate: CLLocationCoordinate2D(latitude: 31.2016, longitude: 121.4601),
+            pointOfInterestCategory: "MKPOICategoryRestaurant"
+        )
+        let selected = try XCTUnwrap(vm.selectedMapCandidate)
+        let expectedWGS = ChinaCoordinateTransform.gcj02ToWGS84(latitude: 31.2016, longitude: 121.4601)
+        XCTAssertEqual(selected.latitude, expectedWGS.latitude, accuracy: 1e-7)
+        XCTAssertEqual(selected.longitude, expectedWGS.longitude, accuracy: 1e-7)
+        XCTAssertEqual(selected.coordinate.latitude, 31.2016, accuracy: 1e-6)
+        XCTAssertEqual(selected.coordinate.longitude, 121.4601, accuracy: 1e-6)
+    }
 }

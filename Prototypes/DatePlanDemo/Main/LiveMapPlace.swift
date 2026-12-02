@@ -54,7 +54,9 @@ struct LiveMapPlace: Identifiable {
     var publicSourcePlatform: SourcePlatform? = nil
     private let payload: SaveListItem
 
-    var coordinate: CLLocationCoordinate2D { place.mapKitCoordinate }
+    var mapKitCoordinate: CLLocationCoordinate2D { place.mapKitCoordinate }
+    var wgs84Coordinate: CLLocationCoordinate2D { place.wgs84Coordinate }
+    var coordinate: CLLocationCoordinate2D { mapKitCoordinate }
     var listPayload: SaveListItem { payload }
 
     /// Reuse the canonical venue identity rule; preserve the account's real ID,

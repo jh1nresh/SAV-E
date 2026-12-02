@@ -4979,11 +4979,16 @@ final class MapViewModel: ObservableObject {
             evidence.append("POI: \(pointOfInterestCategory)")
         }
 
+        let normalized = ChinaCoordinateTransform.wgs84Coordinate(
+            fromMapKitLatitude: coordinate.latitude,
+            longitude: coordinate.longitude
+        )
+
         let candidate = SaveMapCandidate(
             title: title,
             subtitle: "Selected on map",
-            latitude: coordinate.latitude,
-            longitude: coordinate.longitude,
+            latitude: normalized.latitude,
+            longitude: normalized.longitude,
             category: PlaceCategory.inferredMapCategory(
                 title: title,
                 subtitle: "Selected on map",
