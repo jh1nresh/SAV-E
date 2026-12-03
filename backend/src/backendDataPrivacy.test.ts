@@ -34,6 +34,7 @@ const optionalSQL = [
   readFileSync(new URL("../../supabase/migrations/20260815010000_places_provider_coordinates.sql", import.meta.url), "utf8").replaceAll("public.places", "places"),
   readFileSync(new URL("../sql/friend-ratings.sql", import.meta.url), "utf8"),
   readFileSync(new URL("../sql/link-place-intelligence.sql", import.meta.url), "utf8"),
+  readFileSync(new URL("../sql/canonical-social-places.sql", import.meta.url), "utf8"),
   sendblueSavedPlacesTableSql, conversationStateTableSql, reviewsTableSql, verifiedVisitsTableSql, sllrBuyerTableSql,
 ];
 const privileges = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];

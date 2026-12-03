@@ -1,9 +1,18 @@
 import { AnalysisControlError, trackAnalysisOperation } from "./analysisUsage.js";
 export type ChinaPlaceCoordinateSystem = "WGS84" | "GCJ-02";
+export type ChinaPlaceCategory = "all" | "general" | "restaurant" | "attraction" | "hotel";
+
+export const CHINA_POI_TYPE_CODES = {
+  restaurant: "050000",
+  attraction: "110000",
+  hotel: "100000",
+} as const;
 
 export interface ChinaPlaceResolveRequest {
   query: string;
   provider: "china";
+  category?: ChinaPlaceCategory;
+  types?: string;
 }
 
 export interface ChinaPlaceMatch {
@@ -54,6 +63,15 @@ type AmapResponse = {
   pois?: unknown;
 };
 
+const validCategories = new Set<ChinaPlaceCategory>([
+  "all",
+  "general",
+  "restaurant",
+  "attraction",
+  "hotel",
+]);
+const amapTypeCodePattern = /^\d{6}$/;
+
 export function normalizeChinaPlaceResolveRequest(raw: unknown): ChinaPlaceResolveRequest {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new ChinaPlaceResolverInputError("Place resolver body must be an object");
@@ -64,7 +82,59 @@ export function normalizeChinaPlaceResolveRequest(raw: unknown): ChinaPlaceResol
   if (body.provider !== undefined && body.provider !== "china") {
     throw new ChinaPlaceResolverInputError("provider must equal china");
   }
-  return { query, provider: "china" };
+
+  let category: ChinaPlaceCategory | undefined;
+  if (body.category !== undefined) {
+    if (typeof body.category !== "string") {
+      throw new ChinaPlaceResolverInputError("category must be a string");
+    }
+    const normalizedCategory = body.category.trim().toLowerCase() as ChinaPlaceCategory;
+    if (!validCategories.has(normalizedCategory)) {
+      throw new ChinaPlaceResolverInputError(
+        "category must be one of all, general, restaurant, attraction, hotel",
+      );
+    }
+    category = normalizedCategory;
+  }
+
+  let types: string | undefined;
+  if (body.types !== undefined) {
+    const rawCodes = Array.isArray(body.types)
+      ? body.types
+      : typeof body.types === "string"
+        ? body.types.split("|")
+        : undefined;
+    if (!rawCodes || rawCodes.length === 0 || rawCodes.length > 10) {
+      throw new ChinaPlaceResolverInputError("types must contain 1-10 six-digit Amap POI codes");
+    }
+    const codes: string[] = [];
+    for (const entry of rawCodes) {
+      if (typeof entry !== "string") {
+        throw new ChinaPlaceResolverInputError("types must contain six-digit Amap POI codes");
+      }
+      const trimmed = entry.trim();
+      if (!amapTypeCodePattern.test(trimmed)) {
+        throw new ChinaPlaceResolverInputError("types must contain six-digit Amap POI codes");
+      }
+      if (!codes.includes(trimmed)) codes.push(trimmed);
+    }
+    types = codes.join("|");
+  }
+
+  return {
+    query,
+    provider: "china",
+    ...(category !== undefined ? { category } : {}),
+    ...(types !== undefined ? { types } : {}),
+  };
+}
+
+function resolvedAmapTypes(request: ChinaPlaceResolveRequest): string | undefined {
+  if (request.types) return request.types;
+  if (request.category === "restaurant") return CHINA_POI_TYPE_CODES.restaurant;
+  if (request.category === "attraction") return CHINA_POI_TYPE_CODES.attraction;
+  if (request.category === "hotel") return CHINA_POI_TYPE_CODES.hotel;
+  return undefined;
 }
 
 export async function resolveChinaPlace(
@@ -80,9 +150,12 @@ export async function resolveChinaPlace(
     throw new ChinaPlaceResolverConfigurationError("Amap place resolver is not configured");
   }
 
+  const amapTypes = resolvedAmapTypes(request);
+
   if (internationalApiKey) {
     const matches = await requestAmapMatches(
       request.query,
+      amapTypes,
       internationalApiKey,
       internationalEndpoint,
       "WGS84",
@@ -94,6 +167,7 @@ export async function resolveChinaPlace(
   if (domesticApiKey) {
     const matches = await requestAmapMatches(
       request.query,
+      amapTypes,
       domesticApiKey,
       domesticEndpoint,
       "GCJ-02",
@@ -107,6 +181,7 @@ export async function resolveChinaPlace(
 
 async function requestAmapMatches(
   query: string,
+  types: string | undefined,
   apiKey: string,
   endpoint: string,
   coordinateSystem: ChinaPlaceCoordinateSystem,
@@ -115,7 +190,9 @@ async function requestAmapMatches(
   const url = new URL(endpoint);
   url.searchParams.set("key", apiKey);
   url.searchParams.set("keywords", query);
-  url.searchParams.set("types", "050000");
+  if (types) {
+    url.searchParams.set("types", types);
+  }
   if (coordinateSystem === "WGS84") {
     url.searchParams.set("offset", "10");
     url.searchParams.set("page", "1");

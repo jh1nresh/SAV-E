@@ -16,6 +16,22 @@ const restaurant = {
   type: "餐饮服务;中餐厅",
 };
 
+const attraction = {
+  id: "B00155L4P7",
+  name: "豫园",
+  address: "福佑路168号",
+  location: "121.492112,31.227236",
+  type: "风景名胜;风景名胜;公园广场",
+};
+
+const hotel = {
+  id: "B00155HOTEL1",
+  name: "上海和平饭店",
+  address: "南京东路20号",
+  location: "121.490317,31.240013",
+  type: "住宿服务;宾馆酒店;五星级宾馆",
+};
+
 test("normalizes a bounded authenticated China place query", () => {
   assert.deepEqual(normalizeChinaPlaceResolveRequest({
     query: "  柳州肥姨妈大骨螺蛳粉(青大店)   金家岭街道香港东路18号  ",
@@ -49,11 +65,74 @@ test("prefers international Amap WGS84 results for the unified MapKit surface", 
   assert.equal(requested.length, 1);
   assert.equal(requested[0]?.hostname, "sg-restapi.opnavi.com");
   assert.equal(requested[0]?.searchParams.get("key"), "international-test-key");
+  assert.equal(requested[0]?.searchParams.get("types"), null);
   assert.equal(result.matches[0]?.coordinateSystem, "WGS84");
   assert.equal(result.matches[0]?.provider, "amap");
   assert.equal(result.matches[0]?.name, restaurant.name);
   assert.equal(result.matches[0]?.latitude, 36.064812);
   assert.match(result.matches[0]?.mapURL ?? "", /^https:\/\/uri\.amap\.com\/marker\?/);
+});
+
+test("resolves Mainland China attractions, hotels, restaurants, and general POIs without 050000 hardcode", async () => {
+  const requested: URL[] = [];
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    requested.push(url);
+    const typeFilter = url.searchParams.get("types");
+    if (typeFilter === "110000") return Response.json({ status: "1", info: "OK", pois: [attraction] });
+    if (typeFilter === "100000") return Response.json({ status: "1", info: "OK", pois: [hotel] });
+    if (typeFilter === "050000") return Response.json({ status: "1", info: "OK", pois: [restaurant] });
+    return Response.json({ status: "1", info: "OK", pois: [attraction, hotel, restaurant] });
+  };
+  const config = {
+    usageAuthorized: true,
+    internationalApiKey: "international-test-key",
+    fetcher,
+  };
+
+  const general = await resolveChinaPlace(
+    normalizeChinaPlaceResolveRequest({ query: "上海外滩" }),
+    config,
+  );
+  assert.equal(requested[0]?.searchParams.get("types"), null);
+  assert.deepEqual(general.matches.map((m) => m.name), ["豫园", "上海和平饭店", restaurant.name]);
+
+  const scenic = await resolveChinaPlace(
+    normalizeChinaPlaceResolveRequest({ query: "豫园", category: "attraction" }),
+    config,
+  );
+  assert.equal(requested[1]?.searchParams.get("types"), "110000");
+  assert.equal(scenic.matches[0]?.name, "豫园");
+
+  const lodging = await resolveChinaPlace(
+    normalizeChinaPlaceResolveRequest({ query: "和平饭店", category: "hotel" }),
+    config,
+  );
+  assert.equal(requested[2]?.searchParams.get("types"), "100000");
+  assert.equal(lodging.matches[0]?.name, "上海和平饭店");
+
+  const dining = await resolveChinaPlace(
+    normalizeChinaPlaceResolveRequest({ query: restaurant.name, category: "restaurant" }),
+    config,
+  );
+  assert.equal(requested[3]?.searchParams.get("types"), "050000");
+  assert.equal(dining.matches[0]?.name, restaurant.name);
+
+  const multi = await resolveChinaPlace(
+    normalizeChinaPlaceResolveRequest({ query: "上海", types: ["050000", "110000", "100000", "110000"] }),
+    config,
+  );
+  assert.equal(requested[4]?.searchParams.get("types"), "050000|110000|100000");
+  assert.equal(multi.matches.length, 3);
+
+  assert.throws(
+    () => normalizeChinaPlaceResolveRequest({ query: "上海", category: "unknown" }),
+    ChinaPlaceResolverInputError,
+  );
+  assert.throws(
+    () => normalizeChinaPlaceResolveRequest({ query: "上海", types: "050000|bad" }),
+    ChinaPlaceResolverInputError,
+  );
 });
 
 test("falls back to domestic GCJ-02 without relabeling it as MapKit-safe", async () => {
