@@ -161,6 +161,140 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
         XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(fixture()), .missing)
     }
 
+    func testNonMapSavedCoverAdmitsGoogleBusinessPhotosWithAttributionWhileMapCalloutBlocks() throws {
+        let googleCandidates = [
+            googleURL,
+            "https://places.googleapis.com/v1/places/synthetic/photos/synthetic/media?maxWidthPx=1200",
+            "https://lh3.googleusercontent.com/p/synthetic-place-photo"
+        ]
+        for raw in googleCandidates {
+            let expected = try XCTUnwrap(URL(string: raw))
+            let place = fixture(photos: [raw])
+            // Map callouts stay strictly blocked (Google Maps ToS).
+            XCTAssertEqual(LiveBusinessPhotoSource.resolve(place), .providerRestricted)
+            // Non-map Saved cover & Place Detail admit Google business photos with mandatory attribution.
+            let allowed = LiveSavedPlaceCoverSource.resolve(place, allowsGooglePhotos: true)
+            XCTAssertEqual(allowed, .googleBusiness(expected))
+            XCTAssertEqual(allowed.url, expected)
+            XCTAssertTrue(allowed.requiresGoogleAttribution)
+            // When Google Maps platform availability is off, Google photos are withheld.
+            XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(place, allowsGooglePhotos: false), .missing)
+        }
+
+        // AMap / Mainland China HTTPS photos resolve cleanly on both map callouts and Saved covers without Google attribution.
+        for amapRaw in [
+            "https://store.is.autonavi.com/showpic/synthetic123",
+            "https://aos-comment.amap.com/p/synthetic456.jpg"
+        ] {
+            let expected = try XCTUnwrap(URL(string: amapRaw))
+            let place = fixture(photos: [amapRaw])
+            XCTAssertEqual(LiveBusinessPhotoSource.resolve(place), .available(expected))
+            let savedCover = LiveSavedPlaceCoverSource.resolve(place, allowsGooglePhotos: false)
+            XCTAssertEqual(savedCover, .business(.available(expected)))
+            XCTAssertFalse(savedCover.requiresGoogleAttribution)
+        }
+    }
+
+    func testSavedCoverSourceResolutionPropertyInvariantsAcross100RandomizedURLs() {
+        var state: UInt64 = 0x5A77_9407
+        func nextInt(_ upper: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int(state % UInt64(upper))
+        }
+        let pool = [
+            "https://store.is.autonavi.com/showpic/p1.jpg",
+            "https://aos-comment.amap.com/p/p2.jpg",
+            businessURL,
+            googleURL,
+            "https://places.googleapis.com/v1/places/p/photos/a/media",
+            "https://lh3.googleusercontent.com/p/abc",
+            "http://places.googleapis.com/v1/places/p/photos/a/media",
+            "https://user:pass@places.googleapis.com/v1/places/p/photos/a/media",
+            "file:///tmp/secret.jpg",
+            "relative/image.jpg",
+            "   "
+        ]
+        for trial in 0..<100 {
+            let count = nextInt(5)
+            let photos = (0..<count).map { _ in pool[nextInt(pool.count)] }
+            let allowsGoogle = (trial % 2 == 0)
+            let place = fixture(photos: photos)
+
+            let mapResult = LiveBusinessPhotoSource.resolve(place)
+            if case .available(let url) = mapResult {
+                XCTAssertFalse(GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url),
+                               "Map callout resolver must NEVER admit a Google photo")
+                XCTAssertNil(url.user)
+                XCTAssertNil(url.password)
+            }
+
+            let savedResult = LiveSavedPlaceCoverSource.resolve(place, allowsGooglePhotos: allowsGoogle)
+            if let resolvedURL = savedResult.url {
+                XCTAssertNil(resolvedURL.user)
+                XCTAssertNil(resolvedURL.password)
+                let isGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(resolvedURL)
+                XCTAssertEqual(savedResult.requiresGoogleAttribution, isGoogle,
+                               "Google attribution flag must match Google photo URL exactly")
+                if isGoogle {
+                    XCTAssertTrue(allowsGoogle, "Google photo must never resolve when allowsGooglePhotos == false")
+                    XCTAssertEqual(resolvedURL.scheme?.lowercased(), "https")
+                }
+            } else {
+                XCTAssertFalse(savedResult.requiresGoogleAttribution)
+            }
+        }
+    }
+
+    func testRailwayPhotoProxyClientContractAndSameOriginAuthGuard() throws {
+        let apiBase = "https://api.savvy.example"
+        let v1Photo = try XCTUnwrap(URL(string: "https://places.googleapis.com/v1/places/ChIJ_abc-123/photos/AUc7_xyz-9/media?maxWidthPx=1600"))
+        let proxied = try XCTUnwrap(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: v1Photo, apiBaseURL: apiBase, maxWidth: 9000))
+        XCTAssertEqual(proxied.scheme, "https")
+        XCTAssertEqual(proxied.host, "api.savvy.example")
+        XCTAssertEqual(proxied.path, "/v0/places/photo")
+        let items = try XCTUnwrap(URLComponents(url: proxied, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(items.first(where: { $0.name == "ref" })?.value, "places/ChIJ_abc-123/photos/AUc7_xyz-9")
+        XCTAssertEqual(items.first(where: { $0.name == "maxWidth" })?.value, "1200")
+        XCTAssertTrue(LiveRailwayPlacePhotoClient.isProxyPhotoURL(proxied, apiBaseURL: apiBase))
+
+        // Clamp lower bound to 200 and reject path traversal / non-Google hosts.
+        let tinyProxied = try XCTUnwrap(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: v1Photo, apiBaseURL: apiBase, maxWidth: 10))
+        let tinyItems = try XCTUnwrap(URLComponents(url: tinyProxied, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(tinyItems.first(where: { $0.name == "maxWidth" })?.value, "200")
+
+        for bad in [
+            "https://places.googleapis.com/v1/places/../etc/photos/a/media",
+            "https://evil.example/v1/places/abc/photos/def/media",
+            "http://places.googleapis.com/v1/places/abc/photos/def/media"
+        ] {
+            let url = try XCTUnwrap(URL(string: bad))
+            XCTAssertNil(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBase), bad)
+        }
+
+        // Same-origin auth guard prevents Bearer token leakage to third-party or spoofed hosts.
+        XCTAssertFalse(LiveRailwayPlacePhotoClient.isProxyPhotoURL(
+            try XCTUnwrap(URL(string: "https://api.savvy.example.evil.test/v0/places/photo?ref=places/a/photos/b")),
+            apiBaseURL: apiBase
+        ))
+        XCTAssertFalse(LiveRailwayPlacePhotoClient.isProxyPhotoURL(
+            try XCTUnwrap(URL(string: "https://store.is.autonavi.com/showpic/abc")),
+            apiBaseURL: apiBase
+        ))
+
+        // Validated resolved URL accepts Railway proxy and public HTTPS AMap URLs, rejects private/HTTP.
+        XCTAssertNotNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(proxied.absoluteString, apiBaseURL: apiBase))
+        XCTAssertNotNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL("https://store.is.autonavi.com/showpic/abc", apiBaseURL: apiBase))
+        for unsafe in ["http://store.is.autonavi.com/showpic/abc", "https://127.0.0.1/photo.jpg", "https://169.254.169.254/latest", "https://user:pass@store.is.autonavi.com/a"] {
+            XCTAssertNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(unsafe, apiBaseURL: apiBase), unsafe)
+        }
+
+        // ResolveRequest omits blank names and preserves coordinates & provider fields.
+        let req = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: fixture()))
+        XCTAssertEqual(req.name, "Redacted Business")
+        XCTAssertEqual(req.latitude, 25.03)
+        XCTAssertEqual(req.longitude, 121.54)
+    }
+
     private func catalogRow() -> LiveBundledBusinessPhoto {
         LiveBundledBusinessPhoto(id: "poi/node/123", name: "Redacted Business", point: [121.54, 25.03],
                                  file: "fixture.jpg", alt: "Fixture", credit: "Fixture attribution",

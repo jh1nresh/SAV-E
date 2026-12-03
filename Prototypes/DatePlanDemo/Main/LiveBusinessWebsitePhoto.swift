@@ -201,16 +201,16 @@ final class LiveSocialPreviewStore {
     static let shared = LiveSocialPreviewStore()
     private final class Entry: NSObject {
         let image: UIImage
-        let expiry = Date().addingTimeInterval(180)
+        let expiry = Date().addingTimeInterval(900)
         init(_ image: UIImage) { self.image = image }
     }
     private let cache = NSCache<NSString, Entry>()
     private var active = 0
-    init() { cache.countLimit = 24; cache.totalCostLimit = 12 * 1_024 * 1_024 }
+    init() { cache.countLimit = 64; cache.totalCostLimit = 24 * 1_024 * 1_024 }
 
     private final class Selection: NSObject {
         let id: String; let image: UIImage
-        let expiry = Date().addingTimeInterval(180)
+        let expiry = Date().addingTimeInterval(900)
         init(_ id: String, _ image: UIImage) { self.id = id; self.image = image }
     }
     private let selections = NSCache<NSString, Selection>()
@@ -318,20 +318,16 @@ final class LiveSocialPreviewStore {
                let url = URL(string: raw) { pictures.append(url) }
         }
         guard !originals.isEmpty else { return nil }
-        return pictures.first { url in
-            guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
-                  let host = url.host?.lowercased() else { return false }
-            return host.hasSuffix(".cdninstagram.com") || host.hasSuffix(".fbcdn.net")
-        }
+        return pictures.first(where: LiveSocialPreviewRedirectPolicy.isAllowedCDNImageURL)
     }
 
     func image(for source: LiveSourcePostURL) async -> UIImage? {
         guard LiveSourcePostURL.parse(source.originalURL) == source else { return nil }
         let key = source.canonicalURL.absoluteString as NSString
         if let hit = cache.object(forKey: key), hit.expiry > Date() { return hit.image }
-        let deadline = Date().addingTimeInterval(10)
-        while active >= 2 {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+        let deadline = Date().addingTimeInterval(12)
+        while active >= 4 {
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return nil }
             guard Date() < deadline else { return nil }
         }
         guard !Task.isCancelled else { return nil }
@@ -356,39 +352,113 @@ final class LiveSocialPreviewStore {
     }
 }
 
+/// Pure SSRF-safe redirect & final-URL policy for public social post previews.
+/// Allows up to 3 validated HTTPS canonical redirects (e.g. `threads.net` ↔ `threads.com`,
+/// `instagram.com` → `www.instagram.com`, or CDN edge redirects) while strictly blocking
+/// private IPs, non-HTTPS schemes, credentials, custom ports, login pages, and cross-host SSRF.
+enum LiveSocialPreviewRedirectPolicy {
+    nonisolated static let maxRedirects = 3
+
+    nonisolated static func isPublicHTTPSHost(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil, url.port == nil,
+              let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let labels = host.split(separator: ".")
+        var ipv4 = in_addr()
+        guard labels.count >= 2, !host.contains(":"), !host.contains("["),
+              host.withCString({ inet_aton($0, &ipv4) }) == 0,
+              !["localhost", "local", "internal", "lan", "home", "test", "invalid"]
+                .contains(String(labels.last ?? "")) else { return false }
+        return true
+    }
+
+    nonisolated static func isAllowedCDNImageURL(_ url: URL) -> Bool {
+        guard isPublicHTTPSHost(url), let host = url.host?.lowercased() else { return false }
+        return host.hasSuffix(".cdninstagram.com") || host.hasSuffix(".fbcdn.net")
+    }
+
+    nonisolated static func validatedRedirectTarget(
+        _ target: URL?,
+        redirectCount: Int,
+        for source: LiveSourcePostURL,
+        image: Bool
+    ) -> URL? {
+        guard redirectCount < maxRedirects, let target, isPublicHTTPSHost(target) else { return nil }
+        return isValidFinalURL(target, for: source, image: image) ? target : nil
+    }
+
+    nonisolated static func isValidFinalURL(
+        _ finalURL: URL?,
+        for source: LiveSourcePostURL,
+        image: Bool
+    ) -> Bool {
+        guard let finalURL, isPublicHTTPSHost(finalURL) else { return false }
+        if image { return isAllowedCDNImageURL(finalURL) }
+        return LiveSocialPreviewStore.samePost(finalURL, as: source)
+    }
+}
+
 @MainActor
 private final class LiveSocialPreviewReader {
+    private static let previewURLCache = URLCache(
+        memoryCapacity: 8 * 1_024 * 1_024,
+        diskCapacity: 32 * 1_024 * 1_024,
+        diskPath: "savvy-social-preview-cache"
+    )
     private var session: URLSession?
 
     func read(_ source: LiveSourcePostURL) async throws -> Data? {
         try Task.checkCancellation()
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil; configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false; configuration.urlCredentialStorage = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 10; configuration.timeoutIntervalForResource = 12
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = Self.previewURLCache
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.requestCachePolicy = .returnCacheDataElseLoad
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 14
         let session = URLSession(configuration: configuration)
         self.session = session
         defer { session.invalidateAndCancel(); self.session = nil }
-        let html = try await LiveSocialPreviewTransport.data(source.originalURL, session: session,
+        let html = try await LiveSocialPreviewTransport.data(source.originalURL, source: source, session: session,
             maximum: 1_500_000, image: false)
         guard let text = String(data: html, encoding: .utf8),
               let image = LiveSocialPreviewStore.previewURL(html: text, source: source) else { return nil }
         try Task.checkCancellation()
-        return try await LiveSocialPreviewTransport.data(image, session: session, maximum: 8 * 1_024 * 1_024, image: true)
+        return try await LiveSocialPreviewTransport.data(image, source: source, session: session,
+            maximum: 8 * 1_024 * 1_024, image: true)
     }
     func cancel() { session?.invalidateAndCancel(); session = nil }
 }
 
 /// Public originals and their declared CDN image only. No cookies, credentials,
-/// private API, login bypass, redirects or persistent copy of social media.
+/// private API, or login bypass; follows up to 3 validated HTTPS canonical redirects.
 private final class LiveSocialPreviewTransport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    @concurrent nonisolated static func data(_ url: URL, session: URLSession, maximum: Int, image: Bool) async throws -> Data {
+    private let source: LiveSourcePostURL
+    private let image: Bool
+    private let lock = NSLock()
+    private var redirectCount = 0
+
+    init(source: LiveSourcePostURL, image: Bool) {
+        self.source = source
+        self.image = image
+    }
+
+    @concurrent nonisolated static func data(
+        _ url: URL,
+        source: LiveSourcePostURL,
+        session: URLSession,
+        maximum: Int,
+        image: Bool
+    ) async throws -> Data {
         var request = URLRequest(url: url); request.httpShouldHandleCookies = false
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         request.setValue(image ? "image/*" : "text/html", forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await session.bytes(for: request, delegate: LiveSocialPreviewTransport())
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == url,
+        let delegate = LiveSocialPreviewTransport(source: source, image: image)
+        let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              LiveSocialPreviewRedirectPolicy.isValidFinalURL(http.url, for: source, image: image),
               http.expectedContentLength <= maximum,
               image ? http.mimeType?.hasPrefix("image/") == true : http.mimeType == "text/html" else {
             throw URLError(.badServerResponse)
@@ -401,8 +471,34 @@ private final class LiveSocialPreviewTransport: NSObject, URLSessionTaskDelegate
         }
         return data
     }
-    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
+
+    nonisolated func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        lock.lock()
+        let currentCount = redirectCount
+        let target = LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(
+            request.url,
+            redirectCount: currentCount,
+            for: source,
+            image: image
+        )
+        if target != nil { redirectCount = currentCount + 1 }
+        lock.unlock()
+
+        guard let target else {
+            completionHandler(nil)
+            return
+        }
+        var sanitized = URLRequest(url: target)
+        sanitized.httpShouldHandleCookies = false
+        sanitized.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        sanitized.setValue(image ? "image/*" : "text/html", forHTTPHeaderField: "Accept")
+        completionHandler(sanitized)
+    }
 }
 #endif

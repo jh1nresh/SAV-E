@@ -43,19 +43,20 @@ struct SavvyMoseyHomeView: View {
     var body: some View {
         let memories = visitedPlaces
         let activePlace = memories.first(where: { $0.id == activePlaceID }) ?? memories.first
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(copy("Your\nwalk", "你的\n散步"))
-                        .font(.system(size: 32, weight: .black, design: .rounded))
-                        .lineSpacing(-2)
-                        .foregroundStyle(SaveBrandUI.ink)
+                        .font(.system(size: 30, weight: .bold))
+                        .tracking(-0.4)
+                        .lineSpacing(-1)
+                        .foregroundStyle(EditsPalette.ink)
                     Text(walkDateRangeLabel)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(SaveBrandUI.muted)
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(EditsPalette.muted)
                 }
                 Spacer()
-                // Mosey signature red-bordered sneaker/footprint stamp badge
                 Button {
                     if let first = visitedPlaces.first {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.65)) {
@@ -64,17 +65,13 @@ struct SavvyMoseyHomeView: View {
                     }
                 } label: {
                     Image(systemName: "shoeprints.fill")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(SaveBrandUI.ink)
-                        .frame(width: 66, height: 50)
-                        .background(Color(red: 0.96, green: 0.93, blue: 0.89), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: 56, height: 44)
+                        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color(red: 0.84, green: 0.22, blue: 0.18), lineWidth: 5)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(SaveBrandUI.ink, lineWidth: 2)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(EditsPalette.hairline, lineWidth: 1)
                         )
                 }
                 .savvyPressFeedback()
@@ -83,33 +80,33 @@ struct SavvyMoseyHomeView: View {
             if memories.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Image(systemName: "figure.walk")
-                        .font(.title2)
-                        .foregroundStyle(SaveBrandUI.brand)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
                     Text(copy("Your footprints start here", "從第一個腳印開始"))
-                        .font(.headline)
-                        .foregroundStyle(SaveBrandUI.ink)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
                     Text(copy("Mark a saved place as visited to pin it along your walk.", "把收藏地點標記為去過，就會沿著散步路線留下紀錄。"))
                         .font(.subheadline)
-                        .foregroundStyle(SaveBrandUI.muted)
+                        .foregroundStyle(EditsPalette.muted)
                     Button(action: onCapture) {
                         Text(copy("Add a place", "新增地點"))
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(SaveBrandUI.actionInk)
-                            .padding(.horizontal, 16)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 18)
                             .padding(.vertical, 10)
-                            .background(SaveBrandUI.action, in: Capsule())
+                            .background(EditsPalette.ink, in: Capsule())
                     }
                     .savvyPressFeedback(prominent: true)
                     .padding(.top, 4)
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(SaveBrandUI.ink.opacity(0.14), lineWidth: 1.8))
+                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
                 Spacer()
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .center, spacing: 10) {
+                    HStack(alignment: .center, spacing: 12) {
                         ForEach(Array(memories.enumerated()), id: \.element.id) { idx, place in
                             moseyCard(place, index: idx)
                             if idx < memories.count - 1 {
@@ -118,7 +115,7 @@ struct SavvyMoseyHomeView: View {
                         }
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 16)
+                    .padding(.vertical, 14)
                     .onGeometryChange(for: MoseyScrollSample.self) { geometry in
                         MoseyScrollSample(offset: -geometry.frame(in: .named("mosey.scroll")).minX,
                                           travel: geometry.size.width - viewportWidth)
@@ -156,18 +153,18 @@ struct SavvyMoseyHomeView: View {
             // Keep the frame clock inside the walker, outside the collection/date work.
             GeometryReader { geo in
                 ZStack(alignment: .bottom) {
-                    // Solid black ground line + dashed ruler ticks underneath
+                    // Solid ink ground line + dashed ruler ticks underneath
                     VStack(spacing: 6) {
                         Rectangle()
-                            .fill(SaveBrandUI.ink)
-                            .frame(height: 2)
+                            .fill(EditsPalette.ink)
+                            .frame(height: 1.5)
                         Path { p in
                             for x in stride(from: CGFloat(12), to: geo.size.width - 12, by: 26) {
                                 p.move(to: CGPoint(x: x, y: 0))
                                 p.addLine(to: CGPoint(x: x + 10, y: 0))
                             }
                         }
-                        .stroke(SaveBrandUI.muted.opacity(0.45), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .stroke(EditsPalette.muted.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                         .frame(height: 2)
                     }
                     .padding(.bottom, 2)
@@ -180,23 +177,18 @@ struct SavvyMoseyHomeView: View {
                                 VStack(spacing: 0) {
                                     HStack(spacing: 5) {
                                         Text(active.name)
-                                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                            .font(.system(size: 13, weight: .semibold))
                                             .lineLimit(1)
                                         Text("→")
-                                            .font(.system(size: 12, weight: .bold))
+                                            .font(.system(size: 12, weight: .semibold))
                                     }
-                                    .foregroundStyle(SaveBrandUI.ink)
+                                    .foregroundStyle(Color.white)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
-                                    .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(SaveBrandUI.ink, lineWidth: 2)
-                                    )
+                                    .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     MoseyBubbleTail()
-                                        .fill(SaveBrandUI.surface)
-                                        .overlay(MoseyBubbleTail().stroke(SaveBrandUI.ink, lineWidth: 2))
-                                        .frame(width: 14, height: 8)
+                                        .fill(EditsPalette.ink)
+                                        .frame(width: 12, height: 7)
                                 }
                             }
                             .savvyPressFeedback()
@@ -215,6 +207,9 @@ struct SavvyMoseyHomeView: View {
             }
             .frame(height: 190)
         }
+        .background(EditsPalette.canvas)
+        .foregroundStyle(EditsPalette.ink)
+        .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.mosey")
         .onChange(of: isActive) { _, active in
@@ -232,80 +227,72 @@ struct SavvyMoseyHomeView: View {
     @ViewBuilder
     private func moseyStickerAccent(index: Int) -> some View {
         let isCircle = index % 2 == 0
-        let yOffset: CGFloat = index % 2 == 0 ? -44 : 38
-        let symbols = ["sparkle", "star.fill", "heart.fill", "leaf.fill"]
-        let colors: [Color] = [
-            Color(red: 0.94, green: 0.77, blue: 0.34), // gold
-            Color(red: 0.22, green: 0.42, blue: 0.84), // cobalt
-            Color(red: 0.84, green: 0.22, blue: 0.18), // red
-            SaveBrandUI.brand
-        ]
-        let tint = colors[index % colors.count]
+        let yOffset: CGFloat = index % 2 == 0 ? -40 : 34
+        let symbols = ["sparkle", "mappin", "heart.fill", "leaf.fill"]
         let sym = symbols[index % symbols.count]
 
         Image(systemName: sym)
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(isCircle ? SaveBrandUI.ink : SaveBrandUI.surface)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(EditsPalette.ink)
             .frame(width: 24, height: 24)
             .background(
                 Group {
                     if isCircle {
-                        Circle().fill(tint)
+                        Circle().fill(EditsPalette.activePill)
                     } else {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(EditsPalette.activePill)
                     }
                 }
             )
             .overlay(
                 Group {
                     if isCircle {
-                        Circle().stroke(SaveBrandUI.ink, lineWidth: 1.6)
+                        Circle().stroke(EditsPalette.hairline, lineWidth: 1)
                     } else {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(SaveBrandUI.ink, lineWidth: 1.6)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 1)
                     }
                 }
             )
-            .rotationEffect(.degrees(isCircle ? -8 : 12))
             .offset(y: yOffset)
     }
 
     private func moseyCard(_ place: Place, index: Int) -> some View {
         let isActive = activePlaceID == place.id
-        let yOffset: CGFloat = index % 2 == 0 ? -10 : 12
-        let tilt: Double = isActive ? (index % 2 == 0 ? -2.2 : 2.2) : (index % 2 == 0 ? 1.0 : -1.0)
-        let cardWidth: CGFloat = dynamicTypeSize.isAccessibilitySize ? 280 : 170
+        let yOffset: CGFloat = index % 2 == 0 ? -6 : 8
+        let cardWidth: CGFloat = dynamicTypeSize.isAccessibilitySize ? 280 : 172
 
         return Button {
             activePlaceID = place.id
             onOpen(place)
         } label: {
-            VStack(alignment: .center, spacing: 7) {
-                ZStack(alignment: .topTrailing) {
-                    LiveSavedPlaceCover(place: place)
-                        .frame(width: cardWidth - 22, height: dynamicTypeSize.isAccessibilitySize ? 110 : 158)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .padding(8)
-                        .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(isActive ? SaveBrandUI.brand : SaveBrandUI.ink.opacity(0.2), lineWidth: 2))
-
+            VStack(alignment: .leading, spacing: 8) {
+                LiveSavedPlaceCover(place: place)
+                    .frame(width: cardWidth - 16, height: dynamicTypeSize.isAccessibilitySize ? 120 : 168)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.name)
+                        .font(.system(.subheadline, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("live.mosey.name.\(place.id.uuidString)")
+                    Text(copy("Saved ", "收藏於 ") + dateLabel(for: place.createdAt))
+                        .accessibilityIdentifier("live.mosey.savedDate.\(place.id.uuidString)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(EditsPalette.muted)
                 }
-
-                Text(copy("Saved ", "收藏於 ") + dateLabel(for: place.createdAt))
-                    .accessibilityIdentifier("live.mosey.savedDate.\(place.id.uuidString)")
-                    .font(.system(.caption, design: .rounded, weight: .bold))
-                    .foregroundStyle(SaveBrandUI.ink)
-                Text(place.name)
-                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                    .foregroundStyle(SaveBrandUI.ink)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("live.mosey.name.\(place.id.uuidString)")
+                .padding(.horizontal, 2)
             }
-            .frame(width: cardWidth)
-            .rotationEffect(.degrees(tilt))
+            .padding(8)
+            .frame(width: cardWidth, alignment: .leading)
+            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(isActive ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isActive ? 1.5 : 0.75)
+            )
             .offset(y: yOffset)
         }
+        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: isActive)
         .accessibilityIdentifier("live.mosey.card.\(place.id.uuidString)")
         .accessibilityHint(copy("Open place details", "開啟地點詳細資訊"))

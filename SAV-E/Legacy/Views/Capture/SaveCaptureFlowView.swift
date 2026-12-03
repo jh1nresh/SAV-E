@@ -30,29 +30,19 @@ struct SaveCaptureFlowView: View {
     @State private var entitlements = SaveEntitlementStore.shared
 
     private enum Appearance {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
-        static let paper = SaveBrandUI.canvas
-        static let contentBackground = Color.clear
-        static let ink = SaveBrandUI.ink
-        static let muted = SaveBrandUI.muted
-        static let action = SaveBrandUI.action
-        static let actionInk = SaveBrandUI.actionInk
-        static let line = SaveBrandUI.ink.opacity(0.10)
-        static let radius: CGFloat = 22
-        static func body(_ size: CGFloat) -> Font { size <= 13 ? .caption : .body }
-        static func strong(_ size: CGFloat) -> Font { body(size).weight(.semibold) }
-#else
-        static let paper = SaveAtlasPalette.paper
-        static let contentBackground = paper
-        static let ink = SaveAtlasPalette.ink
-        static let muted = SaveAtlasPalette.muted
-        static let action = SaveAtlasPalette.coral
+        static let paper = Color.white
+        static let contentBackground = Color.white
+        static let surface = Color(hex: "F2F2F5")
+        static let card = Color(hex: "F5F5F7")
+        static let pill = Color(hex: "EBEBEF")
+        static let ink = Color(hex: "111111")
+        static let muted = Color(hex: "6E6E73")
+        static let action = Color(hex: "111111")
         static let actionInk = Color.white
-        static let line = SaveAtlasPalette.ink
-        static let radius = SaveAtlasPalette.cardRadius
-        static func body(_ size: CGFloat) -> Font { SaveAtlasType.body(size) }
-        static func strong(_ size: CGFloat) -> Font { SaveAtlasType.strong(size) }
-#endif
+        static let line = Color.black.opacity(0.08)
+        static let radius: CGFloat = 14
+        static func body(_ size: CGFloat) -> Font { .system(size: size) }
+        static func strong(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold) }
     }
 
     @ScaledMetric(relativeTo: .body) private var scaledControlHeight = SaveLayout.buttonHeight
@@ -86,11 +76,9 @@ struct SaveCaptureFlowView: View {
         .interactiveDismissDisabled(isAnalyzing)
         .presentationDetents([Self.raisedMediumDetent, .large], selection: $detent)
         .presentationDragIndicator(.visible)
-        #if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
-        .presentationBackground(.regularMaterial)
-#else
         .presentationBackground(Appearance.paper)
-#endif
+        .preferredColorScheme(.light)
+        .tint(Appearance.ink)
         // Keep capture.flow on the cover root. Without `.contain`, the
         // identifier collapses this Group and hides takeout.import.root
         // after the in-sheet swap. Do not remount Postal Import.
@@ -197,12 +185,12 @@ struct SaveCaptureFlowView: View {
                          ? localized("Analyzing…", "分析中…")
                          : localized("Save", "儲存"))
                 }
-                .font(Appearance.strong(17))
-                .foregroundStyle(Appearance.actionInk)
+                .font(Appearance.strong(16))
+                .foregroundStyle(canSubmitDraft ? Appearance.actionInk : Appearance.muted)
                 .frame(maxWidth: .infinity)
                 .frame(height: controlHeight)
                 .background(
-                    Appearance.action,
+                    canSubmitDraft ? Appearance.action : Appearance.pill,
                     in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
                 )
             }
@@ -212,6 +200,7 @@ struct SaveCaptureFlowView: View {
 
             Text(savedCountText)
                 .font(Appearance.body(13))
+                .monospacedDigit()
                 .foregroundStyle(Appearance.muted)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("capture.savedCount")
@@ -222,16 +211,14 @@ struct SaveCaptureFlowView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: SaveSpace.tight) {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
             Text(localized("Save a place", "存一個地方"))
-                .font(.title2.weight(.bold)).foregroundStyle(Appearance.ink)
-#else
-            SaveDisplayTitle(text: localized("Save a place", "存一個地方"), pointSize: 34, relativeTo: .title)
-#endif
+                .font(.system(size: 26, weight: .bold))
+                .tracking(-0.3)
+                .foregroundStyle(Appearance.ink)
             if let tripName {
                 Text(localized("For \(tripName)", "準備加入「\(tripName)」"))
                     .font(Appearance.body(13))
-                    .foregroundStyle(SaveAtlasPalette.forest)
+                    .foregroundStyle(Appearance.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -267,14 +254,12 @@ struct SaveCaptureFlowView: View {
                 }
         }
         .frame(height: controlHeight)
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
-        .padding(.vertical, 8)
-        .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: Appearance.radius))
+        .padding(.vertical, 6)
+        .background(Appearance.surface, in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous))
         .savvyInputFeedback()
-#endif
         .overlay {
             RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
-                .stroke(Appearance.line, lineWidth: SaveAtlasPalette.strokeWidth)
+                .stroke(Appearance.line, lineWidth: 0.5)
         }
     }
 
@@ -383,23 +368,15 @@ struct SaveCaptureFlowView: View {
         let city = SaveDoodleHomeCatalog.localityLabel(in: place.address) ?? ""
         let meta = city.isEmpty ? eatGo : "\(eatGo) · \(city)"
         return HStack(alignment: .center, spacing: SaveLayout.stickerToText) {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
             Image(systemName: "bookmark.fill")
-                .font(.title3).foregroundStyle(SaveBrandUI.brand)
-                .frame(width: 44, height: 44)
-                .background(SaveBrandUI.soft, in: RoundedRectangle(cornerRadius: 14))
-#else
-            SaveDoodleSticker(
-                category: place.category,
-                placeName: place.name,
-                visited: place.status == .visited
-            )
-            .frame(width: SaveLayout.stickerBox, height: SaveLayout.stickerBox)
-#endif
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Appearance.ink)
+                .frame(width: 40, height: 40)
+                .background(Appearance.pill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(alignment: .leading, spacing: SaveLayout.titleToMeta) {
                 Text(place.name)
-                    .font(Appearance.strong(17))
+                    .font(Appearance.strong(16))
                     .foregroundStyle(Appearance.ink)
                     .lineLimit(2)
                     .minimumScaleFactor(0.85)
@@ -413,12 +390,12 @@ struct SaveCaptureFlowView: View {
         .padding(.vertical, SaveSpace.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Appearance.paper,
+            Appearance.card,
             in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
         )
         .overlay {
             RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
-                .stroke(Appearance.line, lineWidth: SaveAtlasPalette.strokeWidth)
+                .stroke(Appearance.line, lineWidth: 0.5)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("capture.recentSave")
