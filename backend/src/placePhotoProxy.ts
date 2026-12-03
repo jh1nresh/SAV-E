@@ -393,7 +393,13 @@ function isDeclaredGcj02(request: PlacePhotoResolveRequest): boolean {
   return (
     request.coordinateSystem === "GCJ02"
     || request.coordinateSystem === "GCJ-02"
-    || request.locationProvider === "amap"
+  );
+}
+
+function isDeclaredWgs84(request: PlacePhotoResolveRequest): boolean {
+  return (
+    request.coordinateSystem === "WGS84"
+    || request.coordinateSystem === "WGS-84"
   );
 }
 
@@ -405,6 +411,20 @@ function googleBiasCoordsFor(
     return gcj02ToWgs84(request.latitude, request.longitude);
   }
   return { latitude: request.latitude, longitude: request.longitude };
+}
+
+function googleRetryRadiusMeters(request: PlacePhotoResolveRequest): number {
+  if (
+    !isDeclaredGcj02(request)
+    && !isDeclaredWgs84(request)
+    && request.latitude !== undefined
+    && request.longitude !== undefined
+    && isInsideMainlandChinaCoords(request.latitude, request.longitude)
+  ) {
+    // Unlabelled Mainland China coords may be either GCJ-02 or WGS-84 (~500m apart).
+    return 900;
+  }
+  return 500;
 }
 
 function googleCandidateDistanceMeters(
@@ -419,9 +439,9 @@ function googleCandidateDistanceMeters(
     return haversineDistanceMeters(wgs.latitude, wgs.longitude, candidateLat, candidateLng);
   }
   const rawDistance = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
-  if (isInsideMainlandChinaCoords(reqLat, reqLng)) {
-    // Callers in Mainland China may omit coordinateSystem when sending GCJ-02 coordinates
-    // (~400-600m shifted from Google's WGS-84). Accept whichever datum aligns within 300m.
+  if (!isDeclaredWgs84(request) && isInsideMainlandChinaCoords(reqLat, reqLng)) {
+    // Callers in Mainland China (including both Domestic AMap GCJ-02 and International AMap WGS-84)
+    // may omit coordinateSystem. Accept whichever datum aligns within 300m.
     const wgs = gcj02ToWgs84(reqLat, reqLng);
     const convertedDistance = haversineDistanceMeters(
       wgs.latitude,
@@ -738,7 +758,7 @@ async function lookupGooglePlacePhotos(
     if (!v1AuthBlocked && !firstV1.hadUpstreamError && request.address && nameOnlyQuery !== queryWithAddress) {
       const retryV1 = await searchGoogleV1Text(
         nameOnlyQuery,
-        500,
+        googleRetryRadiusMeters(request),
         request,
         apiKey,
         fetchImpl,
@@ -808,7 +828,7 @@ async function lookupGooglePlacePhotos(
     if (!legacyAuthBlocked && !firstLegacy.hadUpstreamError && request.address && nameOnlyQuery !== queryWithAddress) {
       const retryLegacy = await searchGoogleLegacyText(
         nameOnlyQuery,
-        500,
+        googleRetryRadiusMeters(request),
         request,
         apiKey,
         fetchImpl,

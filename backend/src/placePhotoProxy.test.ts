@@ -881,12 +881,13 @@ test("executePlacePhotoResolve normalizes Mainland China GCJ-02 coordinates to W
     throw new Error(`Unexpected URL: ${url}`);
   };
 
-  // 1. AMap place with GCJ-02 coords falling back to Google -> must convert bias & match WGS-84 venue within 300m
-  const amapFallback = await executePlacePhotoResolve(
+  // 1. AMap place with explicit GCJ-02 coords falling back to Google -> must convert bias & match WGS-84 venue within 300m
+  const amapGcjFallback = await executePlacePhotoResolve(
     {
       name: "大壺春（四川中路店）",
       latitude: 31.2359,
       longitude: 121.4867,
+      coordinateSystem: "GCJ02",
       locationProvider: "amap",
       providerPlaceId: "B00155LY3Z",
     },
@@ -896,32 +897,55 @@ test("executePlacePhotoResolve normalizes Mainland China GCJ-02 coordinates to W
       fetchImpl: fetchMatch,
     },
   );
-  assert.equal(amapFallback.statusCode, 200);
-  if (amapFallback.statusCode === 200) {
-    assert.equal(amapFallback.body.provider, "google_places");
-    assert.match(amapFallback.body.url, /wgs84_exact_match/);
+  assert.equal(amapGcjFallback.statusCode, 200);
+  if (amapGcjFallback.statusCode === 200) {
+    assert.equal(amapGcjFallback.body.provider, "google_places");
+    assert.match(amapGcjFallback.body.url, /wgs84_exact_match/);
   }
   assert.ok(capturedBiasCenter?.latitude && capturedBiasCenter?.longitude);
   assert.ok(
     Math.abs(capturedBiasCenter.latitude - 31.237863) < 0.001
     && Math.abs(capturedBiasCenter.longitude - 121.482205) < 0.001,
-    `expected WGS-84 converted locationBias for AMap GCJ-02 coords, got ${JSON.stringify(capturedBiasCenter)}`,
+    `expected WGS-84 converted locationBias for declared GCJ-02 coords, got ${JSON.stringify(capturedBiasCenter)}`,
   );
 
-  // 2. Unlabelled Mainland China GCJ-02 coords (no locationProvider/coordinateSystem) still match WGS-84 venue via min(raw, converted)
-  const unlabelledRes = await executePlacePhotoResolve(
-    {
-      name: "大壺春（四川中路店）",
-      latitude: 31.2359,
-      longitude: 121.4867,
-    },
-    {
-      publicOrigin: "https://api.savvy.example",
-      env: { GOOGLE_PLACES_API_KEY: "google-key" },
-      fetchImpl: fetchMatch,
-    },
-  );
-  assert.equal(unlabelledRes.statusCode, 200);
+  // 2. International AMap place with WGS-84 coords (both explicit coordinateSystem="WGS84" and omitted)
+  // must NOT be double-shifted and must still match Google WGS-84 within 300m.
+  for (const coordinateSystem of ["WGS84", undefined] as const) {
+    const amapWgsRes = await executePlacePhotoResolve(
+      {
+        name: "大壺春（四川中路店）",
+        latitude: 31.237863,
+        longitude: 121.482205,
+        locationProvider: "amap",
+        ...(coordinateSystem ? { coordinateSystem } : {}),
+      },
+      {
+        publicOrigin: "https://api.savvy.example",
+        env: { GOOGLE_PLACES_API_KEY: "google-key" },
+        fetchImpl: fetchMatch,
+      },
+    );
+    assert.equal(amapWgsRes.statusCode, 200, `International AMap WGS-84 (${coordinateSystem ?? "omitted"}) must match`);
+  }
+
+  // 3. Unlabelled Mainland China GCJ-02 coords (with or without locationProvider="amap") still match WGS-84 venue via min(raw, converted)
+  for (const locationProvider of ["amap", undefined] as const) {
+    const unlabelledRes = await executePlacePhotoResolve(
+      {
+        name: "大壺春（四川中路店）",
+        latitude: 31.2359,
+        longitude: 121.4867,
+        ...(locationProvider ? { locationProvider } : {}),
+      },
+      {
+        publicOrigin: "https://api.savvy.example",
+        env: { GOOGLE_PLACES_API_KEY: "google-key" },
+        fetchImpl: fetchMatch,
+      },
+    );
+    assert.equal(unlabelledRes.statusCode, 200, `Unlabelled Mainland GCJ-02 (${locationProvider ?? "none"}) must match`);
+  }
 
   // 3. Distant wrong branch (>300m from BOTH raw GCJ-02 and converted WGS-84) must STILL be rejected
   const distantReject = await executePlacePhotoResolve(
