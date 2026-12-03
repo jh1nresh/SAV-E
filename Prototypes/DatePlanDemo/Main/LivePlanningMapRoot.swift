@@ -26,8 +26,8 @@ struct LivePlanningMapRoot: View {
     @StateObject private var outing: LiveOutingModel
     @StateObject private var plan: LiveRoutePlan
     @StateObject private var discovery: LivePublicDiscoveryModel
-    @State private var destination = DemoDestination.trips
-    @State private var previousRootDestination = DemoDestination.trips
+    @State private var destination = DemoDestination.saved
+    @State private var previousRootDestination = DemoDestination.saved
     @State private var savedCategory: PlaceCategory? = nil
     @State private var cityFilter: LiveCityFilter = .all
     @State private var statusFilter: PlaceStatus? = nil
@@ -269,6 +269,19 @@ struct LivePlanningMapRoot: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 6)
                 .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
+
+                if destination != .passport {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        HStack {
+                            Spacer(minLength: 0)
+                            floatingAddButton
+                        }
+                    }
+                    .padding(.trailing, 21)
+                    .padding(.bottom, 10)
+                    .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
+                }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .foregroundStyle(DateTheme.ink)
@@ -329,6 +342,11 @@ struct LivePlanningMapRoot: View {
                 if selected?.origin == .shared { selected = nil }
                 selectedStops = []; stopSelectionListID = nil; guideListToOpen = nil
                 broadenActiveListMap = false
+                if exploreSourceFilter == .friends {
+                    exploreSourceFilter = savedOnly ? .saved : .all
+                }
+            } else if exploreSourceFilter == .saved || exploreSourceFilter.isSocialPlatform {
+                exploreSourceFilter = .friends
             }
         }
         .onChange(of: outing.selectedListID) { _, _ in
@@ -337,9 +355,11 @@ struct LivePlanningMapRoot: View {
         .onChange(of: savedOnly) { _, enabled in
             if enabled {
                 searchPin = nil
-                if exploreSourceFilter.isSocialPlatform {
+                if exploreSourceFilter == .all || exploreSourceFilter.isSocialPlatform {
                     exploreSourceFilter = .saved
                 }
+            } else if exploreSourceFilter == .saved {
+                exploreSourceFilter = .all
             }
         }
         .onChange(of: outing.snapshotRevision) { _, _ in
@@ -459,13 +479,18 @@ struct LivePlanningMapRoot: View {
         switch source {
         case .saved:
             savedOnly = true
+            showsFriends = false
             broadenActiveListMap = false
         case .all:
             savedOnly = false
+            showsFriends = false
+            broadenActiveListMap = false
         case .friends:
             showsFriends = true
         case .threads, .instagram, .xiaohongshu:
             savedOnly = false
+            showsFriends = false
+            broadenActiveListMap = false
         }
     }
 
@@ -1231,11 +1256,27 @@ struct LivePlanningMapRoot: View {
         selected = pin
     }
 
-    private var dock: some View {
+    private var floatingAddButton: some View {
         let isDark = colorScheme == .dark || destination == .saved
-        let fabFill = isDark ? Color(hex: "F5F0FF") : Color(hex: "18151F")
-        let fabInk = isDark ? Color(hex: "18151F") : Color.white
-        return LiveFloatingGlassGroup {
+        return Button {
+            onCapture()
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(DateTheme.canvas)
+                .frame(width: 56, height: 56)
+                .background(DateTheme.ink, in: Circle())
+                .shadow(color: .black.opacity(isDark ? 0.32 : 0.18), radius: 12, y: 5)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: true)
+        .accessibilityLabel(copy("Add place or clue", "新增地點或線索"))
+        .accessibilityIdentifier("live.library.add")
+    }
+
+    private var dock: some View {
+        LiveFloatingGlassGroup {
             HStack(spacing: 12) {
                 bottomTabPill
                 Button {
@@ -1252,24 +1293,6 @@ struct LivePlanningMapRoot: View {
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Savvy AI assistant", "Savvy AI 助理"))
                 .accessibilityIdentifier("live.ai.open")
-            }
-            .overlay(alignment: .bottomTrailing) {
-                Button {
-                    onCapture()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(fabInk)
-                        .frame(width: 56, height: 56)
-                        .background(fabFill, in: Circle())
-                        .shadow(color: .black.opacity(isDark ? 0.32 : 0.18), radius: 12, y: 5)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .savvyPressFeedback(prominent: true)
-                .accessibilityLabel(copy("Add place or clue", "新增地點或線索"))
-                .accessibilityIdentifier("live.library.add")
-                .offset(x: -1, y: -70)
             }
         }
     }

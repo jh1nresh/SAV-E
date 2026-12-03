@@ -91,11 +91,14 @@ top bar and floating Edits-style dock:
   on non-map tabs, and a circular Savvy blush-pink Profile Avatar opening the
   Personal Page with explicit **Share Profile** and **Share Trip** controls).
 - **Bottom floating dock**: Unified 4-tab floating glass capsule (`Trips` /
-  `Saved` / `Explore` / `Memory`), a detached far-right circular **Savvy AI**
-  button (`live.ai.open`) backed by a strictly grounded local query assistant
-  over the user's real saved places (with link capture handoff and zero
-  hallucinated venues), and a floating dark circular `+` FAB (`live.library.add`)
-  anchored directly above the far-right AI circle.
+  `Saved` / `Explore` / `Memory`), defaulting to `Saved` on launch so the
+  primary home stays centered on confirming, saving, and revisiting places per
+  `AGENTS.md`, while Tab 1 organizes confirmed saves by city alongside existing
+  shared lists. A detached far-right circular **Savvy AI** button
+  (`live.ai.open`) opens a strictly grounded local query assistant over the
+  user's real saved places (with link capture handoff and zero hallucinated
+  venues), and a floating dark circular `+` FAB (`live.library.add`) sits
+  directly above the far-right AI circle inside the root safe-area bounds.
 - **Saved top search & filters**: Prominent top search bar directly on the
   Saved page (`live.library.search`) paired with one calm horizontal row for
   Category, Visit Status, and active City chips — removing hidden bottom search

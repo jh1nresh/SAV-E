@@ -439,9 +439,9 @@ struct LivePlanningLibraryView: View {
                     .accessibilityIdentifier("live.filter.category")
                 }
                 if let onSelectStatus {
-                    savedStatusChip(title: copy("All", "全部"), isSelected: status == nil) { onSelectStatus(nil) }
-                    savedStatusChip(title: copy("Want to go", "想去"), isSelected: status == .wantToGo) { onSelectStatus(.wantToGo) }
-                    savedStatusChip(title: copy("Visited", "去過"), isSelected: status == .visited) { onSelectStatus(.visited) }
+                    savedStatusChip(title: copy("All", "全部"), isSelected: status == nil, id: "live.filter.status.all") { onSelectStatus(nil) }
+                    savedStatusChip(title: copy("Want to go", "想去"), isSelected: status == .wantToGo, id: "live.filter.status.wantToGo") { onSelectStatus(.wantToGo) }
+                    savedStatusChip(title: copy("Visited", "去過"), isSelected: status == .visited, id: "live.filter.status.visited") { onSelectStatus(.visited) }
                 }
                 if hasActiveFilters, let onClearFilters {
                     Button(copy("Reset", "清除"), action: onClearFilters)
@@ -454,7 +454,7 @@ struct LivePlanningLibraryView: View {
         }
     }
 
-    private func savedStatusChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func savedStatusChip(title: String, isSelected: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(.semibold))
@@ -465,7 +465,7 @@ struct LivePlanningLibraryView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("live.filter.status")
+        .accessibilityIdentifier(id)
     }
 
     private func copy(_ english: String, _ chinese: String) -> String {
@@ -972,10 +972,10 @@ struct LiveTripsHomeView: View {
                 if isCompletelyEmpty {
                     emptyState
                 } else {
-                    sharedTripsSection
                     if !citySummaries.isEmpty {
                         cityCollectionsSection(citySummaries)
                     }
+                    sharedTripsSection
                 }
             }
             .padding(.top, 8)
@@ -991,7 +991,7 @@ struct LiveTripsHomeView: View {
         VStack(spacing: 16) {
             ZStack {
                 Circle().fill(SaveBrandUI.soft)
-                Image(systemName: "suitcase.fill")
+                Image(systemName: "bookmark.circle.fill")
                     .font(.system(size: 26, weight: .medium))
                     .foregroundStyle(SaveBrandUI.accent)
             }
@@ -999,10 +999,10 @@ struct LiveTripsHomeView: View {
             .accessibilityHidden(true)
 
             VStack(spacing: 6) {
-                Text(copy("Start your first trip", "從第一個旅程開始"))
+                Text(copy("Organize your place lists", "整理你的地點清單"))
                     .font(.system(.title3, design: .rounded, weight: .bold))
-                Text(copy("Create a shared trip list with friends, or add saved places to organize by city.",
-                          "建立共同清單與朋友規劃，或收藏地點自動依城市整理。"))
+                Text(copy("Saved places group automatically by city, or you can create or join a shared list.",
+                          "確認收藏地點後會自動依城市整理，也可以建立或加入共同清單。"))
                     .font(.subheadline)
                     .foregroundStyle(DateTheme.muted)
                     .multilineTextAlignment(.center)
@@ -1010,8 +1010,8 @@ struct LiveTripsHomeView: View {
             }
 
             HStack(spacing: 10) {
-                Button(action: onManageTrips) {
-                    Label(copy("New trip", "建立旅程"), systemImage: "plus")
+                Button(action: onCapture) {
+                    Label(copy("Add clue", "新增線索"), systemImage: "plus")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 18).frame(minHeight: 44)
                         .foregroundStyle(DateTheme.actionInk)
@@ -1019,10 +1019,9 @@ struct LiveTripsHomeView: View {
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
-                .accessibilityIdentifier("live.trips.new")
 
-                Button(action: onCapture) {
-                    Label(copy("Add clue", "新增線索"), systemImage: "link")
+                Button(action: onManageTrips) {
+                    Label(copy("Shared lists", "共同清單"), systemImage: "person.2")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 16).frame(minHeight: 44)
                         .foregroundStyle(DateTheme.ink)
@@ -1031,6 +1030,7 @@ struct LiveTripsHomeView: View {
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
+                .accessibilityIdentifier("live.trips.new")
             }
         }
         .frame(maxWidth: .infinity)
@@ -1041,7 +1041,7 @@ struct LiveTripsHomeView: View {
     private var sharedTripsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(copy("Shared trips", "共同旅程"))
+                Text(copy("Shared lists", "共同清單"))
                     .font(.system(.headline, design: .rounded))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -1061,7 +1061,7 @@ struct LiveTripsHomeView: View {
             if outing.isLoading {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text(copy("Loading shared trips…", "讀取共同旅程…"))
+                    Text(copy("Loading shared lists…", "讀取共同清單…"))
                         .font(.subheadline).foregroundStyle(DateTheme.muted)
                 }
                 .padding(16)
@@ -1076,9 +1076,9 @@ struct LiveTripsHomeView: View {
                             .frame(width: 44, height: 44)
                             .background(SaveBrandUI.soft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(copy("Plan together with friends", "和朋友一起排行程"))
+                            Text(copy("Share a place list", "建立或加入共同清單"))
                                 .font(.subheadline.weight(.semibold))
-                            Text(copy("Create a trip list or join with an invite code", "建立共同清單，或輸入朋友的邀請碼"))
+                            Text(copy("Collect places with friends or join with an invite code", "和朋友整理同份地點清單，或輸入邀請碼"))
                                 .font(.caption).foregroundStyle(DateTheme.muted)
                         }
                         Spacer(minLength: 4)
@@ -1252,22 +1252,50 @@ struct LiveGroundedPlaceAssistant {
     ]
 
     private static let cityTokens: [(LiveCityFilter, [String])] = [
-        (.taipei, ["台北", "臺北", "新北", "基隆", "taipei"]),
-        (.shanghai, ["上海", "shanghai"]),
-        (.beijing, ["北京", "beijing", "peking"])
+        (.taipei, ["台北市", "新北市", "基隆市", "台北", "臺北", "新北", "基隆", "taipei", "keelung"]),
+        (.shanghai, ["上海市", "上海", "shanghai"]),
+        (.beijing, ["北京市", "北京", "beijing", "peking"])
     ]
 
     private static let categoryTokens: [(PlaceCategory, [String])] = [
-        (.cafe, ["咖啡", "咖啡廳", "下午茶", "甜點", "烘焙", "麵包", "cafe", "coffee", "bakery", "dessert"]),
-        (.food, ["美食", "餐廳", "吃", "晚餐", "午餐", "早餐", "早午餐", "拉麵", "火鍋", "小吃", "food", "restaurant", "dinner", "lunch", "brunch", "ramen"]),
-        (.bar, ["酒吧", "微醺", "調酒", "夜生活", "bar", "cocktail", "pub", "wine"]),
-        (.attraction, ["景點", "散步", "展覽", "博物館", "美術館", "公園", "attraction", "sight", "museum", "park"]),
-        (.shopping, ["逛街", "選物", "書店", "購物", "市集", "shopping", "shop", "bookstore", "market"]),
-        (.stay, ["住宿", "飯店", "旅館", "民宿", "酒店", "stay", "hotel"])
+        (.cafe, ["咖啡廳", "咖啡店", "咖啡館", "下午茶", "甜點店", "烘焙坊", "麵包店", "咖啡", "甜點", "烘焙", "麵包",
+                 "coffee shops", "coffee shop", "bakeries", "desserts", "coffees", "cafes", "bakery", "dessert", "coffee", "cafe"]),
+        (.food, ["早午餐", "美食", "餐廳", "晚餐", "午餐", "早餐", "拉麵", "火鍋", "小吃", "吃",
+                 "restaurants", "restaurant", "dinners", "lunches", "brunch", "dinner", "lunch", "ramen", "foods", "food"]),
+        (.bar, ["調酒吧", "酒吧", "微醺", "調酒", "夜生活", "cocktails", "cocktail", "bars", "pubs", "bar", "pub", "wine"]),
+        (.attraction, ["美術館", "博物館", "景點", "散步", "展覽", "公園",
+                       "attractions", "attraction", "museums", "museum", "sights", "sight", "parks", "park"]),
+        (.shopping, ["選物店", "逛街", "選物", "書店", "購物", "市集",
+                     "bookstores", "bookstore", "shopping", "markets", "market", "shops", "shop"]),
+        (.stay, ["住宿", "飯店", "旅館", "民宿", "酒店", "hotels", "hotel", "stays", "stay"])
     ]
 
-    private static let wantTokens = ["想去", "還沒去", "未去", "口袋名單", "want to go", "want", "wishlist", "unvisited"]
-    private static let visitedTokens = ["去過", "已去", "已造訪", "回訪", "visited", "been"]
+    private static let wantTokens = [
+        "還沒去過", "沒有去過", "未去過", "想去", "還沒去", "未去", "口袋名單",
+        "want to go", "unvisited", "wishlist", "want"
+    ]
+    private static let visitedTokens = [
+        "已經去過", "已造訪", "去過", "已去", "回訪",
+        "visited", "been"
+    ]
+
+    private static func consumeMatch(from text: inout String, tokens: [String]) -> Bool {
+        let sortedTokens = tokens.sorted { $0.count > $1.count }
+        for token in sortedTokens {
+            let isASCII = token.unicodeScalars.allSatisfy(\.isASCII)
+            if isASCII {
+                let pattern = "\\b" + NSRegularExpression.escapedPattern(for: token) + "\\b"
+                if let range = text.range(of: pattern, options: .regularExpression) {
+                    text.replaceSubrange(range, with: " ")
+                    return true
+                }
+            } else if let range = text.range(of: token) {
+                text.replaceSubrange(range, with: " ")
+                return true
+            }
+        }
+        return false
+    }
 
     static func evaluate(query: String, in places: [Place]) -> Result {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1282,37 +1310,34 @@ struct LiveGroundedPlaceAssistant {
         var working = lower
         var detectedCity: LiveCityFilter?
         for (city, tokens) in cityTokens {
-            if let hit = tokens.first(where: { working.contains($0) }) {
+            if consumeMatch(from: &working, tokens: tokens) {
                 detectedCity = city
-                working = working.replacingOccurrences(of: hit, with: " ")
                 break
             }
         }
 
         var detectedCategory: PlaceCategory?
         for (category, tokens) in categoryTokens {
-            if let hit = tokens.first(where: { working.contains($0) }) {
+            if consumeMatch(from: &working, tokens: tokens) {
                 detectedCategory = category
-                working = working.replacingOccurrences(of: hit, with: " ")
                 break
             }
         }
 
         var detectedStatus: PlaceStatus?
-        if let hit = wantTokens.first(where: { working.contains($0) }) {
+        if consumeMatch(from: &working, tokens: wantTokens) {
             detectedStatus = .wantToGo
-            working = working.replacingOccurrences(of: hit, with: " ")
-        } else if let hit = visitedTokens.first(where: { working.contains($0) }) {
+        } else if consumeMatch(from: &working, tokens: visitedTokens) {
             detectedStatus = .visited
-            working = working.replacingOccurrences(of: hit, with: " ")
         }
 
-        // Remove common Chinese/English filler particles so structured queries match cleanly.
+        // Remove common Chinese/English filler words so structured queries & starter prompts match cleanly.
         let stopWords: Set<String> = [
             "的", "有", "嗎", "推薦", "找", "查", "幫我", "看看", "哪些", "地方", "地點", "店",
-            "in", "at", "for", "my", "the", "a", "an", "find", "show", "me", "places", "place", "to", "go"
+            "in", "at", "for", "my", "the", "a", "an", "find", "show", "me",
+            "places", "place", "spots", "spot", "favorites", "favorite", "saved", "to", "go"
         ]
-        for filler in ["幫我找", "幫我看", "推薦", "有哪些", "有什麼", "的"] {
+        for filler in ["幫我找", "幫我看", "有哪些", "有什麼", "地點", "地方", "推薦", "的"] {
             working = working.replacingOccurrences(of: filler, with: " ")
         }
         let keywords = working

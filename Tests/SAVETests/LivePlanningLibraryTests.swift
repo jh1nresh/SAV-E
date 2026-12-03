@@ -267,7 +267,20 @@ final class LivePlanningLibraryTests: XCTestCase {
         XCTAssertEqual(taipeiWant.detectedCity, .taipei)
         XCTAssertEqual(taipeiWant.detectedCategory, .cafe)
         XCTAssertEqual(taipeiWant.detectedStatus, .wantToGo)
+        XCTAssertTrue(taipeiWant.keywords.isEmpty)
         XCTAssertEqual(taipeiWant.matches.map(\.id), [taipeiCafeWant.id])
+
+        // Starter prompts and plural/compound terms must consume complete tokens without stray fragments.
+        for starter in ["Unvisited cafes", "還沒去過的咖啡", "台北咖啡廳", "Taipei want to go"] {
+            let res = LiveGroundedPlaceAssistant.evaluate(query: starter, in: places)
+            XCTAssertTrue(res.keywords.isEmpty, "Unexpected residual keywords for \(starter): \(res.keywords)")
+            XCTAssertEqual(res.matches.map(\.id), [taipeiCafeWant.id], "Starter prompt \(starter) should match taipeiCafeWant")
+        }
+        for visitedStarter in ["Visited favorites", "去過的地點", "Shanghai food", "上海美食"] {
+            let res = LiveGroundedPlaceAssistant.evaluate(query: visitedStarter, in: places)
+            XCTAssertTrue(res.keywords.isEmpty, "Unexpected residual keywords for \(visitedStarter): \(res.keywords)")
+            XCTAssertEqual(res.matches.map(\.id), [shanghaiFoodVisited.id], "Starter prompt \(visitedStarter) should match shanghaiFoodVisited")
+        }
 
         let noMatch = LiveGroundedPlaceAssistant.evaluate(query: "北京酒吧", in: places)
         XCTAssertTrue(noMatch.matches.isEmpty)
