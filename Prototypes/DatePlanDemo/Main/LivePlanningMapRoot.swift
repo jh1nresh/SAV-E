@@ -143,7 +143,8 @@ struct LivePlanningMapRoot: View {
         currentSession()
     }
     private var shouldRefreshOuting: Bool {
-        isMounted && scenePhase == .active && (exploreState.showsFriends || destination == .trips || exploreState.sourceFilter == .friends)
+        isMounted && scenePhase == .active
+            && (exploreState.showsFriends || destination == .trips || exploreState.sourceFilter == .friends || teamPresented)
     }
     private var weatherArea: PocketCityForecast.Area? {
         guard isMounted, destination == .map, scenePhase == .active,
@@ -330,7 +331,7 @@ struct LivePlanningMapRoot: View {
                 lifecycleRevision &+= 1
                 guideAccess.invalidate()
                 planOperation?.cancel(); plan.cancel()
-                if destination != .trips { outing.deactivate() }
+                if destination != .trips && !teamPresented { outing.deactivate() }
                 if selected?.origin == .shared { selected = nil }
                 selectedStops = []; stopSelectionListID = nil; guideListToOpen = nil
             }
@@ -1387,7 +1388,7 @@ struct LivePlanningMapRoot: View {
                     ForEach(outing.lists) { list in
                         Button {
                             teamPresented = false
-                            performOutingAction { await outing.selectList(list.id) }
+                            openTripListOnMap(list.id)
                         } label: { HStack { Text(list.title); Spacer(); Text(copy("\(list.itemCount) places", "\(list.itemCount) 個地點")).foregroundStyle(.secondary) } }
                     }
                     if outing.isLoading { ProgressView() }
