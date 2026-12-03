@@ -464,22 +464,41 @@ export async function executePlacePhotoResolve(
           ? { near: { latitude: request.latitude, longitude: request.longitude } }
           : {}),
       });
-      const { matches } = await resolveChinaPlace(chinaReq, {
+      const pickAmapPhoto = (
+        matches: Awaited<ReturnType<typeof resolveChinaPlace>>["matches"],
+      ): string | undefined => {
+        if (request.providerPlaceId) {
+          // Never substitute another branch/business's photo when an exact providerPlaceId was requested.
+          return matches.find((m) => m.id === request.providerPlaceId && m.photoUrls.length > 0)?.photoUrls[0];
+        }
+        return matches.find((m) => m.photoUrls.length > 0)?.photoUrls[0];
+      };
+
+      const firstPass = await resolveChinaPlace(chinaReq, {
         usageAuthorized: true,
         internationalApiKey: amapIntlKey,
         domesticApiKey: amapDomesticKey,
         fetcher: fetchImpl,
         timeoutMs,
       });
-      const preferred =
-        (request.providerPlaceId
-          ? matches.find((m) => m.id === request.providerPlaceId && m.photoUrls.length > 0)
-          : undefined)
-        ?? matches.find((m) => m.photoUrls.length > 0);
-      if (preferred?.photoUrls[0]) {
+      let photoUrl = pickAmapPhoto(firstPass.matches);
+
+      // If international AMap returned matches with empty photoUrls, resolveChinaPlace
+      // stops before querying domestic AMap (v5 show_fields=photos). Retry domestic directly.
+      if (!photoUrl && amapIntlKey && amapDomesticKey && firstPass.matches.length > 0 && firstPass.matches[0]?.coordinateSystem === "WGS84") {
+        const domesticPass = await resolveChinaPlace(chinaReq, {
+          usageAuthorized: true,
+          domesticApiKey: amapDomesticKey,
+          fetcher: fetchImpl,
+          timeoutMs,
+        });
+        photoUrl = pickAmapPhoto(domesticPass.matches);
+      }
+
+      if (photoUrl) {
         resolved = {
           provider: "amap",
-          url: preferred.photoUrls[0],
+          url: photoUrl,
           requiresGoogleAttribution: false,
           attribution: "AMap",
         };

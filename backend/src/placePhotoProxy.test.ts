@@ -240,6 +240,84 @@ test("executePlacePhotoResolve falls back from AMap (no photo) to Google searchT
   assert.equal(tinyCache.size, 2, "LRU cache must never exceed maxEntries");
 });
 
+test("executePlacePhotoResolve never substitutes another branch photo when providerPlaceId has no photo, and retries domestic AMap when international returns empty photos", async () => {
+  // 1. Exact providerPlaceId has empty photos while another branch has a photo -> must NOT borrow other branch's photo.
+  const branchRes = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      locationProvider: "amap",
+      providerPlaceId: "B_TARGET_BRANCH",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "domestic-key" },
+      fetchImpl: async () =>
+        Response.json({
+          status: "1",
+          pois: [
+            { id: "B_TARGET_BRANCH", name: "大壺春(目標分店)", location: "121.4867,31.2359", photos: [] },
+            {
+              id: "B_OTHER_BRANCH",
+              name: "大壺春(其他分店)",
+              location: "121.48,31.23",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/wrong-branch.jpg" }],
+            },
+          ],
+        }),
+    },
+  );
+  assert.equal(branchRes.statusCode, 404, "must not substitute another branch's photo when exact providerPlaceId has none");
+
+  // 2. International AMap returns matches with empty photos -> must retry domestic AMap (v5 show_fields=photos).
+  const hosts: string[] = [];
+  const retryRes = await executePlacePhotoResolve(
+    {
+      name: "大壺春（四川中路店）",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      locationProvider: "amap",
+      providerPlaceId: "B00155LY3Z",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {
+        AMAP_USAGE_AUTHORIZED: "true",
+        AMAP_INTERNATIONAL_WEB_SERVICE_KEY: "intl-key",
+        AMAP_WEB_SERVICE_KEY: "domestic-key",
+      },
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        hosts.push(url.hostname);
+        if (url.hostname === "sg-restapi.opnavi.com") {
+          return Response.json({
+            status: "1",
+            pois: [{ id: "B00155LY3Z", name: "大壺春", location: "121.4867,31.2359", photos: [] }],
+          });
+        }
+        return Response.json({
+          status: "1",
+          pois: [
+            {
+              id: "B00155LY3Z",
+              name: "大壺春",
+              location: "121.4867,31.2359",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/domestic-photo.jpg" }],
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.deepEqual(hosts, ["sg-restapi.opnavi.com", "restapi.amap.com"]);
+  assert.equal(retryRes.statusCode, 200);
+  if (retryRes.statusCode === 200) {
+    assert.equal(retryRes.body.provider, "amap");
+    assert.equal(retryRes.body.url, "https://store.is.autonavi.com/showpic/domestic-photo.jpg");
+  }
+});
+
 test("executePlacePhotoProxy follows validated googleusercontent redirect without leaking API key, blocks SSRF redirects and non-images", async () => {
   const seenRequests: Array<{ url: string; hasApiKey: boolean }> = [];
   const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
