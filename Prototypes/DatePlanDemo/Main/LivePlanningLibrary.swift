@@ -374,12 +374,12 @@ struct LivePlanningLibraryView: View {
                     .accessibilityIdentifier("live.library.review.heading")
                 VStack(alignment: .leading, spacing: 4) {
                     Label(copy("This capture · review before saving", "本次線索 · 確認後才會收藏"), systemImage: "magnifyingglass")
-                        .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                        .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
                     Button(copy("Show all to review", "顯示全部待確認")) {
                         onClearReviewBatch()
                     }
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                        .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                         .accessibilityIdentifier("live.library.review.showAll")
                 }
                 .accessibilityElement(children: .contain)
@@ -387,13 +387,13 @@ struct LivePlanningLibraryView: View {
             }
             if projection.matches.isEmpty {
                 Text(isLoading ? copy("Loading clues…", "載入線索…") : reviewEmptyCopy(projection.emptyState))
-                    .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                    .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("live.library.review.empty")
                 if projection.emptyState == .noSearchMatches {
                     Button(copy("Clear search", "清除搜尋"), action: clearSearch)
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                        .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                         .accessibilityIdentifier("live.library.review.clearSearch")
                 }
             } else {
@@ -423,25 +423,25 @@ struct LivePlanningLibraryView: View {
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
             Image(systemName: places.isEmpty ? "tray" : "magnifyingglass")
-                .font(.system(.title2, design: .rounded)).foregroundStyle(DateTheme.muted)
+                .font(.system(.title2, design: .rounded)).foregroundStyle(EditsPalette.muted)
                 .accessibilityHidden(true)
             Text(places.isEmpty
                  ? copy("Your collection starts here", "從第一個收藏開始")
                  : copy("No matching saved places", "沒有符合的收藏"))
-                .font(.system(.headline, design: .rounded))
+                .font(.system(.headline, design: .rounded)).foregroundStyle(EditsPalette.ink)
             Text(places.isEmpty
                  ? copy("Add a clue from a post or screenshot, then confirm the place.", "從貼文或截圖加入線索，再確認地點。")
                  : copy("Try another keyword or clear the filters above.", "試試其他關鍵字，或清除上方的篩選條件。"))
-                .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
             if !searchText.isEmpty {
                 Button(copy("Clear search", "清除搜尋"), action: clearSearch)
                     .font(.system(.body, design: .rounded, weight: .semibold))
-                    .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                    .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
             }
             if hasActiveFilters, let onClearFilters {
                 Button(copy("Clear filters", "清除篩選"), action: onClearFilters)
                     .font(.system(.body, design: .rounded, weight: .semibold))
-                    .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                    .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                     .accessibilityIdentifier("live.library.clearFilters")
             }
         }
@@ -612,22 +612,22 @@ private struct LiveLibraryReviewRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: state.symbol).font(.system(.title3, design: .rounded))
-                .foregroundStyle(DateTheme.blue).frame(width: 44, height: 44)
-                .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
+                .foregroundStyle(EditsPalette.ink).frame(width: 44, height: 44)
+                .background(EditsPalette.activePill, in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(candidate.name.isEmpty ? language.localized(english: "Untitled clue", traditionalChinese: "未命名線索") : candidate.name)
-                    .font(.system(.headline, design: .rounded))
+                    .font(.system(.headline, design: .rounded)).foregroundStyle(EditsPalette.ink)
                 Text(state.title(language)).font(.system(.caption, design: .rounded, weight: .medium))
-                    .foregroundStyle(DateTheme.blue)
+                    .foregroundStyle(EditsPalette.muted)
                 if !candidate.address.isEmpty {
-                    Text(candidate.address).font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                    Text(candidate.address).font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
                 }
                 if let handle = SaveSourceHandle.resolved(candidate.sourceHandle) {
-                    Text(handle).font(.system(.caption, design: .rounded)).foregroundStyle(DateTheme.muted)
+                    Text(handle).font(.system(.caption, design: .rounded)).foregroundStyle(EditsPalette.muted)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
             Image(systemName: "chevron.right").font(.system(.caption, weight: .semibold))
-                .foregroundStyle(DateTheme.muted).padding(.top, 4).accessibilityHidden(true)
+                .foregroundStyle(EditsPalette.muted).padding(.top, 4).accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
         .padding(16).modifier(LiveLibraryCard()).contentShape(Rectangle())
@@ -803,8 +803,9 @@ struct LivePlanningPassportView: View {
                         .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(copy("Your place archive", "你的地點檔案")).font(.system(.title3, design: .rounded, weight: .bold))
+                                .foregroundStyle(EditsPalette.ink)
                             Text(copy("Saved places, including the ones still on your list.", "已收藏的地方，包含還沒出發的那些。"))
-                                .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                                .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
                         }
                     }
                     let countLayout = dynamicTypeSize.isAccessibilitySize
@@ -830,7 +831,7 @@ struct LivePlanningPassportView: View {
                     }
                     Text(copy("Visited counts reflect your saved status. Private notes are never included when sharing.",
                               "去過數量依收藏標記計算；分享時不會包含你的私人筆記。"))
-                        .font(.system(.caption, design: .rounded)).foregroundStyle(DateTheme.muted)
+                        .font(.system(.caption, design: .rounded)).foregroundStyle(EditsPalette.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
 
@@ -858,7 +859,7 @@ struct LivePlanningPassportView: View {
                     .accessibilityIdentifier("live.passport.account")
             }.padding(.vertical, 8)
         }
-        .scrollIndicators(.hidden).foregroundStyle(DateTheme.ink)
+        .scrollIndicators(.hidden).foregroundStyle(EditsPalette.ink)
         .accessibilityIdentifier("live.passport")
     }
 
@@ -873,7 +874,8 @@ struct LivePlanningPassportView: View {
     private func archiveCount(_ count: Int, title: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(count, format: .number).font(.system(.title, design: .rounded, weight: .bold)).monospacedDigit()
-            Text(title).font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                .foregroundStyle(EditsPalette.ink)
+            Text(title).font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
@@ -1045,7 +1047,7 @@ struct LiveTripsHomeView: View {
             }
             .padding(.top, 8).padding(.bottom, 92)
         }
-        .scrollIndicators(.hidden).foregroundStyle(DateTheme.ink)
+        .scrollIndicators(.hidden).foregroundStyle(EditsPalette.ink)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.trips")
     }
@@ -1058,21 +1060,22 @@ struct LiveTripsHomeView: View {
             }.frame(width: 68, height: 68).accessibilityHidden(true)
             VStack(spacing: 6) {
                 Text(copy("Organize your place lists", "整理你的地點清單")).font(.system(.title3, design: .rounded, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
                 Text(copy("Saved places group automatically by city, or you can create or join a shared list.",
                           "確認收藏地點後會自動依城市整理，也可以建立或加入共同清單。"))
-                    .font(.subheadline).foregroundStyle(DateTheme.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
+                    .font(.subheadline).foregroundStyle(EditsPalette.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
             }
             HStack(spacing: 10) {
                 Button(action: onCapture) {
                     Label(copy("Add clue", "新增線索"), systemImage: "plus")
                         .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 44)
-                        .foregroundStyle(DateTheme.actionInk).background(DateTheme.action, in: Capsule())
+                        .foregroundStyle(Color.white).background(EditsPalette.ink, in: Capsule())
                 }.buttonStyle(.plain).savvyPressFeedback(prominent: true)
                 Button(action: onManageTrips) {
                     Label(copy("Shared lists", "共同清單"), systemImage: "person.2")
                         .font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
-                        .foregroundStyle(DateTheme.ink).background(DateTheme.surface, in: Capsule())
-                        .overlay(Capsule().stroke(DateTheme.ink.opacity(0.08), lineWidth: 1))
+                        .foregroundStyle(EditsPalette.ink).background(EditsPalette.activePill, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
                 }.buttonStyle(.plain).savvyPressFeedback().accessibilityIdentifier("live.trips.new")
             }
         }
@@ -1087,14 +1090,14 @@ struct LiveTripsHomeView: View {
                 Button(action: onManageTrips) {
                     Label(copy("New / Join", "新增・加入"), systemImage: "plus")
                         .font(.caption.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 34)
-                        .foregroundStyle(DateTheme.ink).background(DateTheme.surface, in: Capsule())
-                        .overlay(Capsule().stroke(DateTheme.ink.opacity(0.08), lineWidth: 1))
+                        .foregroundStyle(EditsPalette.ink).background(EditsPalette.activePill, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
                 }.buttonStyle(.plain).savvyPressFeedback().accessibilityIdentifier("live.trips.manage")
             }
             if outing.isLoading {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text(copy("Loading shared lists…", "讀取共同清單…")).font(.subheadline).foregroundStyle(DateTheme.muted)
+                    Text(copy("Loading shared lists…", "讀取共同清單…")).font(.subheadline).foregroundStyle(EditsPalette.muted)
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(LiveLibraryCard())
             } else if outing.lists.isEmpty {
                 LiveActionRowCard(title: copy("Share a place list", "建立或加入共同清單"),
@@ -1355,7 +1358,7 @@ struct LiveGroundedPlaceAssistant {
 struct LiveGroundedAssistantSheet: View {
     let places: [Place]
     let onOpenPlace: (Place) -> Void
-    let onCapture: () -> Void
+    let onCapture: (String?) -> Void
     let onClose: () -> Void
     @State private var prompt = ""
     @FocusState private var inputFocused: Bool
@@ -1399,13 +1402,13 @@ struct LiveGroundedAssistantSheet: View {
                             }
                             LiveActionRowCard(title: copy("Import a post or screenshot", "匯入貼文連結或截圖"),
                                               subtitle: copy("Extract clues to review before adding to Saved", "解析成待確認線索，確認後才加入收藏"),
-                                              icon: "link.badge.plus", action: onCapture)
+                                              icon: "link.badge.plus", action: { onCapture(nil) })
                                 .accessibilityIdentifier("live.ai.capture")
                         } else if let evaluation {
                             Text(evaluation.summary(language: language.language))
                                 .font(.subheadline.weight(.semibold)).accessibilityIdentifier("live.ai.summary")
                             if evaluation.isLinkHandoff {
-                                Button(action: onCapture) {
+                                Button(action: { onCapture(evaluation.query) }) {
                                     Label(copy("Open Add Clue to review link", "前往新增線索並確認連結"), systemImage: "plus.circle.fill")
                                         .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 46)
                                         .foregroundStyle(.white).background(EditsPalette.ink, in: Capsule())

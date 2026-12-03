@@ -244,6 +244,7 @@ struct ContentView: View {
     @State private var didApplyUnplacedCandidateFixture = false
 #endif
     @State private var presentsClipListConfirmation = false
+    @State private var assistantCaptureLink: String? = nil
 
     init(
         incomingPlaceReceipt: Binding<SharedPlaceReceiptDestination?> = .constant(nil),
@@ -381,11 +382,25 @@ struct ContentView: View {
                     guard !usesLiveReviewFixture else { return }
                     isPassportPresented = true
                 },
-                onCapture: { openDrawer(.addLink, tripID: nil) },
+                onCapture: {
+                    assistantCaptureLink = nil
+                    openDrawer(.addLink, tripID: nil)
+                },
+                onCaptureLink: { link in
+                    let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+                    assistantCaptureLink = trimmed.isEmpty ? nil : trimmed
+                    openDrawer(.addLink, tripID: nil)
+                },
                 dependencies: livePlanningDependencies
             )
-            .onChange(of: rootOwner) { _, _ in liveCaptureSession = nil }
-            .onChange(of: rootAuthGeneration) { _, _ in liveCaptureSession = nil }
+            .onChange(of: rootOwner) { _, _ in
+                liveCaptureSession = nil
+                assistantCaptureLink = nil
+            }
+            .onChange(of: rootAuthGeneration) { _, _ in
+                liveCaptureSession = nil
+                assistantCaptureLink = nil
+            }
         } else {
             AuthLoadingView()
         }
@@ -1165,9 +1180,15 @@ struct ContentView: View {
         case .capture:
             SaveCaptureFlowView(
                 tripName: captureTripName,
-                initialText: pendingOnboardingClue,
+                initialText: assistantCaptureLink ?? pendingOnboardingClue,
                 existingPlaces: mapVM.places,
-                onDraftChange: { pendingOnboardingClue = $0 },
+                onDraftChange: { draft in
+                    if assistantCaptureLink != nil {
+                        assistantCaptureLink = draft
+                    } else {
+                        pendingOnboardingClue = draft
+                    }
+                },
                 onImport: { sharedText in
                     try await mapVM.importSharedTextAsReviewCandidates(sharedText)
                 },
@@ -1175,7 +1196,11 @@ struct ContentView: View {
                     try await mapVM.saveImportedPlaces(drafts)
                 },
                 onComplete: { candidateIDs in
-                    pendingOnboardingClue = ""
+                    if assistantCaptureLink != nil {
+                        assistantCaptureLink = nil
+                    } else {
+                        pendingOnboardingClue = ""
+                    }
                     selectedRootTab = .home
                     showCaptureResults(candidateIDs)
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
@@ -1194,10 +1219,12 @@ struct ContentView: View {
                     // Closing is not consent to discard a private clue. Keep it
                     // for the next Add Link tap or app launch without trapping
                     // the user in an immediately re-presented cover.
+                    assistantCaptureLink = nil
                     suppressPendingOnboardingCaptureResume = true
                     fullScreenRoute = nil
                 },
                 onSearchNearby: {
+                    assistantCaptureLink = nil
                     suppressPendingOnboardingCaptureResume = true
                     openMapSearch()
                 }

@@ -22,6 +22,7 @@ struct LivePlanningMapRoot: View {
     let onOpenSaved: (Place) -> Void
     let onOpenAccount: () -> Void
     let onCapture: () -> Void
+    let onCaptureLink: ((String) -> Void)?
     private let currentSession: @MainActor () -> Bool
     @StateObject private var outing: LiveOutingModel
     @StateObject private var plan: LiveRoutePlan
@@ -44,6 +45,7 @@ struct LivePlanningMapRoot: View {
     @State private var assistantPresented = false
     @State private var pendingAssistantPlaceID: UUID?
     @State private var pendingOpenCaptureFromAssistant = false
+    @State private var pendingCaptureLinkFromAssistant: String?
     @State private var discoveryReload = 0
     @State private var camera = MapCameraPosition.region(MKCoordinateRegion(
         center: .init(latitude: 25.04, longitude: 121.54), span: .init(latitudeDelta: 0.07, longitudeDelta: 0.07)))
@@ -78,9 +80,11 @@ struct LivePlanningMapRoot: View {
     init(mapVM: MapViewModel, ownerSubject: String, sessionGeneration: Int,
          onOpenSaved: @escaping (Place) -> Void, onOpenAccount: @escaping () -> Void,
          onCapture: @escaping () -> Void,
+         onCaptureLink: ((String) -> Void)? = nil,
          dependencies: LivePlanningDependencies? = nil) {
         self.mapVM = mapVM; self.ownerSubject = ownerSubject; self.sessionGeneration = sessionGeneration
-        self.onOpenSaved = onOpenSaved; self.onOpenAccount = onOpenAccount; self.onCapture = onCapture
+        self.onOpenSaved = onOpenSaved; self.onOpenAccount = onOpenAccount
+        self.onCapture = onCapture; self.onCaptureLink = onCaptureLink
         _mapSearch = StateObject(wrappedValue: dependencies?.mapSearch ?? LiveMapSearchModel())
         _outing = StateObject(wrappedValue: dependencies?.outing
             ?? LiveOutingModel(ownerSubject: ownerSubject, sessionGeneration: sessionGeneration))
@@ -376,6 +380,7 @@ struct LivePlanningMapRoot: View {
             guard !Task.isCancelled, shouldRefreshOuting, sessionIsCurrent else { return }
             if outing.snapshotRevision == previousSnapshot { plan.cancel(); selectedStops = [] }
         }
+        .preferredColorScheme(.light)
         .tint(DateTheme.blue)
         .sheet(isPresented: $searchPresented, onDismiss: finishSearchSelection) {
             LiveMapSearch(model: mapSearch, region: searchRegion, detent: $searchDetent) { pin in
@@ -412,12 +417,14 @@ struct LivePlanningMapRoot: View {
                     pendingAssistantPlaceID = place.id
                     assistantPresented = false
                 },
-                onCapture: {
+                onCapture: { link in
                     pendingOpenCaptureFromAssistant = true
+                    pendingCaptureLinkFromAssistant = link
                     assistantPresented = false
                 },
                 onClose: { assistantPresented = false }
             )
+            .preferredColorScheme(.light)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .modifier(LivePlaceSheetMaterial())
@@ -441,14 +448,21 @@ struct LivePlanningMapRoot: View {
         assistantPresented = false
         pendingAssistantPlaceID = nil
         pendingOpenCaptureFromAssistant = false
+        pendingCaptureLinkFromAssistant = nil
     }
 
     private func finishAssistantDismissal() {
         if pendingOpenCaptureFromAssistant {
+            let link = pendingCaptureLinkFromAssistant
             pendingOpenCaptureFromAssistant = false
+            pendingCaptureLinkFromAssistant = nil
             pendingAssistantPlaceID = nil
             guard sessionIsCurrent, scenePhase == .active else { return }
-            onCapture()
+            if let link, !link.isEmpty, let onCaptureLink {
+                onCaptureLink(link)
+            } else {
+                onCapture()
+            }
             return
         }
         guard let id = pendingAssistantPlaceID else { return }
@@ -518,6 +532,7 @@ struct LivePlanningMapRoot: View {
                 }
             }
         }
+        .preferredColorScheme(.light)
         .tint(DateTheme.blue)
         .foregroundStyle(DateTheme.ink)
     }
