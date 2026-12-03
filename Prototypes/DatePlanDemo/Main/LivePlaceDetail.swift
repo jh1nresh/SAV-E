@@ -21,6 +21,7 @@ struct LivePlaceDetail: View {
     let onClose: () -> Void
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @StateObject private var information: LivePlaceInformationModel
     @StateObject private var websitePhoto: LiveBusinessWebsitePhotoModel
     @State private var nativeCardPresented = false
@@ -61,9 +62,14 @@ struct LivePlaceDetail: View {
     }
 
     private func loadInformation() async {
-        guard let ownerSubject, let sessionGeneration else { return }
+        async let consensusLookup: Void = consensusStore.fetchMatchIfNeeded(for: pin.place)
+        guard let ownerSubject, let sessionGeneration else {
+            await consensusLookup
+            return
+        }
         websitePhoto.cancel()
         await information.load(pin: pin, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration)
+        await consensusLookup
         guard !Task.isCancelled else { return }
         if displayedPhoto.url != nil { return }
         await websitePhoto.load(website: information.item?.url, ownerSubject: ownerSubject, generation: sessionGeneration)
@@ -75,6 +81,9 @@ struct LivePlaceDetail: View {
                 VStack(alignment: .leading, spacing: 18) {
                     businessPhotos
                     identity
+                    if let resolvedConsensus = pin.canonicalConsensus ?? consensusStore.resolve(for: pin.place) {
+                        UnbiasedConsensusSection(resolved: resolvedConsensus, style: .liveCard)
+                    }
                     if pin.origin != .shared, let ownerSubject, let sessionGeneration {
                         LiveSavedVenuePostsEntry(place: pin.place, ownerSubject: ownerSubject,
                                                 sessionGeneration: sessionGeneration)
@@ -147,7 +156,7 @@ struct LivePlaceDetail: View {
         if pin.place.isMapKitMappable {
             if let onShowPocketCity {
                 Button(action: onShowPocketCity) {
-                    Label(copy("Show in Pocket City", "在 Pocket City 顯示"), systemImage: "map")
+                    Label(copy("Show on Map", "在地圖上顯示"), systemImage: "map")
                         .font(.subheadline.weight(.semibold))
                         .frame(minHeight: 44)
                 }

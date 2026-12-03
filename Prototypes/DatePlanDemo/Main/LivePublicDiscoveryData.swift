@@ -27,11 +27,16 @@ struct LivePublicDiscoveryViewport: Equatable, Sendable {
         guard [latitude, longitude, latitudeSpan, longitudeSpan].allSatisfy(\.isFinite),
               (-90...90).contains(latitude), (-180...180).contains(longitude),
               latitudeSpan > 0, longitudeSpan > 0 else { return nil }
-        func wrap(_ value: Double) -> Double { (value + 540).truncatingRemainder(dividingBy: 360) - 180 }
+        func wrap(_ value: Double, preferPositive180: Bool) -> Double {
+            let shifted = (value + 180).truncatingRemainder(dividingBy: 360)
+            let normalized = (shifted < 0 ? shifted + 360 : shifted) - 180
+            if preferPositive180 && normalized == -180 && value > 0 { return 180 }
+            return normalized == 0 ? 0 : normalized
+        }
         return try? Self(
-            west: longitudeSpan >= 360 ? -180 : wrap(longitude - longitudeSpan / 2),
+            west: longitudeSpan >= 360 ? -180 : wrap(longitude - longitudeSpan / 2, preferPositive180: false),
             south: max(-90, latitude - latitudeSpan / 2),
-            east: longitudeSpan >= 360 ? 180 : wrap(longitude + longitudeSpan / 2),
+            east: longitudeSpan >= 360 ? 180 : wrap(longitude + longitudeSpan / 2, preferPositive180: true),
             north: min(90, latitude + latitudeSpan / 2)
         )
     }
@@ -300,10 +305,15 @@ struct LivePublicDiscoveryPage: Codable, Sendable {
             throw LivePublicDiscoveryValidationError.invalidPage
         }
         var validatedPosts: [LivePublicDiscoveryPost] = []
+        validatedPosts.reserveCapacity(posts.count)
         var verificationDates: [[String]: Date] = [:]
+        verificationDates.reserveCapacity(posts.count)
+        let coverageByPlatform = Dictionary(uniqueKeysWithValues: coverage.map { ($0.platform, $0) })
+        var platformCounts: [String: Int] = [:]
+        for post in posts { platformCounts[post.platform, default: 0] += 1 }
         for post in posts {
-            guard let row = coverage.first(where: { $0.platform == post.platform }), row.status == "connected",
-                  posts.filter({ $0.platform == post.platform }).count <= row.indexedPostCount,
+            guard let row = coverageByPlatform[post.platform], row.status == "connected",
+                  (platformCounts[post.platform] ?? 0) <= row.indexedPostCount,
                   post.visibility == "public", ["explicit_geotag", "reviewed_match"].contains(post.locationEvidence),
                   post.multiVenue == nil || (post.multiVenue == true && post.locationEvidence == "reviewed_match"),
                   LivePublicDiscoveryPolicy.text(post.title, limit: 160, allowEmpty: true),
@@ -553,15 +563,60 @@ private enum LivePublicDiscoveryPolicy {
         return clean
     }
 
+    /// Allocation-free strict RFC 3339 UTC parser (YYYY-MM-DDTHH:MM:SS[.f{1,3}]Z).
+    /// Rejects invalid calendar dates (e.g. Feb 30) without constructing ISO8601DateFormatter.
     static func date(_ value: String) -> Date? {
-        guard value.range(of: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$", options: .regularExpression) != nil else { return nil }
-        let pieces = value.dropLast().split(separator: ".")
-        let fraction = pieces.count == 2 ? String(pieces[1]) : ""
-        let canonical = String(pieces[0]) + "." + fraction + String(repeating: "0", count: 3 - fraction.count) + "Z"
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = formatter.date(from: canonical), formatter.string(from: date) == canonical else { return nil }
-        return date
+        let bytes = Array(value.utf8)
+        let n = bytes.count
+        guard n == 20 || (n >= 22 && n <= 24), bytes[n - 1] == 0x5A, // 'Z'
+              bytes[4] == 0x2D, bytes[7] == 0x2D, bytes[10] == 0x54,  // '-', '-', 'T'
+              bytes[13] == 0x3A, bytes[16] == 0x3A else { return nil } // ':', ':'
+        @inline(__always)
+        func digit(_ i: Int) -> Int? {
+            let b = bytes[i]
+            guard b >= 0x30 && b <= 0x39 else { return nil }
+            return Int(b - 0x30)
+        }
+        @inline(__always)
+        func num2(_ i: Int) -> Int? {
+            guard let a = digit(i), let b = digit(i + 1) else { return nil }
+            return a * 10 + b
+        }
+        guard let y0 = digit(0), let y1 = digit(1), let y2 = digit(2), let y3 = digit(3),
+              let month = num2(5), let day = num2(8),
+              let hour = num2(11), let minute = num2(14), let second = num2(17) else { return nil }
+        let year = y0 * 1000 + y1 * 100 + y2 * 10 + y3
+        guard year >= 1, (1...12).contains(month),
+              (0...23).contains(hour), (0...59).contains(minute), (0...59).contains(second) else { return nil }
+        let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+        let maxDay: Int
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: maxDay = 31
+        case 4, 6, 9, 11: maxDay = 30
+        default: maxDay = isLeap ? 29 : 28
+        }
+        guard day >= 1 && day <= maxDay else { return nil }
+        var millis = 0
+        if n > 20 {
+            guard bytes[19] == 0x2E else { return nil } // '.'
+            let fracCount = n - 21
+            guard (1...3).contains(fracCount) else { return nil }
+            var scale = 100
+            for i in 20..<(n - 1) {
+                guard let d = digit(i) else { return nil }
+                millis += d * scale
+                scale /= 10
+            }
+        }
+        // Howard Hinnant's civil-from-days inverse: days since 1970-01-01.
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let daysSinceEpoch = era * 146_097 + doe - 719_468
+        let seconds = Double(daysSinceEpoch) * 86_400 + Double(hour * 3_600 + minute * 60 + second) + Double(millis) / 1_000
+        return Date(timeIntervalSince1970: seconds)
     }
 
     static func calendarDay(_ value: String) -> Date? {

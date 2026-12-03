@@ -709,8 +709,7 @@ struct SaveInkMapViewportState {
     }
 }
 
-/// One Pocket City surface for saved places, place focus and walking routes.
-/// MapKit supplies route coordinates without replacing the rendered map.
+/// Native 2D MapKit surface for saved places, place focus and walking routes.
 /// Explicit screen/suite fixtures keep `SaveInkWalkMap`.
 struct SaveInkLiveMap: View {
     @Environment(\.appLanguageSettings) private var languageSettings
@@ -726,9 +725,8 @@ struct SaveInkLiveMap: View {
     var onPublicSelect: ((LivePublicDiscoveryPinGroup) -> Void)?
 #endif
 
-    @State private var pocketMapFailed = false
-    @State private var pocketCreditsRequest = 0
-    @State private var pocketCamera = SaveInkMapViewportState()
+    @State private var cameraPosition: MapCameraPosition = .automatic
+    @State private var hasFittedInitialCamera = false
     @StateObject private var routeState = SaveInkMapRouteState()
 
     private var focused: SaveInkPlace? {
@@ -749,48 +747,6 @@ struct SaveInkLiveMap: View {
         }
     }
 
-    private var pocketPins: [PocketCityPin] {
-#if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
-        if publicVenues != nil {
-            return pocketPublicGroups.map { group in
-                let place = group.venues[0].place
-                let name = group.venues.count == 1 ? place.name
-                    : languageSettings.localized(english: "\(group.venues.count) public places", traditionalChinese: "\(group.venues.count) 個公開地點")
-                let label = languageSettings.localized(
-                    english: "\(name) · Public posts", traditionalChinese: "\(name) · 公開貼文"
-                )
-                return PocketCityPin(id: group.id, name: name, label: label,
-                                     latitude: place.latitude, longitude: place.longitude, kind: .post)
-            }
-        }
-#endif
-        return pins.map { pin in
-            PocketCityPin(id: pin.id, name: pin.name,
-                          label: pin.visited
-                            ? languageSettings.localized(english: "\(pin.name), visited", traditionalChinese: "\(pin.name)，去過")
-                            : languageSettings.localized(english: "\(pin.name), saved", traditionalChinese: "\(pin.name)，已收藏"),
-                          latitude: pin.coordinate.latitude, longitude: pin.coordinate.longitude,
-                          kind: pin.visited ? .visited : .saved)
-        }
-    }
-
-    private func selectPocketPin(_ id: String) {
-#if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
-        if publicVenues != nil {
-            if let group = pocketPublicGroups.first(where: { $0.id == id }) { onPublicSelect?(group) }
-            return
-        }
-#endif
-        onSelect(id)
-    }
-
-    private func pocketCameraMoved(_ region: MKCoordinateRegion) {
-        pocketCamera.observe(region)
-#if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
-        reportPublicViewport(region)
-#endif
-    }
-
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
     private var pocketPublicGroups: [LivePublicDiscoveryPinGroup] {
         LivePublicDiscoveryPinGroup.grouping(publicVenues ?? []) { _ in nil }
@@ -802,37 +758,80 @@ struct SaveInkLiveMap: View {
     }
 #endif
 
-    private var pocketRoutes: [PocketCityRoute] {
-        guard showsRoute, let route = routeState.route,
-              let line = PocketCityRoute(MKPolyline(coordinates: route.points, count: route.points.count)) else { return [] }
-        return [line]
-    }
-
     var body: some View {
-        ZStack {
-            if pocketMapFailed {
-                VStack(spacing: 12) {
-                    Text(languageSettings.localized(english: "Couldn't load Pocket City", traditionalChinese: "Pocket City 載入失敗"))
-                    Button(languageSettings.localized(english: "Try again", traditionalChinese: "重試")) {
-                        pocketCamera.retry()
-                        pocketMapFailed = false
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityIdentifier("ink.map.retry")
+        Map(position: $cameraPosition) {
+            if let userCoordinate, CLLocationCoordinate2DIsValid(userCoordinate) {
+                Annotation(languageSettings.localized(english: "My location", traditionalChinese: "我的位置"), coordinate: userCoordinate) {
+                    Circle()
+                        .fill(SaveInkPalette.accent)
+                        .frame(width: 12, height: 12)
+                        .overlay(Circle().stroke(SaveInkPalette.paper, lineWidth: 2))
                 }
-                .font(SaveInkType.aux)
-                .foregroundStyle(SaveInkPalette.ink)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(SaveInkPalette.paper)
-            } else {
-                PocketCitySurface(
-                    pins: pocketPins, viewport: pocketCamera.viewport,
-                    userDot: PocketCityUserDot(userCoordinate, label: languageSettings.localized(english: "My location", traditionalChinese: "我的位置")),
-                    routes: pocketRoutes, creditsRequest: pocketCreditsRequest, allowsRemoteTiles: true,
-                    onSelect: selectPocketPin, onMove: pocketCameraMoved,
-                    onFailure: { pocketMapFailed = true }
-                )
+                .annotationTitles(.hidden)
             }
+
+            if showsRoute, let route = routeState.route, route.points.count >= 2 {
+                MapPolyline(coordinates: route.points)
+                    .stroke(SaveInkPalette.ink, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            }
+
+#if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
+            if publicVenues != nil {
+                ForEach(pocketPublicGroups) { group in
+                    let place = group.venues[0].place
+                    let coord = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
+                    Annotation(place.name, coordinate: coord, anchor: .bottom) {
+                        Button {
+                            onPublicSelect?(group)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "text.bubble.fill")
+                                    .font(.caption2.weight(.semibold))
+                                if group.venues.count > 1 {
+                                    Text("\(group.venues.count)")
+                                        .font(.caption2.weight(.bold))
+                                }
+                            }
+                            .foregroundStyle(SaveInkPalette.paper)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(SaveInkPalette.ink, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .annotationTitles(.hidden)
+                }
+            }
+#endif
+
+            ForEach(pins) { pin in
+                Annotation(pin.name, coordinate: pin.coordinate, anchor: .bottom) {
+                    Button {
+                        onSelect(pin.id)
+                    } label: {
+                        VStack(spacing: 2) {
+                            SaveInkMapPin(visited: pin.visited)
+                                .frame(width: 24, height: 30)
+                            Text(pin.name)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(SaveInkPalette.ink)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(SaveInkPalette.paper.opacity(0.92), in: Capsule())
+                                .overlay(Capsule().stroke(SaveInkPalette.ink.opacity(0.25), lineWidth: 0.8))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .annotationTitles(.hidden)
+            }
+        }
+        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .all, showsTraffic: false))
+        .onMapCameraChange(frequency: .onEnd) { context in
+#if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
+            reportPublicViewport(context.region)
+#endif
         }
         .overlay(alignment: .bottomTrailing) {
             if let travelLabel {
@@ -844,20 +843,6 @@ struct SaveInkLiveMap: View {
                     .background(Capsule().fill(SaveInkPalette.paper))
                     .padding(12)
                     .allowsHitTesting(false)
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if !pocketMapFailed {
-                Button { pocketCreditsRequest &+= 1 } label: {
-                    Image(systemName: "info.circle")
-                        .frame(width: 44, height: 44)
-                        .background(SaveInkPalette.paper, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(SaveInkPalette.ink)
-                .accessibilityLabel(languageSettings.localized(english: "Map credits", traditionalChinese: "地圖來源"))
-                .accessibilityIdentifier("ink.map.credits")
-                .padding(8)
             }
         }
         .frame(height: focusPlaceID == nil && !showsRoute ? 360 : 190)
@@ -918,8 +903,7 @@ struct SaveInkLiveMap: View {
     }
 
     private func fitIfNeeded(force: Bool = false) {
-        // Pin refreshes and location updates must not take over a camera the
-        // user has already moved. Only an explicit new focus reframes it.
+        guard force || !hasFittedInitialCamera else { return }
         var region = SaveInkMapCamera.region(
             around: pins.map(\.coordinate), user: userCoordinate,
             focused: focused.flatMap(Self.coordinate(of:))
@@ -927,10 +911,13 @@ struct SaveInkLiveMap: View {
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
         if region == nil, onPublicViewport != nil { region = publicMapSeedRegion }
 #endif
-        pocketCamera.fit(region, explicit: force)
+        if let region {
+            cameraPosition = .region(region)
+            hasFittedInitialCamera = true
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
-        if let region, pocketCamera.lastRegion == nil { reportPublicViewport(region) }
+            reportPublicViewport(region)
 #endif
+        }
     }
 
     private func loadRoute() async {

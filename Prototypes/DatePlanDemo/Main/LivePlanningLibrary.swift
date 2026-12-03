@@ -16,6 +16,7 @@ struct LivePlanningLibraryView: View {
     let reviewOnly: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @State private var query = ""
     @State private var regionID: String?
     @State private var category: PlaceCategory?
@@ -89,7 +90,6 @@ struct LivePlanningLibraryView: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
-                collectionHeader(collection)
                 if isLoading {
                     ProgressView(copy("Loading saved places…", "載入收藏…"))
                         .font(.system(.subheadline, design: .rounded)).padding(.vertical, 16)
@@ -120,6 +120,7 @@ struct LivePlanningLibraryView: View {
         .foregroundStyle(DateTheme.ink)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.library")
+
     }
 
     private func gallery(_ collection: LiveLibraryCollection) -> some View {
@@ -129,6 +130,8 @@ struct LivePlanningLibraryView: View {
             let bundled: LiveBundledBusinessPhoto?
             if case .business(.bundled(let local)) = source { bundled = local }
             else { bundled = nil }
+            let resolvedConsensus = consensusStore.resolve(for: entry.place)
+            let isChinese = copy("en", "zh") == "zh"
             return SavedGalleryItem(
                 id: entry.id,
                 title: entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name,
@@ -138,7 +141,8 @@ struct LivePlanningLibraryView: View {
                 photoCredit: bundled?.credit, photoSource: bundled?.original,
                 markedVisited: entry.place.status == .visited,
                 photoKindLabel: source.isSavedSource ? copy("Saved source image", "收藏來源圖片")
-                    : source.isPostPreview ? copy("Original post preview image", "原文預覽圖片") : nil)
+                    : source.isPostPreview ? copy("Original post preview image", "原文預覽圖片") : nil,
+                consensusBadge: resolvedConsensus?.compactBadgeLabel(chinese: isChinese))
         }
         return SavedGalleryWall(items: items,
             palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
@@ -155,11 +159,10 @@ struct LivePlanningLibraryView: View {
 
     private func collectionHeader(_ collection: LiveLibraryCollection) -> some View {
         let filtering = regionID != nil || category != nil
-        return HStack(spacing: 8) {
+        return HStack(spacing: 10) {
             Text(copy("Everything", "全部收藏"))
                 .font(.system(.title2, design: .rounded, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 4)
             if !collection.regions.isEmpty || !collection.categories.isEmpty {
                 Menu {
                     Picker(copy("Region", "地區"), selection: $regionID) {
@@ -179,8 +182,8 @@ struct LivePlanningLibraryView: View {
                     }
                 } label: {
                     Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 34, height: 34)
                         .background(DateTheme.soft, in: Circle())
                 }
                 .tint(filtering ? DateTheme.blue : DateTheme.ink)
@@ -188,6 +191,7 @@ struct LivePlanningLibraryView: View {
                 .accessibilityValue(filtering ? copy("Filters active", "已套用篩選") : copy("Showing everything", "顯示全部收藏"))
                 .accessibilityIdentifier("live.library.filter")
             }
+            Spacer(minLength: 4)
         }
     }
 
@@ -466,28 +470,42 @@ struct LiveLibraryCollection {
         let location: String
 
         @MainActor
+        private static var localityCache: [String: (region: Region?, location: String)] = [:]
+
+        @MainActor
         init(place: Place) {
             id = place.id
             self.place = place
             let address = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let cached = Self.localityCache[address] {
+                region = cached.region
+                location = cached.location
+                return
+            }
+            let resolvedRegion: Region?
+            let resolvedLocation: String
             let taiwanAddress = address.replacingOccurrences(of: "臺", with: "台")
             if let municipality = Self.taiwanMunicipality(in: taiwanAddress) {
                 let label = String(taiwanAddress[municipality])
-                region = Region(id: SaveAddressLocality.resolve(label)?.cityID ?? label, name: label)
-                location = Self.locationLabel(label, remainder: taiwanAddress[municipality.upperBound...])
+                resolvedRegion = Region(id: SaveAddressLocality.resolve(label)?.cityID ?? label, name: label)
+                resolvedLocation = Self.locationLabel(label, remainder: taiwanAddress[municipality.upperBound...])
             } else if let area = SaveAddressLocality.resolve(address),
                area.metroKey != nil || area.region != nil || area.country != nil
                 || area.label.last.map({ "市縣县都".contains($0) }) == true {
-                region = Region(id: area.cityID, name: area.label)
+                resolvedRegion = Region(id: area.cityID, name: area.label)
                 if let city = address.range(of: area.label) {
-                    location = Self.locationLabel(area.label, remainder: address[city.upperBound...])
+                    resolvedLocation = Self.locationLabel(area.label, remainder: address[city.upperBound...])
                 } else {
-                    location = area.label
+                    resolvedLocation = area.label
                 }
             } else {
-                region = nil
-                location = address
+                resolvedRegion = nil
+                resolvedLocation = address
             }
+            if Self.localityCache.count >= 2_000 { Self.localityCache.removeAll(keepingCapacity: true) }
+            Self.localityCache[address] = (resolvedRegion, resolvedLocation)
+            region = resolvedRegion
+            location = resolvedLocation
         }
 
         private static func taiwanMunicipality(in address: String) -> Range<String.Index>? {
