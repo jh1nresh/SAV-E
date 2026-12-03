@@ -165,6 +165,108 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertEqual(LivePlaceSourceLink.url(for: try XCTUnwrap(LiveMapPlace.saved(place)))?.host, "example.invalid")
     }
 
+    func testCityTripShareBuilderBuildsValidAppClipLinkAndStripsPrivateNotes() throws {
+        var taipeiPlaces: [Place] = []
+        for idx in 0..<25 {
+            let p = Place(
+                id: UUID(),
+                name: "台北店 \(idx)",
+                address: "台北市大安區永康街\(idx)號",
+                latitude: 25.033 + Double(idx) * 0.0001,
+                longitude: 121.529,
+                googlePlaceId: nil,
+                category: .cafe,
+                status: .wantToGo,
+                rating: nil,
+                note: "PRIVATE_DOOR_CODE_\(idx)",
+                sourceUrl: nil,
+                sourcePlatform: .other,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(idx))
+            )
+            taipeiPlaces.append(p)
+        }
+        XCTAssertNil(LiveCityTripShareBuilder.shareURL(for: .all, places: taipeiPlaces, language: .traditionalChinese))
+        XCTAssertNil(LiveCityTripShareBuilder.shareURL(for: .shanghai, places: taipeiPlaces, language: .traditionalChinese))
+
+        let trip = try XCTUnwrap(LiveCityTripShareBuilder.makeSharedTrip(for: .taipei, places: taipeiPlaces, language: .traditionalChinese))
+        XCTAssertTrue(trip.stops.allSatisfy { $0.note == nil }, "City trip share must never include private notes")
+        let url = try XCTUnwrap(trip.toURL())
+        XCTAssertTrue(url.absoluteString.contains("/trip/"))
+        XCTAssertFalse(url.absoluteString.contains("PRIVATE_DOOR_CODE"))
+
+        // Single-place App Clip link also strips private notes.
+        let placeURL = try XCTUnwrap(SharedPlaceData.from(place: taipeiPlaces[0]).toURL())
+        XCTAssertTrue(placeURL.absoluteString.contains("/p/"))
+        XCTAssertFalse(placeURL.absoluteString.contains("PRIVATE_DOOR_CODE"))
+    }
+
+    func testPlaceDetailGalleryCollectsMultiPhotoURLsDeduplicatesAndEnforcesAttributionProperty() throws {
+        var state: UInt64 = 0xD00D_2090
+        func nextInt(_ upper: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int(state % UInt64(upper))
+        }
+        let apiBase = "https://api.savvy.example"
+        let pool = [
+            "https://store.is.autonavi.com/showpic/a1.jpg",
+            "https://aos-comment.amap.com/p/a2.jpg",
+            "https://places.googleapis.com/v1/places/ChIJ123/photos/PH1/media?maxWidthPx=800",
+            "https://places.googleapis.com/v1/places/ChIJ123/photos/PH2/media?maxWidthPx=800",
+            "https://lh3.googleusercontent.com/p/abc123",
+            "http://store.is.autonavi.com/insecure.jpg",
+            "https://user:pass@store.is.autonavi.com/secret.jpg",
+            "file:///tmp/local.jpg"
+        ]
+
+        // Deterministic multi-photo ordering & Railway proxy rewrite when direct Google key is absent.
+        var multiPlace = fixtures[0]
+        multiPlace.businessPhotoUrls = [pool[0], pool[2], pool[3], pool[0]]
+        let multiItems = LivePlaceDetailGallery.resolveItems(
+            for: multiPlace, hydrated: nil, allowsGooglePhotos: true, hasDirectGoogleKey: false, apiBaseURL: apiBase
+        )
+        XCTAssertEqual(multiItems.count, 3)
+        XCTAssertFalse(multiItems[0].requiresGoogleAttribution)
+        XCTAssertTrue(multiItems[1].requiresGoogleAttribution)
+        XCTAssertTrue(multiItems[2].requiresGoogleAttribution)
+        if case .proxied(let proxyURL) = multiItems[1].kind {
+            XCTAssertEqual(proxyURL.path, "/v0/places/photo")
+        } else {
+            XCTFail("Expected Google v1 photo to rewrite to Railway proxy when direct key is absent")
+        }
+
+        // 100-trial seeded property test verifying max-6 cap, deduplication, HTTPS/credential safety, and attribution.
+        for trial in 0..<100 {
+            var p = fixtures[0]
+            let count = nextInt(10)
+            p.businessPhotoUrls = (0..<count).map { _ in pool[nextInt(pool.count)] }
+            let allowsGoogle = (trial % 2 == 0)
+            let items = LivePlaceDetailGallery.resolveItems(
+                for: p, hydrated: nil, allowsGooglePhotos: allowsGoogle, hasDirectGoogleKey: false, apiBaseURL: apiBase
+            )
+            XCTAssertLessThanOrEqual(items.count, LivePlaceDetailGallery.maxGalleryPhotos)
+            XCTAssertEqual(Set(items.map(\.id)).count, items.count, "Gallery items must be deduplicated")
+            for item in items {
+                if !allowsGoogle { XCTAssertFalse(item.requiresGoogleAttribution) }
+                switch item.kind {
+                case .remote(let url), .proxied(let url):
+                    XCTAssertEqual(url.scheme?.lowercased(), "https")
+                    XCTAssertNil(url.user)
+                    XCTAssertNil(url.password)
+                case .bundled, .socialImage:
+                    break
+                }
+            }
+        }
+    }
+
     func testFriendsMapComponentLightAndDark() async throws {
         let json = #"""
         [{"id":"11111111-1111-4111-8111-111111111111","name":"測試咖啡店","address":"測試街1號","latitude":25.03,"longitude":121.54,"coordinate_system":"WGS84","location_provider":"apple_maps","category":"cafe","status":"visited","stars":null,"caption":null,"shared_at":"2026-11-14T10:00:00Z","author_id":"fixture-a","author_name":"名字非常長的測試朋友小安","author_handle":null,"author_avatar_url":null,"visible_to_followers":true},

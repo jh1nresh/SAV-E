@@ -129,14 +129,14 @@ struct LivePlanningMapRoot: View {
         LiveMapPinScope.resolve(
             saved: saved,
             discovery: discovery.page?.venues.compactMap(LiveMapPlace.discovery) ?? [],
-            friendEntries: friendEntries,
-            groupPlaces: groupPlaces,
+            friendEntries: [],
+            groupPlaces: [],
             savedPlaces: mapVM.places,
             searchPin: searchPin,
             savedOnly: exploreState.savedOnly,
-            showsFriends: exploreState.showsFriends,
-            hasActiveCollaborativeList: outing.selectedListID != nil,
-            broadenActiveList: exploreState.broadenActiveList,
+            showsFriends: false,
+            hasActiveCollaborativeList: false,
+            broadenActiveList: false,
             city: cityFilter,
             category: savedCategory,
             status: statusFilter,
@@ -147,8 +147,7 @@ struct LivePlanningMapRoot: View {
         currentSession()
     }
     private var shouldRefreshOuting: Bool {
-        isMounted && scenePhase == .active
-            && (exploreState.showsFriends || destination == .trips || exploreState.sourceFilter == .friends || teamPresented)
+        false
     }
     private var weatherArea: PocketCityForecast.Area? {
         guard isMounted, destination == .map, scenePhase == .active,
@@ -297,9 +296,6 @@ struct LivePlanningMapRoot: View {
                 destination = .mosey
             }
 
-            if args.contains("--map-mode-group") {
-                exploreState.select(.friends)
-            }
             if args.contains("--map-mode-personal") {
                 exploreState.setSavedOnly(true)
             } else if args.contains("--map-mode-explore")
@@ -555,8 +551,8 @@ struct LivePlanningMapRoot: View {
         ZStack {
             realMap
             VStack(spacing: 12) {
-                if destination == .map {
-                    exploreSourceStrip
+                if destination == .map, (savedCategory != nil || statusFilter != nil) {
+                    activeMapFilterChipRow
                 }
                 Spacer(minLength: 0)
                 if destination == .map {
@@ -564,16 +560,7 @@ struct LivePlanningMapRoot: View {
                         Spacer()
                         mapControls
                     }
-                    .padding(.bottom, exploreState.showsFriends ? 0 : 66)
-                }
-                if exploreState.showsFriends {
-                    outingPanel.frame(maxHeight: (groupPlaces.isEmpty && !canShowPlan)
-                                      ? min(240, height * 0.35)
-                                      : (canShowPlan ? min(height * 0.64, max(0, height - 260))
-                                                     : height * 0.51))
-                        .padding(18)
-                        .background { LiveMapPanelGlass() }
-                        .padding(.bottom, 66)
+                    .padding(.bottom, 66)
                 }
             }
             // The root safeAreaInset already reserves the dock height.
@@ -581,41 +568,66 @@ struct LivePlanningMapRoot: View {
         }
     }
 
-    private var exploreSourceStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(LiveExploreSourceFilter.allCases) { option in
-                    let isSelected = exploreState.sourceFilter == option
-                    Button {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                            exploreState.select(option)
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: option.symbol)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(option.title(language: language.language))
-                                .font(.system(size: 12, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 11)
-                        .frame(height: 32)
-                        .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
-                        .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.94), in: Capsule())
-                        .overlay(Capsule().stroke(Color.black.opacity(isSelected ? 0 : 0.06), lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-                        .contentShape(Capsule())
+    private var activeMapFilterChipRow: some View {
+        HStack(spacing: 8) {
+            if let category = savedCategory {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        savedCategory = nil
                     }
-                    .buttonStyle(.plain)
-                    .savvyPressFeedback()
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier("live.explore.source.\(option.rawValue)")
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: category.iconName)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(category.displayName(language: language.language))
+                            .font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.8))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(EditsPalette.ink, in: Capsule())
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                 }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Clear \(category.displayName(language: .english)) filter",
+                                         "清除 \(category.displayName(language: .traditionalChinese)) 篩選"))
+                .accessibilityIdentifier("live.map.filter.category.clear")
             }
-            .padding(.vertical, 2)
+            if let status = statusFilter {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        statusFilter = nil
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: status == .visited ? "checkmark.circle.fill" : "heart.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(status == .visited ? copy("Visited", "去過") : copy("Want to go", "想去"))
+                            .font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.8))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(EditsPalette.ink, in: Capsule())
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Clear visit status filter", "清除造訪狀態篩選"))
+                .accessibilityIdentifier("live.map.filter.status.clear")
+            }
+            Spacer(minLength: 0)
         }
+        .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.explore.sources")
+        .accessibilityIdentifier("live.map.activeFilters")
     }
 
     private var pageSwipe: some Gesture {
@@ -684,9 +696,9 @@ struct LivePlanningMapRoot: View {
 
     private var realMap: some View {
         LiveInteractiveMapSurface(
-            position: $camera, pins: pins, routes: canShowPlan ? plan.routes : [], isInteractive: mapCanSelect,
-            activePinID: selected?.id, friends: (exploreState.showsFriends || exploreState.sourceFilter == .friends) ? friendEntries : [],
-            publicVenues: exploreState.wantsDiscovery(hasSelectedList: outing.selectedListID != nil) ? (discovery.page?.venues ?? []) : [],
+            position: $camera, pins: pins, routes: [], isInteractive: mapCanSelect,
+            activePinID: selected?.id, friends: [],
+            publicVenues: exploreState.wantsDiscovery(hasSelectedList: false) ? (discovery.page?.venues ?? []) : [],
             savedVenueKeys: savedVenueKeys,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
             onSelect: selectMapPin,
@@ -807,9 +819,6 @@ struct LivePlanningMapRoot: View {
                 ShareLink(item: profileSummary, subject: Text(copy("My Savvy Map", "我的 Savvy 地圖"))) {
                     Label(copy("Share profile", "分享個人檔案"), systemImage: "person.crop.circle")
                 }
-                Button { teamPresented = true } label: {
-                    Label(copy("Manage & share lists", "管理與分享共同清單"), systemImage: "person.2")
-                }
             }
             if hasActiveScopeFilters {
                 Button(role: .destructive) { clearFilters() } label: {
@@ -863,22 +872,6 @@ struct LivePlanningMapRoot: View {
                           ? copy("Visited", "去過")
                           : (statusFilter == .wantToGo ? copy("Want to go", "想去") : copy("Visit status", "想去・去過")),
                           systemImage: statusFilter == .visited ? "checkmark.circle.fill" : "bookmark")
-                }
-            }
-            if destination == .trips || destination == .map {
-                Section(copy("Shared lists", "共同清單")) {
-                    ForEach(outing.lists) { list in
-                        Button { openTripListOnMap(list.id) } label: {
-                            if exploreState.showsFriends && outing.selectedListID == list.id {
-                                Label(list.title, systemImage: "checkmark")
-                            } else {
-                                Text(list.title)
-                            }
-                        }
-                    }
-                    Button { teamPresented = true } label: {
-                        Label(copy("Manage shared lists…", "管理共同清單…"), systemImage: "person.2")
-                    }
                 }
             }
             if hasActiveScopeFilters {
@@ -936,8 +929,10 @@ struct LivePlanningMapRoot: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
                     .background(EditsPalette.ink, in: Capsule())
-                    .offset(x: 2, y: 1)
+                    .offset(x: 4, y: -3)
             }
+            .padding(.top, 3).padding(.trailing, 4)
+            .frame(minHeight: 42)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -949,26 +944,16 @@ struct LivePlanningMapRoot: View {
 
     private var headerShareMenu: some View {
         let profileSummary = LiveProfileShareSummary.text(places: mapVM.places, language: language.language)
-        return Menu {
-            ShareLink(item: profileSummary, subject: Text(copy("My Savvy Map", "我的 Savvy 地圖"))) {
-                Label(copy("Share profile", "分享個人檔案"), systemImage: "person.crop.circle")
-            }
-            if let shareURL = outing.shareURL {
-                ShareLink(item: shareURL, subject: Text(outing.selectedTitle)) {
-                    Label(copy("Share active list link", "分享目前清單連結"), systemImage: "link")
-                }
-            }
-            Button { teamPresented = true } label: {
-                Label(copy("Manage & share lists", "管理與分享共同清單"), systemImage: "person.2")
-            }
-        } label: {
+        return ShareLink(item: profileSummary, subject: Text(copy("My Savvy Map", "我的 Savvy 地圖"))) {
             Image(systemName: "square.and.arrow.up")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(EditsPalette.ink)
                 .frame(width: 36, height: 36)
                 .contentShape(Circle())
         }
-        .accessibilityLabel(copy("Share profile or list", "分享個人檔案或清單"))
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel(copy("Share profile", "分享個人檔案"))
         .accessibilityIdentifier("live.header.share")
     }
 
@@ -1057,31 +1042,15 @@ struct LivePlanningMapRoot: View {
     }
 
     private var layerControl: some View {
-        let showsFriendsBinding = Binding(
-            get: { exploreState.showsFriends },
-            set: { exploreState.setShowsFriends($0) }
-        )
-        let broadenBinding = Binding(
-            get: { exploreState.broadenActiveList },
-            set: { exploreState.setBroadenActiveList($0) }
-        )
         let savedOnlyBinding = Binding(
             get: { exploreState.savedOnly },
             set: { exploreState.setSavedOnly($0) }
         )
         return Menu {
-            Toggle(isOn: showsFriendsBinding) {
-                Label(copy("Friends", "朋友"), systemImage: "person.2.fill")
-            }.accessibilityIdentifier("live.mode.group")
-            if exploreState.showsFriends, outing.selectedListID != nil {
-                Toggle(isOn: broadenBinding) {
-                    Label(copy("Include saved & Explore", "同時顯示收藏與探索"), systemImage: "map")
-                }.accessibilityIdentifier("live.mode.broadenList")
-            }
             Toggle(isOn: savedOnlyBinding) {
                 Label(copy("Saved only", "只看收藏"), systemImage: "bookmark.fill")
             }.accessibilityIdentifier("live.mode.personal")
-            if exploreState.wantsDiscovery(hasSelectedList: outing.selectedListID != nil) {
+            if exploreState.wantsDiscovery(hasSelectedList: false) {
                 if discovery.unavailable || discovery.paginationFailed {
                     Button(copy("Reload posts", "重新載入貼文")) { discoveryReload &+= 1 }
                 } else if discovery.page?.nextCursor != nil {
@@ -1099,10 +1068,7 @@ struct LivePlanningMapRoot: View {
                 .contentShape(Circle())
         }
         .accessibilityLabel(copy("Map layers", "地圖圖層"))
-        .accessibilityValue([isActiveListIsolated ? copy("List only", "只看共同清單")
-                                                  : (exploreState.savedOnly ? copy("Saved only", "只看收藏") : copy("Explore", "探索")),
-                             exploreState.showsFriends ? copy("Friends", "朋友") : nil]
-            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(exploreState.savedOnly ? copy("Saved only", "只看收藏") : copy("Explore", "探索"))
         .accessibilityIdentifier("live.map.layers")
         .menuOrder(.fixed)
     }
@@ -1369,7 +1335,7 @@ struct LivePlanningMapRoot: View {
                     selected = nil
                 }
             },
-            onShowOnMap: {
+            onShowOnMap: destination == .map ? nil : {
                 guard sessionIsCurrent else { return }
                 selected = nil
                 if pin.origin == .search { searchPin = pin }
@@ -1383,10 +1349,8 @@ struct LivePlanningMapRoot: View {
                 item.name = pin.place.name
                 item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
             },
-            onAddToOuting: exploreState.showsFriends && outing.selectedListID != nil ? {
-                performOutingAction({ await outing.add(pin.listPayload) }, after: { selected = nil })
-            } : nil,
-            canAddToOuting: outing.canEditSelected && !outing.isWorking,
+            onAddToOuting: nil,
+            canAddToOuting: false,
             onClose: { selected = nil },
             onChangeVisitStatus: pin.origin == .saved ? owned.map { place in
                 { status in updateVisitStatus(status, placeID: place.id) }

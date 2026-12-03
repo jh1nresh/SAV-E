@@ -517,7 +517,7 @@ struct LivePlanningLibraryView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 2)
+            .padding(.vertical, 6)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.filter.category")
@@ -854,15 +854,6 @@ struct LivePlanningPassportView: View {
                         ShareLink(item: shareSummary, subject: Text(copy("My Savvy Map", "我的 Savvy 地圖"))) {
                             shareButtonLabel(copy("Share profile", "分享個人檔案"), icon: "square.and.arrow.up", prominent: true)
                         }.buttonStyle(.plain).accessibilityIdentifier("live.passport.shareProfile")
-                        if let activeTripShareURL {
-                            ShareLink(item: activeTripShareURL, subject: Text(activeTripTitle ?? copy("Savvy List", "Savvy 共同清單"))) {
-                                shareButtonLabel(copy("Share list", "分享清單"), icon: "link", prominent: false)
-                            }.buttonStyle(.plain).accessibilityIdentifier("live.passport.shareTrip")
-                        } else if let onManageTrips {
-                            Button(action: onManageTrips) {
-                                shareButtonLabel(copy("Share list", "分享清單"), icon: "person.2", prominent: false)
-                            }.buttonStyle(.plain).savvyPressFeedback().accessibilityIdentifier("live.passport.shareTrip")
-                        }
                     }
                     Text(copy("Visited counts reflect your saved status. Private notes are never included when sharing.",
                               "去過數量依收藏標記計算；分享時不會包含你的私人筆記。"))
@@ -876,13 +867,6 @@ struct LivePlanningPassportView: View {
                                       icon: "tray.full", iconTint: SaveBrandUI.accent, iconFill: SaveBrandUI.soft,
                                       action: onOpenReviewInbox)
                         .accessibilityIdentifier("live.passport.review")
-                }
-                if let onManageTrips {
-                    LiveActionRowCard(title: copy("Shared lists & invites", "共同清單與邀請連結"),
-                                      subtitle: activeTripTitle.map { copy("Active: \($0)", "目前清單：\($0)") }
-                                        ?? copy("Create a shared list or share an invite link", "建立共同清單或產生邀請連結"),
-                                      icon: "suitcase.fill", action: onManageTrips)
-                        .accessibilityIdentifier("live.passport.trips")
                 }
                 LiveActionRowCard(title: copy("Open saved places", "查看收藏"),
                                   subtitle: copy("Browse every place in your collection", "查看你存下的每個地方"),
@@ -1046,7 +1030,43 @@ struct LiveTripCitySummary: Identifiable, Equatable {
     }
 }
 
-/// Tab 1 (`旅程` / Lists): organizes real confirmed saves by city alongside existing shared lists.
+/// Privacy-safe App Clip trip link builder for city collections.
+/// Never exports private notes, and shrinks stop count until the encoded URL fits
+/// cleanly inside `ShareRoutePayloadLimits`.
+enum LiveCityTripShareBuilder {
+    static func makeSharedTrip(for city: LiveCityFilter, places: [Place], language: AppLanguage) -> SharedTripData? {
+        guard city != .all else { return nil }
+        let cityName = city.displayName(language: language)
+        let matching = places
+            .filter { city.matches(place: $0) && $0.hasValidCoordinate }
+            .sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id.uuidString < $1.id.uuidString }
+        guard !matching.isEmpty else { return nil }
+        for limit in [20, 12, 8, 5, 3, 1] {
+            let stops = matching.prefix(limit).enumerated().map { idx, place in
+                SharedTripData.SharedStop(
+                    id: place.id.uuidString,
+                    name: place.name,
+                    address: place.address,
+                    lat: place.latitude,
+                    lng: place.longitude,
+                    time: nil,
+                    note: nil,
+                    day: 1,
+                    order: idx
+                )
+            }
+            let trip = SharedTripData(name: cityName, city: cityName, stops: stops)
+            if trip.toURL() != nil { return trip }
+        }
+        return nil
+    }
+
+    static func shareURL(for city: LiveCityFilter, places: [Place], language: AppLanguage) -> URL? {
+        makeSharedTrip(for: city, places: places, language: language)?.toURL()
+    }
+}
+
+/// Tab 1 (`旅程` / Lists): organizes real confirmed saves by city with App Clip trip sharing.
 @MainActor
 struct LiveTripsHomeView: View {
     let places: [Place]
@@ -1063,7 +1083,7 @@ struct LiveTripsHomeView: View {
 
     var body: some View {
         let citySummaries = LiveTripCitySummary.build(from: places)
-        let isEmpty = outing.lists.isEmpty && citySummaries.isEmpty && !outing.isLoading && !isLoadingPlaces
+        let isEmpty = citySummaries.isEmpty && !isLoadingPlaces
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if pendingReviewCount > 0 {
@@ -1076,8 +1096,7 @@ struct LiveTripsHomeView: View {
                 if isEmpty {
                     emptyState
                 } else {
-                    if !citySummaries.isEmpty { cityCollectionsSection(citySummaries) }
-                    sharedListsSection
+                    cityCollectionsSection(citySummaries)
                 }
             }
             .padding(.top, 8).padding(.bottom, 92)
@@ -1096,75 +1115,17 @@ struct LiveTripsHomeView: View {
             VStack(spacing: 6) {
                 Text(copy("Organize your place lists", "整理你的地點清單")).font(.system(.title3, design: .rounded, weight: .bold))
                     .foregroundStyle(EditsPalette.ink)
-                Text(copy("Saved places group automatically by city, or you can create or join a shared list.",
-                          "確認收藏地點後會自動依城市整理，也可以建立或加入共同清單。"))
+                Text(copy("Saved places group automatically by city so you can browse or share a trip link.",
+                          "確認收藏地點後會自動依城市整理，隨時可瀏覽或分享行程連結。"))
                     .font(.subheadline).foregroundStyle(EditsPalette.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
             }
-            HStack(spacing: 10) {
-                Button(action: onCapture) {
-                    Label(copy("Add clue", "新增線索"), systemImage: "plus")
-                        .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 44)
-                        .foregroundStyle(Color.white).background(EditsPalette.ink, in: Capsule())
-                }.buttonStyle(.plain).savvyPressFeedback(prominent: true)
-                Button(action: onManageTrips) {
-                    Label(copy("Shared lists", "共同清單"), systemImage: "person.2")
-                        .font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
-                        .foregroundStyle(EditsPalette.ink).background(EditsPalette.activePill, in: Capsule())
-                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
-                }.buttonStyle(.plain).savvyPressFeedback().accessibilityIdentifier("live.trips.new")
-            }
+            Button(action: onCapture) {
+                Label(copy("Add clue", "新增線索"), systemImage: "plus")
+                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 44)
+                    .foregroundStyle(Color.white).background(EditsPalette.ink, in: Capsule())
+            }.buttonStyle(.plain).savvyPressFeedback(prominent: true)
         }
         .frame(maxWidth: .infinity).padding(.vertical, 52).padding(.horizontal, 20)
-    }
-
-    private var sharedListsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(copy("Shared lists", "共同清單")).font(.system(.headline, design: .rounded)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button(action: onManageTrips) {
-                    Label(copy("New / Join", "新增・加入"), systemImage: "plus")
-                        .font(.caption.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 34)
-                        .foregroundStyle(EditsPalette.ink).background(EditsPalette.activePill, in: Capsule())
-                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
-                }.buttonStyle(.plain).savvyPressFeedback().accessibilityIdentifier("live.trips.manage")
-            }
-            if outing.isLoading {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(copy("Loading shared lists…", "讀取共同清單…")).font(.subheadline).foregroundStyle(EditsPalette.muted)
-                }.padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(LiveLibraryCard())
-            } else if outing.lists.isEmpty {
-                LiveActionRowCard(title: copy("Share a place list", "建立或加入共同清單"),
-                                  subtitle: copy("Collect places with friends or join with an invite code", "和朋友整理同份地點清單，或輸入邀請碼"),
-                                  icon: "person.2.fill",
-                                  action: onManageTrips)
-                    .accessibilityIdentifier("live.trips.createCard")
-            } else {
-                ForEach(outing.lists) { list in
-                    let isSelected = outing.selectedListID == list.id
-                    collectionRow(
-                        title: list.title,
-                        subtitle: copy("\(list.itemCount) places", "\(list.itemCount) 個地點"),
-                        icon: "map.fill",
-                        iconTint: isSelected ? .white : EditsPalette.ink,
-                        iconFill: isSelected ? EditsPalette.ink : EditsPalette.activePill,
-                        onPrimary: { onOpenListOnMap(list.id) }
-                    ) {
-                        if isSelected, let shareURL = outing.shareURL {
-                            ShareLink(item: shareURL, subject: Text(list.title)) {
-                                trailingCircleIcon("square.and.arrow.up", tint: EditsPalette.ink)
-                            }.buttonStyle(.plain).accessibilityLabel(copy("Share \(list.title)", "分享 \(list.title)"))
-                        } else {
-                            Button(action: onManageTrips) {
-                                trailingCircleIcon("square.and.arrow.up", tint: EditsPalette.muted)
-                            }.buttonStyle(.plain).accessibilityLabel(copy("Share or manage \(list.title)", "分享或管理 \(list.title)"))
-                        }
-                    }
-                    .accessibilityIdentifier("live.trips.list.\(list.id.uuidString)")
-                }
-            }
-        }
     }
 
     private func cityCollectionsSection(_ summaries: [LiveTripCitySummary]) -> some View {
@@ -1172,6 +1133,7 @@ struct LiveTripsHomeView: View {
             Text(copy("By city", "城市收藏")).font(.system(.headline, design: .rounded)).accessibilityAddTraits(.isHeader)
             ForEach(summaries) { summary in
                 let cityName = summary.city.displayName(language: language.language)
+                let tripURL = LiveCityTripShareBuilder.shareURL(for: summary.city, places: places, language: language.language)
                 collectionRow(
                     title: cityName,
                     subtitle: copy("\(summary.totalCount) saved · \(summary.wantToGoCount) want to go · \(summary.visitedCount) visited",
@@ -1179,9 +1141,19 @@ struct LiveTripsHomeView: View {
                     icon: "building.2.fill", iconTint: EditsPalette.ink, iconFill: EditsPalette.activePill,
                     onPrimary: { onOpenCityOnMap(summary.city) }
                 ) {
-                    Button { onOpenCityInSaved(summary.city) } label: {
-                        trailingCircleIcon("bookmark", tint: EditsPalette.ink)
-                    }.buttonStyle(.plain).accessibilityLabel(copy("View \(cityName) in Saved", "在收藏查看 \(cityName)"))
+                    HStack(spacing: 8) {
+                        if let tripURL {
+                            ShareLink(item: tripURL, subject: Text(cityName)) {
+                                trailingCircleIcon("square.and.arrow.up", tint: EditsPalette.ink)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(copy("Share \(cityName) trip", "分享 \(cityName) 行程連結"))
+                            .accessibilityIdentifier("live.trips.city.share.\(summary.city.rawValue)")
+                        }
+                        Button { onOpenCityInSaved(summary.city) } label: {
+                            trailingCircleIcon("bookmark", tint: EditsPalette.ink)
+                        }.buttonStyle(.plain).accessibilityLabel(copy("View \(cityName) in Saved", "在收藏查看 \(cityName)"))
+                    }
                 }
                 .accessibilityIdentifier("live.trips.city.\(summary.city.rawValue)")
             }
