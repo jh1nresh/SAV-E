@@ -302,7 +302,9 @@ struct LivePlanningLibraryView: View {
     }
 
     private func editsPhotoGrid(_ collection: LiveLibraryCollection) -> some View {
-        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        let columns = dynamicTypeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         return ScrollView {
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(collection.matches) { entry in
@@ -319,6 +321,20 @@ struct LivePlanningLibraryView: View {
     private func editsPhotoCard(_ entry: LiveLibraryCollection.Entry) -> some View {
         let title = entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name
         let isVisited = entry.place.status == .visited
+        let coverSource = LiveSavedPlaceCoverSource.resolve(entry.place)
+        let sourceImageLabel: String? = if coverSource.isPostPreview {
+            copy("Original post preview", "原文預覽圖片")
+        } else if coverSource.isSavedSource {
+            copy("Saved source image", "收藏來源圖片")
+        } else {
+            nil
+        }
+        let accessibilitySummary = [
+            title,
+            entry.location.isEmpty ? nil : entry.location,
+            sourceImageLabel,
+            isVisited ? copy("Visited", "去過") : copy("Want to go", "想去"),
+        ].compactMap { $0 }.joined(separator: language.language == .traditionalChinese ? "，" : ", ")
         return Button { onOpen(entry.place) } label: {
             Color.clear
                 .aspectRatio(3.0 / 4.0, contentMode: .fit)
@@ -331,9 +347,24 @@ struct LivePlanningLibraryView: View {
                         startPoint: .center, endPoint: .bottom
                     )
                 }
+                .overlay(alignment: .topLeading) {
+                    if let sourceImageLabel {
+                        Label(sourceImageLabel, systemImage: "link")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.56), in: Capsule())
+                            .padding(.leading, 8)
+                            .padding(.top, 8)
+                            .padding(.trailing, 40)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     Image(systemName: isVisited ? "checkmark.circle.fill" : "bookmark.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 24, height: 24)
                         .background(.black.opacity(0.42), in: Circle())
@@ -343,15 +374,16 @@ struct LivePlanningLibraryView: View {
                 .overlay(alignment: .bottomLeading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
-                            .lineLimit(2)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                             .multilineTextAlignment(.leading)
                         if !entry.location.isEmpty {
                             Text(entry.location)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.80))
-                                .lineLimit(1)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.84))
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                .multilineTextAlignment(.leading)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -362,7 +394,7 @@ struct LivePlanningLibraryView: View {
         }
         .buttonStyle(.plain)
         .savvyPressFeedback()
-        .accessibilityLabel("\(title), \(isVisited ? copy("Visited", "去過") : copy("Want to go", "想去"))")
+        .accessibilityLabel(accessibilitySummary)
         .accessibilityIdentifier("live.library.place.\(entry.id.uuidString)")
     }
 

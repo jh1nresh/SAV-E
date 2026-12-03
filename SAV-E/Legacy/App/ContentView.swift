@@ -383,12 +383,13 @@ struct ContentView: View {
                     isPassportPresented = true
                 },
                 onCapture: {
-                    assistantCaptureLink = nil
                     openDrawer(.addLink, tripID: nil)
                 },
                 onCaptureLink: { link in
                     let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
-                    assistantCaptureLink = trimmed.isEmpty ? nil : trimmed
+                    if !trimmed.isEmpty {
+                        assistantCaptureLink = trimmed
+                    }
                     openDrawer(.addLink, tripID: nil)
                 },
                 dependencies: livePlanningDependencies
@@ -1184,7 +1185,7 @@ struct ContentView: View {
                 existingPlaces: mapVM.places,
                 onDraftChange: { draft in
                     if assistantCaptureLink != nil {
-                        assistantCaptureLink = draft
+                        assistantCaptureLink = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
                     } else {
                         pendingOnboardingClue = draft
                     }
@@ -1219,12 +1220,10 @@ struct ContentView: View {
                     // Closing is not consent to discard a private clue. Keep it
                     // for the next Add Link tap or app launch without trapping
                     // the user in an immediately re-presented cover.
-                    assistantCaptureLink = nil
                     suppressPendingOnboardingCaptureResume = true
                     fullScreenRoute = nil
                 },
                 onSearchNearby: {
-                    assistantCaptureLink = nil
                     suppressPendingOnboardingCaptureResume = true
                     openMapSearch()
                 }
