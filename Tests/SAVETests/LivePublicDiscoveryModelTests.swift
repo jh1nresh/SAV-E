@@ -126,6 +126,27 @@ final class LivePublicDiscoveryModelTests: XCTestCase {
         model.clear()
     }
 
+    func testFreshTaipeiSnapshotWithZeroMatchesOutsideTaipeiQueriesLiveBackendAndFallsBackOffline() async throws {
+        let now = Date()
+        let taipeiSnapshot = try snapshot(generated: now.addingTimeInterval(-60))
+        let shanghaiViewport = try LivePublicDiscoveryViewport(west: 121.35, south: 31.10, east: 121.60, north: 31.35)
+
+        // When online, a fresh Taipei snapshot with 0 matches in Shanghai queries the live backend.
+        let liveOnline = SnapshotFallbackBackend(page: try Self.page(now: now, title: "Live Shanghai post"))
+        let onlineBackend = BundledTaipeiPublicDiscoveryBackend(snapshot: taipeiSnapshot, fallback: liveOnline, now: { now })
+        let livePage = try await onlineBackend.fetchPublicDiscovery(viewport: shanghaiViewport, cursor: nil)
+        XCTAssertEqual(liveOnline.calls.count, 1)
+        XCTAssertEqual(livePage.posts.first?.title, "Live Shanghai post")
+
+        // When offline, it degrades gracefully to the valid empty snapshot page instead of throwing.
+        let liveOffline = SnapshotFallbackBackend(page: try Self.page(now: now), fails: true)
+        let offlineBackend = BundledTaipeiPublicDiscoveryBackend(snapshot: taipeiSnapshot, fallback: liveOffline, now: { now })
+        let emptyFallback = try await offlineBackend.fetchPublicDiscovery(viewport: shanghaiViewport, cursor: nil)
+        XCTAssertEqual(liveOffline.calls.count, 1)
+        XCTAssertTrue(emptyFallback.posts.isEmpty)
+        _ = try emptyFallback.validated(at: now, viewport: shanghaiViewport)
+    }
+
     private func snapshot(generated: Date, count: Int = 1) throws -> LivePublicDiscoveryLocalSnapshot {
         let parser = ISO8601DateFormatter(); parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let stamp = parser.string(from: generated)

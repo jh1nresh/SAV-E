@@ -1023,18 +1023,12 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
 
     func fetchPublicDiscovery(viewport: LivePublicDiscoveryViewport, cursor: String?,
                               venue: LivePublicDiscoveryVenueKey?) async throws -> LivePublicDiscoveryPage {
-#if SAVVY_PUBLIC_DISCOVERY_BACKEND
         guard let path = Self.publicDiscoveryPostsPath(viewport: viewport, cursor: cursor, venue: venue) else {
             throw SupabaseError.invalidResponse("Invalid map bounds")
         }
         let data = try await request(path: path, additionalHeaders: LivePublicDiscoveryVenueKey.requestHeaders)
         guard data.count <= 6 * 1_024 * 1_024 else { throw SupabaseError.invalidResponse("Discovery response too large") }
         return try JSONDecoder().decode(LivePublicDiscoveryPage.self, from: data)
-#else
-        // The existing server may resolve or create a profile for an unknown
-        // authenticated route. Leave Explore unavailable until its read route ships.
-        throw SupabaseError.notConfigured
-#endif
     }
 
     static func publicDiscoveryPostsPath(viewport: LivePublicDiscoveryViewport, cursor: String?,
@@ -1053,6 +1047,15 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         return components.string
     }
 #endif
+
+    func queryAssistant(_ payload: SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse {
+        let body = try JSONEncoder().encode(payload)
+        let data = try await request(path: "/v0/assistant/query", method: "POST", body: body)
+        guard data.count <= 256 * 1_024 else {
+            throw SupabaseError.invalidResponse("Assistant response too large")
+        }
+        return try JSONDecoder().decode(SaveAssistantQueryResponse.self, from: data)
+    }
 
     // Explicit follower posts, independent of the owner's private place memory.
     func fetchSharedPosts(mine: Bool, filter: SharedPostFilter, cursor: String?) async throws -> SharedPlacePostsPage {
@@ -1365,7 +1368,8 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         accountDeletionSession: (generation: Int, owner: String)? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         let isSocialRequest = ["/v0/friend-ratings", "/v0/shared-posts", "/v0/passports", "/v0/social-profile", "/v0/follows", "/v0/followers", "/v0/discovery/posts"].contains { path.hasPrefix($0) }
-        let sessionBound = isSocialRequest || path.hasPrefix("/v0/analysis")
+        let isAssistantRequest = path == "/v0/assistant/query"
+        let sessionBound = isSocialRequest || isAssistantRequest || path.hasPrefix("/v0/analysis")
             || path.hasPrefix("/v0/entitlements/") || path == "/v0/usage/quota"
         let friendSession: (Int, String?)?
         if accountDeletionSession != nil {
@@ -1385,8 +1389,9 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         }
 
         var request = URLRequest(url: url)
-        if isSocialRequest { request.cachePolicy = .reloadIgnoringLocalCacheData }
+        if isSocialRequest || isAssistantRequest { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.httpMethod = method
+        if isAssistantRequest { request.timeoutInterval = 8 }
         if path.hasPrefix("/v0/analysis") { request.timeoutInterval = path.hasSuffix("/extract-place-clues") ? 90 : 8 }
         // Public video recovery includes a bounded download and frame analysis.
         if path.hasPrefix("/memory/captures/"), path.hasSuffix("/search-recovery") {
@@ -2866,4 +2871,36 @@ struct SaveReviewDuplicateGroup: Decodable, Identifiable {
         case savedPlaceIDs = "saved_place_ids"
         case reason
     }
+}
+
+struct SaveAssistantPlaceInput: Codable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let address: String?
+    let city: String?
+    let category: String?
+    let status: String
+    let note: String?
+}
+
+struct SaveAssistantQueryRequest: Codable, Equatable, Sendable {
+    let query: String
+    let locale: String
+    let city: String?
+    let places: [SaveAssistantPlaceInput]
+}
+
+struct SaveAssistantTaxiCard: Codable, Equatable, Sendable {
+    let placeId: String
+    let localName: String
+    let localAddress: String
+}
+
+struct SaveAssistantQueryResponse: Codable, Equatable, Sendable {
+    let answer: String
+    let matchedPlaceIds: [String]
+    let detectedUrl: String?
+    let taxiCard: SaveAssistantTaxiCard?
+    let mode: String
+    let model: String?
 }

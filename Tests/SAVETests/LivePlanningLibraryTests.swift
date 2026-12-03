@@ -549,7 +549,7 @@ final class LivePlanningLibraryTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(transitionCount, 1_056)
+        XCTAssertEqual(transitionCount, LiveExploreSourceFilter.allCases.count * 16 * (LiveExploreSourceFilter.allCases.count + 5))
     }
 
     /// Deterministic property test over 250 randomized pin sets & extreme spans verifying:
@@ -715,6 +715,283 @@ final class LivePlanningLibraryTests: XCTestCase {
                 // Newlines inside place names must be collapsed so share output has <= 3 clean lines.
                 XCTAssertLessThanOrEqual(text.components(separatedBy: "\n").count, 3)
             }
+        }
+    }
+
+    /// Seeded property test over 200 randomized adversarial backend responses verifying:
+    /// 1) Request builder bounds places <= 200, query <= 600, and serializes want_to_go/visited accurately.
+    /// 2) Sanitizer NEVER admits any matchedPlaceId or taxiCard.placeId outside the user's real saved places.
+    /// 3) Duplicate IDs are deduplicated, matches capped <= 12, non-http(s) URLs rejected, empty answers replaced.
+    func testAssistantClientGroundingAndBoundingInvariantsAcross200RandomResponses() throws {
+        var rng = SeededRNG(state: 0xA157_2026)
+
+        // 1) Request bounding & active-city prioritization when > 200 places exist.
+        let largePlaces: [Place] = (0..<245).map { idx in
+            let isShanghai = idx >= 210
+            var p = savedPlace(
+                name: isShanghai ? "上海店 \(idx)" : "台北店 \(idx)",
+                address: isShanghai ? "上海市徐匯區武康路\(idx)號" : "台北市大安區永康街\(idx)號",
+                lat: isShanghai ? 31.21 : 25.03,
+                lon: isShanghai ? 121.44 : 121.53,
+                category: PlaceCategory.allCases[idx % PlaceCategory.allCases.count],
+                status: idx % 2 == 0 ? .wantToGo : .visited
+            )
+            p.createdAt = Date(timeIntervalSince1970: 1_800_000_000 + Double(idx))
+            return p
+        }
+        let oversizedQuery = String(repeating: "上海咖啡", count: 250) // 1,000 chars
+        let req = try XCTUnwrap(LiveGroundedAssistantClient.buildRequest(
+            query: "   \(oversizedQuery)   ",
+            places: largePlaces,
+            language: .traditionalChinese,
+            activeCity: .shanghai
+        ))
+        XCTAssertEqual(req.query.count, LiveGroundedAssistantClient.maxQueryLength)
+        XCTAssertEqual(req.locale, "zh-Hant")
+        XCTAssertEqual(req.city, "Shanghai")
+        XCTAssertEqual(req.places.count, LiveGroundedAssistantClient.maxPlaces)
+        XCTAssertTrue(req.places.allSatisfy { $0.status == "want_to_go" || $0.status == "visited" })
+        // Active city places (35 Shanghai places) must be prioritized before non-Shanghai places.
+        XCTAssertEqual(req.places.prefix(35).filter { $0.city == "Shanghai" }.count, 35)
+        XCTAssertNil(LiveGroundedAssistantClient.buildRequest(
+            query: "   \n\t  ", places: largePlaces, language: .english, activeCity: .all
+        ))
+
+        // 2) Defense-in-depth grounding sanitizer across 200 randomized adversarial responses.
+        let corpus: [Place] = (0..<18).map { i in
+            savedPlace(
+                name: "Saved Spot \(i)",
+                address: i % 2 == 0 ? "台北市大安區仁愛路\(i)號" : "上海市靜安區南京西路\(i)號",
+                lat: i % 2 == 0 ? 25.035 : 31.225,
+                lon: i % 2 == 0 ? 121.545 : 121.455,
+                category: PlaceCategory.allCases[i % PlaceCategory.allCases.count],
+                status: i % 3 == 0 ? .visited : .wantToGo
+            )
+        }
+        let realIDs = Set(corpus.map(\.id))
+        let badURLs: [String?] = [
+            nil, "", "   ", "javascript:alert(1)", "file:///etc/passwd",
+            "ftp://example.com/post", "https://user:pass@instagram.com/p/abc/",
+            "https://www.instagram.com/p/ValidPost123/",
+            "http://example.com/place"
+        ]
+
+        for trial in 0..<200 {
+            let candidateCount = rng.int(in: 0..<30)
+            var rawIDs: [String] = []
+            for _ in 0..<candidateCount {
+                switch rng.int(in: 0..<5) {
+                case 0:
+                    rawIDs.append(corpus[rng.int(in: 0..<corpus.count)].id.uuidString)
+                case 1:
+                    rawIDs.append("  \(corpus[rng.int(in: 0..<corpus.count)].id.uuidString.lowercased())  ")
+                case 2:
+                    rawIDs.append(UUID().uuidString) // Hallucinated UUID
+                case 3:
+                    rawIDs.append("invented-venue-\(rng.next())") // Non-UUID forgery
+                default:
+                    rawIDs.append("")
+                }
+            }
+
+            let taxiCard: SaveAssistantTaxiCard?
+            switch rng.int(in: 0..<4) {
+            case 0:
+                taxiCard = nil
+            case 1:
+                let valid = corpus[rng.int(in: 0..<corpus.count)]
+                taxiCard = SaveAssistantTaxiCard(
+                    placeId: rng.int(in: 0..<2) == 0 ? valid.id.uuidString.lowercased() : valid.id.uuidString,
+                    localName: rng.int(in: 0..<4) == 0 ? "   " : valid.name,
+                    localAddress: rng.int(in: 0..<4) == 0 ? "" : valid.address
+                )
+            case 2:
+                // Forged taxi card pointing at a non-existent place ID.
+                taxiCard = SaveAssistantTaxiCard(
+                    placeId: UUID().uuidString,
+                    localName: "Hallucinated Bistro",
+                    localAddress: "999 Fake Road"
+                )
+            default:
+                taxiCard = SaveAssistantTaxiCard(placeId: "not-a-place", localName: "X", localAddress: "Y")
+            }
+
+            let lang: AppLanguage = trial % 2 == 0 ? .english : .traditionalChinese
+            let answerText = rng.int(in: 0..<4) == 0 ? "   \n  " : String(repeating: "A", count: rng.int(in: 1..<800))
+            let response = SaveAssistantQueryResponse(
+                answer: answerText,
+                matchedPlaceIds: rawIDs,
+                detectedUrl: badURLs[rng.int(in: 0..<badURLs.count)],
+                taxiCard: taxiCard,
+                mode: trial % 3 == 0 ? "gemini" : "fallback",
+                model: "gemini-2.5-flash"
+            )
+            let local = LiveGroundedPlaceAssistant.evaluate(query: "cafe", in: corpus)
+            let sanitized = LiveGroundedAssistantClient.sanitize(
+                response: response, against: corpus, language: lang, fallback: local
+            )
+
+            // Strict grounding invariant: zero hallucinated places ever admitted.
+            XCTAssertTrue(Set(sanitized.matches.map(\.id)).isSubset(of: realIDs),
+                          "Sanitizer admitted hallucinated place ID on trial \(trial)")
+            XCTAssertEqual(sanitized.matches.count, Set(sanitized.matches.map(\.id)).count,
+                           "Sanitizer failed to deduplicate matchedPlaceIds on trial \(trial)")
+            XCTAssertLessThanOrEqual(sanitized.matches.count, LiveGroundedAssistantClient.maxReturnedMatches)
+
+            // Strict taxi-card grounding invariant.
+            if let card = sanitized.taxiCard {
+                XCTAssertTrue(realIDs.contains(card.place.id))
+                XCTAssertFalse(card.localName.isEmpty)
+                XCTAssertFalse(card.localAddress.isEmpty)
+            }
+
+            // Strict URL scheme invariant.
+            if let urlStr = sanitized.detectedURL {
+                let comps = URLComponents(string: urlStr)
+                XCTAssertTrue(["http", "https"].contains(comps?.scheme?.lowercased() ?? ""))
+                XCTAssertNil(comps?.user)
+                XCTAssertNil(comps?.password)
+            }
+
+            // Answer is always non-empty and bounded.
+            XCTAssertFalse(sanitized.answer.isEmpty)
+            XCTAssertLessThanOrEqual(sanitized.answer.count, LiveGroundedAssistantClient.maxQueryLength)
+        }
+    }
+
+    func testAssistantClientOfflineTimeoutFallbackAndCancellation() async throws {
+        let taipeiCafe = savedPlace(
+            name: "Fika Fika Cafe", address: "台北市中山區伊通街33號",
+            lat: 25.051, lon: 121.534, category: .cafe, status: .wantToGo
+        )
+        let shanghaiFood = savedPlace(
+            name: "人和館", address: "上海市徐匯區肇嘉浜路407號",
+            lat: 31.2016, lon: 121.4601, category: .food, status: .visited
+        )
+        let places = [taipeiCafe, shanghaiFood]
+
+        // 1) Offline / timeout / server errors seamlessly fall back to local deterministic grounding.
+        let failures: [Error] = [
+            URLError(.notConnectedToInternet),
+            URLError(.timedOut),
+            SupabaseError.notConfigured
+        ]
+        for error in failures {
+            let reply = try await LiveGroundedAssistantClient.resolve(
+                query: "台北想去咖啡",
+                places: places,
+                language: .traditionalChinese,
+                activeCity: .taipei,
+                remote: { _ in throw error }
+            )
+            XCTAssertEqual(reply.source, .localFallback)
+            XCTAssertEqual(reply.matches.map(\.id), [taipeiCafe.id])
+            XCTAssertNil(reply.taxiCard)
+        }
+
+        // 2) Cancellation must propagate cleanly (never masked as a fallback reply).
+        do {
+            _ = try await LiveGroundedAssistantClient.resolve(
+                query: "台北咖啡",
+                places: places,
+                language: .traditionalChinese,
+                activeCity: .taipei,
+                remote: { _ in throw CancellationError() }
+            )
+            XCTFail("Expected CancellationError to propagate")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        // 3) Valid Gemini response preserves grounded matches, taxi card, and verified URL.
+        let liveReply = try await LiveGroundedAssistantClient.resolve(
+            query: "給我人和館的司機地址卡",
+            places: places,
+            language: .traditionalChinese,
+            activeCity: .shanghai,
+            remote: { request in
+                XCTAssertEqual(request.city, "Shanghai")
+                XCTAssertEqual(request.locale, "zh-Hant")
+                return SaveAssistantQueryResponse(
+                    answer: "這是「人和館」的司機地址卡，可直接給師傅看或複製貼到滴滴。",
+                    matchedPlaceIds: [shanghaiFood.id.uuidString, UUID().uuidString],
+                    detectedUrl: nil,
+                    taxiCard: SaveAssistantTaxiCard(
+                        placeId: shanghaiFood.id.uuidString,
+                        localName: "人和館",
+                        localAddress: "上海市徐匯區肇嘉浜路407號"
+                    ),
+                    mode: "gemini",
+                    model: "gemini-2.5-flash"
+                )
+            }
+        )
+        XCTAssertEqual(liveReply.source, .gemini)
+        XCTAssertEqual(liveReply.matches.map(\.id), [shanghaiFood.id])
+        XCTAssertEqual(liveReply.taxiCard?.place.id, shanghaiFood.id)
+        XCTAssertEqual(liveReply.taxiCard?.localAddress, "上海市徐匯區肇嘉浜路407號")
+    }
+
+    func testExploreSourceFilterSupportsAllSevenPlatforms() throws {
+        let sevenPlatforms: [(filter: LiveExploreSourceFilter, key: String, url: String)] = [
+            (.threads, "threads", "https://www.threads.com/@fixture/post/PostA"),
+            (.instagram, "instagram", "https://www.instagram.com/p/PostB/"),
+            (.xiaohongshu, "xiaohongshu", "https://www.xiaohongshu.com/explore/abcdef0123456789abcdef01"),
+            (.youtube, "youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            (.tiktok, "tiktok", "https://www.tiktok.com/@foodie/video/7321000000000000001"),
+            (.douyin, "douyin", "https://www.douyin.com/video/7321000000000000002"),
+            (.x, "x", "https://x.com/foodie_tw/status/1850000000000000001")
+        ]
+
+        var spoofedPlace = savedPlace(
+            name: "Spoofed Host", address: "台北市大安區忠孝東路1號",
+            lat: 25.04, lon: 121.55, category: .food, status: .wantToGo
+        )
+        spoofedPlace.sourceUrl = "https://evil-x.com/foodie/status/123"
+        let spoofedPin = try XCTUnwrap(LiveMapPlace.saved(spoofedPlace))
+        XCTAssertFalse(LiveExploreSourceFilter.x.matches(pin: spoofedPin))
+
+        for entry in sevenPlatforms {
+            XCTAssertTrue(entry.filter.isSocialPlatform)
+            XCTAssertEqual(entry.filter.socialPlatformKey, entry.key)
+            XCTAssertFalse(LiveExploreSourceFilter.shortBadge(for: entry.key, language: .english).isEmpty)
+            XCTAssertFalse(LiveExploreSourceFilter.shortBadge(for: entry.key, language: .traditionalChinese).isEmpty)
+            XCTAssertNotEqual(LiveExploreSourceFilter.symbol(for: entry.key), "link")
+            XCTAssertFalse(LivePublicDiscoverySummary.platformName(entry.key).isEmpty)
+
+            let publicPin = try XCTUnwrap(LiveMapPlace.discovery(LivePublicDiscoveryVenue(
+                id: "apple_maps:venue-\(entry.key)",
+                place: LivePublicDiscoveryPlace(
+                    provider: "apple_maps", providerPlaceID: "venue-\(entry.key)",
+                    name: "Venue \(entry.key)", address: "台北市大安區永康街10號",
+                    latitude: 25.033, longitude: 121.529, coordinateSystem: "WGS84", category: "food"
+                ),
+                posts: [LivePublicDiscoveryPost(
+                    id: "\(entry.key):id1", platform: entry.key, sourceURL: entry.url,
+                    authorName: "Author", authorHandle: "author", title: "Title",
+                    publishedAt: nil, verifiedAt: "2026-11-14T12:00:00Z",
+                    visibility: "public", locationEvidence: "reviewed_match", cover: nil,
+                    place: LivePublicDiscoveryPlace(
+                        provider: "apple_maps", providerPlaceID: "venue-\(entry.key)",
+                        name: "Venue \(entry.key)", address: "台北市大安區永康街10號",
+                        latitude: 25.033, longitude: 121.529, coordinateSystem: "WGS84", category: "food"
+                    )
+                )]
+            )))
+            XCTAssertTrue(entry.filter.matches(pin: publicPin), "Filter \(entry.key) should match its public pin")
+            for other in sevenPlatforms where other.filter != entry.filter {
+                XCTAssertFalse(other.filter.matches(pin: publicPin),
+                               "Filter \(other.key) must not match \(entry.key) public pin")
+            }
+
+            var saved = savedPlace(
+                name: "Saved \(entry.key)", address: "台北市大安區永康街11號",
+                lat: 25.034, lon: 121.530, category: .food, status: .wantToGo
+            )
+            saved.sourceUrl = entry.url
+            saved.sourcePlatform = entry.filter.sourcePlatform ?? .other
+            let savedPin = try XCTUnwrap(LiveMapPlace.saved(saved))
+            XCTAssertTrue(entry.filter.matches(pin: savedPin), "Filter \(entry.key) should match its saved pin")
         }
     }
 
