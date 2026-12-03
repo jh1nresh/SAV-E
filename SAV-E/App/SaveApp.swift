@@ -1160,8 +1160,6 @@ private enum AuthEditsPalette {
     static let muted = Color(hex: "6E6E73")
     static let hairline = Color.black.opacity(0.08)
     static let divider = Color(hex: "E5E5EA")
-    static let blushFill = Color(hex: "FCDDEA")
-    static let blushInk = Color(hex: "4F43B9")
 }
 
 private struct AccountAccessView: View {
@@ -1280,7 +1278,7 @@ struct AuthLoadingView: View {
 #if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
         GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: 8) {
                     SaveInkEntryBrand(usesBrandTint: true)
                     Group {
                         if showsOpeningAnimation {
@@ -1344,25 +1342,14 @@ private struct SaveInkEntryBrand: View {
     var usesBrandTint = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                Circle().fill(AuthEditsPalette.blushFill)
-                Text("S")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundStyle(AuthEditsPalette.blushInk)
-            }
-            .frame(width: 38, height: 38)
-            .overlay(Circle().stroke(AuthEditsPalette.blushInk.opacity(0.14), lineWidth: 0.75))
-            .accessibilityHidden(true)
-
-            Text("Savvy")
-                .font(.system(size: 26, weight: .bold))
-                .tracking(-0.4)
-                .foregroundStyle(AuthEditsPalette.ink)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Savvy")
-        .accessibilityAddTraits(.isHeader)
+        Image("SavvyWordmark")
+            .renderingMode(usesBrandTint ? .template : .original)
+            .resizable()
+            .foregroundStyle(SaveBrandUI.brand)
+            .scaledToFit()
+            .frame(width: 164)
+            .accessibilityLabel("Savvy")
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
