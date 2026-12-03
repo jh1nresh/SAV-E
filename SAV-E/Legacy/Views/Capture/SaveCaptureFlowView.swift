@@ -18,8 +18,16 @@ struct SaveCaptureFlowView: View {
     let onComplete: ([UUID]) -> Void
     let onCancel: () -> Void
     let onSearchNearby: () -> Void
+    var resolveSingleCandidate: (([UUID]) -> PlaceReviewCandidate?)? = nil
+    var onConfirmSingleCandidate: ((PlaceReviewCandidate) async throws -> Place)? = nil
+    var onSavedSinglePlace: ((Place) -> Void)? = nil
+    var onDeferSingleCandidate: (([UUID]) -> Void)? = nil
     @State private var sharedText = ""
     @State private var isAnalyzing = false
+    @State private var pendingSingleCandidate: PlaceReviewCandidate?
+    @State private var pendingSingleCandidateIDs: [UUID] = []
+    @State private var isConfirmingSinglePlace = false
+    @State private var singlePlaceHandled = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var isPhotoPickerPresented = false
     @State private var isReadingPhoto = false
@@ -73,7 +81,7 @@ struct SaveCaptureFlowView: View {
                 captureStack
             }
         }
-        .interactiveDismissDisabled(isAnalyzing)
+        .interactiveDismissDisabled(isAnalyzing || isConfirmingSinglePlace)
         .presentationDetents([Self.raisedMediumDetent, .large], selection: $detent)
         .presentationDragIndicator(.visible)
         .presentationBackground(Appearance.paper)
@@ -109,15 +117,20 @@ struct SaveCaptureFlowView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        inputField
-                            .padding(.top, SaveSpace.md)
-
-                        optionRows
-                            .padding(.top, SaveSpace.md)
-
-                        if let recentSavedPlace {
-                            recentSaveCard(recentSavedPlace)
+                        if let candidate = pendingSingleCandidate {
+                            singlePlaceConfirmCard(candidate)
                                 .padding(.top, SaveSpace.md)
+                        } else {
+                            inputField
+                                .padding(.top, SaveSpace.md)
+
+                            optionRows
+                                .padding(.top, SaveSpace.md)
+
+                            if let recentSavedPlace {
+                                recentSaveCard(recentSavedPlace)
+                                    .padding(.top, SaveSpace.md)
+                            }
                         }
 
                         if isReadingPhoto {
@@ -139,23 +152,31 @@ struct SaveCaptureFlowView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
 
-                // Keep Save as a real sibling. A bottom `safeAreaInset`
-                // painted over Import file so the in-sheet Postal swap
-                // never ran (run 40041793245 hierarchy: both frames
-                // at y≈746 on the half-screen detent).
-                captureSaveBar
+                if pendingSingleCandidate == nil {
+                    // Keep Save as a real sibling. A bottom `safeAreaInset`
+                    // painted over Import file so the in-sheet Postal swap
+                    // never ran (run 40041793245 hierarchy: both frames
+                    // at y≈746 on the half-screen detent).
+                    captureSaveBar
+                }
             }
             .padding(.horizontal, SaveLayout.screenMargin)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Appearance.contentBackground.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(action: onCancel) {
+                    Button {
+                        if pendingSingleCandidate != nil {
+                            deferSinglePlaceConfirmation()
+                        } else {
+                            onCancel()
+                        }
+                    } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Appearance.ink)
                     }
-                    .disabled(isAnalyzing)
+                    .disabled(isAnalyzing || isConfirmingSinglePlace)
                     .accessibilityLabel(localized("Close capture", "關閉新增線索"))
                 }
             }
@@ -410,7 +431,7 @@ struct SaveCaptureFlowView: View {
         }
     }
 
-    private var isBusy: Bool { isAnalyzing || isReadingPhoto }
+    private var isBusy: Bool { isAnalyzing || isReadingPhoto || isConfirmingSinglePlace }
 
 #if DEBUG
     private var forcesQuotaExhausted: Bool {
@@ -487,6 +508,15 @@ struct SaveCaptureFlowView: View {
                     )
                     return
                 }
+                if let resolveSingleCandidate,
+                   onConfirmSingleCandidate != nil,
+                   let exactCandidate = resolveSingleCandidate(candidateIDs) {
+                    isInputFocused = false
+                    singlePlaceHandled = false
+                    pendingSingleCandidate = exactCandidate
+                    pendingSingleCandidateIDs = candidateIDs
+                    return
+                }
                 onComplete(candidateIDs)
             } catch ReviewCandidateError.sourceAlreadyReviewed {
                 errorMessage = localized(
@@ -499,8 +529,247 @@ struct SaveCaptureFlowView: View {
         }
     }
 
+    private func confirmSinglePlace(_ candidate: PlaceReviewCandidate) {
+        guard !isConfirmingSinglePlace, let onConfirmSingleCandidate else { return }
+        isConfirmingSinglePlace = true
+        errorMessage = nil
+        Task {
+            defer { isConfirmingSinglePlace = false }
+            do {
+                let savedPlace = try await onConfirmSingleCandidate(candidate)
+                pendingSingleCandidate = nil
+                pendingSingleCandidateIDs = []
+                if let onSavedSinglePlace {
+                    onSavedSinglePlace(savedPlace)
+                } else {
+                    onCancel()
+                }
+            } catch ReviewCandidateError.alreadySavedMapStamp(let existingName) {
+                singlePlaceHandled = true
+                errorMessage = localized(
+                    "\(existingName) is already in your Saved places.",
+                    "「\(existingName)」已在你的收藏中。"
+                )
+            } catch SavePlaceLimitError.parkedInUnplacedInbox {
+                singlePlaceHandled = true
+                errorMessage = localized(
+                    "Saved places limit reached. Kept in To review so nothing is lost.",
+                    "已達免費收藏上限，已先保留在待確認清單中。"
+                )
+            } catch {
+                errorMessage = localized(
+                    "Could not save right now. Try again or review later.",
+                    "暫時無法存進收藏，請再試一次或稍後確認。"
+                )
+            }
+        }
+    }
+
+    private func deferSinglePlaceConfirmation() {
+        let ids = pendingSingleCandidateIDs
+        pendingSingleCandidate = nil
+        pendingSingleCandidateIDs = []
+        singlePlaceHandled = false
+        if let onDeferSingleCandidate {
+            onDeferSingleCandidate(ids)
+        } else {
+            onCancel()
+        }
+    }
+
+    private func singlePlaceConfirmCard(_ candidate: PlaceReviewCandidate) -> some View {
+        let category = SaveCaptureQuickConfirmPolicy.displayCategory(for: candidate)
+        let cleanAddress = candidate.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackCity = candidate.city?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let subtitle = cleanAddress.isEmpty ? fallbackCity : cleanAddress
+
+        return VStack(alignment: .leading, spacing: SaveSpace.md) {
+            HStack(spacing: 8) {
+                Label(category.displayName(language: languageSettings.language), systemImage: category.iconName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Appearance.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Appearance.pill, in: Capsule())
+                Text(localized("Exact match", "已找到精確地點"))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Appearance.muted)
+                Spacer(minLength: 0)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(candidate.name.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Appearance.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("capture.quickConfirm.name")
+
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(Appearance.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("capture.quickConfirm.address")
+                }
+            }
+
+            VStack(spacing: SaveSpace.sm) {
+                if singlePlaceHandled {
+                    Button {
+                        deferSinglePlaceConfirmation()
+                    } label: {
+                        Text(localized("Done", "完成"))
+                            .font(Appearance.strong(16))
+                            .foregroundStyle(Appearance.actionInk)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: controlHeight)
+                            .background(
+                                Appearance.action,
+                                in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback(prominent: true)
+                    .accessibilityIdentifier("capture.quickConfirm.done")
+                } else {
+                    Button {
+                        confirmSinglePlace(candidate)
+                    } label: {
+                        HStack(spacing: SaveSpace.xs) {
+                            if isConfirmingSinglePlace {
+                                ProgressView().tint(Appearance.actionInk)
+                            } else {
+                                Image(systemName: "bookmark.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                            Text(isConfirmingSinglePlace
+                                 ? localized("Saving…", "儲存中…")
+                                 : localized("Save to Saved", "存進收藏"))
+                        }
+                        .font(Appearance.strong(16))
+                        .foregroundStyle(Appearance.actionInk)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: controlHeight)
+                        .background(
+                            Appearance.action,
+                            in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isConfirmingSinglePlace)
+                    .savvyPressFeedback(prominent: true)
+                    .accessibilityIdentifier("capture.quickConfirm.save")
+
+                    Button {
+                        deferSinglePlaceConfirmation()
+                    } label: {
+                        Text(localized("Cancel · Review later", "取消・稍後確認"))
+                            .font(Appearance.strong(15))
+                            .foregroundStyle(Appearance.ink)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: controlHeight)
+                            .background(
+                                Appearance.surface,
+                                in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isConfirmingSinglePlace)
+                    .savvyPressFeedback()
+                    .accessibilityIdentifier("capture.quickConfirm.defer")
+                }
+            }
+        }
+        .padding(SaveSpace.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Appearance.card,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Appearance.line, lineWidth: 0.5)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("capture.quickConfirm.card")
+    }
+
     private func localized(_ english: String, _ traditionalChinese: String) -> String {
         languageSettings.localized(english: english, traditionalChinese: traditionalChinese)
+    }
+}
+
+/// Pure eligibility gate for immediate 1-tap confirmation inside `SaveCaptureFlowView`.
+/// Preserves DESIGN.md's explicit-user-confirmation boundary: never auto-saves,
+/// and only surfaces 1-tap save when capture resolves cleanly to ONE verified place.
+enum SaveCaptureQuickConfirmPolicy {
+    static let minimumConfidence: Double = 0.65
+
+    private static let blockingMissingInfoKeywords: [String] = [
+        "exact place",
+        "location",
+        "address",
+        "coordinate",
+        "ambiguous",
+        "multiple",
+        "analysis pending"
+    ]
+
+    static func eligibleCandidate(
+        importedIDs: [UUID],
+        candidates: [PlaceReviewCandidate]
+    ) -> PlaceReviewCandidate? {
+        var uniqueIDs: [UUID] = []
+        var seen = Set<UUID>()
+        for id in importedIDs where seen.insert(id).inserted {
+            uniqueIDs.append(id)
+        }
+        guard uniqueIDs.count == 1,
+              let candidate = candidates.first(where: { $0.id == uniqueIDs[0] }) else {
+            return nil
+        }
+        return isEligibleSinglePlace(candidate) ? candidate : nil
+    }
+
+    static func isEligibleSinglePlace(_ candidate: PlaceReviewCandidate) -> Bool {
+        guard candidate.status == "review",
+              candidate.replacementCandidateIDs.isEmpty,
+              !candidate.isAnalysisPending,
+              !candidate.isUnplacedInbox else {
+            return false
+        }
+
+        let cleanName = candidate.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty,
+              cleanName.caseInsensitiveCompare("Source clue") != .orderedSame else {
+            return false
+        }
+
+        guard let lat = candidate.latitude, let lon = candidate.longitude,
+              lat.isFinite, lon.isFinite,
+              (-90.0...90.0).contains(lat), (-180.0...180.0).contains(lon),
+              !(abs(lat) < 0.0001 && abs(lon) < 0.0001) else {
+            return false
+        }
+
+        let hasBlockingMissingInfo = candidate.missingInfo.contains { raw in
+            let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !lowered.isEmpty else { return false }
+            return blockingMissingInfoKeywords.contains { lowered.contains($0) }
+        }
+        guard !hasBlockingMissingInfo else { return false }
+
+        if let confidence = candidate.confidence,
+           (!confidence.isFinite || confidence < minimumConfidence) {
+            return false
+        }
+
+        return true
+    }
+
+    static func displayCategory(for candidate: PlaceReviewCandidate) -> PlaceCategory {
+        if let category = candidate.category { return category }
+        return PlaceCategory.inferred(from: "\(candidate.name) \(candidate.address)")
     }
 }
 

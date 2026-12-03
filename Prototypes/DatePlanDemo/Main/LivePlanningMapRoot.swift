@@ -840,7 +840,11 @@ struct LivePlanningMapRoot: View {
             }
             .contentShape(Circle())
         }
-        .accessibilityLabel(copy("Sort, city and review", "篩選、城市與待確認"))
+        .accessibilityLabel(
+            pendingReviewCount > 0
+                ? copy("Sort, city and review", "篩選、城市與待確認")
+                : copy("City and share", "城市與分享")
+        )
         .accessibilityIdentifier("live.review.inbox.open")
     }
 

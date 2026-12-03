@@ -1226,6 +1226,40 @@ struct ContentView: View {
                 onSearchNearby: {
                     suppressPendingOnboardingCaptureResume = true
                     openMapSearch()
+                },
+                resolveSingleCandidate: { candidateIDs in
+                    guard pendingCaptureTripID == nil else { return nil }
+                    return SaveCaptureQuickConfirmPolicy.eligibleCandidate(
+                        importedIDs: candidateIDs,
+                        candidates: mapVM.reviewCandidates
+                    )
+                },
+                onConfirmSingleCandidate: { candidate in
+                    try await mapVM.saveReviewCandidateAsPlace(candidate)
+                },
+                onSavedSinglePlace: { _ in
+                    if assistantCaptureLink != nil {
+                        assistantCaptureLink = nil
+                    } else {
+                        pendingOnboardingClue = ""
+                    }
+                    suppressPendingOnboardingCaptureResume = true
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                    liveCaptureSession = nil
+#endif
+                    fullScreenRoute = nil
+                },
+                onDeferSingleCandidate: { _ in
+                    if assistantCaptureLink != nil {
+                        assistantCaptureLink = nil
+                    } else {
+                        pendingOnboardingClue = ""
+                    }
+                    suppressPendingOnboardingCaptureResume = true
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                    liveCaptureSession = nil
+#endif
+                    fullScreenRoute = nil
                 }
             )
             .environment(\.appLanguageSettings, languageSettings)
