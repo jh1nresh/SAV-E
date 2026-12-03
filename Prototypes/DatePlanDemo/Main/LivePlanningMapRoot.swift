@@ -609,6 +609,8 @@ struct LivePlanningMapRoot: View {
                     .frame(height: 32)
                     .background(EditsPalette.ink, in: Capsule())
                     .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
@@ -636,6 +638,8 @@ struct LivePlanningMapRoot: View {
                     .frame(height: 32)
                     .background(EditsPalette.ink, in: Capsule())
                     .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()

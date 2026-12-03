@@ -213,7 +213,8 @@ struct LivePlaceDetail: View {
                             .font(.caption)
                             .foregroundStyle(EditsPalette.muted)
                     }
-                    .frame(minHeight: 32)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
             }
             if let onShowOnMap, pin.place.isMapKitMappable {
@@ -221,7 +222,8 @@ struct LivePlaceDetail: View {
                 Button(action: onShowOnMap) {
                     Label(copy("Show on map", "在地圖顯示"), systemImage: "map")
                         .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("live.place.map")
             }
@@ -236,7 +238,8 @@ struct LivePlaceDetail: View {
                             .font(.caption)
                             .foregroundStyle(EditsPalette.muted)
                     }
-                    .frame(minHeight: 32)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("live.place.appleDetails")
             }
@@ -257,6 +260,7 @@ struct LivePlaceDetail: View {
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 6) {
                 Label(pin.place.category.displayName(language: language.language), systemImage: pin.place.category.iconName)
+                    .lineLimit(1)
                 if let rating = pin.place.googleRating ?? pin.place.rating, rating > 0 {
                     Text("·")
                     Image(systemName: "star.fill").font(.system(size: 11))

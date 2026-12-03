@@ -246,13 +246,14 @@ struct LivePlanningLibraryView: View {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 16))
                                 .foregroundStyle(EditsPalette.muted)
-                                .frame(minWidth: 34, minHeight: 34)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(copy("Close search", "關閉搜尋"))
                     }
                 }
-                .padding(.leading, 14).padding(.trailing, 6).frame(height: 38)
+                .padding(.leading, 14).padding(.trailing, 2).frame(height: 44)
                 .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, reviewOnly ? 0 : 16)
             }
@@ -274,6 +275,7 @@ struct LivePlanningLibraryView: View {
                         reviewSection(pending)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .scrollDismissesKeyboard(.interactively)
             } else {
                 if isLoading {
                     ProgressView(copy("Loading saved places…", "載入收藏…"))
@@ -371,6 +373,7 @@ struct LivePlanningLibraryView: View {
             .padding(.bottom, 120)
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func editsPhotoCard(_ entry: LiveLibraryCollection.Entry) -> some View {
@@ -1515,18 +1518,22 @@ struct LiveTripsHomeView: View {
                     icon: "building.2.fill", iconTint: EditsPalette.ink, iconFill: EditsPalette.activePill,
                     onPrimary: { onOpenCityOnMap(summary.city) }
                 ) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 4) {
                         if let tripURL {
                             ShareLink(item: tripURL, subject: Text(cityName)) {
                                 trailingCircleIcon("square.and.arrow.up", tint: EditsPalette.ink)
                             }
                             .buttonStyle(.plain)
+                            .savvyPressFeedback()
                             .accessibilityLabel(copy("Share \(cityName) trip", "分享 \(cityName) 行程連結"))
                             .accessibilityIdentifier("live.trips.city.share.\(summary.city.rawValue)")
                         }
                         Button { onOpenCityInSaved(summary.city) } label: {
                             trailingCircleIcon("bookmark", tint: EditsPalette.ink)
-                        }.buttonStyle(.plain).accessibilityLabel(copy("View \(cityName) in Saved", "在收藏查看 \(cityName)"))
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                        .accessibilityLabel(copy("View \(cityName) in Saved", "在收藏查看 \(cityName)"))
                     }
                 }
                 .accessibilityIdentifier("live.trips.city.\(summary.city.rawValue)")
@@ -1538,25 +1545,31 @@ struct LiveTripsHomeView: View {
         title: String, subtitle: String, icon: String, iconTint: Color, iconFill: Color,
         onPrimary: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing
     ) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button(action: onPrimary) {
                 HStack(spacing: 12) {
                     Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(iconTint)
                         .frame(width: 40, height: 40).background(iconFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(EditsPalette.ink).lineLimit(1)
-                        Text(subtitle).font(.caption).foregroundStyle(EditsPalette.muted).lineLimit(1)
+                        Text(subtitle)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(EditsPalette.muted)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).savvyPressFeedback()
             trailing()
-        }.padding(14).modifier(LiveLibraryCard())
+        }.padding(.vertical, 10).padding(.leading, 14).padding(.trailing, 8).modifier(LiveLibraryCard())
     }
 
     private func trailingCircleIcon(_ symbol: String, tint: Color) -> some View {
         Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
             .frame(width: 36, height: 36).background(EditsPalette.activePill, in: Circle())
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     private func copy(_ english: String, _ chinese: String) -> String {

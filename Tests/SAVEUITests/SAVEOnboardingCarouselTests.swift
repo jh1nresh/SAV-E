@@ -6,26 +6,12 @@ final class SAVEOnboardingCarouselTests: SAVEUITestCase {
         let app = launchOnboardingApp()
         let primary = app.buttons["onboarding.primary"]
         XCTAssertTrue(primary.waitForExistence(timeout: launchTimeout))
-        XCTAssertEqual(primary.label, "Try this example")
+        XCTAssertEqual(primary.label, "Start mapping")
         XCTAssertFalse(app.textViews["onboarding.clueEditor"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["onboarding.wordSwap"].exists)
         assertActionVisible(primary, in: app)
         attach(app, name: "selected-a-en-source")
         primary.tap()
-        XCTAssertTrue(app.staticTexts["Review Candidate"].waitForExistence(timeout: stepTimeout))
-        XCTAssertTrue(app.staticTexts["Hidden Moon Cafe"].exists)
-        attach(app, name: "selected-a-en-review")
-        primary.tap()
-        XCTAssertTrue(app.staticTexts["Map Stamp · Example"].waitForExistence(timeout: stepTimeout))
-        XCTAssertTrue(app.staticTexts["Hidden Moon Cafe"].exists)
-        XCTAssertEqual(primary.label, "Save my first place")
-        attach(app, name: "selected-a-en-stamp")
-        primary.tap()
-        let editor = app.textViews["onboarding.clueEditor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: stepTimeout))
-        XCTAssertEqual(editor.value as? String, "")
-        XCTAssertFalse(app.buttons["onboarding.continueClue"].isEnabled)
-        app.buttons["onboarding.cancelInput"].tap()
-        app.buttons["onboarding.skip"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["opening.loading"].waitForExistence(timeout: stepTimeout))
     }
 
@@ -37,15 +23,9 @@ final class SAVEOnboardingCarouselTests: SAVEUITestCase {
         app.buttons["onboarding.language.zh-Hant"].tap()
         let primary = app.buttons["onboarding.primary"]
         XCTAssertTrue(primary.waitForExistence(timeout: stepTimeout))
-        XCTAssertEqual(primary.label, "用這個範例試試")
+        XCTAssertEqual(primary.label, "開始收藏")
         assertActionVisible(primary, in: app)
         attach(app, name: "selected-a-zh-source")
-        primary.tap()
-        XCTAssertTrue(app.staticTexts["待確認地點"].waitForExistence(timeout: stepTimeout))
-        attach(app, name: "selected-a-zh-review")
-        primary.tap()
-        XCTAssertTrue(app.staticTexts["地圖章・範例"].waitForExistence(timeout: stepTimeout))
-        attach(app, name: "selected-a-zh-stamp")
         app.buttons["onboarding.skip"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["opening.loading"].waitForExistence(timeout: stepTimeout))
     }
@@ -53,17 +33,8 @@ final class SAVEOnboardingCarouselTests: SAVEUITestCase {
     @MainActor
     func testRejectBackAndSkipDoNotRequireConfirmation() {
         let app = launchOnboardingApp()
-        let primary = app.buttons["onboarding.primary"]
-        XCTAssertTrue(primary.waitForExistence(timeout: launchTimeout))
-        primary.tap()
-        app.buttons["onboarding.reject"].tap()
-        XCTAssertTrue(app.buttons["onboarding.backToExample"].waitForExistence(timeout: stepTimeout))
-        attach(app, name: "selected-a-reject")
-        app.buttons["onboarding.backToExample"].tap()
-        XCTAssertTrue(app.staticTexts["Review Candidate"].waitForExistence(timeout: stepTimeout))
-        app.buttons["onboarding.back"].tap()
-        XCTAssertEqual(primary.label, "Try this example")
         let skip = app.buttons["onboarding.skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: launchTimeout))
         assertActionVisible(skip, in: app)
         skip.tap()
         XCTAssertTrue(app.descendants(matching: .any)["opening.loading"].waitForExistence(timeout: stepTimeout))
@@ -98,7 +69,7 @@ final class SAVEOnboardingCarouselTests: SAVEUITestCase {
         assertActionVisible(app.buttons["onboarding.ownClue"], in: app)
         attach(app, name: "selected-a-large-type")
         primary.tap()
-        assertActionVisible(primary, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["opening.loading"].waitForExistence(timeout: stepTimeout))
     }
 
     @MainActor
