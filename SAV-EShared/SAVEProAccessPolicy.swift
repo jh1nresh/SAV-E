@@ -15,13 +15,12 @@ enum SAVEProAccessPolicy {
     /// No paywall may present automatically at launch, ever.
     nonisolated static let showsAutomaticLaunchPaywall = false
 
-    /// Free: 50 places. Stated from day one and never lowered. Pro
-    /// (`SaveProTier.pro` from the existing entitlement check) is unlimited.
-    /// Existing accounts already over 50 keep every confirmed Map Stamp; only
-    /// new saves are gated.
-    nonisolated static let freeSavedPlaceLimit = 50
+    /// Free: 500 places. Pro (`SaveProTier.pro` from the existing entitlement
+    /// check) is unlimited. Existing accounts already over 500 keep every
+    /// confirmed Map Stamp; only new saves are gated.
+    nonisolated static let freeSavedPlaceLimit = 500
 
-    /// The first Map Stamp does not require purchase. Free: 50 places.
+    /// The first Map Stamp does not require purchase. Free: 500 places.
     nonisolated static let firstMapStampRequiresPurchase = false
 
     /// Capture, Review, the private map, notebooks, search, deterministic
@@ -87,13 +86,13 @@ nonisolated enum SavePlaceLimitDecision: Equatable, Sendable {
     case overFreeLimit
 }
 
-/// The 51st free save is not dropped. Callers park it in the Review inbox
+/// The 501st free save is not dropped. Callers park it in the Review inbox
 /// (the existing Unplaced queue) and present `SaveProPaywallView`.
 nonisolated enum SavePlaceLimitError: LocalizedError, Equatable, Sendable {
     case parkedInUnplacedInbox
 
     var errorDescription: String? {
-        "Free: 50 places"
+        "Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places"
     }
 
     /// Server `/places` and `/v0/shared-posts/:id/save` return this after the

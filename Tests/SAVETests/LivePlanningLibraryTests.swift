@@ -1219,6 +1219,175 @@ final class LivePlanningLibraryTests: XCTestCase {
         }
     }
 
+    func testFreeSavedPlaceLimitIs500AcrossPolicyHandoffAndClip() {
+        XCTAssertEqual(SAVEProAccessPolicy.freeSavedPlaceLimit, 500)
+        XCTAssertEqual(ClipListHandoff.freeLimit, 500)
+        XCTAssertEqual(ClipListSaveCounts.freeLimit, 500)
+        XCTAssertEqual(SavePlaceLimitError.parkedInUnplacedInbox.errorDescription, "Free: 500 places")
+        XCTAssertEqual(SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: 499), .allowed)
+        XCTAssertEqual(SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: 500), .overFreeLimit)
+        XCTAssertEqual(SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: 501), .overFreeLimit)
+        XCTAssertEqual(SavePlaceLimitGate.remainingNewSaves(tier: .free, savedPlaceCount: 499), 1)
+        XCTAssertEqual(SavePlaceLimitGate.remainingNewSaves(tier: .free, savedPlaceCount: 500), 0)
+        XCTAssertEqual(SavePlaceLimitGate.decide(tier: .pro, savedPlaceCount: 500), .allowed)
+        XCTAssertNil(SavePlaceLimitGate.remainingNewSaves(tier: .pro, savedPlaceCount: 500))
+    }
+
+    func testBulkReviewPolicySeededPropertyInvariants() {
+        struct SplitMix64 {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E3779B97F4A7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+                z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+                return z ^ (z >> 31)
+            }
+            mutating func int(in range: Range<Int>) -> Int {
+                range.lowerBound + Int(next() % UInt64(range.count))
+            }
+        }
+
+        var rng = SplitMix64(state: 0xB01C_2026_0500)
+        let statuses = ["review", "review", "needs_more_evidence", "source_only", "confirmed", "saved", "rejected"]
+        let names = ["好初早餐", "Fika Fika", "   ", "", "Simple Kaffa"]
+        let coords: [(Double?, Double?)] = [
+            (25.033, 121.564), (31.230, 121.474), (nil, nil), (0, 0), (.nan, 121.5), (95.0, 121.5)
+        ]
+        let missingOptions: [[String]] = [
+            [], [], ["Analysis pending"], [PlaceReviewCandidate.unplacedInboxMarker]
+        ]
+
+        for trial in 0..<200 {
+            let count = rng.int(in: 1..<14)
+            var input: [PlaceReviewCandidate] = []
+            for idx in 0..<count {
+                let status = statuses[rng.int(in: 0..<statuses.count)]
+                let name = names[rng.int(in: 0..<names.count)]
+                let (lat, lon) = coords[rng.int(in: 0..<coords.count)]
+                let missing = missingOptions[rng.int(in: 0..<missingOptions.count)]
+                var item = PlaceReviewCandidate(
+                    id: UUID(),
+                    captureId: nil,
+                    name: name,
+                    address: "台北市信義區松仁路\(idx)號",
+                    city: "Taipei",
+                    latitude: lat,
+                    longitude: lon,
+                    evidence: [],
+                    confidence: 0.85,
+                    missingInfo: missing,
+                    status: status,
+                    createdAt: Date(timeIntervalSince1970: 1_800_000_000 - Double(idx))
+                )
+                if rng.int(in: 0..<6) == 0 { item.supersededByCandidateID = UUID() }
+                input.append(item)
+                if rng.int(in: 0..<8) == 0 {
+                    // Inject duplicate ID to verify idempotency/deduplication.
+                    input.append(item)
+                }
+            }
+
+            let ready = LiveReviewBulkActionPolicy.readyToSave(in: input)
+            let clearable = LiveReviewBulkActionPolicy.clearable(in: input)
+
+            XCTAssertEqual(Set(ready.map(\.id)).count, ready.count, "readyToSave must deduplicate IDs (trial \(trial))")
+            XCTAssertEqual(Set(clearable.map(\.id)).count, clearable.count, "clearable must deduplicate IDs (trial \(trial))")
+            XCTAssertTrue(
+                Set(ready.map(\.id)).isSubset(of: Set(clearable.map(\.id))),
+                "Every ready candidate must also be clearable (trial \(trial))"
+            )
+
+            for item in ready {
+                XCTAssertEqual(item.status, "review", "Only review status is bulk-savable (trial \(trial))")
+                XCTAssertTrue(item.replacementCandidateIDs.isEmpty)
+                XCTAssertFalse(item.isAnalysisPending)
+                XCTAssertFalse(item.isUnplacedInbox)
+                XCTAssertTrue(item.hasSavableLocation)
+                XCTAssertFalse(item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            for item in clearable {
+                XCTAssertTrue(LiveLibraryReviewProjection.isPending(item))
+            }
+        }
+    }
+
+    func testBulkSaveReadyStopsImmediatelyOnFreeLimitAndSessionChange() async {
+        let first = candidate(name: "First Ready")
+        let second = candidate(name: "Second Ready")
+        let third = candidate(name: "Third Ready")
+        var sourceOnly = candidate(name: "Source Only", status: "source_only")
+        sourceOnly.latitude = nil
+        sourceOnly.longitude = nil
+
+        // 1. Free-limit stop: first saves, second hits cap, third is never attempted.
+        var savedIDs: [UUID] = []
+        let capSummary = await LiveReviewBulkActionPolicy.executeSaveReady(
+            [first, sourceOnly, second, third],
+            sessionIsCurrent: { true },
+            saveCandidate: { item in
+                savedIDs.append(item.id)
+                if item.id == second.id {
+                    throw SavePlaceLimitError.parkedInUnplacedInbox
+                }
+                return Place.from(item)
+            }
+        )
+        XCTAssertEqual(capSummary, LiveReviewBulkExecutionSummary(
+            attempted: 3, succeeded: 1, failed: 0, hitFreeLimit: true, stoppedForSessionChange: false
+        ))
+        XCTAssertEqual(savedIDs, [first.id, second.id])
+
+        // 2. Transient error on first continues to second; session change before third stops cleanly.
+        var isCurrent = true
+        var attemptedIDs: [UUID] = []
+        let mixedSummary = await LiveReviewBulkActionPolicy.executeSaveReady(
+            [first, second, third],
+            sessionIsCurrent: { isCurrent },
+            saveCandidate: { item in
+                attemptedIDs.append(item.id)
+                if item.id == first.id {
+                    throw URLError(.timedOut)
+                }
+                if item.id == second.id {
+                    isCurrent = false
+                }
+                return Place.from(item)
+            }
+        )
+        XCTAssertEqual(mixedSummary, LiveReviewBulkExecutionSummary(
+            attempted: 3, succeeded: 1, failed: 1, hitFreeLimit: false, stoppedForSessionChange: true
+        ))
+        XCTAssertEqual(attemptedIDs, [first.id, second.id])
+    }
+
+    func testBulkClearAllRemovesPendingAndStopsOnSessionChange() async {
+        let first = candidate(name: "Clue 1", status: "review")
+        let second = candidate(name: "Clue 2", status: "source_only")
+        let third = candidate(name: "Clue 3", status: "needs_more_evidence")
+        let confirmed = candidate(name: "Already Saved", status: "confirmed")
+
+        var isCurrent = true
+        var rejectedIDs: [UUID] = []
+        let summary = await LiveReviewBulkActionPolicy.executeClearAll(
+            [first, confirmed, second, third],
+            sessionIsCurrent: { isCurrent },
+            rejectCandidate: { item in
+                rejectedIDs.append(item.id)
+                if item.id == first.id {
+                    throw URLError(.networkConnectionLost)
+                }
+                if item.id == second.id {
+                    isCurrent = false
+                }
+            }
+        )
+        XCTAssertEqual(summary, LiveReviewBulkExecutionSummary(
+            attempted: 3, succeeded: 1, failed: 1, hitFreeLimit: false, stoppedForSessionChange: true
+        ))
+        XCTAssertEqual(rejectedIDs, [first.id, second.id])
+    }
+
     private func savedPlace(name: String, address: String, lat: Double, lon: Double,
                             category: PlaceCategory, status: PlaceStatus) -> Place {
         Place(id: UUID(), name: name, address: address, latitude: lat, longitude: lon,

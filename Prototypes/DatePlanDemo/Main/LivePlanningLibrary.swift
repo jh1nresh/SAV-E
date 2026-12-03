@@ -150,9 +150,15 @@ struct LivePlanningLibraryView: View {
     let isActive: Bool
     let isSearchBarVisible: Bool
     let onDismissSearch: (() -> Void)?
+    let bulkActions: LiveReviewBulkActions?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.liveReviewBulkActions) private var environmentBulkActions
     @State private var query = ""
+    @State private var pendingBulkConfirmation: LiveReviewBulkConfirmation?
+    @State private var activeBulkOperation: LiveReviewBulkOperationKind?
+    @State private var bulkOperationTask: Task<Void, Never>?
+    @State private var bulkStatusNotice: String?
     @FocusState private var searchFocused: Bool
 
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
@@ -165,7 +171,8 @@ struct LivePlanningLibraryView: View {
          onSelectCategory: ((PlaceCategory?) -> Void)? = nil,
          onSelectStatus: ((PlaceStatus?) -> Void)? = nil,
          onClearCity: (() -> Void)? = nil,
-         onClearFilters: (() -> Void)? = nil) {
+         onClearFilters: (() -> Void)? = nil,
+         bulkActions: LiveReviewBulkActions? = nil) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -186,7 +193,10 @@ struct LivePlanningLibraryView: View {
         self.isActive = isActive
         self.isSearchBarVisible = isSearchBarVisible
         self.onDismissSearch = onDismissSearch
+        self.bulkActions = bulkActions
     }
+
+    private var resolvedBulkActions: LiveReviewBulkActions? { bulkActions ?? environmentBulkActions }
 
     private var activeQueryBinding: Binding<String> { sharedQuery ?? $query }
     private var searchText: String { activeQueryBinding.wrappedValue }
@@ -299,6 +309,48 @@ struct LivePlanningLibraryView: View {
         .onChange(of: isSearchBarVisible) { _, visible in
             if visible && isActive { searchFocused = true }
             else if !visible { searchFocused = false }
+        }
+        .onDisappear {
+            bulkOperationTask?.cancel()
+            bulkOperationTask = nil
+            activeBulkOperation = nil
+        }
+        .confirmationDialog(
+            bulkDialogTitle,
+            isPresented: Binding(
+                get: { pendingBulkConfirmation != nil },
+                set: { if !$0 { pendingBulkConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let confirmation = pendingBulkConfirmation {
+                switch confirmation {
+                case .saveReady(let candidates):
+                    Button(
+                        candidates.count == 1
+                            ? copy("Save 1 place", "加入 1 個地點")
+                            : copy("Save \(candidates.count) places", "加入 \(candidates.count) 個地點")
+                    ) {
+                        pendingBulkConfirmation = nil
+                        runBulkSaveReady(candidates)
+                    }
+                    .accessibilityIdentifier("live.review.bulk.confirmSaveReady")
+                case .clearAll(let candidates):
+                    Button(
+                        copy("Clear all (\(candidates.count))", "全部移除 (\(candidates.count))"),
+                        role: .destructive
+                    ) {
+                        pendingBulkConfirmation = nil
+                        runBulkClearAll(candidates)
+                    }
+                    .accessibilityIdentifier("live.review.bulk.confirmClearAll")
+                }
+            }
+            Button(copy("Cancel", "取消"), role: .cancel) {
+                pendingBulkConfirmation = nil
+            }
+        } message: {
+            Text(bulkDialogMessage)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.library")
@@ -420,6 +472,17 @@ struct LivePlanningLibraryView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("live.library.review.batch")
             }
+            if let bulkStatusNotice, !bulkStatusNotice.isEmpty {
+                Text(bulkStatusNotice)
+                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .foregroundStyle(EditsPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityIdentifier("live.review.bulk.status")
+            }
             if projection.matches.isEmpty {
                 Text(isLoading ? copy("Loading clues…", "載入線索…") : reviewEmptyCopy(projection.emptyState))
                     .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
@@ -432,10 +495,14 @@ struct LivePlanningLibraryView: View {
                         .accessibilityIdentifier("live.library.review.clearSearch")
                 }
             } else {
+                if reviewOnly, resolvedBulkActions != nil {
+                    reviewBulkActionBar(matches: projection.matches)
+                }
                 ForEach(projection.matches) { candidate in
                     let id = candidate.id
                     Button { onOpenReview(id) } label: { LiveLibraryReviewRow(candidate: candidate) }
                         .savvyPressFeedback()
+                        .disabled(activeBulkOperation != nil)
                         .accessibilityHint(copy("Open this clue to check it before saving", "打開線索，確認後才會收藏"))
                         .accessibilityIdentifier("live.library.review.\(id.uuidString)")
                 }
@@ -444,6 +511,178 @@ struct LivePlanningLibraryView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.library.review")
+    }
+
+    @ViewBuilder
+    private func reviewBulkActionBar(matches: [PlaceReviewCandidate]) -> some View {
+        let ready = LiveReviewBulkActionPolicy.readyToSave(in: matches)
+        let clearable = LiveReviewBulkActionPolicy.clearable(in: matches)
+        let isBusy = activeBulkOperation != nil
+        if !clearable.isEmpty {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                if !ready.isEmpty {
+                    Button {
+                        SaveHaptics.tap()
+                        bulkStatusNotice = nil
+                        pendingBulkConfirmation = .saveReady(ready)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if activeBulkOperation == .saveReady {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .accessibilityHidden(true)
+                            }
+                            Text(copy("Save ready (\(ready.count))", "全部加入收藏 (\(ready.count))"))
+                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                .lineLimit(1)
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 40)
+                        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil)
+                        .background(EditsPalette.ink, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback(prominent: true)
+                    .disabled(isBusy)
+                    .opacity(isBusy && activeBulkOperation != .saveReady ? 0.45 : 1)
+                    .accessibilityIdentifier("live.review.bulk.saveReady")
+                }
+
+                Button {
+                    SaveHaptics.tap()
+                    bulkStatusNotice = nil
+                    pendingBulkConfirmation = .clearAll(clearable)
+                } label: {
+                    HStack(spacing: 6) {
+                        if activeBulkOperation == .clearAll {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(EditsPalette.ink)
+                        } else {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(copy("Clear all", "全部移除"))
+                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(EditsPalette.ink)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
+                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil)
+                    .background(EditsPalette.activePill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .disabled(isBusy)
+                .opacity(isBusy && activeBulkOperation != .clearAll ? 0.45 : 1)
+                .accessibilityIdentifier("live.review.bulk.clearAll")
+
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Spacer(minLength: 0)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("live.review.bulk.bar")
+        }
+    }
+
+    private var bulkDialogTitle: String {
+        switch pendingBulkConfirmation {
+        case .saveReady(let candidates):
+            candidates.count == 1
+                ? copy("Add 1 ready place to Saved?", "將 1 個已準備好的地點加入收藏？")
+                : copy("Add \(candidates.count) ready places to Saved?", "將 \(candidates.count) 個已準備好的地點加入收藏？")
+        case .clearAll(let candidates):
+            candidates.count == 1
+                ? copy("Remove 1 clue from To review?", "從待確認移除 1 筆線索？")
+                : copy("Remove all \(candidates.count) clues from To review?", "從待確認移除全部 \(candidates.count) 筆線索？")
+        case nil:
+            ""
+        }
+    }
+
+    private var bulkDialogMessage: String {
+        switch pendingBulkConfirmation {
+        case .saveReady:
+            copy("Only clues with verified locations will be added to your Saved places and map.",
+                 "只會將已有明確地點的線索加入你的收藏與地圖，其他線索會保留在待確認。")
+        case .clearAll:
+            copy("These unconfirmed clues will be removed from To review. Your Saved places will not change.",
+                 "這些未確認的線索會從待確認移除，已收藏的地點不會受影響。")
+        case nil:
+            ""
+        }
+    }
+
+    private func runBulkSaveReady(_ candidates: [PlaceReviewCandidate]) {
+        guard activeBulkOperation == nil, let actions = resolvedBulkActions, !candidates.isEmpty else { return }
+        activeBulkOperation = .saveReady
+        bulkStatusNotice = nil
+        bulkOperationTask = Task { @MainActor in
+            defer {
+                activeBulkOperation = nil
+                bulkOperationTask = nil
+            }
+            let summary = await LiveReviewBulkActionPolicy.executeSaveReady(
+                candidates,
+                sessionIsCurrent: actions.sessionIsCurrent,
+                saveCandidate: actions.saveCandidate
+            )
+            if summary.hitFreeLimit {
+                bulkStatusNotice = copy(
+                    summary.succeeded > 0
+                        ? "Saved \(summary.succeeded) places. Free \(SAVEProAccessPolicy.freeSavedPlaceLimit)-place limit reached; remaining clues stay in To review."
+                        : "Free \(SAVEProAccessPolicy.freeSavedPlaceLimit)-place limit reached. Remaining clues stay in To review.",
+                    summary.succeeded > 0
+                        ? "已加入 \(summary.succeeded) 個地點。已達免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個上限，其餘線索保留在待確認。"
+                        : "已達免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個上限，線索保留在待確認。"
+                )
+            } else if summary.failed > 0 {
+                bulkStatusNotice = copy(
+                    "Saved \(summary.succeeded) of \(summary.attempted). \(summary.failed) stayed in To review.",
+                    "已加入 \(summary.succeeded)／\(summary.attempted) 個地點，另有 \(summary.failed) 筆保留在待確認。"
+                )
+            } else if summary.succeeded > 0 {
+                bulkStatusNotice = copy(
+                    summary.succeeded == 1 ? "Added 1 place to Saved." : "Added \(summary.succeeded) places to Saved.",
+                    "已將 \(summary.succeeded) 個地點加入收藏。"
+                )
+            }
+        }
+    }
+
+    private func runBulkClearAll(_ candidates: [PlaceReviewCandidate]) {
+        guard activeBulkOperation == nil, let actions = resolvedBulkActions, !candidates.isEmpty else { return }
+        activeBulkOperation = .clearAll
+        bulkStatusNotice = nil
+        bulkOperationTask = Task { @MainActor in
+            defer {
+                activeBulkOperation = nil
+                bulkOperationTask = nil
+            }
+            let summary = await LiveReviewBulkActionPolicy.executeClearAll(
+                candidates,
+                sessionIsCurrent: actions.sessionIsCurrent,
+                rejectCandidate: actions.rejectCandidate
+            )
+            if summary.failed > 0 {
+                bulkStatusNotice = copy(
+                    "Removed \(summary.succeeded) of \(summary.attempted). \(summary.failed) couldn't be removed.",
+                    "已移除 \(summary.succeeded)／\(summary.attempted) 筆線索，另有 \(summary.failed) 筆未能移除。"
+                )
+            }
+        }
     }
 
     private func reviewEmptyCopy(_ state: LiveLibraryReviewProjection.EmptyState?) -> String {
@@ -605,6 +844,141 @@ struct LiveLibraryReviewProjection {
     static func isPending(_ candidate: PlaceReviewCandidate) -> Bool {
         ["review", "needs_more_evidence", "source_only"].contains(candidate.status)
             && candidate.replacementCandidateIDs.isEmpty
+    }
+}
+
+struct LiveReviewBulkActions: Sendable {
+    let saveCandidate: @MainActor @Sendable (PlaceReviewCandidate) async throws -> Place
+    let rejectCandidate: @MainActor @Sendable (PlaceReviewCandidate) async throws -> Void
+    let sessionIsCurrent: @MainActor @Sendable () -> Bool
+}
+
+private struct LiveReviewBulkActionsKey: EnvironmentKey {
+    static let defaultValue: LiveReviewBulkActions? = nil
+}
+
+extension EnvironmentValues {
+    var liveReviewBulkActions: LiveReviewBulkActions? {
+        get { self[LiveReviewBulkActionsKey.self] }
+        set { self[LiveReviewBulkActionsKey.self] = newValue }
+    }
+}
+
+private enum LiveReviewBulkOperationKind: Equatable {
+    case saveReady
+    case clearAll
+}
+
+private enum LiveReviewBulkConfirmation {
+    case saveReady([PlaceReviewCandidate])
+    case clearAll([PlaceReviewCandidate])
+}
+
+struct LiveReviewBulkExecutionSummary: Equatable, Sendable {
+    var attempted: Int
+    var succeeded: Int
+    var failed: Int
+    var hitFreeLimit: Bool
+    var stoppedForSessionChange: Bool
+}
+
+/// Pure eligibility and sequential batch execution policy for bulk Review actions.
+/// Preserves the DESIGN.md boundary: never admits source-only, analysis-pending,
+/// unplaced/capped, needs-more-evidence, replaced, blank-name, or unlocated clues
+/// into bulk confirmation.
+@MainActor
+enum LiveReviewBulkActionPolicy {
+    static func isReadyToSave(_ candidate: PlaceReviewCandidate) -> Bool {
+        guard LiveLibraryReviewProjection.isPending(candidate),
+              candidate.status == "review",
+              !candidate.isAnalysisPending,
+              !candidate.isUnplacedInbox,
+              candidate.hasSavableLocation,
+              !candidate.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    static func readyToSave(in candidates: [PlaceReviewCandidate]) -> [PlaceReviewCandidate] {
+        var seen = Set<UUID>()
+        return candidates.filter { candidate in
+            guard seen.insert(candidate.id).inserted else { return false }
+            return isReadyToSave(candidate)
+        }
+    }
+
+    static func clearable(in candidates: [PlaceReviewCandidate]) -> [PlaceReviewCandidate] {
+        var seen = Set<UUID>()
+        return candidates.filter { candidate in
+            guard seen.insert(candidate.id).inserted else { return false }
+            return LiveLibraryReviewProjection.isPending(candidate)
+        }
+    }
+
+    static func executeSaveReady(
+        _ candidates: [PlaceReviewCandidate],
+        sessionIsCurrent: @MainActor () -> Bool,
+        saveCandidate: @MainActor (PlaceReviewCandidate) async throws -> Place
+    ) async -> LiveReviewBulkExecutionSummary {
+        let targets = readyToSave(in: candidates)
+        var summary = LiveReviewBulkExecutionSummary(
+            attempted: targets.count,
+            succeeded: 0,
+            failed: 0,
+            hitFreeLimit: false,
+            stoppedForSessionChange: false
+        )
+        for candidate in targets {
+            if Task.isCancelled || !sessionIsCurrent() {
+                summary.stoppedForSessionChange = true
+                break
+            }
+            do {
+                _ = try await saveCandidate(candidate)
+                summary.succeeded += 1
+            } catch SavePlaceLimitError.parkedInUnplacedInbox {
+                summary.hitFreeLimit = true
+                break
+            } catch is CancellationError {
+                summary.stoppedForSessionChange = true
+                break
+            } catch {
+                summary.failed += 1
+            }
+        }
+        return summary
+    }
+
+    static func executeClearAll(
+        _ candidates: [PlaceReviewCandidate],
+        sessionIsCurrent: @MainActor () -> Bool,
+        rejectCandidate: @MainActor (PlaceReviewCandidate) async throws -> Void
+    ) async -> LiveReviewBulkExecutionSummary {
+        let targets = clearable(in: candidates)
+        var summary = LiveReviewBulkExecutionSummary(
+            attempted: targets.count,
+            succeeded: 0,
+            failed: 0,
+            hitFreeLimit: false,
+            stoppedForSessionChange: false
+        )
+        for candidate in targets {
+            if Task.isCancelled || !sessionIsCurrent() {
+                summary.stoppedForSessionChange = true
+                break
+            }
+            do {
+                try await rejectCandidate(candidate)
+                summary.succeeded += 1
+            } catch is CancellationError {
+                summary.stoppedForSessionChange = true
+                break
+            } catch {
+                summary.failed += 1
+            }
+        }
+        return summary
     }
 }
 
