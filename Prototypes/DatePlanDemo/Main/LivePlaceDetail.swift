@@ -427,11 +427,57 @@ struct LivePlaceDetail: View {
                 if case .bundled(let photo) = first.kind, let source = photo.original {
                     Link(photo.credit, destination: source).font(.caption).foregroundStyle(EditsPalette.muted)
                 }
-            } else if displayedPhoto.isPostPreview {
-                LiveSavedPlaceCover(place: pin.place)
-                    .frame(maxWidth: .infinity).frame(height: 196)
+            } else if case .savedSource(let url) = displayedPhoto {
+                VStack(alignment: .leading, spacing: 6) {
+                    CachedAsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFill()
+                        } else {
+                            galleryPlaceholder
+                        }
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 196).clipped()
+                    .background(EditsPalette.searchField)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .accessibilityIdentifier("live.place.businessPhoto")
+                    Label(copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.sourcePhotoLabel")
+                }
+            } else if displayedPhoto.isPostPreview {
+                VStack(alignment: .leading, spacing: 6) {
+                    LiveSavedPlaceCover(place: pin.place)
+                        .frame(maxWidth: .infinity).frame(height: 196)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Label(copy("Original post preview image", "原文預覽圖片"), systemImage: "link")
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.sourcePhotoLabel")
+                }
+            } else if case .source(.savedSource(let url)) = hydratedCover, pin.origin != .shared {
+                VStack(alignment: .leading, spacing: 6) {
+                    CachedAsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFill()
+                        } else {
+                            galleryPlaceholder
+                        }
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 196).clipped()
+                    .background(EditsPalette.searchField)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Label(copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.sourcePhotoLabel")
+                }
+            } else if case .socialImage(let image) = hydratedCover, pin.origin != .shared {
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(maxWidth: .infinity).frame(height: 196).clipped()
+                        .background(EditsPalette.searchField)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Label(copy("Original post preview image", "原文預覽圖片"), systemImage: "link")
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.sourcePhotoLabel")
+                }
             } else if let image = websitePhoto.image {
                 VStack(alignment: .leading, spacing: 4) {
                     Image(uiImage: image).resizable().scaledToFill()
@@ -513,8 +559,6 @@ struct LivePlaceDetail: View {
                 }
             case .proxied(let url):
                 LivePlaceDetailProxiedTile(url: url, category: pin.place.category)
-            case .socialImage(let image):
-                Image(uiImage: image).resizable().scaledToFill()
             }
         }
         .frame(width: width, height: height)
@@ -831,7 +875,6 @@ enum LivePlaceDetailGallery {
         case bundled(LiveBundledBusinessPhoto)
         case remote(URL)
         case proxied(URL)
-        case socialImage(UIImage)
     }
 
     struct PhotoItem: Identifiable, Equatable {
@@ -894,15 +937,6 @@ enum LivePlaceDetailGallery {
             }
         }
 
-        if let rawSource = sourceImage, !rawSource.isEmpty,
-           let url = URL(string: rawSource),
-           url.scheme?.lowercased() == "https",
-           let host = url.host, !host.isEmpty,
-           url.user == nil, url.password == nil,
-           let safe = GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(url) {
-            append(PhotoItem(id: safe.absoluteString, kind: .remote(safe), requiresGoogleAttribution: false))
-        }
-
         for extra in extraPhotoURLs {
             let isProxy = LiveRailwayPlacePhotoClient.isProxyPhotoURL(extra.url, apiBaseURL: apiBaseURL)
             let needsGoogle = extra.requiresGoogleAttribution || isProxy || GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(extra.url)
@@ -920,7 +954,7 @@ enum LivePlaceDetailGallery {
             switch hydrated {
             case .source(.business(.bundled(let photo))):
                 append(PhotoItem(id: "bundled:\(photo.id)", kind: .bundled(photo), requiresGoogleAttribution: false))
-            case .source(.business(.available(let url))), .source(.savedSource(let url)):
+            case .source(.business(.available(let url))):
                 append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: false))
             case .source(.googleBusiness(let url)):
                 if allowsGooglePhotos {
@@ -935,9 +969,7 @@ enum LivePlaceDetailGallery {
                 if allowsGooglePhotos {
                     append(PhotoItem(id: url.absoluteString, kind: .proxied(url), requiresGoogleAttribution: true))
                 }
-            case .socialImage(let image):
-                append(PhotoItem(id: "social:\(place.id.uuidString)", kind: .socialImage(image), requiresGoogleAttribution: false))
-            case .source(.postPreview), .source(.missing), .source(.business), .missing:
+            case .source(.savedSource), .socialImage, .source(.postPreview), .source(.missing), .source(.business), .missing:
                 break
             }
         }

@@ -267,11 +267,33 @@ final class LivePlanningSurfaceTests: XCTestCase {
         )
         XCTAssertTrue(disallowedProxyItems.isEmpty, "Proxy Google photos must be blocked when allowsGooglePhotos is false")
 
-        // Map photo pins rely solely on LiveBusinessPhotoSource (never unverified sourceImageUrl previews).
+        // Map photo pins AND verified business photo gallery must never promote unverified sourceImageUrl
+        // or hydrated saved-source/social preview images into unlabelled business photos.
         var sourceOnlyPlace = fixtures[0]
         sourceOnlyPlace.businessPhotoUrls = nil
-        sourceOnlyPlace.sourceImageUrl = "https://cdn.example.invalid/post-screenshot.jpg"
+        let sourcePreviewURL = try XCTUnwrap(URL(string: "https://cdn.example.invalid/post-screenshot.jpg"))
+        sourceOnlyPlace.sourceImageUrl = sourcePreviewURL.absoluteString
         XCTAssertFalse(LiveBusinessPhotoSource.resolve(sourceOnlyPlace).hasPhoto)
+        XCTAssertTrue(
+            LivePlaceDetailGallery.resolveItems(
+                for: sourceOnlyPlace,
+                hydrated: .source(.savedSource(sourcePreviewURL)),
+                allowsGooglePhotos: true,
+                hasDirectGoogleKey: false,
+                apiBaseURL: apiBase
+            ).isEmpty,
+            "sourceImageUrl and hydrated .savedSource must remain outside verified business gallery"
+        )
+        XCTAssertTrue(
+            LivePlaceDetailGallery.resolveItems(
+                for: sourceOnlyPlace,
+                hydrated: .socialImage(UIImage()),
+                allowsGooglePhotos: true,
+                hasDirectGoogleKey: false,
+                apiBaseURL: apiBase
+            ).isEmpty,
+            "Hydrated .socialImage must remain outside verified business gallery"
+        )
 
         // 100-trial seeded property test verifying max-6 cap, deduplication, HTTPS/credential safety, and attribution.
         for trial in 0..<100 {
@@ -291,7 +313,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
                     XCTAssertEqual(url.scheme?.lowercased(), "https")
                     XCTAssertNil(url.user)
                     XCTAssertNil(url.password)
-                case .bundled, .socialImage:
+                case .bundled:
                     break
                 }
             }
