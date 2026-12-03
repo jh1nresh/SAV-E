@@ -70,7 +70,7 @@ final class CanonicalSocialConsensusStore: ObservableObject {
         let basePath = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
         components.path = basePath + Self.defaultPublicPlacesPath
         var queryItems: [URLQueryItem] = [
-            URLQueryItem(name: "limit", value: "200")
+            URLQueryItem(name: "limit", value: "500")
         ]
         if let city, !city.isEmpty {
             queryItems.append(URLQueryItem(name: "city", value: city.lowercased()))
