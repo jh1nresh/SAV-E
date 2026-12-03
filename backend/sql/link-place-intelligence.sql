@@ -43,41 +43,70 @@ alter table place_identity_feedback enable row level security;
 create index if not exists place_identity_feedback_source on place_identity_feedback(user_id,source_key,input_key);
 
 -- One bounded state row per place. No fabricated historical backfill.
+-- Supports both global Google Place IDs and Mainland China AMap IDs.
 create table if not exists place_signal_state (
  place_id uuid primary key,
  user_id text not null,
- google_place_id text not null,
+ google_place_id text,
+ amap_id text,
  saved_at timestamptz,
  first_visited_at timestamptz,
- foreign key(place_id,user_id) references places(id,user_id) on delete cascade
+ foreign key(place_id,user_id) references places(id,user_id) on delete cascade,
+ constraint place_signal_state_identity_check check (
+  nullif(btrim(google_place_id),'') is not null or nullif(btrim(amap_id),'') is not null
+ )
 );
+alter table place_signal_state add column if not exists amap_id text;
+alter table place_signal_state alter column google_place_id drop not null;
+do $$
+begin
+ if not exists (
+  select 1 from pg_constraint
+  where conname = 'place_signal_state_identity_check'
+    and conrelid = 'place_signal_state'::regclass
+ ) then
+  alter table place_signal_state
+   add constraint place_signal_state_identity_check check (
+    nullif(btrim(google_place_id),'') is not null or nullif(btrim(amap_id),'') is not null
+   );
+ end if;
+end $$;
 alter table place_signal_state enable row level security;
-create index if not exists place_signal_state_venue on place_signal_state(google_place_id,user_id);
+create index if not exists place_signal_state_venue on place_signal_state(google_place_id,user_id) where google_place_id is not null;
+create index if not exists place_signal_state_amap_venue on place_signal_state(amap_id,user_id) where amap_id is not null;
 
 create or replace function track_place_signal_state() returns trigger language plpgsql as $$
+declare
+ new_google_id text := nullif(btrim(new.google_place_id), '');
+ old_google_id text := case when TG_OP='UPDATE' then nullif(btrim(old.google_place_id), '') else null end;
+ new_amap_id text := case when new.location_provider = 'amap' then nullif(btrim(new.provider_place_id), '') else null end;
+ old_amap_id text := case when TG_OP='UPDATE' and old.location_provider = 'amap' then nullif(btrim(old.provider_place_id), '') else null end;
 begin
- if new.google_place_id is null or btrim(new.google_place_id)='' then
+ if new_google_id is null and new_amap_id is null then
    delete from place_signal_state where place_id=new.id;
    return new;
  end if;
  if TG_OP='INSERT' then
-   insert into place_signal_state(place_id,user_id,google_place_id,saved_at,first_visited_at)
-   values(new.id,new.user_id,new.google_place_id,
+   insert into place_signal_state(place_id,user_id,google_place_id,amap_id,saved_at,first_visited_at)
+   values(new.id,new.user_id,new_google_id,new_amap_id,
      case when new.status in ('wantToGo','visited') then clock_timestamp() end,
      case when new.status='visited' then clock_timestamp() end);
- elsif old.google_place_id is distinct from new.google_place_id or old.user_id is distinct from new.user_id then
+ elsif old_google_id is distinct from new_google_id
+    or old_amap_id is distinct from new_amap_id
+    or old.user_id is distinct from new.user_id then
    -- Identity correction does not prove a new save or visit to the new venue.
    delete from place_signal_state where place_id=new.id;
-   insert into place_signal_state(place_id,user_id,google_place_id) values(new.id,new.user_id,new.google_place_id);
+   insert into place_signal_state(place_id,user_id,google_place_id,amap_id)
+   values(new.id,new.user_id,new_google_id,new_amap_id);
  elsif old.status is distinct from new.status then
-   insert into place_signal_state(place_id,user_id,google_place_id,first_visited_at)
-   values(new.id,new.user_id,new.google_place_id,case when new.status='visited' then clock_timestamp() end)
+   insert into place_signal_state(place_id,user_id,google_place_id,amap_id,first_visited_at)
+   values(new.id,new.user_id,new_google_id,new_amap_id,case when new.status='visited' then clock_timestamp() end)
    on conflict(place_id) do update set first_visited_at=coalesce(place_signal_state.first_visited_at,excluded.first_visited_at);
  end if;
  return new;
 end $$;
 drop trigger if exists place_signal_state_changed on places;
-create trigger place_signal_state_changed after insert or update of status,google_place_id,user_id on places
+create trigger place_signal_state_changed after insert or update of status,google_place_id,location_provider,provider_place_id,user_id on places
  for each row execute function track_place_signal_state();
 
 

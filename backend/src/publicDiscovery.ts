@@ -6,9 +6,10 @@ import { isCatalogDestinationID, matchesCatalogDestination } from "./publicDisco
 
 const platforms = ["instagram", "threads", "xiaohongshu"] as const;
 export type PublicDiscoveryPlatform = typeof platforms[number];
+export type PublicDiscoveryCoordinateSystem = "WGS84" | "GCJ02";
 export type PublicDiscoveryPlace = {
   provider: "apple_maps" | "amap" | "google_places" | "taipei_catalog"; providerPlaceID: string; name: string; address: string;
-  latitude: number; longitude: number; coordinateSystem: "WGS84"; category: string;
+  latitude: number; longitude: number; coordinateSystem: PublicDiscoveryCoordinateSystem; category: string;
 };
 export type PublicDiscoveryPost = {
   id: string; platform: PublicDiscoveryPlatform; sourceURL: string;
@@ -147,8 +148,11 @@ function cover(value: unknown, platform: PublicDiscoveryPlatform, now: number): 
 export function validatePublicDiscoveryPlace(value: unknown): PublicDiscoveryPlace {
   const input = record(value, ["provider", "providerPlaceID", "name", "address", "latitude", "longitude", "coordinateSystem", "category"]);
   const provider = input.provider;
+  const coordinateSystem = input.coordinateSystem === "GCJ-02" ? "GCJ02" : input.coordinateSystem;
+  const validCoordinateSystem = coordinateSystem === "WGS84"
+    || (provider === "amap" && coordinateSystem === "GCJ02");
   if ((provider !== "apple_maps" && provider !== "amap" && provider !== "google_places" && provider !== "taipei_catalog")
-    || input.coordinateSystem !== "WGS84"
+    || !validCoordinateSystem
     || typeof input.latitude !== "number" || typeof input.longitude !== "number"
     || !Number.isFinite(input.latitude) || !Number.isFinite(input.longitude)
     || input.latitude < -90 || input.latitude > 90 || input.longitude < -180 || input.longitude > 180
@@ -160,7 +164,7 @@ export function validatePublicDiscoveryPlace(value: unknown): PublicDiscoveryPla
     provider, providerPlaceID,
     name: text(input.name, 80), address: text(input.address, 500),
     latitude: input.latitude === 0 ? 0 : input.latitude, longitude: input.longitude === 0 ? 0 : input.longitude,
-    coordinateSystem: "WGS84", category: text(input.category, 80),
+    coordinateSystem, category: text(input.category, 80),
   };
 }
 
@@ -341,8 +345,58 @@ function query(url: URL, catalogVenues: boolean): { bounds: Bounds; venue: Venue
   if (cursor !== null && !/^[A-Za-z0-9_-]{43}$/.test(cursor)) return queryInvalid();
   return { bounds, venue, limit: Number(rawLimit), cursor };
 }
+const krasovskySemiMajorAxis = 6_378_245.0;
+const krasovskyEccentricitySquared = 0.00669342162296594323;
+
+function gcj02Delta(latitude: number, longitude: number): { latitude: number; longitude: number } {
+  const x = longitude - 105.0;
+  const y = latitude - 35.0;
+  let dLat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+  dLat += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0;
+  dLat += ((20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin((y / 3.0) * Math.PI)) * 2.0) / 3.0;
+  dLat += ((160.0 * Math.sin((y / 12.0) * Math.PI) + 320.0 * Math.sin((y * Math.PI) / 30.0)) * 2.0) / 3.0;
+
+  let dLon = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+  dLon += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0;
+  dLon += ((20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin((x / 3.0) * Math.PI)) * 2.0) / 3.0;
+  dLon += ((150.0 * Math.sin((x / 12.0) * Math.PI) + 300.0 * Math.sin((x / 30.0) * Math.PI)) * 2.0) / 3.0;
+
+  const radLat = (latitude / 180.0) * Math.PI;
+  const sinLat = Math.sin(radLat);
+  const magic = 1.0 - krasovskyEccentricitySquared * sinLat * sinLat;
+  const sqrtMagic = Math.sqrt(magic);
+  return {
+    latitude: (dLat * 180.0) / (((krasovskySemiMajorAxis * (1.0 - krasovskyEccentricitySquared)) / (magic * sqrtMagic)) * Math.PI),
+    longitude: (dLon * 180.0) / ((krasovskySemiMajorAxis / sqrtMagic) * Math.cos(radLat) * Math.PI),
+  };
+}
+
+/** Inverse GCJ-02 -> WGS-84 transform matching iOS ChinaCoordinateTransform.gcj02ToWGS84. */
+export function gcj02ToWgs84(latitude: number, longitude: number): { latitude: number; longitude: number } {
+  if (latitude < 18.1 || latitude > 53.6 || longitude < 73.4 || longitude > 135.1) {
+    return { latitude, longitude };
+  }
+  // Exclude Taiwan/Penghu/Kinmen/Matsu & HK/Macau boxes matching iOS ChinaCoordinateTransform.
+  if (latitude >= 21.75 && latitude <= 25.45 && longitude >= 119.3 && longitude <= 122.3) {
+    return { latitude, longitude };
+  }
+  let wgsLat = latitude;
+  let wgsLon = longitude;
+  for (let i = 0; i < 6; i += 1) {
+    const delta = gcj02Delta(wgsLat, wgsLon);
+    const errLat = (wgsLat + delta.latitude) - latitude;
+    const errLon = (wgsLon + delta.longitude) - longitude;
+    wgsLat -= errLat;
+    wgsLon -= errLon;
+    if (Math.abs(errLat) < 1e-9 && Math.abs(errLon) < 1e-9) break;
+  }
+  return { latitude: wgsLat, longitude: wgsLon };
+}
+
 function inBounds(post: PublicDiscoveryPost, [west, south, east, north]: Bounds): boolean {
-  const { latitude, longitude } = post.place;
+  const { latitude, longitude } = post.place.coordinateSystem === "GCJ02"
+    ? gcj02ToWgs84(post.place.latitude, post.place.longitude)
+    : post.place;
   const includes = (lon: number) => west <= east ? lon >= west && lon <= east : lon >= west || lon <= east;
   return latitude >= south && latitude <= north
     && (includes(longitude) || (Math.abs(longitude) === 180 && includes(-longitude)));
@@ -473,19 +527,19 @@ export async function indexedPublicPlatforms(
     && post.place.providerPlaceID === place.providerPlaceID).map(post => post.platform));
 }
 
-export async function listPublicDiscoveryPosts(
-  url: URL, options: PublicDiscoveryCapabilities & { filePath?: string; now?: Date } = {},
-): Promise<PublicDiscoveryResponse> {
+export function parsePublicDiscoveryQuery(url: URL, catalogVenues: boolean): { bounds: Bounds; venue: VenueFilter | null; limit: number; cursor: string | null } {
+  return query(url, catalogVenues);
+}
+
+export function servePublicDiscoveryIndex(
+  index: PublicDiscoveryIndex,
+  url: URL,
+  now: Date,
+  options: PublicDiscoveryCapabilities = {},
+  sharded = false,
+  revisions?: Map<string, string>,
+): PublicDiscoveryResponse {
   const { bounds, venue, limit, cursor } = query(url, options.catalogVenues === true);
-  const filePath = options.filePath ?? process.env.SAVE_PUBLIC_DISCOVERY_INDEX_FILE;
-  if (!filePath?.trim()) return invalid();
-  let now: Date;
-  let index: PublicDiscoveryIndex;
-  let sharded: boolean;
-  let revisions: Map<string, string> | undefined;
-  try {
-    ({ now, index, sharded, revisions } = await readPublicDiscoveryIndex(filePath, options.now));
-  } catch { return invalid(); }
   const permittedPosts = options.catalogVenues ? index.posts : index.posts.filter(post => post.place.provider !== "taipei_catalog");
   const compatibleIndex = permittedPosts.length === index.posts.length ? index : {
     ...index, posts: permittedPosts, coverage: index.coverage.map(item => {
@@ -552,4 +606,21 @@ export async function listPublicDiscoveryPosts(
     nextCursor: offset + posts.length < filtered.length ? cursorFor(indexRevision, bounds, venue, limit, offset + posts.length) : null,
   };
   return sharded ? structuredClone(response) : response;
+}
+
+export async function listPublicDiscoveryPosts(
+  url: URL, options: PublicDiscoveryCapabilities & { filePath?: string; now?: Date } = {},
+): Promise<PublicDiscoveryResponse> {
+  // Validate query parameters before reading files so malformed requests always return 400.
+  query(url, options.catalogVenues === true);
+  const filePath = options.filePath ?? process.env.SAVE_PUBLIC_DISCOVERY_INDEX_FILE;
+  if (!filePath?.trim()) return invalid();
+  let now: Date;
+  let index: PublicDiscoveryIndex;
+  let sharded: boolean;
+  let revisions: Map<string, string> | undefined;
+  try {
+    ({ now, index, sharded, revisions } = await readPublicDiscoveryIndex(filePath, options.now));
+  } catch { return invalid(); }
+  return servePublicDiscoveryIndex(index, url, now, options, sharded, revisions);
 }
