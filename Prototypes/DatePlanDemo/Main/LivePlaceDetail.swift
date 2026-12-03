@@ -498,9 +498,16 @@ struct LivePlaceDetail: View {
                 }
             case .remote(let url):
                 CachedAsyncImage(url: url) { phase in
-                    if case .success(let image) = phase {
+                    switch phase {
+                    case .success(let image):
                         image.resizable().scaledToFill()
-                    } else {
+                    case .failure:
+                        if let proxied = LivePlaceDetailGallery.proxyFallbackURL(for: item) {
+                            LivePlaceDetailProxiedTile(url: proxied, category: pin.place.category)
+                        } else {
+                            galleryPlaceholder
+                        }
+                    default:
                         galleryPlaceholder
                     }
                 }
@@ -835,6 +842,14 @@ enum LivePlaceDetailGallery {
 
     static let maxGalleryPhotos = 6
 
+    static func proxyFallbackURL(
+        for item: PhotoItem,
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> URL? {
+        guard item.requiresGoogleAttribution, case .remote(let url) = item.kind else { return nil }
+        return LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL)
+    }
+
     static func resolveItems(
         for place: Place,
         hydrated: LiveSavedPlacePhotoHydrator.HydratedCover?,
@@ -872,6 +887,7 @@ enum LivePlaceDetailGallery {
                     append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: true))
                 }
             } else if LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL) {
+                guard allowsGooglePhotos else { continue }
                 append(PhotoItem(id: url.absoluteString, kind: .proxied(url), requiresGoogleAttribution: true))
             } else {
                 append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: false))
@@ -888,9 +904,10 @@ enum LivePlaceDetailGallery {
         }
 
         for extra in extraPhotoURLs {
-            if extra.requiresGoogleAttribution {
+            let isProxy = LiveRailwayPlacePhotoClient.isProxyPhotoURL(extra.url, apiBaseURL: apiBaseURL)
+            let needsGoogle = extra.requiresGoogleAttribution || isProxy || GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(extra.url)
+            if needsGoogle {
                 guard allowsGooglePhotos else { continue }
-                let isProxy = LiveRailwayPlacePhotoClient.isProxyPhotoURL(extra.url, apiBaseURL: apiBaseURL)
                 append(PhotoItem(id: extra.url.absoluteString,
                                  kind: isProxy ? .proxied(extra.url) : .remote(extra.url),
                                  requiresGoogleAttribution: true))

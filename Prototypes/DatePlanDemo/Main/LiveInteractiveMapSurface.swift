@@ -396,56 +396,27 @@ private struct LiveInteractivePinButton: View {
             .accessibilityHidden(true)
     }
 
-    /// G6-compliant map photo pin circle: displays verified bundled or non-Google HTTPS
-    /// photos (AMap / direct business / saved source) with a crisp `#F2F2F5` category fallback.
-    /// Never displays Google Places photos over Apple MapView.
+    /// G6-compliant map photo pin circle: displays strictly verified bundled or non-Google
+    /// business photos (`LiveBusinessPhoto`) with a neutral category icon fallback.
+    /// Never displays unverified `sourceImageUrl` post previews or Google Places photos over Apple MapView.
     private func photoPinCircle(diameter: CGFloat) -> some View {
-        let nonGoogleSourceURL: URL? = {
-            if LiveBusinessPhotoSource.resolve(pin.place).hasPhoto { return nil }
-            guard let raw = pin.place.sourceImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let url = URL(string: raw),
-                  url.scheme?.lowercased() == "https",
-                  let host = url.host, !host.isEmpty,
-                  url.user == nil, url.password == nil else { return nil }
-            return GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(url)
-        }()
-        return ZStack {
-            if let sourceURL = nonGoogleSourceURL {
-                CachedAsyncImage(url: sourceURL) { phase in
-                    if case .success(let image) = phase {
-                        image.resizable().scaledToFill()
-                    } else {
-                        pinCategoryFallback
-                    }
-                }
-            } else {
-                LiveBusinessPhoto(place: pin.place)
-            }
-        }
-        .frame(width: diameter, height: diameter)
-        .clipShape(Circle())
-        .overlay(
-            Circle().stroke(
-                isActive ? EditsPalette.ink : Color.white,
-                lineWidth: isActive ? 3 : 2.5
+        LiveBusinessPhoto(place: pin.place)
+            .frame(width: diameter, height: diameter)
+            .clipShape(Circle())
+            .overlay(
+                Circle().stroke(
+                    isActive ? EditsPalette.ink : Color.white,
+                    lineWidth: isActive ? 3 : 2.5
+                )
             )
-        )
-        .overlay(
-            Circle().stroke(Color.black.opacity(0.10), lineWidth: 0.5)
-        )
-        .overlay(alignment: .topTrailing) {
-            if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
-        }
-        .scaleEffect(isActive ? Self.selectedPhotoDiameter / diameter : 1, anchor: .bottom)
-        .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
-    }
-
-    private var pinCategoryFallback: some View {
-        Image(systemName: pin.place.category.iconName)
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(EditsPalette.ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(EditsPalette.searchField)
+            .overlay(
+                Circle().stroke(Color.black.opacity(0.10), lineWidth: 0.5)
+            )
+            .overlay(alignment: .topTrailing) {
+                if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+            }
+            .scaleEffect(isActive ? Self.selectedPhotoDiameter / diameter : 1, anchor: .bottom)
+            .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
     }
 
     private var artwork: some View {

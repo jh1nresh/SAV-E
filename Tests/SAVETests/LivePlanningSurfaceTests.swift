@@ -242,6 +242,37 @@ final class LivePlanningSurfaceTests: XCTestCase {
             XCTFail("Expected Google v1 photo to rewrite to Railway proxy when direct key is absent")
         }
 
+        // Direct Google photo item provides a Railway proxy fallback URL if direct loading fails;
+        // non-Google and already-proxied items return nil.
+        let directItems = LivePlaceDetailGallery.resolveItems(
+            for: multiPlace, hydrated: nil, allowsGooglePhotos: true, hasDirectGoogleKey: true, apiBaseURL: apiBase
+        )
+        XCTAssertEqual(directItems.count, 3)
+        XCTAssertNil(LivePlaceDetailGallery.proxyFallbackURL(for: directItems[0], apiBaseURL: apiBase))
+        let fallbackProxy = try XCTUnwrap(LivePlaceDetailGallery.proxyFallbackURL(for: directItems[1], apiBaseURL: apiBase))
+        XCTAssertEqual(fallbackProxy.path, "/v0/places/photo")
+        XCTAssertNil(LivePlaceDetailGallery.proxyFallbackURL(for: multiItems[1], apiBaseURL: apiBase))
+
+        // Railway proxy URLs in businessPhotoUrls and extraPhotoURLs must be excluded when allowsGooglePhotos == false.
+        let rawProxyURL = try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/PH1&maxWidthPx=800"))
+        var proxyPlace = fixtures[0]
+        proxyPlace.businessPhotoUrls = [rawProxyURL.absoluteString]
+        let disallowedProxyItems = LivePlaceDetailGallery.resolveItems(
+            for: proxyPlace,
+            hydrated: nil,
+            extraPhotoURLs: [(url: rawProxyURL, requiresGoogleAttribution: false)],
+            allowsGooglePhotos: false,
+            hasDirectGoogleKey: false,
+            apiBaseURL: apiBase
+        )
+        XCTAssertTrue(disallowedProxyItems.isEmpty, "Proxy Google photos must be blocked when allowsGooglePhotos is false")
+
+        // Map photo pins rely solely on LiveBusinessPhotoSource (never unverified sourceImageUrl previews).
+        var sourceOnlyPlace = fixtures[0]
+        sourceOnlyPlace.businessPhotoUrls = nil
+        sourceOnlyPlace.sourceImageUrl = "https://cdn.example.invalid/post-screenshot.jpg"
+        XCTAssertFalse(LiveBusinessPhotoSource.resolve(sourceOnlyPlace).hasPhoto)
+
         // 100-trial seeded property test verifying max-6 cap, deduplication, HTTPS/credential safety, and attribution.
         for trial in 0..<100 {
             var p = fixtures[0]
