@@ -725,8 +725,13 @@ final class LivePlanningLibraryTests: XCTestCase {
     func testAssistantClientGroundingAndBoundingInvariantsAcross200RandomResponses() throws {
         var rng = SeededRNG(state: 0xA157_2026)
 
-        // 1) Request bounding & active-city prioritization when > 200 places exist.
-        let largePlaces: [Place] = (0..<245).map { idx in
+        // 1) Request bounding, blank-name filtering, & active-city prioritization when > 200 places exist.
+        var blankNamePlace = savedPlace(
+            name: "   \n\t  ", address: "上海市徐匯區安福路1號",
+            lat: 31.21, lon: 121.44, category: .cafe, status: .wantToGo
+        )
+        blankNamePlace.createdAt = Date(timeIntervalSince1970: 1_900_000_000) // newest, must still be dropped
+        let largePlaces: [Place] = [blankNamePlace] + (0..<245).map { idx in
             let isShanghai = idx >= 210
             var p = savedPlace(
                 name: isShanghai ? "上海店 \(idx)" : "台北店 \(idx)",
@@ -750,6 +755,8 @@ final class LivePlanningLibraryTests: XCTestCase {
         XCTAssertEqual(req.locale, "zh-Hant")
         XCTAssertEqual(req.city, "Shanghai")
         XCTAssertEqual(req.places.count, LiveGroundedAssistantClient.maxPlaces)
+        XCTAssertTrue(req.places.allSatisfy { !$0.name.isEmpty })
+        XCTAssertFalse(req.places.contains { $0.id == blankNamePlace.id.uuidString })
         XCTAssertTrue(req.places.allSatisfy { $0.status == "want_to_go" || $0.status == "visited" })
         // Active city places (35 Shanghai places) must be prioritized before non-Shanghai places.
         XCTAssertEqual(req.places.prefix(35).filter { $0.city == "Shanghai" }.count, 35)

@@ -1439,8 +1439,9 @@ enum LiveGroundedAssistantClient {
             return lhs.id.uuidString < rhs.id.uuidString
         }
 
-        let inputs: [SaveAssistantPlaceInput] = prioritized.prefix(maxPlaces).map { place in
+        let inputs: [SaveAssistantPlaceInput] = prioritized.lazy.compactMap { place -> SaveAssistantPlaceInput? in
             let cleanName = String(place.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+            guard !cleanName.isEmpty else { return nil }
             let trimmedAddress = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanAddress = trimmedAddress.isEmpty ? nil : String(trimmedAddress.prefix(240))
             let coord = place.hasValidCoordinate ? place.coordinate : nil
@@ -1456,7 +1457,7 @@ enum LiveGroundedAssistantClient {
                 status: place.status == .visited ? "visited" : "want_to_go",
                 note: cleanNote
             )
-        }
+        }.prefix(maxPlaces).map { $0 }
 
         return SaveAssistantQueryRequest(
             query: boundedQuery,
