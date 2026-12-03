@@ -235,26 +235,65 @@ struct LiveExplorePinGroup: Identifiable {
             cellLat = 0.00005
             cellLon = 0.00005
         }
-        var bucketIndex: [CellKey: Int] = [:]
-        bucketIndex.reserveCapacity(min(pins.count, 512))
+        var cellGroups: [CellKey: [Int]] = [:]
+        cellGroups.reserveCapacity(min(pins.count, 512))
         var buckets: [[LiveMapPlace]] = []
         var latSums: [Double] = []
         var lonSums: [Double] = []
+        var groupKeys: [CellKey] = []
         for pin in pins {
             let lat = clampedLat(pin.coordinate.latitude)
             let lon = clampedLon(pin.coordinate.longitude)
-            let key = CellKey(origin: pin.origin,
-                              latBucket: Int(floor(lat / cellLat)),
-                              lonBucket: Int(floor(lon / cellLon)))
-            if let index = bucketIndex[key] {
-                buckets[index].append(pin)
-                latSums[index] += lat
-                lonSums[index] += lon
+            let latBucket = Int(floor(lat / cellLat))
+            let lonBucket = Int(floor(lon / cellLon))
+
+            var bestIdx: Int?
+            var bestDistSq = Double.greatestFiniteMagnitude
+            for dLat in -1...1 {
+                for dLon in -1...1 {
+                    let neighbor = CellKey(origin: pin.origin,
+                                           latBucket: latBucket + dLat,
+                                           lonBucket: lonBucket + dLon)
+                    guard let candidates = cellGroups[neighbor] else { continue }
+                    for idx in candidates {
+                        let count = Double(buckets[idx].count)
+                        let dLatNorm = abs(lat - latSums[idx] / count) / cellLat
+                        let dLonNorm = abs(lon - lonSums[idx] / count) / cellLon
+                        guard dLatNorm <= 1.0 && dLonNorm <= 1.0 else { continue }
+                        let distSq = dLatNorm * dLatNorm + dLonNorm * dLonNorm
+                        if distSq < bestDistSq || (distSq == bestDistSq && idx < (bestIdx ?? Int.max)) {
+                            bestDistSq = distSq
+                            bestIdx = idx
+                        }
+                    }
+                }
+            }
+
+            if let idx = bestIdx {
+                buckets[idx].append(pin)
+                latSums[idx] += lat
+                lonSums[idx] += lon
+                let count = Double(buckets[idx].count)
+                let newKey = CellKey(origin: pin.origin,
+                                     latBucket: Int(floor((latSums[idx] / count) / cellLat)),
+                                     lonBucket: Int(floor((lonSums[idx] / count) / cellLon)))
+                let oldKey = groupKeys[idx]
+                if newKey != oldKey {
+                    if var list = cellGroups[oldKey] {
+                        list.removeAll { $0 == idx }
+                        cellGroups[oldKey] = list.isEmpty ? nil : list
+                    }
+                    cellGroups[newKey, default: []].append(idx)
+                    groupKeys[idx] = newKey
+                }
             } else {
-                bucketIndex[key] = buckets.count
+                let newIdx = buckets.count
+                let key = CellKey(origin: pin.origin, latBucket: latBucket, lonBucket: lonBucket)
+                cellGroups[key, default: []].append(newIdx)
                 buckets.append([pin])
                 latSums.append(lat)
                 lonSums.append(lon)
+                groupKeys.append(key)
             }
         }
         return (0..<buckets.count).map { idx in
@@ -276,7 +315,7 @@ enum LiveMapPinScope {
         friendEntries: [LiveFriendMapPlace],
         groupPlaces: [LiveMapPlace],
         savedPlaces: [Place],
-        searchPin: LiveMapPlace?,
+        searchPin: LiveMapPlace? = nil,
         savedOnly: Bool = true,
         showsFriends: Bool = false,
         hasActiveCollaborativeList: Bool = false,

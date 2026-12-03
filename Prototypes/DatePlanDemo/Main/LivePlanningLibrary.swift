@@ -1275,21 +1275,32 @@ struct LiveGroundedPlaceAssistant {
     private static func consumeAllMatches(from text: inout String, tokens: [TokenEntry]) -> Bool {
         var matched = false
         for entry in tokens {
+            guard !entry.text.isEmpty else { continue }
+            var output = ""
             var cursor = text.startIndex
-            while cursor < text.endIndex, let range = text.range(of: entry.text, range: cursor..<text.endIndex) {
+            var entryMatched = false
+            while cursor < text.endIndex,
+                  let range = text.range(of: entry.text, options: .literal, range: cursor..<text.endIndex) {
                 if entry.isASCII {
                     let beforeOK = range.lowerBound == text.startIndex
                         || !isASCIIWord(text.unicodeScalars[text.unicodeScalars.index(before: range.lowerBound)])
                     let afterOK = range.upperBound == text.endIndex
                         || !isASCIIWord(text.unicodeScalars[range.upperBound])
                     if !(beforeOK && afterOK) {
+                        output.append(contentsOf: text[cursor..<range.upperBound])
                         cursor = range.upperBound
                         continue
                     }
                 }
-                text.replaceSubrange(range, with: " ")
+                output.append(contentsOf: text[cursor..<range.lowerBound])
+                output.append(" ")
+                cursor = range.upperBound
+                entryMatched = true
+            }
+            if entryMatched {
+                output.append(contentsOf: text[cursor..<text.endIndex])
+                text = output
                 matched = true
-                cursor = text.index(after: range.lowerBound)
             }
         }
         return matched

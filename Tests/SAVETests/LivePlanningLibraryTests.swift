@@ -253,6 +253,17 @@ final class LivePlanningLibraryTests: XCTestCase {
         let separated = LiveExplorePinGroup.group([a, sharedPin, searchPin, pub], span: wideSpan)
         XCTAssertEqual(separated.count, 4)
         XCTAssertEqual(separated.map(\.origin), [.saved, .shared, .search, .publicPost])
+
+        // Grid-boundary regression: two adjacent pins centimeters apart straddling a spatial
+        // hash cell boundary at 0.07° span must still merge into one cluster.
+        let boundarySpan = MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
+        let boundarySouth = try XCTUnwrap(LiveMapPlace.saved(savedPlace(
+            name: "邊界南側店", address: "台北市中山區忠孝東路", lat: 25.0403999, lon: 121.54, category: .food, status: .wantToGo)))
+        let boundaryNorth = try XCTUnwrap(LiveMapPlace.saved(savedPlace(
+            name: "邊界北側店", address: "台北市中山區忠孝東路", lat: 25.0404001, lon: 121.54, category: .cafe, status: .visited)))
+        let boundaryGroups = LiveExplorePinGroup.group([boundarySouth, boundaryNorth], span: boundarySpan)
+        XCTAssertEqual(boundaryGroups.count, 1)
+        XCTAssertEqual(boundaryGroups[0].pins.count, 2)
     }
 
     func testGroundedAssistantMatchesRealSavedPlacesAndNeverFabricates() {
