@@ -31,15 +31,12 @@ struct LivePlanningMapRoot: View {
     @State private var savedCategory: PlaceCategory? = nil
     @State private var cityFilter: LiveCityFilter = .all
     @State private var statusFilter: PlaceStatus? = nil
-    @State private var exploreSourceFilter: LiveExploreSourceFilter = .saved
+    @State private var exploreState = LiveExploreSourceState()
     @State private var savedQuery = ""
     @AccessibilityFocusState private var focusedDestination: DemoDestination?
     @State private var hasOpenedMap = false
     @State private var appliedWeatherArea: PocketCityForecast.Area?
     @State private var mapForecast: PocketCityForecast.Result?
-    @State private var showsFriends = false
-    @State private var savedOnly = true
-    @State private var broadenActiveListMap = false
     @State private var reviewInboxPresented = false
     @State private var pendingReviewCandidateID: UUID?
     @State private var pendingOpenCaptureFromInbox = false
@@ -74,8 +71,6 @@ struct LivePlanningMapRoot: View {
     @State private var newListTitle = ""
     @State private var joinCode = ""
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.scenePhase) private var scenePhase
@@ -124,7 +119,7 @@ struct LivePlanningMapRoot: View {
     }
     private var pendingReviewCount: Int { pendingReviewCandidates.count }
     private var isActiveListIsolated: Bool {
-        showsFriends && outing.selectedListID != nil && !broadenActiveListMap
+        exploreState.isActiveListIsolated(hasSelectedList: outing.selectedListID != nil)
     }
     private var pins: [LiveMapPlace] {
         LiveMapPinScope.resolve(
@@ -134,21 +129,21 @@ struct LivePlanningMapRoot: View {
             groupPlaces: groupPlaces,
             savedPlaces: mapVM.places,
             searchPin: searchPin,
-            savedOnly: savedOnly,
-            showsFriends: showsFriends,
+            savedOnly: exploreState.savedOnly,
+            showsFriends: exploreState.showsFriends,
             hasActiveCollaborativeList: outing.selectedListID != nil,
-            broadenActiveList: broadenActiveListMap,
+            broadenActiveList: exploreState.broadenActiveList,
             city: cityFilter,
             category: savedCategory,
             status: statusFilter,
-            sourceFilter: exploreSourceFilter
+            sourceFilter: exploreState.sourceFilter
         )
     }
     private var sessionIsCurrent: Bool {
         currentSession()
     }
     private var shouldRefreshOuting: Bool {
-        isMounted && scenePhase == .active && (showsFriends || destination == .trips || exploreSourceFilter == .friends)
+        isMounted && scenePhase == .active && (exploreState.showsFriends || destination == .trips || exploreState.sourceFilter == .friends)
     }
     private var weatherArea: PocketCityForecast.Area? {
         guard isMounted, destination == .map, scenePhase == .active,
@@ -187,13 +182,13 @@ struct LivePlanningMapRoot: View {
         )
     }
     private var discoveryQuery: String {
-        let wantsDiscovery = !savedOnly || exploreSourceFilter.isSocialPlatform
-        guard isMounted, scenePhase == .active, destination == .map, wantsDiscovery, !isActiveListIsolated,
+        guard isMounted, scenePhase == .active, destination == .map,
+              exploreState.wantsDiscovery(hasSelectedList: outing.selectedListID != nil),
               let viewport = discoveryViewport else { return "inactive" }
         return "\(viewport.queryValue):\(discoveryReload)"
     }
     private var canShowPlan: Bool {
-        isMounted && scenePhase == .active && showsFriends && sessionIsCurrent && guideAccess.permits(plan: plan, outing: outing)
+        isMounted && scenePhase == .active && exploreState.showsFriends && sessionIsCurrent && guideAccess.permits(plan: plan, outing: outing)
     }
 
     private func tabIndex(_ tab: DemoDestination) -> Int {
@@ -308,16 +303,13 @@ struct LivePlanningMapRoot: View {
             }
 
             if args.contains("--map-mode-group") {
-                showsFriends = true
-                exploreSourceFilter = .friends
+                exploreState.select(.friends)
             }
             if args.contains("--map-mode-personal") {
-                savedOnly = true
-                exploreSourceFilter = .saved
+                exploreState.setSavedOnly(true)
             } else if args.contains("--map-mode-explore")
                         || args.contains("--uitest-reviewed-venue-posts") {
-                savedOnly = false
-                exploreSourceFilter = .all
+                exploreState.select(.all)
             }
         }
         .task {
@@ -333,7 +325,7 @@ struct LivePlanningMapRoot: View {
             if next == .map { hasOpenedMap = true }
             if next == .passport, old != .passport { previousRootDestination = old }
         }
-        .onChange(of: showsFriends) { _, enabled in
+        .onChange(of: exploreState.showsFriends) { _, enabled in
             if !enabled {
                 lifecycleRevision &+= 1
                 guideAccess.invalidate()
@@ -341,26 +333,13 @@ struct LivePlanningMapRoot: View {
                 if destination != .trips { outing.deactivate() }
                 if selected?.origin == .shared { selected = nil }
                 selectedStops = []; stopSelectionListID = nil; guideListToOpen = nil
-                broadenActiveListMap = false
-                if exploreSourceFilter == .friends {
-                    exploreSourceFilter = savedOnly ? .saved : .all
-                }
-            } else if exploreSourceFilter == .saved || exploreSourceFilter.isSocialPlatform {
-                exploreSourceFilter = .friends
             }
         }
         .onChange(of: outing.selectedListID) { _, _ in
-            broadenActiveListMap = false
+            exploreState.broadenActiveList = false
         }
-        .onChange(of: savedOnly) { _, enabled in
-            if enabled {
-                searchPin = nil
-                if exploreSourceFilter == .all || exploreSourceFilter.isSocialPlatform {
-                    exploreSourceFilter = .saved
-                }
-            } else if exploreSourceFilter == .saved {
-                exploreSourceFilter = .all
-            }
+        .onChange(of: exploreState.savedOnly) { _, enabled in
+            if enabled { searchPin = nil }
         }
         .onChange(of: outing.snapshotRevision) { _, _ in
             reconcilePlan()
@@ -463,35 +442,13 @@ struct LivePlanningMapRoot: View {
     private func resetSessionScopedFilters() {
         clearMapSearch()
         clearFilters()
-        exploreSourceFilter = .saved
-        savedOnly = true
-        broadenActiveListMap = false
+        exploreState.reset()
         reviewInboxPresented = false
         pendingReviewCandidateID = nil
         pendingOpenCaptureFromInbox = false
         assistantPresented = false
         pendingAssistantPlaceID = nil
         pendingOpenCaptureFromAssistant = false
-    }
-
-    private func selectExploreSource(_ source: LiveExploreSourceFilter) {
-        exploreSourceFilter = source
-        switch source {
-        case .saved:
-            savedOnly = true
-            showsFriends = false
-            broadenActiveListMap = false
-        case .all:
-            savedOnly = false
-            showsFriends = false
-            broadenActiveListMap = false
-        case .friends:
-            showsFriends = true
-        case .threads, .instagram, .xiaohongshu:
-            savedOnly = false
-            showsFriends = false
-            broadenActiveListMap = false
-        }
     }
 
     private func finishAssistantDismissal() {
@@ -599,9 +556,9 @@ struct LivePlanningMapRoot: View {
                         Spacer()
                         mapControls
                     }
-                    .padding(.bottom, showsFriends ? 0 : 72)
+                    .padding(.bottom, exploreState.showsFriends ? 0 : 72)
                 }
-                if showsFriends {
+                if exploreState.showsFriends {
                     outingPanel.frame(maxHeight: (groupPlaces.isEmpty && !canShowPlan)
                                       ? min(240, height * 0.35)
                                       : (canShowPlan ? min(height * 0.64, max(0, height - 260))
@@ -621,10 +578,10 @@ struct LivePlanningMapRoot: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(LiveExploreSourceFilter.allCases) { option in
-                        let isSelected = exploreSourceFilter == option
+                        let isSelected = exploreState.sourceFilter == option
                         Button {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                                selectExploreSource(option)
+                                exploreState.select(option)
                             }
                         } label: {
                             HStack(spacing: 5) {
@@ -721,8 +678,8 @@ struct LivePlanningMapRoot: View {
     private var realMap: some View {
         LiveInteractiveMapSurface(
             position: $camera, pins: pins, routes: canShowPlan ? plan.routes : [], isInteractive: mapCanSelect,
-            activePinID: selected?.id, friends: (showsFriends || exploreSourceFilter == .friends) ? friendEntries : [],
-            publicVenues: (!savedOnly || exploreSourceFilter.isSocialPlatform) ? (discovery.page?.venues ?? []) : [],
+            activePinID: selected?.id, friends: (exploreState.showsFriends || exploreState.sourceFilter == .friends) ? friendEntries : [],
+            publicVenues: exploreState.wantsDiscovery(hasSelectedList: outing.selectedListID != nil) ? (discovery.page?.venues ?? []) : [],
             savedVenueKeys: savedVenueKeys,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
             onSelect: selectMapPin,
@@ -808,40 +765,14 @@ struct LivePlanningMapRoot: View {
             }
             if destination == .saved || destination == .map {
                 Menu {
-                    Button { savedCategory = nil } label: {
-                        if savedCategory == nil {
-                            Label(copy("All categories", "全部分類"), systemImage: "checkmark")
-                        } else {
-                            Text(copy("All categories", "全部分類"))
-                        }
-                    }
-                    ForEach(PlaceCategory.allCases, id: \.self) { option in
-                        Button { savedCategory = option } label: {
-                            if savedCategory == option {
-                                Label(option.displayName(language: language.language), systemImage: "checkmark")
-                            } else {
-                                Label(option.displayName(language: language.language), systemImage: option.iconName)
-                            }
-                        }
-                    }
+                    LiveCategoryMenuOptions(selected: savedCategory) { savedCategory = $0 }
                 } label: {
                     Label(savedCategory?.displayName(language: language.language) ?? copy("Category", "分類"),
                           systemImage: savedCategory?.iconName ?? "square.grid.2x2")
                 }
 
                 Menu {
-                    Button { statusFilter = nil } label: {
-                        if statusFilter == nil { Label(copy("All", "全部"), systemImage: "checkmark") }
-                        else { Text(copy("All", "全部")) }
-                    }
-                    Button { statusFilter = .wantToGo } label: {
-                        if statusFilter == .wantToGo { Label(copy("Want to go", "想去"), systemImage: "checkmark") }
-                        else { Label(copy("Want to go", "想去"), systemImage: "bookmark") }
-                    }
-                    Button { statusFilter = .visited } label: {
-                        if statusFilter == .visited { Label(copy("Visited", "去過"), systemImage: "checkmark") }
-                        else { Label(copy("Visited", "去過"), systemImage: "checkmark.circle") }
-                    }
+                    LiveStatusMenuOptions(selected: statusFilter) { statusFilter = $0 }
                 } label: {
                     Label(statusFilter == .visited
                           ? copy("Visited", "去過")
@@ -850,22 +781,18 @@ struct LivePlanningMapRoot: View {
                 }
             }
             if destination == .trips || destination == .map {
-                Section(copy("Trip lists", "共同旅程")) {
-                    if !outing.lists.isEmpty {
-                        ForEach(outing.lists) { list in
-                            Button {
-                                openTripListOnMap(list.id)
-                            } label: {
-                                if showsFriends && outing.selectedListID == list.id {
-                                    Label(list.title, systemImage: "checkmark")
-                                } else {
-                                    Text(list.title)
-                                }
+                Section(copy("Shared lists", "共同清單")) {
+                    ForEach(outing.lists) { list in
+                        Button { openTripListOnMap(list.id) } label: {
+                            if exploreState.showsFriends && outing.selectedListID == list.id {
+                                Label(list.title, systemImage: "checkmark")
+                            } else {
+                                Text(list.title)
                             }
                         }
                     }
                     Button { teamPresented = true } label: {
-                        Label(copy("Manage shared trips…", "管理共同旅程…"), systemImage: "person.2")
+                        Label(copy("Manage shared lists…", "管理共同清單…"), systemImage: "person.2")
                     }
                 }
             }
@@ -976,9 +903,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private func openTripListOnMap(_ listID: UUID) {
-        showsFriends = true
-        broadenActiveListMap = false
-        exploreSourceFilter = .friends
+        exploreState.openTripList()
         guideListToOpen = listID
         navigate(to: .map)
         performOutingAction { await outing.selectList(listID) }
@@ -1043,19 +968,31 @@ struct LivePlanningMapRoot: View {
     }
 
     private var layerControl: some View {
-        Menu {
-            Toggle(isOn: $showsFriends) {
+        let showsFriendsBinding = Binding(
+            get: { exploreState.showsFriends },
+            set: { exploreState.setShowsFriends($0) }
+        )
+        let broadenBinding = Binding(
+            get: { exploreState.broadenActiveList },
+            set: { exploreState.setBroadenActiveList($0) }
+        )
+        let savedOnlyBinding = Binding(
+            get: { exploreState.savedOnly },
+            set: { exploreState.setSavedOnly($0) }
+        )
+        return Menu {
+            Toggle(isOn: showsFriendsBinding) {
                 Label(copy("Friends", "朋友"), systemImage: "person.2.fill")
             }.accessibilityIdentifier("live.mode.group")
-            if showsFriends, outing.selectedListID != nil {
-                Toggle(isOn: $broadenActiveListMap) {
+            if exploreState.showsFriends, outing.selectedListID != nil {
+                Toggle(isOn: broadenBinding) {
                     Label(copy("Include saved & Explore", "同時顯示收藏與探索"), systemImage: "map")
                 }.accessibilityIdentifier("live.mode.broadenList")
             }
-            Toggle(isOn: $savedOnly) {
+            Toggle(isOn: savedOnlyBinding) {
                 Label(copy("Saved only", "只看收藏"), systemImage: "bookmark.fill")
             }.accessibilityIdentifier("live.mode.personal")
-            if !savedOnly && !isActiveListIsolated {
+            if exploreState.wantsDiscovery(hasSelectedList: outing.selectedListID != nil) {
                 if discovery.unavailable || discovery.paginationFailed {
                     Button(copy("Reload posts", "重新載入貼文")) { discoveryReload &+= 1 }
                 } else if discovery.page?.nextCursor != nil {
@@ -1072,8 +1009,8 @@ struct LivePlanningMapRoot: View {
         }
         .accessibilityLabel(copy("Map layers", "地圖圖層"))
         .accessibilityValue([isActiveListIsolated ? copy("List only", "只看共同清單")
-                                                  : (savedOnly ? copy("Saved only", "只看收藏") : copy("Explore", "探索")),
-                             showsFriends ? copy("Friends", "朋友") : nil]
+                                                  : (exploreState.savedOnly ? copy("Saved only", "只看收藏") : copy("Explore", "探索")),
+                             exploreState.showsFriends ? copy("Friends", "朋友") : nil]
             .compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("live.map.layers")
         .menuOrder(.fixed)
@@ -1326,7 +1263,7 @@ struct LivePlanningMapRoot: View {
                           selected?.id == pin.id, let page = discovery.page,
                           Date() < page.expiresAt else { return false }
                     return page.venues.first(where: { $0.id == venue.id })?.posts.contains(post) == true
-                }, initialPlatformFilter: exploreSourceFilter.socialPlatformKey)
+                }, initialPlatformFilter: exploreState.sourceFilter.socialPlatformKey)
         } else if pin.origin != .publicPost {
           LivePlaceDetail(
             pin: detailPin, isSaving: savingPinID != nil, saveError: saveError,
@@ -1352,7 +1289,7 @@ struct LivePlanningMapRoot: View {
                 item.name = pin.place.name
                 item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
             },
-            onAddToOuting: showsFriends && outing.selectedListID != nil ? {
+            onAddToOuting: exploreState.showsFriends && outing.selectedListID != nil ? {
                 performOutingAction({ await outing.add(pin.listPayload) }, after: { selected = nil })
             } : nil,
             canAddToOuting: outing.canEditSelected && !outing.isWorking,
@@ -1428,12 +1365,12 @@ struct LivePlanningMapRoot: View {
             case .list(let id): guideListToOpen = id
             case .manageLists: teamPresented = true
             }
-            broadenActiveListMap = false
-            if showsFriends, let id = guideListToOpen {
+            let wasRefreshingOuting = shouldRefreshOuting
+            exploreState.openTripList()
+            if wasRefreshingOuting, let id = guideListToOpen {
                 guideListToOpen = nil
                 performOutingAction { await outing.selectList(id) }
             }
-            showsFriends = true
             return
         }
         guard let id = pendingSavedDetail else { return }
@@ -1507,14 +1444,6 @@ struct LivePlanningMapRoot: View {
 
     private func copy(_ english: String, _ chinese: String) -> String {
         language.localized(english: english, traditionalChinese: chinese)
-    }
-    private func sourceTitle(_ pin: LiveMapPlace) -> String {
-        switch pin.origin {
-        case .saved: copy("Saved", "已收藏")
-        case .search: copy("Search result · not saved", "搜尋結果候選")
-        case .shared: pin.sourceLabel == "朋友已分享" ? copy("Shared by friends", "朋友已分享") : copy("Group candidate", "隊伍候選")
-        case .publicPost: copy("Public post · not saved", "公開貼文 · 尚未收藏")
-        }
     }
 
     private func toggleStop(_ id: String) {

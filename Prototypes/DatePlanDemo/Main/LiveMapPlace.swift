@@ -2,24 +2,15 @@
 import Foundation
 import MapKit
 
-enum LiveMapOrigin: Equatable {
+enum LiveMapOrigin: Equatable, Hashable {
     case saved, search, shared, publicPost
 }
 
-/// Lightweight cross-platform source filter for Tab 3 (Explore / Map).
-/// Filtering by a social platform surfaces public discovery posts and saved places
-/// from that platform while keeping confirmed `.saved` pins and unconfirmed `.publicPost`
-/// pins in separate origin lanes.
+/// Cross-platform source filter for Tab 3 (Explore / Map).
+/// Keeps confirmed `.saved` pins and unconfirmed `.publicPost` pins in separate origin lanes.
 enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
-    case saved
-    case all
-    case friends
-    case threads
-    case instagram
-    case xiaohongshu
-
+    case saved, all, friends, threads, instagram, xiaohongshu
     var id: String { rawValue }
-
     var isSocialPlatform: Bool { socialPlatformKey != nil }
 
     var socialPlatformKey: String? {
@@ -32,12 +23,7 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
     }
 
     var sourcePlatform: SourcePlatform? {
-        switch self {
-        case .threads: .threads
-        case .instagram: .instagram
-        case .xiaohongshu: .xiaohongshu
-        case .saved, .all, .friends: nil
-        }
+        socialPlatformKey.flatMap(SourcePlatform.init(rawValue:))
     }
 
     var symbol: String {
@@ -86,63 +72,131 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
 
     func matches(pin: LiveMapPlace) -> Bool {
         switch self {
-        case .all:
-            return true
-        case .saved:
-            return pin.origin == .saved || pin.origin == .search
-        case .friends:
-            return pin.origin == .shared || pin.origin == .search
+        case .all: return true
+        case .saved: return pin.origin == .saved || pin.origin == .search
+        case .friends: return pin.origin == .shared || pin.origin == .search
         case .threads, .instagram, .xiaohongshu:
             guard let key = socialPlatformKey, let platform = sourcePlatform else { return true }
             switch pin.origin {
             case .publicPost:
-                if !pin.publicSourcePlatforms.isEmpty {
-                    return pin.publicSourcePlatforms.contains(key)
-                }
-                return pin.publicSourcePlatform == platform
-            case .saved:
-                return pin.place.sourcePlatform == platform
-            case .shared:
-                return false
-            case .search:
-                return true
+                return pin.publicSourcePlatforms.isEmpty
+                    ? pin.publicSourcePlatform == platform
+                    : pin.publicSourcePlatforms.contains(key)
+            case .saved: return pin.place.sourcePlatform == platform
+            case .shared: return false
+            case .search: return true
             }
         }
     }
 }
 
-/// Spatial and same-coordinate pin clustering, strictly partitioned by confirmation origin
+/// Pure Explore source state machine unifying source pills and layer toggles without deadlocks.
+struct LiveExploreSourceState: Equatable {
+    var sourceFilter: LiveExploreSourceFilter = .saved
+    var savedOnly: Bool = true
+    var showsFriends: Bool = false
+    var broadenActiveList: Bool = false
+
+    func isActiveListIsolated(hasSelectedList: Bool) -> Bool {
+        showsFriends && hasSelectedList && !broadenActiveList && !sourceFilter.isSocialPlatform && sourceFilter != .saved
+    }
+
+    func wantsDiscovery(hasSelectedList: Bool) -> Bool {
+        (!savedOnly || sourceFilter.isSocialPlatform)
+            && !isActiveListIsolated(hasSelectedList: hasSelectedList)
+            && sourceFilter != .saved
+            && sourceFilter != .friends
+    }
+
+    mutating func select(_ source: LiveExploreSourceFilter) {
+        sourceFilter = source
+        switch source {
+        case .saved:
+            savedOnly = true; showsFriends = false; broadenActiveList = false
+        case .all:
+            savedOnly = false; showsFriends = false; broadenActiveList = false
+        case .friends:
+            showsFriends = true; broadenActiveList = false
+        case .threads, .instagram, .xiaohongshu:
+            savedOnly = false; showsFriends = false; broadenActiveList = false
+        }
+    }
+
+    mutating func setSavedOnly(_ enabled: Bool) {
+        savedOnly = enabled
+        if enabled {
+            broadenActiveList = false
+            if sourceFilter == .all || sourceFilter.isSocialPlatform { sourceFilter = .saved }
+        } else if sourceFilter == .saved {
+            sourceFilter = .all
+        }
+    }
+
+    mutating func setShowsFriends(_ enabled: Bool) {
+        showsFriends = enabled
+        if !enabled {
+            broadenActiveList = false
+            if sourceFilter == .friends { sourceFilter = savedOnly ? .saved : .all }
+        } else if sourceFilter == .saved || sourceFilter.isSocialPlatform {
+            sourceFilter = .friends
+        }
+    }
+
+    mutating func setBroadenActiveList(_ enabled: Bool) {
+        broadenActiveList = enabled
+        if enabled {
+            showsFriends = true; savedOnly = false; sourceFilter = .all
+        } else if showsFriends {
+            sourceFilter = .friends
+        }
+    }
+
+    mutating func openTripList() {
+        showsFriends = true; broadenActiveList = false; sourceFilter = .friends
+    }
+
+    mutating func reset() {
+        self = LiveExploreSourceState()
+    }
+}
+
+/// O(n) spatial hash grid pin clustering, strictly partitioned by confirmation origin
 /// (`.saved`, `.shared`, `.search`, `.publicPost`) so confirmed personal saves and unconfirmed
 /// candidates never merge into one ambiguous marker.
 struct LiveExplorePinGroup: Identifiable {
-    private(set) var pins: [LiveMapPlace]
+    let pins: [LiveMapPlace]
+    let center: CLLocationCoordinate2D
     var id: String { pins[0].id }
     var origin: LiveMapOrigin { pins[0].origin }
     var isPublicOnly: Bool { origin == .publicPost }
     var hasSavedPlace: Bool { origin == .saved }
     var hasVisitedPlace: Bool { origin == .saved && pins.contains { $0.place.status == .visited } }
 
-    var center: CLLocationCoordinate2D {
-        guard !pins.isEmpty else { return .init(latitude: 0, longitude: 0) }
-        if pins.count == 1 { return pins[0].coordinate }
-        let count = Double(pins.count)
-        let lat = pins.reduce(0.0) { $0 + $1.coordinate.latitude } / count
-        let lon = pins.reduce(0.0) { $0 + $1.coordinate.longitude } / count
-        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
-    }
-
     func zoomRegion(currentSpan: MKCoordinateSpan) -> MKCoordinateRegion? {
         guard pins.count > 1,
+              currentSpan.latitudeDelta.isFinite, currentSpan.longitudeDelta.isFinite,
+              currentSpan.latitudeDelta > 0, currentSpan.longitudeDelta > 0,
               max(currentSpan.latitudeDelta, currentSpan.longitudeDelta) > 0.0016 else { return nil }
-        let lats = pins.map { $0.coordinate.latitude }
-        let lons = pins.map { $0.coordinate.longitude }
-        guard let minLat = lats.min(), let maxLat = lats.max(),
-              let minLon = lons.min(), let maxLon = lons.max() else { return nil }
+        var minLat = Double.greatestFiniteMagnitude
+        var maxLat = -Double.greatestFiniteMagnitude
+        var minLon = Double.greatestFiniteMagnitude
+        var maxLon = -Double.greatestFiniteMagnitude
+        for pin in pins {
+            let lat = Self.clampedLat(pin.coordinate.latitude)
+            let lon = Self.clampedLon(pin.coordinate.longitude)
+            if lat < minLat { minLat = lat }
+            if lat > maxLat { maxLat = lat }
+            if lon < minLon { minLon = lon }
+            if lon > maxLon { maxLon = lon }
+        }
         let spreadLat = maxLat - minLat
         let spreadLon = maxLon - minLon
         guard max(spreadLat, spreadLon) > 0.00025 else { return nil }
-        let nextLat = min(max(spreadLat * 2.2, 0.0012), currentSpan.latitudeDelta * 0.45)
-        let nextLon = min(max(spreadLon * 2.2, 0.0012), currentSpan.longitudeDelta * 0.45)
+        let clampedCurLat = min(currentSpan.latitudeDelta, 180.0)
+        let clampedCurLon = min(currentSpan.longitudeDelta, 360.0)
+        let nextLat = min(max(spreadLat * 2.2, 0.0012), clampedCurLat * 0.45)
+        let nextLon = min(max(spreadLon * 2.2, 0.0012), clampedCurLon * 0.45)
+        guard nextLat.isFinite, nextLon.isFinite, nextLat > 0, nextLon > 0 else { return nil }
         return MKCoordinateRegion(center: center,
                                   span: MKCoordinateSpan(latitudeDelta: nextLat, longitudeDelta: nextLon))
     }
@@ -155,40 +209,61 @@ struct LiveExplorePinGroup: Identifiable {
         return hasSameNameNeighbor ? "\(name) · \(pin.place.address)" : name
     }
 
+    private struct CellKey: Hashable {
+        let origin: LiveMapOrigin
+        let latBucket: Int
+        let lonBucket: Int
+    }
+
+    private static func clampedLat(_ value: Double) -> Double {
+        value.isFinite ? min(max(value, -90.0), 90.0) : 0.0
+    }
+
+    private static func clampedLon(_ value: Double) -> Double {
+        value.isFinite ? min(max(value, -180.0), 180.0) : 0.0
+    }
+
     static func group(_ pins: [LiveMapPlace], span: MKCoordinateSpan? = nil) -> [Self] {
-        let latLimit: Double
-        let lonLimit: Double
+        guard !pins.isEmpty else { return [] }
+        let cellLat: Double
+        let cellLon: Double
         if let span, span.latitudeDelta.isFinite, span.longitudeDelta.isFinite,
            span.latitudeDelta > 0, span.longitudeDelta > 0 {
-            latLimit = max(0.00012, span.latitudeDelta * 0.11)
-            lonLimit = max(0.00012, span.longitudeDelta * 0.11)
+            cellLat = max(0.00012, min(span.latitudeDelta, 180.0) * 0.11)
+            cellLon = max(0.00012, min(span.longitudeDelta, 360.0) * 0.11)
         } else {
-            latLimit = 0.00005
-            lonLimit = 0.00005
+            cellLat = 0.00005
+            cellLon = 0.00005
         }
-        var groups: [Self] = []
+        var bucketIndex: [CellKey: Int] = [:]
+        bucketIndex.reserveCapacity(min(pins.count, 512))
+        var buckets: [[LiveMapPlace]] = []
+        var latSums: [Double] = []
+        var lonSums: [Double] = []
         for pin in pins {
-            let coordinate = pin.coordinate
-            var bestIndex: Int?
-            var bestDistance = Double.greatestFiniteMagnitude
-            for (index, existing) in groups.enumerated() where existing.origin == pin.origin {
-                let existingCenter = existing.center
-                let dLat = abs(coordinate.latitude - existingCenter.latitude)
-                let dLon = abs(coordinate.longitude - existingCenter.longitude)
-                guard dLat <= latLimit, dLon <= lonLimit else { continue }
-                let dist = dLat * dLat + dLon * dLon
-                if dist < bestDistance {
-                    bestDistance = dist
-                    bestIndex = index
-                }
-            }
-            if let bestIndex {
-                groups[bestIndex].pins.append(pin)
+            let lat = clampedLat(pin.coordinate.latitude)
+            let lon = clampedLon(pin.coordinate.longitude)
+            let key = CellKey(origin: pin.origin,
+                              latBucket: Int(floor(lat / cellLat)),
+                              lonBucket: Int(floor(lon / cellLon)))
+            if let index = bucketIndex[key] {
+                buckets[index].append(pin)
+                latSums[index] += lat
+                lonSums[index] += lon
             } else {
-                groups.append(Self(pins: [pin]))
+                bucketIndex[key] = buckets.count
+                buckets.append([pin])
+                latSums.append(lat)
+                lonSums.append(lon)
             }
         }
-        return groups
+        return (0..<buckets.count).map { idx in
+            let list = buckets[idx]
+            let count = Double(list.count)
+            let center = CLLocationCoordinate2D(latitude: clampedLat(latSums[idx] / count),
+                                                longitude: clampedLon(lonSums[idx] / count))
+            return Self(pins: list, center: center)
+        }
     }
 }
 

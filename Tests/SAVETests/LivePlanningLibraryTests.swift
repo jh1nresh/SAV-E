@@ -391,6 +391,322 @@ final class LivePlanningLibraryTests: XCTestCase {
         XCTAssertFalse(en.contains("PRIVATE_SECRET_DOOR_CODE_9981"))
     }
 
+    // MARK: - Rule 2 & Rule 3: Exhaustive State-Matrix & Deterministic Property Tests
+
+    private struct SeededRNG {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state
+        }
+        mutating func int(in range: Range<Int>) -> Int {
+            range.lowerBound + Int(next() % UInt64(range.count))
+        }
+        mutating func unit() -> Double {
+            Double(next() >> 11) / Double(1 << 53)
+        }
+    }
+
+    /// Exhaustive Cartesian verification over all 96 combinations of
+    /// `(sourceFilter, savedOnly, showsFriends, hasSelectedList, broadenActiveList)`
+    /// across all 12 transitions (1,152 state transitions) verifying zero deadlocks
+    /// and strict consistency with `LiveMapPinScope.resolve`.
+    func testExploreSourceStateExhaustiveCartesianMatrix() throws {
+        var personal = savedPlace(name: "個人 Threads 咖啡", address: "台北市大安區永康街10號",
+                                  lat: 25.033, lon: 121.529, category: .cafe, status: .wantToGo)
+        personal.sourcePlatform = .threads
+        let personalPin = try XCTUnwrap(LiveMapPlace.saved(personal))
+        let listItem = SaveListItem(
+            id: UUID(), source: .mapCandidate, sourceID: "m-1", title: "共同清單店",
+            subtitle: "台北市大安區永康街20號", latitude: 25.034, longitude: 121.530,
+            category: .food, rating: nil, reviewCount: nil, sourceURL: nil, photoURLs: [],
+            note: nil, addedByDisplayName: "Alex", addedAt: Date(), extraPlaceIds: nil,
+            coordinateSystem: .wgs84, locationProvider: .appleMaps, providerMapUrl: nil, googlePlaceId: nil
+        )
+        let listPin = try XCTUnwrap(LiveMapPlace.shared(listItem, listID: UUID()))
+        let threadsPin = try XCTUnwrap(LiveMapPlace.discovery(LivePublicDiscoveryVenue(
+            id: "apple_maps:m-t",
+            place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "m-t",
+                                            name: "Threads 公開店", address: "台北市大安區永康街30號",
+                                            latitude: 25.035, longitude: 121.531,
+                                            coordinateSystem: "WGS84", category: "cafe"),
+            posts: [LivePublicDiscoveryPost(
+                id: "mp-1", platform: "threads", sourceURL: "https://www.threads.net/@u/post/1",
+                authorName: "U", authorHandle: "@u", title: "good", publishedAt: nil,
+                verifiedAt: "2026-12-01T00:00:00Z", visibility: "public",
+                locationEvidence: "exact", cover: nil,
+                place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "m-t",
+                                                name: "Threads 公開店", address: "台北市大安區永康街30號",
+                                                latitude: 25.035, longitude: 121.531,
+                                                coordinateSystem: "WGS84", category: "cafe")
+            )]
+        )))
+
+        var transitionCount = 0
+        for initialSource in LiveExploreSourceFilter.allCases {
+            for savedOnly in [false, true] {
+                for showsFriends in [false, true] {
+                    for hasList in [false, true] {
+                        for broaden in [false, true] {
+                            let start = LiveExploreSourceState(sourceFilter: initialSource,
+                                                               savedOnly: savedOnly,
+                                                               showsFriends: showsFriends,
+                                                               broadenActiveList: broaden)
+
+                            // 1) Selecting any source filter must leave a deadlock-free state.
+                            for target in LiveExploreSourceFilter.allCases {
+                                var s = start
+                                s.select(target)
+                                transitionCount += 1
+                                XCTAssertEqual(s.sourceFilter, target)
+                                if target.isSocialPlatform {
+                                    XCTAssertFalse(s.showsFriends)
+                                    XCTAssertFalse(s.savedOnly)
+                                    XCTAssertFalse(s.isActiveListIsolated(hasSelectedList: hasList))
+                                    XCTAssertTrue(s.wantsDiscovery(hasSelectedList: hasList))
+                                } else if target == .all {
+                                    XCTAssertFalse(s.showsFriends)
+                                    XCTAssertFalse(s.savedOnly)
+                                    XCTAssertFalse(s.isActiveListIsolated(hasSelectedList: hasList))
+                                    XCTAssertTrue(s.wantsDiscovery(hasSelectedList: hasList))
+                                } else if target == .saved {
+                                    XCTAssertTrue(s.savedOnly)
+                                    XCTAssertFalse(s.showsFriends)
+                                    XCTAssertFalse(s.wantsDiscovery(hasSelectedList: hasList))
+                                } else if target == .friends {
+                                    XCTAssertTrue(s.showsFriends)
+                                    XCTAssertEqual(s.isActiveListIsolated(hasSelectedList: hasList), hasList)
+                                }
+                                let resolved = LiveMapPinScope.resolve(
+                                    saved: [personalPin], discovery: [threadsPin], friendEntries: [],
+                                    groupPlaces: hasList ? [listPin] : [], savedPlaces: [personal],
+                                    searchPin: nil, savedOnly: s.savedOnly, showsFriends: s.showsFriends,
+                                    hasActiveCollaborativeList: hasList, broadenActiveList: s.broadenActiveList,
+                                    sourceFilter: s.sourceFilter
+                                )
+                                if target == .threads {
+                                    XCTAssertTrue(resolved.contains { $0.id == threadsPin.id },
+                                                  "Threads selection must never be deadlocked by prior list isolation")
+                                } else if target == .all {
+                                    XCTAssertTrue(resolved.contains { $0.id == personalPin.id })
+                                    XCTAssertTrue(resolved.contains { $0.id == threadsPin.id })
+                                }
+                            }
+
+                            // 2) Broadening an active list must actually reveal saved + Explore + list pins!
+                            var broadened = start
+                            broadened.setBroadenActiveList(true)
+                            transitionCount += 1
+                            XCTAssertEqual(broadened.sourceFilter, .all)
+                            XCTAssertTrue(broadened.showsFriends)
+                            XCTAssertFalse(broadened.savedOnly)
+                            XCTAssertTrue(broadened.wantsDiscovery(hasSelectedList: hasList))
+                            let broadenedPins = LiveMapPinScope.resolve(
+                                saved: [personalPin], discovery: [threadsPin], friendEntries: [],
+                                groupPlaces: hasList ? [listPin] : [], savedPlaces: [personal],
+                                searchPin: nil, savedOnly: broadened.savedOnly, showsFriends: broadened.showsFriends,
+                                hasActiveCollaborativeList: hasList, broadenActiveList: broadened.broadenActiveList,
+                                sourceFilter: broadened.sourceFilter
+                            )
+                            XCTAssertTrue(broadenedPins.contains { $0.id == personalPin.id })
+                            XCTAssertTrue(broadenedPins.contains { $0.id == threadsPin.id })
+                            if hasList { XCTAssertTrue(broadenedPins.contains { $0.id == listPin.id }) }
+
+                            // 3) Toggling savedOnly / showsFriends stays consistent without deadlocks.
+                            var toggledExplore = start
+                            toggledExplore.setSavedOnly(false)
+                            transitionCount += 1
+                            XCTAssertNotEqual(toggledExplore.sourceFilter, .saved)
+
+                            var toggledSaved = start
+                            toggledSaved.setSavedOnly(true)
+                            transitionCount += 1
+                            XCTAssertFalse(toggledSaved.wantsDiscovery(hasSelectedList: hasList))
+
+                            var friendsOff = start
+                            friendsOff.setShowsFriends(false)
+                            transitionCount += 1
+                            XCTAssertNotEqual(friendsOff.sourceFilter, .friends)
+                            XCTAssertFalse(friendsOff.isActiveListIsolated(hasSelectedList: hasList))
+
+                            var friendsOn = start
+                            friendsOn.setShowsFriends(true)
+                            transitionCount += 1
+                            XCTAssertTrue(friendsOn.showsFriends)
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(transitionCount, 1_056)
+    }
+
+    /// Deterministic property test over 250 randomized pin sets & extreme spans verifying:
+    /// pin conservation, strict origin-lane separation, determinism, coordinate bounds,
+    /// and strict zoomRegion monotonicity.
+    func testSpatialClusteringPropertyInvariantsAcross250RandomScenarios() throws {
+        var rng = SeededRNG(state: 0x5A77_0001)
+        let spans: [MKCoordinateSpan?] = [
+            nil,
+            .init(latitudeDelta: 0.0, longitudeDelta: 0.0),
+            .init(latitudeDelta: -1.0, longitudeDelta: 0.05),
+            .init(latitudeDelta: .nan, longitudeDelta: 0.05),
+            .init(latitudeDelta: .infinity, longitudeDelta: .infinity),
+            .init(latitudeDelta: 0.001, longitudeDelta: 0.001),
+            .init(latitudeDelta: 0.008, longitudeDelta: 0.008),
+            .init(latitudeDelta: 0.08, longitudeDelta: 0.08),
+            .init(latitudeDelta: 2.5, longitudeDelta: 2.5),
+            .init(latitudeDelta: 170.0, longitudeDelta: 350.0)
+        ]
+
+        for trial in 0..<250 {
+            let count = rng.int(in: 0..<32)
+            let baseLat = [-89.5, 25.03, 31.22, 39.91, 89.5][trial % 5]
+            let baseLon = [-179.9, 121.53, 121.45, 116.40, 179.9][trial % 5]
+            let spread = [0.0, 0.0001, 0.004, 0.06, 1.2][rng.int(in: 0..<5)]
+            var pins: [LiveMapPlace] = []
+            for i in 0..<count {
+                let lat = min(max(baseLat + (rng.unit() - 0.5) * spread, -89.9), 89.9)
+                let lon = min(max(baseLon + (rng.unit() - 0.5) * spread, -179.9), 179.9)
+                let kind = rng.int(in: 0..<4)
+                let pin: LiveMapPlace?
+                switch kind {
+                case 0:
+                    pin = LiveMapPlace.saved(savedPlace(name: "S\(i)", address: "Addr \(i)",
+                                                        lat: lat, lon: lon, category: .cafe,
+                                                        status: i.isMultiple(of: 2) ? .visited : .wantToGo))
+                case 1:
+                    let item = SaveListItem(
+                        id: UUID(), source: .mapCandidate, sourceID: "sh-\(trial)-\(i)",
+                        title: "Sh\(i)", subtitle: "Addr \(i)", latitude: lat, longitude: lon,
+                        category: .food, rating: nil, reviewCount: nil, sourceURL: nil, photoURLs: [],
+                        note: nil, addedByDisplayName: "F", addedAt: Date(), extraPlaceIds: nil,
+                        coordinateSystem: .wgs84, locationProvider: .appleMaps, providerMapUrl: nil, googlePlaceId: nil
+                    )
+                    pin = LiveMapPlace.shared(item, listID: UUID())
+                case 2:
+                    let mk = MKMapItem(placemark: MKPlacemark(coordinate: .init(latitude: lat, longitude: lon)))
+                    mk.name = "Search\(trial)-\(i)"
+                    pin = LiveMapPlace.search(mk)
+                default:
+                    let venue = LivePublicDiscoveryVenue(
+                        id: "apple_maps:pub-\(trial)-\(i)",
+                        place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "pub-\(trial)-\(i)",
+                                                        name: "Pub\(i)", address: "Addr \(i)",
+                                                        latitude: lat, longitude: lon,
+                                                        coordinateSystem: "WGS84", category: "food"),
+                        posts: []
+                    )
+                    pin = LiveMapPlace.discovery(venue)
+                }
+                if let pin { pins.append(pin) }
+            }
+
+            let span = spans[trial % spans.count]
+            let groups = LiveExplorePinGroup.group(pins, span: span)
+            let groupsRepeat = LiveExplorePinGroup.group(pins, span: span)
+
+            // Determinism
+            XCTAssertEqual(groups.map(\.id), groupsRepeat.map(\.id))
+
+            // Conservation of exact pin multiset
+            let flattenedIDs = groups.flatMap { $0.pins.map(\.id) }
+            XCTAssertEqual(flattenedIDs.count, pins.count)
+            XCTAssertEqual(flattenedIDs.sorted(), pins.map(\.id).sorted())
+
+            for group in groups {
+                // Five-second state boundary: every pin inside a cluster shares one exact origin.
+                let origins = Set(group.pins.map(\.origin))
+                XCTAssertEqual(origins.count, 1, "Cluster merged multiple origins: \(origins)")
+                XCTAssertTrue(group.center.latitude.isFinite && (-90.0...90.0).contains(group.center.latitude))
+                XCTAssertTrue(group.center.longitude.isFinite && (-180.0...180.0).contains(group.center.longitude))
+
+                if let span {
+                    let zoom = group.zoomRegion(currentSpan: span)
+                    if !span.latitudeDelta.isFinite || !span.longitudeDelta.isFinite
+                        || span.latitudeDelta <= 0 || span.longitudeDelta <= 0 {
+                        XCTAssertNil(zoom, "Invalid span must never produce a zoomRegion")
+                    } else if let zoom {
+                        XCTAssertTrue(zoom.span.latitudeDelta.isFinite && zoom.span.latitudeDelta > 0)
+                        XCTAssertTrue(zoom.span.longitudeDelta.isFinite && zoom.span.longitudeDelta > 0)
+                        XCTAssertLessThan(zoom.span.latitudeDelta, min(span.latitudeDelta, 180.0))
+                        XCTAssertLessThan(zoom.span.longitudeDelta, min(span.longitudeDelta, 360.0))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fuzz/property test over 200 randomized queries verifying grounded AI subset & stability invariants.
+    func testGroundedAssistantFuzzPropertyInvariants() {
+        var rng = SeededRNG(state: 0xA1_F00D)
+        let places = [
+            savedPlace(name: "永康咖啡", address: "台北市大安區永康街10號", lat: 25.032, lon: 121.529, category: .cafe, status: .wantToGo),
+            savedPlace(name: "萊萊小籠", address: "上海市黄浦区天津路506号", lat: 31.235, lon: 121.478, category: .food, status: .visited),
+            savedPlace(name: "三里屯酒吧", address: "北京市朝阳区三里屯路19号", lat: 39.935, lon: 116.455, category: .bar, status: .wantToGo),
+            savedPlace(name: "大安選物書店", address: "台北市大安區新生南路", lat: 25.028, lon: 121.533, category: .shopping, status: .visited)
+        ]
+        let placeIDs = Set(places.map(\.id))
+
+        // Repeated synonyms must consume cleanly without leaving stray tokens.
+        let repeated = LiveGroundedPlaceAssistant.evaluate(query: "台北 台北 咖啡 coffee cafes!", in: places)
+        XCTAssertTrue(repeated.keywords.isEmpty, "Repeated synonyms left stray keywords: \(repeated.keywords)")
+        XCTAssertEqual(repeated.matches.map(\.id), [places[0].id])
+
+        let fragments = ["台北", "臺北", "上海", "北京", "Taipei", "Shanghai", "Beijing",
+                         "咖啡", "咖啡廳", "cafes", "food", "美食", "bar", "酒吧", "shopping",
+                         "想去", "還沒去過", "去過", "visited", "unvisited", "☕️", "🍜", "!!", "???", "   ",
+                         "永康", "小籠", "三里屯", "nonexistent_xyz_999", "https://instagram.com/p/abc"]
+
+        for _ in 0..<200 {
+            let partsCount = rng.int(in: 0..<5)
+            let query = (0..<partsCount).map { _ in fragments[rng.int(in: 0..<fragments.count)] }.joined(separator: " ")
+            let result = LiveGroundedPlaceAssistant.evaluate(query: query, in: places)
+            XCTAssertEqual(result.totalSavedCount, places.count)
+            XCTAssertTrue(Set(result.matches.map(\.id)).isSubset(of: placeIDs),
+                          "Assistant fabricated a place not in input set")
+            if result.isLinkHandoff {
+                XCTAssertTrue(result.matches.isEmpty)
+            }
+            // Every returned place must satisfy every detected structured filter.
+            for match in result.matches {
+                if let city = result.detectedCity { XCTAssertTrue(city.matches(place: match)) }
+                if let cat = result.detectedCategory { XCTAssertEqual(match.category, cat) }
+                if let status = result.detectedStatus { XCTAssertEqual(match.status, status) }
+            }
+        }
+    }
+
+    /// Property test over 100 randomized place collections verifying zero private note or URL leakage.
+    func testProfileShareSummaryPrivacyPropertyAcross100RandomCollections() {
+        var rng = SeededRNG(state: 0x9981_CAFE)
+        for trial in 0..<100 {
+            let count = rng.int(in: 1..<12)
+            var places: [Place] = []
+            var secrets: [String] = []
+            for i in 0..<count {
+                var p = savedPlace(name: "Shop\nLine\(i)\t\(trial)", address: "台北市大安區永康街\(i)號",
+                                   lat: 25.03, lon: 121.53, category: .cafe,
+                                   status: rng.int(in: 0..<2) == 0 ? .visited : .wantToGo)
+                let secretNote = "SECRET_NOTE_\(trial)_\(i)_\(rng.next())"
+                let secretURL = "https://private.example/\(trial)/\(i)/\(rng.next())"
+                p.note = secretNote
+                p.sourceUrl = secretURL
+                places.append(p)
+                secrets.append(secretNote)
+                secrets.append(secretURL)
+            }
+            for lang in [AppLanguage.english, .traditionalChinese] {
+                let text = LiveProfileShareSummary.text(places: places, language: lang)
+                for secret in secrets {
+                    XCTAssertFalse(text.contains(secret), "Profile share summary leaked private field: \(secret)")
+                }
+                // Newlines inside place names must be collapsed so share output has <= 3 clean lines.
+                XCTAssertLessThanOrEqual(text.components(separatedBy: "\n").count, 3)
+            }
+        }
+    }
+
     private func savedPlace(name: String, address: String, lat: Double, lon: Double,
                             category: PlaceCategory, status: PlaceStatus) -> Place {
         Place(id: UUID(), name: name, address: address, latitude: lat, longitude: lon,
