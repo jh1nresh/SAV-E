@@ -1002,6 +1002,95 @@ final class LivePlanningLibraryTests: XCTestCase {
         }
     }
 
+    /// Property test over 150 randomized multi-category saved-pin sets verifying:
+    /// 1) Cluster <-> Single collapse NEVER collides on `LiveExplorePinGroup.id`.
+    /// 2) `All -> empty category -> All` and `All -> single-pin category -> All` restore exact pin & group IDs.
+    /// 3) Group IDs are order-independent and encode origin + cardinality + sorted members.
+    func testMapCategoryRoundTripNeverCollidesClusterAndSinglePinIDs() throws {
+        var rng = SeededRNG(state: 0xCA7E_6091)
+        let clusterSpan = MKCoordinateSpan(latitudeDelta: 0.08, longitudeDelta: 0.08)
+
+        for trial in 0..<150 {
+            let cafeCount = rng.int(in: 1..<4)
+            let foodCount = rng.int(in: 1..<5)
+            var savedPlaces: [Place] = []
+            for i in 0..<cafeCount {
+                savedPlaces.append(savedPlace(
+                    name: "Cafe \(trial)-\(i)",
+                    address: "台北市大安區永康街\(i + 1)號",
+                    lat: 25.0330 + Double(i) * 0.0002,
+                    lon: 121.5290 + Double(i) * 0.0002,
+                    category: .cafe,
+                    status: .wantToGo
+                ))
+            }
+            for i in 0..<foodCount {
+                savedPlaces.append(savedPlace(
+                    name: "Food \(trial)-\(i)",
+                    address: "台北市大安區永康街\(i + 20)號",
+                    lat: 25.0332 + Double(i) * 0.0002,
+                    lon: 121.5292 + Double(i) * 0.0002,
+                    category: .food,
+                    status: .visited
+                ))
+            }
+            let savedPins = savedPlaces.compactMap(LiveMapPlace.saved)
+
+            // Baseline: All categories
+            let allBefore = LiveMapPinScope.resolve(
+                saved: savedPins, discovery: [], friendEntries: [], groupPlaces: [],
+                savedPlaces: savedPlaces, savedOnly: true, category: nil, sourceFilter: .saved
+            )
+            let allGroupsBefore = LiveExplorePinGroup.group(allBefore, span: clusterSpan)
+            XCTAssertEqual(allBefore.count, savedPins.count)
+
+            // Transition 1: All -> empty category (.stay) -> All
+            let emptyPins = LiveMapPinScope.resolve(
+                saved: savedPins, discovery: [], friendEntries: [], groupPlaces: [],
+                savedPlaces: savedPlaces, savedOnly: true, category: .stay, sourceFilter: .saved
+            )
+            XCTAssertTrue(emptyPins.isEmpty)
+            XCTAssertTrue(LiveExplorePinGroup.group(emptyPins, span: clusterSpan).isEmpty)
+
+            let allAfterEmpty = LiveMapPinScope.resolve(
+                saved: savedPins, discovery: [], friendEntries: [], groupPlaces: [],
+                savedPlaces: savedPlaces, savedOnly: true, category: nil, sourceFilter: .saved
+            )
+            let allGroupsAfterEmpty = LiveExplorePinGroup.group(allAfterEmpty, span: clusterSpan)
+            XCTAssertEqual(allGroupsAfterEmpty.map(\.id), allGroupsBefore.map(\.id))
+            XCTAssertEqual(allAfterEmpty.map(\.id), allBefore.map(\.id))
+
+            // Transition 2: All -> single-category (.cafe) -> All (cluster collapses to single or smaller cluster)
+            let cafePins = LiveMapPinScope.resolve(
+                saved: savedPins, discovery: [], friendEntries: [], groupPlaces: [],
+                savedPlaces: savedPlaces, savedOnly: true, category: .cafe, sourceFilter: .saved
+            )
+            let cafeGroups = LiveExplorePinGroup.group(cafePins, span: clusterSpan)
+            XCTAssertEqual(cafePins.count, cafeCount)
+
+            let allClusterIDs = Set(allGroupsBefore.filter { $0.pins.count > 1 }.map(\.id))
+            for single in cafeGroups where single.pins.count == 1 {
+                XCTAssertTrue(single.id.hasPrefix("single:saved:"))
+                XCTAssertFalse(allClusterIDs.contains(single.id),
+                               "Collapsed single pin must NEVER reuse its parent cluster's Annotation ID")
+            }
+            for cluster in allGroupsBefore where cluster.pins.count > 1 {
+                XCTAssertTrue(cluster.id.hasPrefix("cluster:saved:\(cluster.pins.count):"))
+                // Order-independent structural identity
+                let reversedID = LiveExplorePinGroup.structuralID(for: Array(cluster.pins.reversed()))
+                XCTAssertEqual(cluster.id, reversedID)
+            }
+
+            let allAfterCafe = LiveMapPinScope.resolve(
+                saved: savedPins, discovery: [], friendEntries: [], groupPlaces: [],
+                savedPlaces: savedPlaces, savedOnly: true, category: nil, sourceFilter: .saved
+            )
+            let allGroupsAfterCafe = LiveExplorePinGroup.group(allAfterCafe, span: clusterSpan)
+            XCTAssertEqual(allGroupsAfterCafe.map(\.id), allGroupsBefore.map(\.id))
+            XCTAssertEqual(allAfterCafe.map(\.id), allBefore.map(\.id))
+        }
+    }
+
     private func savedPlace(name: String, address: String, lat: Double, lon: Double,
                             category: PlaceCategory, status: PlaceStatus) -> Place {
         Place(id: UUID(), name: name, address: address, latitude: lat, longitude: lon,

@@ -1,5 +1,6 @@
 #if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
 import Foundation
+import MapKit
 import XCTest
 @testable import SAVE
 
@@ -293,6 +294,161 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
         XCTAssertEqual(req.name, "Redacted Business")
         XCTAssertEqual(req.latitude, 25.03)
         XCTAssertEqual(req.longitude, 121.54)
+    }
+
+    func testMultiPhotoResolveResponseDecodingLegacyRefsAndAmapProviderPlaceIDGuard() async throws {
+        let apiBase = "https://save-backend-production.up.railway.app"
+
+        // 1) Widen v1 photo ref > 400 chars (up to 1200) and support legacy: refs.
+        let longV1Token = String(repeating: "A", count: 750)
+        let longV1URL = try XCTUnwrap(URL(string: "https://places.googleapis.com/v1/places/ChIJLong123/photos/\(longV1Token)/media?maxWidthPx=1200"))
+        let proxiedLongV1 = try XCTUnwrap(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: longV1URL, apiBaseURL: apiBase))
+        XCTAssertTrue(LiveRailwayPlacePhotoClient.isProxyPhotoURL(proxiedLongV1, apiBaseURL: apiBase))
+        XCTAssertNotNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(proxiedLongV1.absoluteString, apiBaseURL: apiBase))
+
+        let legacyToken = String(repeating: "L", count: 520)
+        let legacyURL = try XCTUnwrap(URL(string: "https://maps.googleapis.com/maps/api/place/photo?maxwidth=800&photo_reference=\(legacyToken)"))
+        let proxiedLegacy = try XCTUnwrap(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: legacyURL, apiBaseURL: apiBase, maxWidth: 600))
+        XCTAssertTrue(LiveRailwayPlacePhotoClient.isProxyPhotoURL(proxiedLegacy, apiBaseURL: apiBase))
+        let legacyItems = try XCTUnwrap(URLComponents(url: proxiedLegacy, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(legacyItems.first(where: { $0.name == "ref" })?.value, "legacy:\(legacyToken)")
+        XCTAssertNotNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(proxiedLegacy.absoluteString, apiBaseURL: apiBase))
+
+        // Reject malformed / traversal / short / >1200-char refs on proxy URL.
+        for badRef in ["legacy:short", "legacy:\(String(repeating: "X", count: 1201))", "../etc/passwd", "places/a/photos/\(String(repeating: "Z", count: 1201))"] {
+            let badProxy = "\(apiBase)/v0/places/photo?ref=\(badRef)&maxWidth=800"
+            XCTAssertNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(badProxy, apiBaseURL: apiBase), badRef)
+        }
+
+        // 2) Multi-photo ResolveResponse decodes photoUrls + photos + url fallback, dedupes, caps at 6, filters unsafe.
+        let json: [String: Any] = [
+            "provider": "google_places",
+            "url": "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA1&maxWidth=800",
+            "photoUrls": [
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA1&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA2&maxWidth=800",
+                "http://127.0.0.1/evil.jpg",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA3&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA2&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA4&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA5&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA6&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA7&maxWidth=800"
+            ],
+            "photos": [
+                ["url": "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA1&maxWidth=800", "authorName": "Alice"]
+            ],
+            "requiresGoogleAttribution": true,
+            "attribution": "Google Maps"
+        ]
+        let decoded = try JSONDecoder().decode(
+            LiveRailwayPlacePhotoClient.ResolveResponse.self,
+            from: JSONSerialization.data(withJSONObject: json)
+        )
+        let validated = LiveRailwayPlacePhotoClient.validatedResolvedPhotoURLs(from: decoded, apiBaseURL: apiBase)
+        XCTAssertEqual(validated.count, 6)
+        XCTAssertEqual(Set(validated.map(\.absoluteString)).count, 6)
+        XCTAssertFalse(validated.contains { $0.host == "127.0.0.1" })
+
+        // Backwards compatibility: single-url response without photoUrls still yields [url].
+        let legacyPayload = try JSONDecoder().decode(
+            LiveRailwayPlacePhotoClient.ResolveResponse.self,
+            from: Data(#"{"provider":"amap","url":"https://store.is.autonavi.com/showpic/only1","requiresGoogleAttribution":false}"#.utf8)
+        )
+        XCTAssertEqual(
+            LiveRailwayPlacePhotoClient.validatedResolvedPhotoURLs(from: legacyPayload, apiBaseURL: apiBase).map(\.absoluteString),
+            ["https://store.is.autonavi.com/showpic/only1"]
+        )
+
+        // 3) Only send providerPlaceId when locationProvider == .amap (never Apple MapKit IDs).
+        var applePlace = fixture()
+        applePlace.locationProvider = .appleMaps
+        applePlace.providerPlaceId = "I9876543210APPLE"
+        let appleReq = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: applePlace))
+        XCTAssertNil(appleReq.providerPlaceId)
+        XCTAssertEqual(appleReq.locationProvider, "apple_maps")
+
+        var amapPlace = fixture()
+        amapPlace.locationProvider = .amap
+        amapPlace.providerPlaceId = "B00155L4J9"
+        let amapReq = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: amapPlace))
+        XCTAssertEqual(amapReq.providerPlaceId, "B00155L4J9")
+        XCTAssertEqual(amapReq.locationProvider, "amap")
+
+        // 4) Auth headers prefer Bearer token and fall back to X-SAVE-Guest-Token when unavailable.
+        let bearerHeaders = await LiveRailwayPlacePhotoClient.authHeaders(
+            accessTokenProvider: { "privy-jwt-123" },
+            guestTokenProvider: { "guest-tok-999" }
+        )
+        XCTAssertEqual(bearerHeaders, ["Authorization": "Bearer privy-jwt-123"])
+
+        let guestHeaders = await LiveRailwayPlacePhotoClient.authHeaders(
+            accessTokenProvider: { throw URLError(.userAuthenticationRequired) },
+            guestTokenProvider: { "guest-tok-999" }
+        )
+        XCTAssertEqual(guestHeaders, ["X-SAVE-Guest-Token": "guest-tok-999"])
+    }
+
+    func testPhotoHydratorMultiPhotoSavedAndUnsavedPOIsAndShortErrorCooldown() async throws {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var calls = 0
+        var scriptedOutcomes: [LiveRailwayPlacePhotoClient.ResolveOutcome] = [
+            .transientError,
+            .resolved(.init(
+                urls: (1...6).map { URL(string: "https://store.is.autonavi.com/showpic/p\($0).jpg")! },
+                requiresGoogleAttribution: false
+            )),
+            .notFound,
+            .resolved(.init(
+                urls: [URL(string: "https://store.is.autonavi.com/showpic/recovered.jpg")!],
+                requiresGoogleAttribution: false
+            ))
+        ]
+        let hydrator = LiveSavedPlacePhotoHydrator(
+            railwayResolver: { _ in
+                calls += 1
+                return scriptedOutcomes.isEmpty ? .notFound : scriptedOutcomes.removeFirst()
+            },
+            localEnricher: { _ in nil },
+            socialPreviewLoader: { _ in nil },
+            nowProvider: { now }
+        )
+
+        // 1) Transient error uses 15s cooldown (not 300s) and succeeds on retry after 16s.
+        let saved = fixture(photos: nil, sourceImage: nil)
+        let first = await hydrator.resolveIfNeeded(for: saved)
+        XCTAssertTrue(first.isEmpty)
+        XCTAssertEqual(calls, 1)
+
+        // Still inside 15s cooldown -> does not hammer backend.
+        now.addTimeInterval(10)
+        _ = await hydrator.resolveIfNeeded(for: saved)
+        XCTAssertEqual(calls, 1)
+
+        // Past 15s cooldown -> retries and hydrates all 6 photos!
+        now.addTimeInterval(6)
+        let hydrated = await hydrator.resolveIfNeeded(for: saved)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(hydrated.count, 6)
+        XCTAssertEqual(hydrator.resolvedPhotos(for: saved).count, 6)
+        XCTAssertEqual(hydrator.resolvedPhoto(for: saved), hydrated.first)
+
+        // 2) Confirmed 404 uses 60s cooldown and works for unsaved MapKit POIs too!
+        let mkItem = MKMapItem(placemark: MKPlacemark(coordinate: .init(latitude: 31.2304, longitude: 121.4737)))
+        mkItem.name = "Unsaved Map POI"
+        let unsavedPin = try XCTUnwrap(LiveMapPlace.search(mkItem))
+        let miss = await hydrator.resolveIfNeeded(for: unsavedPin.place)
+        XCTAssertTrue(miss.isEmpty)
+        XCTAssertEqual(calls, 3)
+
+        now.addTimeInterval(30)
+        _ = await hydrator.resolveIfNeeded(for: unsavedPin.place)
+        XCTAssertEqual(calls, 3)
+
+        now.addTimeInterval(31)
+        let recovered = await hydrator.resolveIfNeeded(for: unsavedPin.place)
+        XCTAssertEqual(calls, 4)
+        XCTAssertEqual(recovered.map(\.absoluteString), ["https://store.is.autonavi.com/showpic/recovered.jpg"])
     }
 
     private func catalogRow() -> LiveBundledBusinessPhoto {
