@@ -1,4 +1,6 @@
-export const FREE_LIST_SAVE_LIMIT = 50;
+import { freeSavedPlaceLimit } from "./savedPlaceLimit.js";
+
+export const FREE_LIST_SAVE_LIMIT = freeSavedPlaceLimit;
 export const CLIP_LIST_NEARBY_DUPLICATE_METERS = 120;
 
 export type ClipListSavePlan = {
