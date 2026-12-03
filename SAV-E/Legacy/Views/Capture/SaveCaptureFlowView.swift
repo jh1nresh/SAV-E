@@ -152,9 +152,8 @@ struct SaveCaptureFlowView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(action: onCancel) {
                         Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Appearance.ink)
-                            .frame(width: SaveLayout.minTap, height: SaveLayout.minTap)
                     }
                     .disabled(isAnalyzing)
                     .accessibilityLabel(localized("Close capture", "關閉新增線索"))
@@ -338,9 +337,9 @@ struct SaveCaptureFlowView: View {
     private func optionLabel(systemImage: String, title: String) -> some View {
         HStack(spacing: SaveLayout.stickerToText) {
             Image(systemName: systemImage)
-                .font(.system(size: 24, weight: .regular))
+                .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(Appearance.ink)
-                .frame(width: 24, height: 24)
+                .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
             Text(title)
                 .font(Appearance.body(17))

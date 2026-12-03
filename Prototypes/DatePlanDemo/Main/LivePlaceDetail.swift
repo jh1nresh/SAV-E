@@ -27,7 +27,9 @@ struct LivePlaceDetail: View {
     @State private var nativeCardPresented = false
     @State private var reloadGeneration = 0
     @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
+    @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
     @State private var isHydratingCover = false
+    @State private var galleryWidth: CGFloat = GooglePlacesPhotoSourceMarkMetrics.typicalContainerWidth
 
     init(pin: LiveMapPlace, isSaving: Bool, saveError: String?,
          ownerSubject: String? = nil, sessionGeneration: Int? = nil,
@@ -75,61 +77,38 @@ struct LivePlaceDetail: View {
     }
 
     private var fallbackCard: some View {
-        NavigationStack {
+        let shareURL = SharedPlaceData.from(place: pin.place).toURL()
+        return NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    businessPhotos
+                VStack(alignment: .leading, spacing: 16) {
                     identity
-                    if pin.origin != .shared, let ownerSubject, let sessionGeneration {
-                        LiveSavedVenuePostsEntry(place: pin.place, ownerSubject: ownerSubject,
-                                                sessionGeneration: sessionGeneration)
-                    }
-                    Label(pin.place.category.displayName(language: language.language), systemImage: pin.place.category.iconName)
-                        .font(.subheadline).foregroundStyle(EditsPalette.muted)
-                    address
-                    neighborhoodMap
                     actions
-                    businessInformation
+                    businessPhotos
+                    infoCard
                     if onChangeVisitStatus == nil, let saveError, !saveError.isEmpty {
                         Label(saveError, systemImage: "exclamationmark.circle")
                             .font(.subheadline).foregroundStyle(EditsPalette.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("live.place.saveError")
                     }
-                    if information.isLoading {
-                        ProgressView(copy("Loading place photos and details…", "正在取得店家照片與資訊…"))
-                            .font(.subheadline).frame(minHeight: 44)
-                    } else if let error = information.error {
-                        Text(error.message(language: language.language))
-                            .font(.caption).foregroundStyle(EditsPalette.muted)
-                        Button(copy("Reload place information", "重新取得店家資訊")) {
-                            reloadGeneration &+= 1
-                        }.frame(minHeight: 44)
+                    if let error = information.error {
+                        HStack {
+                            Text(error.message(language: language.language))
+                                .font(.caption).foregroundStyle(EditsPalette.muted)
+                            Spacer(minLength: 8)
+                            Button(copy("Retry", "重試")) {
+                                reloadGeneration &+= 1
+                            }
+                            .font(.caption.weight(.semibold))
+                            .frame(minHeight: 36)
+                        }
                     }
                     if let creator = LiveCreatorCatalog.shared.match(pin.place) {
                         LiveCreatorSourceSection(entry: creator)
                     }
                     sourceLinks
-                    if let onAddToOuting {
-                        Divider()
-                        VStack(alignment: .leading, spacing: 4) {
-                            Button(action: onAddToOuting) {
-                                Label(copy("Add to outing", "加入出遊清單"), systemImage: "plus")
-                                    .font(.body.weight(.semibold))
-                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).foregroundStyle(EditsPalette.ink)
-                            .disabled(!canAddToOuting || isSaving)
-                            .accessibilityIdentifier("live.place.addToOuting")
-                            Text(copy("Only place details are shared. Your notes and photos stay private.",
-                                      "只分享地點資料，不包含你的筆記與照片。"))
-                                .font(.caption).foregroundStyle(EditsPalette.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 16)
+                .padding(.horizontal, 20).padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -161,13 +140,20 @@ struct LivePlaceDetail: View {
             }
             .background(EditsPalette.canvas)
             .foregroundStyle(EditsPalette.ink).tint(EditsPalette.ink)
-            .navigationTitle(copy("Place", "地點"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let shareURL {
+                        ShareLink(item: shareURL, subject: Text(displayIdentity.name)) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        .accessibilityLabel(copy("Share place", "分享地點連結"))
+                        .accessibilityIdentifier("live.place.share")
+                    }
                     Button(copy("Done", "完成"), action: onClose)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .font(.system(size: 16, weight: .semibold))
                         .accessibilityIdentifier("live.place.close")
                 }
             }
@@ -175,47 +161,118 @@ struct LivePlaceDetail: View {
         .preferredColorScheme(.light)
     }
 
-    @ViewBuilder
-    private var neighborhoodMap: some View {
-        if pin.place.isMapKitMappable {
-            if let onShowOnMap {
+    private var infoCard: some View {
+        let cleanAddress = displayIdentity.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hours = pin.place.openingHours?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let phone = information.item?.phoneNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let website: URL? = {
+            guard let url = information.item?.url,
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+                  url.user == nil, url.password == nil else { return nil }
+            return url
+        }()
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(copy("Address", "地址"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.muted)
+                Text(verbatim: cleanAddress.isEmpty ? copy("Address unavailable", "尚無地址") : LivePlaceAddress.display(cleanAddress))
+                    .font(.subheadline)
+                    .foregroundStyle(EditsPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if let hours, !hours.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(copy("Hours", "營業時間"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(EditsPalette.muted)
+                    Text(hours)
+                        .font(.subheadline)
+                        .foregroundStyle(EditsPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let phone, !phone.isEmpty {
+                Divider()
+                Label(phone, systemImage: "phone")
+                    .font(.subheadline)
+                    .foregroundStyle(EditsPalette.ink)
+                    .textSelection(.enabled)
+            }
+            if let website {
+                Divider()
+                Link(destination: website) {
+                    HStack {
+                        Label(website.host ?? copy("Website", "店家網站"), systemImage: "globe")
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption)
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+                    .frame(minHeight: 32)
+                }
+            }
+            if let onShowOnMap, pin.place.isMapKitMappable {
+                Divider()
                 Button(action: onShowOnMap) {
                     Label(copy("Show on map", "在地圖顯示"), systemImage: "map")
                         .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 }
                 .accessibilityIdentifier("live.place.map")
             }
-        } else {
-            Label(copy("Location unavailable", "尚無可顯示的位置"), systemImage: "mappin.slash")
-                .font(.subheadline).foregroundStyle(EditsPalette.muted)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            if #available(iOS 18.0, *), information.item != nil {
+                Divider()
+                Button { nativeCardPresented = true } label: {
+                    HStack {
+                        Label(copy("More in Apple Maps", "Apple Maps 詳細資訊"), systemImage: "info.circle")
+                            .font(.subheadline)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+                    .frame(minHeight: 32)
+                }
+                .accessibilityIdentifier("live.place.appleDetails")
+            }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
     }
 
     private var identity: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: displayIdentity.name)
-                    .font(.title2.weight(.bold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Label(sourceTitle, systemImage: sourceSymbol)
-                    .font(.subheadline).foregroundStyle(EditsPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("live.place.source")
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: displayIdentity.name)
+                .font(.system(size: 24, weight: .bold))
+                .tracking(-0.3)
+                .foregroundStyle(EditsPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 6) {
+                Label(pin.place.category.displayName(language: language.language), systemImage: pin.place.category.iconName)
+                if let rating = pin.place.googleRating ?? pin.place.rating, rating > 0 {
+                    Text("·")
+                    Image(systemName: "star.fill").font(.system(size: 11))
+                    Text(String(format: "%.1f", rating)).monospacedDigit()
+                }
+                if let price = pin.place.priceRange?.trimmingCharacters(in: .whitespacesAndNewlines), !price.isEmpty {
+                    Text("·")
+                    Text(price)
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(EditsPalette.muted)
+            .lineLimit(1)
+            .accessibilityIdentifier("live.place.source")
         }
-    }
-
-    private var address: some View {
-        Text(verbatim: displayIdentity.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-             ? copy("Address unavailable", "尚無地址") : LivePlaceAddress.display(displayIdentity.address))
-            .font(.body).foregroundStyle(EditsPalette.muted)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var displayIdentity: (name: String, address: String) {
@@ -229,10 +286,44 @@ struct LivePlaceDetail: View {
 
     @ViewBuilder
     private var actions: some View {
+        let phoneURL: URL? = {
+            guard let raw = information.item?.phoneNumber else { return nil }
+            let digits = raw.filter { $0.isNumber || $0 == "+" }
+            return digits.isEmpty ? nil : URL(string: "tel:\(digits)")
+        }()
+        let webURL: URL? = {
+            guard let url = information.item?.url,
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+                  url.user == nil, url.password == nil else { return nil }
+            return url
+        }()
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 10) { primaryAction; directionsAction }
+            VStack(spacing: 10) { directionsAction; primaryAction }
         } else {
-            HStack(spacing: 10) { primaryAction; directionsAction }
+            HStack(spacing: 10) {
+                directionsAction
+                primaryAction
+                if let phoneURL {
+                    Link(destination: phoneURL) {
+                        Image(systemName: "phone.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .frame(width: 46, height: 46)
+                            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .accessibilityLabel(copy("Call", "撥打電話"))
+                }
+                if let webURL {
+                    Link(destination: webURL) {
+                        Image(systemName: "safari.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .frame(width: 46, height: 46)
+                            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .accessibilityLabel(copy("Website", "開啟網站"))
+                }
+            }
         }
     }
 
@@ -241,20 +332,21 @@ struct LivePlaceDetail: View {
         return Button {
             if saved { onOpenSaved?() } else { onSave?() }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if isSaving && !saved {
-                    ProgressView().tint(Color.white)
+                    ProgressView().tint(EditsPalette.ink)
                 } else {
                     Image(systemName: saved ? "bookmark.fill" : "bookmark")
                 }
                 Text(saved
-                     ? copy("Open saved", "開啟收藏")
+                     ? copy("Saved", "已收藏")
                      : (isSaving ? copy("Saving…", "儲存中…") : copy("Save", "收藏")))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.body.weight(.semibold)).foregroundStyle(Color.white)
-            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 48)
-            .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(EditsPalette.ink)
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
+            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isSaving || (saved ? onOpenSaved == nil : onSave == nil))
@@ -269,10 +361,10 @@ struct LivePlaceDetail: View {
         } label: {
             Label(status == .visited ? copy("Visited", "去過") : copy("Want to go", "想去"),
                   systemImage: selected ? "checkmark.circle.fill" : "circle")
-                .font(.body.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 48)
+                .frame(maxWidth: .infinity, minHeight: 46)
                 .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                 .background(selected ? EditsPalette.ink : EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -284,10 +376,10 @@ struct LivePlaceDetail: View {
     private var directionsAction: some View {
         Button(action: onDirections) {
             Label(copy("Directions", "路線"), systemImage: "arrow.turn.up.right")
-                .font(.body.weight(.semibold)).foregroundStyle(EditsPalette.ink)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Color.white)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 48)
-                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
+                .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain).disabled(!pin.place.isMapKitMappable)
         .accessibilityIdentifier("live.place.directions")
@@ -301,115 +393,227 @@ struct LivePlaceDetail: View {
         return business.hasPhoto ? .business(business) : .missing
     }
 
+    private var galleryItems: [LivePlaceDetailGallery.PhotoItem] {
+        let cachedSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
+        let cachedExtras = LivePlaceDetailGallery.extraPhotoInputs(from: cachedSet.urls)
+        return LivePlaceDetailGallery.resolveItems(
+            for: pin.place,
+            hydrated: hydratedCover,
+            extraPhotoURLs: hydratedExtraPhotos + cachedExtras
+        )
+    }
+
     @ViewBuilder private var businessPhotos: some View {
-        Group {
-            if displayedPhoto.url != nil || hydratedCover?.hasVisual == true {
-                LiveSavedPlaceCover(place: pin.place).frame(maxWidth: .infinity).frame(height: 200)
-                    .contentShape([.interaction, .accessibility], Rectangle())
-                    .allowsHitTesting(false)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        let items = galleryItems
+        let hasGooglePhotos = items.contains(where: \.requiresGoogleAttribution)
+        let effectiveWidth = galleryWidth > 0 ? galleryWidth : 340
+        let canRenderGoogle = GooglePlacesPhotoSourceMarkMetrics.canShowGooglePhoto(
+            in: effectiveWidth,
+            dynamicType: dynamicTypeSize
+        )
+        let visibleItems = canRenderGoogle ? items : items.filter { !$0.requiresGoogleAttribution }
+
+        VStack(alignment: .leading, spacing: 6) {
+            if hasGooglePhotos && canRenderGoogle && !visibleItems.isEmpty {
+                // Single non-overlaid Google Maps attribution strip cleanly above the gallery.
+                GooglePlacesPhotoSourceMark(style: .footer)
+            }
+            if visibleItems.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(visibleItems) { item in
+                            galleryCard(for: item, width: 260, height: 196)
+                        }
+                    }
+                }
+                .frame(height: 196)
+                .accessibilityIdentifier("live.place.businessPhoto")
+            } else if let first = visibleItems.first {
+                galleryCard(for: first, width: nil, height: 196)
                     .accessibilityIdentifier("live.place.businessPhoto")
-                if displayedPhoto.isSavedSource || displayedPhoto.isPostPreview {
-                    Label(displayedPhoto.isPostPreview ? copy("Original post preview image", "原文預覽圖片")
-                          : copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+                if case .bundled(let photo) = first.kind, let source = photo.original {
+                    Link(photo.credit, destination: source).font(.caption).foregroundStyle(EditsPalette.muted)
+                }
+            } else if case .savedSource(let url) = displayedPhoto {
+                VStack(alignment: .leading, spacing: 6) {
+                    CachedAsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFill()
+                        } else {
+                            galleryPlaceholder
+                        }
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 196).clipped()
+                    .background(EditsPalette.searchField)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Label(copy("Saved source image", "收藏來源圖片"), systemImage: "link")
                         .font(.caption).foregroundStyle(EditsPalette.muted)
                         .accessibilityIdentifier("live.place.sourcePhotoLabel")
                 }
-                if case .business(.bundled(let photo)) = displayedPhoto, let source = photo.original {
-                    Link(photo.credit, destination: source).font(.caption).foregroundStyle(EditsPalette.muted)
+            } else if displayedPhoto.isPostPreview {
+                VStack(alignment: .leading, spacing: 6) {
+                    LiveSavedPlaceCover(place: pin.place)
+                        .frame(maxWidth: .infinity).frame(height: 196)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Label(copy("Original post preview image", "原文預覽圖片"), systemImage: "link")
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.sourcePhotoLabel")
+                }
+            } else if case .source(.savedSource(let url)) = hydratedCover, pin.origin != .shared {
+                VStack(alignment: .leading, spacing: 6) {
+                    CachedAsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFill()
+                        } else {
+                            galleryPlaceholder
+                        }
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 196).clipped()
+                    .background(EditsPalette.searchField)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Label(copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.sourcePhotoLabel")
+                }
+            } else if case .socialImage(let image) = hydratedCover, pin.origin != .shared {
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(maxWidth: .infinity).frame(height: 196).clipped()
+                        .background(EditsPalette.searchField)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Label(copy("Original post preview image", "原文預覽圖片"), systemImage: "link")
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.sourcePhotoLabel")
                 }
             } else if let image = websitePhoto.image {
                 VStack(alignment: .leading, spacing: 4) {
                     Image(uiImage: image).resizable().scaledToFill()
-                        .frame(maxWidth: .infinity).frame(height: 200).clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .frame(maxWidth: .infinity).frame(height: 196).clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .accessibilityLabel(copy("Business website image", "店家網站圖片"))
                     if let source = websitePhoto.sourceURL {
                         Link(copy("Image · business website", "圖片來源・店家網站"), destination: source)
                             .font(.caption).foregroundStyle(EditsPalette.muted)
                     }
                 }.accessibilityIdentifier("live.place.businessPhoto")
-            } else if information.isLoading || websitePhoto.isLoading || isHydratingCover {
-                // Fixed 200pt neutral skeleton prevents vertical layout shift when async photos arrive.
+            } else if isHydratingCover || websitePhoto.isLoading {
+                // Fixed 196pt neutral skeleton prevents vertical layout shift when async photos arrive.
                 ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(EditsPalette.searchField)
-                    ProgressView(copy("Loading place photo…", "正在取得店家圖片…"))
-                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                    ProgressView()
+                        .tint(EditsPalette.muted)
                 }
-                .frame(maxWidth: .infinity).frame(height: 200)
+                .frame(maxWidth: .infinity).frame(height: 196)
             } else {
-                // Reserve the exact 200pt hero slot so async hydration never shifts the sheet below.
+                // Reserve the exact 196pt gallery height so hydration never shifts content below.
                 VStack(spacing: 8) {
                     Image(systemName: pin.place.category.iconName)
                         .font(.system(size: 24, weight: .medium))
                         .foregroundStyle(EditsPalette.muted)
-                    Text(copy("Business photos unavailable", "暫無店家照片"))
+                    Text(copy("No photos yet", "暫無店家照片"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(EditsPalette.muted)
                 }
-                .frame(maxWidth: .infinity).frame(height: 200)
-                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(maxWidth: .infinity).frame(height: 196)
+                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
+        .readingGooglePhotoContainerWidth($galleryWidth)
         .task(id: pin.place.id) {
-            guard pin.origin == .saved, displayedPhoto == .missing else {
-                hydratedCover = nil
+            let initialSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
+            hydratedExtraPhotos = LivePlaceDetailGallery.extraPhotoInputs(from: initialSet.urls)
+            hydratedCover = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id)
+
+            let existingCount = LivePlaceDetailGallery.resolveItems(
+                for: pin.place,
+                hydrated: hydratedCover,
+                extraPhotoURLs: hydratedExtraPhotos
+            ).count
+            if existingCount >= 2 {
                 isHydratingCover = false
                 return
             }
-            if let cached = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id) {
-                hydratedCover = cached
-                isHydratingCover = false
-                return
-            }
-            isHydratingCover = true
-            let result = await LiveSavedPlacePhotoHydrator.shared.hydrate(pin.place)
+
+            isHydratingCover = existingCount == 0
+            _ = await LiveSavedPlacePhotoHydrator.shared.resolveIfNeeded(for: pin.place)
             guard !Task.isCancelled else { return }
+            let updatedSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
+            hydratedExtraPhotos = LivePlaceDetailGallery.extraPhotoInputs(from: updatedSet.urls)
+            hydratedCover = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id)
             isHydratingCover = false
-            hydratedCover = result
         }
     }
 
-    @ViewBuilder private var businessInformation: some View {
-        if let item = information.item {
-            VStack(alignment: .leading, spacing: 4) {
-                if let phone = item.phoneNumber, !phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Label(phone, systemImage: "phone").font(.subheadline).textSelection(.enabled)
-                        .frame(minHeight: 36)
+    @ViewBuilder
+    private func galleryCard(for item: LivePlaceDetailGallery.PhotoItem, width: CGFloat?, height: CGFloat) -> some View {
+        Group {
+            switch item.kind {
+            case .bundled(let photo):
+                if let url = photo.fileURL, let uiImage = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: uiImage).resizable().scaledToFill()
+                } else {
+                    galleryPlaceholder
                 }
-                if let url = item.url, ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
-                   url.user == nil, url.password == nil {
-                    Link(destination: url) {
-                        Label(copy("Website", "店家網站"), systemImage: "globe")
-                            .font(.subheadline).frame(minHeight: 44)
+            case .remote(let url):
+                CachedAsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    case .failure:
+                        if let proxied = LivePlaceDetailGallery.proxyFallbackURL(for: item) {
+                            LiveAuthenticatedPhotoView(
+                                url: proxied,
+                                fallbackCategory: pin.place.category,
+                                accessibilityLabelText: copy("Place photo", "地點照片")
+                            )
+                        } else {
+                            galleryPlaceholder
+                        }
+                    default:
+                        galleryPlaceholder
                     }
                 }
-                if #available(iOS 18.0, *) {
-                    Button { nativeCardPresented = true } label: {
-                        Label(copy("More in Apple Maps", "Apple Maps 詳細資訊"), systemImage: "info.circle")
-                            .font(.subheadline).frame(minHeight: 44)
-                    }.accessibilityIdentifier("live.place.appleDetails")
-                }
+            case .proxied(let url):
+                LiveAuthenticatedPhotoView(
+                    url: url,
+                    fallbackCategory: pin.place.category,
+                    accessibilityLabelText: copy("Place photo", "地點照片")
+                )
             }
         }
+        .frame(width: width, height: height)
+        .frame(maxWidth: width == nil ? .infinity : nil)
+        .clipped()
+        .background(EditsPalette.searchField)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+    private var galleryPlaceholder: some View {
+        Image(systemName: pin.place.category.iconName)
+            .font(.system(size: 22, weight: .medium))
+            .foregroundStyle(EditsPalette.muted)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(EditsPalette.searchField)
+    }
+
+    @ViewBuilder
     private var sourceLinks: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let url = LivePlaceSourceLink.url(for: pin) {
-                Link(destination: url) {
-                    HStack {
-                        Label(copy("Source", "來源連結"), systemImage: "link")
-                        Spacer(minLength: 8)
-                        Text(url.host ?? "").lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "arrow.up.right").font(.caption)
-                    }.font(.subheadline).frame(minHeight: 44)
-                }.accessibilityIdentifier("live.place.sourceLink")
-            } else if LiveCreatorCatalog.shared.match(pin.place) == nil {
-                Label(copy("No source link attached", "未附來源連結"), systemImage: "link")
-                    .font(.caption).foregroundStyle(EditsPalette.muted).frame(minHeight: 32)
+        if let url = LivePlaceSourceLink.url(for: pin) {
+            Link(destination: url) {
+                HStack {
+                    Label(copy("Source", "來源連結"), systemImage: "link")
+                    Spacer(minLength: 8)
+                    Text(url.host ?? "").lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "arrow.up.right").font(.caption)
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 46)
+                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
             }
+            .accessibilityIdentifier("live.place.sourceLink")
         }
     }
 
@@ -680,6 +884,142 @@ struct LiveCreatorSourceSection: View {
                 .accessibilityIdentifier("live.place.original." + post.id)
             }
         }
+    }
+}
+
+/// Multi-photo gallery resolver for the Apple Maps-style Place Detail sheet.
+/// Collects all verified business photos (up to 6: bundled, AMap/non-Google HTTPS,
+/// verified Google Places / Railway-proxied URLs, and hydrated covers) with strict
+/// deduplication and per-item Google attribution tracking.
+enum LivePlaceDetailGallery {
+    enum PhotoKind: Equatable {
+        case bundled(LiveBundledBusinessPhoto)
+        case remote(URL)
+        case proxied(URL)
+    }
+
+    struct PhotoItem: Identifiable, Equatable {
+        let id: String
+        let kind: PhotoKind
+        let requiresGoogleAttribution: Bool
+    }
+
+    static let maxGalleryPhotos = 6
+
+    static func extraPhotoInputs(
+        from urls: [URL],
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> [(url: URL, requiresGoogleAttribution: Bool)] {
+        urls.map { url in
+            let isGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url)
+                || LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL)
+            return (url: url, requiresGoogleAttribution: isGoogle)
+        }
+    }
+
+    static func proxyFallbackURL(
+        for item: PhotoItem,
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> URL? {
+        guard item.requiresGoogleAttribution, case .remote(let url) = item.kind else { return nil }
+        return LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL)
+    }
+
+    static func resolveItems(
+        for place: Place,
+        hydrated: LiveSavedPlacePhotoHydrator.HydratedCover?,
+        extraPhotoURLs: [(url: URL, requiresGoogleAttribution: Bool)] = [],
+        allowsGooglePhotos: Bool = GoogleMapsPlatformAvailability.isAllowed(),
+        hasDirectGoogleKey: Bool? = nil,
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> [PhotoItem] {
+        var items: [PhotoItem] = []
+        var seen = Set<String>()
+
+        func append(_ item: PhotoItem) {
+            guard items.count < maxGalleryPhotos, seen.insert(item.id).inserted else { return }
+            items.append(item)
+        }
+
+        if let bundled = LiveBundledBusinessPhoto.resolve(place) {
+            append(PhotoItem(id: "bundled:\(bundled.id)", kind: .bundled(bundled), requiresGoogleAttribution: false))
+        }
+
+        let sourceImage = place.sourceImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        for raw in (place.businessPhotoUrls ?? []) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != sourceImage,
+                  let url = URL(string: trimmed),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil else { continue }
+            if GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url) {
+                guard allowsGooglePhotos else { continue }
+                let canDirect = hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: url) != nil)
+                if !canDirect, let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL) {
+                    append(PhotoItem(id: proxied.absoluteString, kind: .proxied(proxied), requiresGoogleAttribution: true))
+                } else {
+                    append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: true))
+                }
+            } else if LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL) {
+                guard allowsGooglePhotos else { continue }
+                append(PhotoItem(id: url.absoluteString, kind: .proxied(url), requiresGoogleAttribution: true))
+            } else {
+                append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: false))
+            }
+        }
+
+        for extra in extraPhotoURLs {
+            let trimmed = extra.url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != sourceImage,
+                  extra.url.scheme?.lowercased() == "https",
+                  let host = extra.url.host, !host.isEmpty,
+                  extra.url.user == nil, extra.url.password == nil else { continue }
+            let isProxy = LiveRailwayPlacePhotoClient.isProxyPhotoURL(extra.url, apiBaseURL: apiBaseURL)
+            let isDirectGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(extra.url)
+            let needsGoogle = extra.requiresGoogleAttribution || isProxy || isDirectGoogle
+            if needsGoogle {
+                guard allowsGooglePhotos else { continue }
+                if isDirectGoogle {
+                    let canDirect = hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: extra.url) != nil)
+                    if !canDirect, let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: extra.url, apiBaseURL: apiBaseURL) {
+                        append(PhotoItem(id: proxied.absoluteString, kind: .proxied(proxied), requiresGoogleAttribution: true))
+                        continue
+                    }
+                }
+                append(PhotoItem(id: extra.url.absoluteString,
+                                 kind: isProxy ? .proxied(extra.url) : .remote(extra.url),
+                                 requiresGoogleAttribution: true))
+            } else {
+                append(PhotoItem(id: extra.url.absoluteString, kind: .remote(extra.url), requiresGoogleAttribution: false))
+            }
+        }
+
+        if let hydrated {
+            switch hydrated {
+            case .source(.business(.bundled(let photo))):
+                append(PhotoItem(id: "bundled:\(photo.id)", kind: .bundled(photo), requiresGoogleAttribution: false))
+            case .source(.business(.available(let url))):
+                append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: false))
+            case .source(.googleBusiness(let url)):
+                if allowsGooglePhotos {
+                    let canDirect = hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: url) != nil)
+                    if !canDirect, let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL) {
+                        append(PhotoItem(id: proxied.absoluteString, kind: .proxied(proxied), requiresGoogleAttribution: true))
+                    } else {
+                        append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: true))
+                    }
+                }
+            case .proxiedGoogle(let url):
+                if allowsGooglePhotos {
+                    append(PhotoItem(id: url.absoluteString, kind: .proxied(url), requiresGoogleAttribution: true))
+                }
+            case .source(.savedSource), .socialImage, .source(.postPreview), .source(.missing), .source(.business), .missing:
+                break
+            }
+        }
+
+        return items
     }
 }
 #endif
