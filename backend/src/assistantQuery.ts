@@ -300,11 +300,26 @@ export function buildFallbackAssistantResponse(
 
   let pool = request.places;
   if (visitedOnly) {
-    const subset = pool.filter((place) => place.status === "visited");
-    if (subset.length > 0) pool = subset;
+    pool = pool.filter((place) => place.status === "visited");
   } else if (unvisitedOnly) {
-    const subset = pool.filter((place) => place.status === "want_to_go");
-    if (subset.length > 0) pool = subset;
+    pool = pool.filter((place) => place.status === "want_to_go");
+  }
+
+  if (pool.length === 0) {
+    const answer = request.locale === "en"
+      ? (visitedOnly
+        ? "None of your saved places are marked as visited yet."
+        : "You don't have any unvisited saved places left matching that filter.")
+      : (visitedOnly
+        ? "你目前還沒有標記為「已去過」的收藏地點。"
+        : "你目前沒有符合條件的「還沒去過」收藏地點。");
+    return {
+      answer: clampChars(answer, ASSISTANT_ANSWER_MAX_CHARS),
+      matchedPlaceIds: [],
+      detectedUrl,
+      taxiCard: null,
+      mode: "fallback",
+    };
   }
 
   const queryLower = request.query.toLowerCase();

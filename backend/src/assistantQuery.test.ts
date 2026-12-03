@@ -312,6 +312,25 @@ test("buildFallbackAssistantResponse prioritizes unvisited negation over visited
     places,
   });
   assert.deepEqual(visitedRes.matchedPlaceIds, ["v1"]);
+
+  // When an explicit visited/unvisited filter yields 0 matches, never fall back to the opposite status.
+  const noUnvisited = buildFallbackAssistantResponse({
+    query: "還沒去過的咖啡",
+    locale: "zh-Hant",
+    city: "上海",
+    places: [{ id: "v1", name: "已去過咖啡", city: "上海", category: "cafe", status: "visited" }],
+  });
+  assert.deepEqual(noUnvisited.matchedPlaceIds, []);
+  assert.equal(noUnvisited.taxiCard, null);
+
+  const noVisited = buildFallbackAssistantResponse({
+    query: "Show places I visited",
+    locale: "en",
+    city: "Shanghai",
+    places: [{ id: "w1", name: "Unvisited Cafe", city: "Shanghai", category: "cafe", status: "want_to_go" }],
+  });
+  assert.deepEqual(noVisited.matchedPlaceIds, []);
+  assert.equal(noVisited.taxiCard, null);
 });
 
 test("extractDetectedUrl strips trailing CJK/ASCII punctuation and rejects non-HTTP schemes", () => {

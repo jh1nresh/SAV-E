@@ -2120,7 +2120,7 @@ create table if not exists place_social_links (
     title text not null default '',
     published_at timestamptz,
     published_on date,
-    verified_at timestamptz not null default now(),
+    verified_at timestamptz,
     location_evidence text not null default 'reviewed_match',
     visibility text not null default 'public',
     highlight_rank smallint,

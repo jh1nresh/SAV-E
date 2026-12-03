@@ -187,6 +187,9 @@ export function extractEditorialDiscoveryPayload({ webDir, gitRef = null, verifi
       publishedAt: typeof data.date === "string" && Number.isFinite(Date.parse(data.date))
         ? new Date(Date.parse(data.date)).toISOString()
         : null,
+      verifiedAt: typeof data.verifiedAt === "string" && Number.isFinite(Date.parse(data.verifiedAt))
+        ? new Date(Date.parse(data.verifiedAt)).toISOString()
+        : null,
       slug,
       text: String(data.text ?? ""),
     });
@@ -304,7 +307,7 @@ export function extractEditorialDiscoveryPayload({ webDir, gitRef = null, verifi
         title: post.title,
         publishedAt: post.publishedAt,
         publishedOn: post.publishedAt ? post.publishedAt.slice(0, 10) : null,
-        verifiedAt: post.publishedAt,
+        verifiedAt: post.verifiedAt,
         locationEvidence: "reviewed_match",
         visibility: "public",
         highlightRank: null,
@@ -431,7 +434,7 @@ async function applyPayloadToPostgres(payload) {
         ) values (
           $1, $2, $3, $4,
           $5, $6, $7, $8, $9,
-          coalesce($10::timestamptz, now()), $11, $12, $13, $14
+          $10::timestamptz, $11, $12, $13, $14
         )
         on conflict (canonical_place_id, platform, external_post_id) do update set
           source_url = excluded.source_url,
@@ -440,7 +443,7 @@ async function applyPayloadToPostgres(payload) {
           title = excluded.title,
           published_at = coalesce(excluded.published_at, place_social_links.published_at),
           published_on = coalesce(excluded.published_on, place_social_links.published_on),
-          verified_at = excluded.verified_at,
+          verified_at = coalesce(excluded.verified_at, place_social_links.verified_at),
           location_evidence = excluded.location_evidence,
           visibility = excluded.visibility,
           highlight_rank = coalesce(excluded.highlight_rank, place_social_links.highlight_rank),

@@ -220,7 +220,7 @@ export async function upsertEditorialDiscoveryBatch(
       ) values (
         $1, $2, $3, $4,
         $5, $6, $7, $8, $9,
-        coalesce($10::timestamptz, now()), $11, $12, $13, $14
+        $10::timestamptz, $11, $12, $13, $14
       )
       on conflict (canonical_place_id, platform, external_post_id) do update set
         source_url = excluded.source_url,
@@ -229,7 +229,7 @@ export async function upsertEditorialDiscoveryBatch(
         title = excluded.title,
         published_at = coalesce(excluded.published_at, place_social_links.published_at),
         published_on = coalesce(excluded.published_on, place_social_links.published_on),
-        verified_at = excluded.verified_at,
+        verified_at = coalesce(excluded.verified_at, place_social_links.verified_at),
         location_evidence = excluded.location_evidence,
         visibility = excluded.visibility,
         highlight_rank = coalesce(excluded.highlight_rank, place_social_links.highlight_rank),
@@ -295,10 +295,45 @@ export async function listDatabasePublicDiscoveryPosts(
   options: PublicDiscoveryCapabilities & { now?: Date } = {},
 ): Promise<PublicDiscoveryResponse> {
   // Always validate query params first so malformed bbox/cursor returns 400.
-  parsePublicDiscoveryQuery(url, options.catalogVenues === true);
+  const { bounds, venue } = parsePublicDiscoveryQuery(url, options.catalogVenues === true);
   const now = options.now ?? new Date();
   const nowMs = now.getTime();
   const dayMs = 24 * 60 * 60 * 1_000;
+
+  // Push viewport bbox (with a 0.02-deg margin for GCJ-02 <-> WGS-84 offset)
+  // and optional exact venue filter into SQL BEFORE the 5,000-row cap so older
+  // regional or venue-scoped posts are never truncated by newer rows elsewhere.
+  const [west, south, east, north] = bounds;
+  const margin = 0.02;
+  const minLat = Math.max(-90, south - margin);
+  const maxLat = Math.min(90, north + margin);
+  const params: unknown[] = [now.toISOString(), minLat, maxLat];
+  const whereClauses: string[] = [
+    "l.visibility = 'public'",
+    "l.platform in ('instagram', 'threads', 'xiaohongshu')",
+    "p.latitude is not null",
+    "p.longitude is not null",
+    "l.verified_at is not null",
+    "l.verified_at <= $1::timestamptz",
+    "l.verified_at > ($1::timestamptz - interval '24 hours')",
+    "p.latitude between $2 and $3",
+  ];
+  if (west <= east) {
+    const minLon = Math.max(-180, west - margin);
+    const maxLon = Math.min(180, east + margin);
+    params.push(minLon, maxLon);
+    whereClauses.push(`p.longitude between $${params.length - 1} and $${params.length}`);
+  } else {
+    // Antimeridian-crossing viewport: longitude >= west - margin OR longitude <= east + margin.
+    const minLon = Math.max(-180, west - margin);
+    const maxLon = Math.min(180, east + margin);
+    params.push(minLon, maxLon);
+    whereClauses.push(`(p.longitude >= $${params.length - 1} or p.longitude <= $${params.length})`);
+  }
+  if (venue) {
+    params.push(venue[0], venue[1]);
+    whereClauses.push(`p.provider = $${params.length - 1} and p.provider_place_id = $${params.length}`);
+  }
 
   const { rows } = await db.query(
     `select
@@ -323,15 +358,10 @@ export async function listDatabasePublicDiscoveryPosts(
        p.category
      from place_social_links l
      join canonical_places p on p.id = l.canonical_place_id
-     where l.visibility = 'public'
-       and l.platform in ('instagram', 'threads', 'xiaohongshu')
-       and p.latitude is not null
-       and p.longitude is not null
-       and l.verified_at <= $1::timestamptz
-       and l.verified_at > ($1::timestamptz - interval '24 hours')
+     where ${whereClauses.join("\n       and ")}
      order by l.verified_at desc, l.platform asc, l.external_post_id asc, p.provider asc, p.provider_place_id asc
      limit 5000`,
-    [now.toISOString()],
+    params,
   );
 
   if (rows.length === 0) {

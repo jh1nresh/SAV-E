@@ -467,6 +467,63 @@ test("sync-editorial-discovery.mjs NEVER fabricates coordinates and parses threa
   assert.equal(payload.canonicalPlaces[0]?.provider, "amap");
   assert.equal(payload.canonicalPlaces[0]?.coordinateSystem, "GCJ02");
   assert.equal(payload.placeSocialLinks[0]?.externalPostID, "DgTest123");
+  assert.equal(
+    payload.placeSocialLinks[0]?.verifiedAt,
+    null,
+    "sync-editorial-discovery must not copy publishedAt into verifiedAt",
+  );
+});
+
+test("listDatabasePublicDiscoveryPosts pushes bbox (with GCJ02 margin) and exact venue filters into SQL before LIMIT", async () => {
+  const seenQueries: Array<{ sql: string; values: unknown[] | undefined }> = [];
+  const now = new Date("2026-12-03T12:00:00.000Z");
+  const mockDb = {
+    async query(sql: string, values?: unknown[]) {
+      seenQueries.push({ sql, values });
+      return {
+        rows: [
+          {
+            platform: "threads",
+            external_post_id: "ScopedPost1",
+            source_url: "https://www.threads.com/@savvysave_/post/ScopedPost1",
+            author_name: "Savvy",
+            author_handle: "savvysave_",
+            title: "Scoped AMap spot",
+            published_at: null,
+            published_on: null,
+            verified_at: "2026-12-03T11:45:00.000Z",
+            location_evidence: "reviewed_match",
+            highlight_rank: null,
+            provider: "amap",
+            provider_place_id: "B00155LY3Z",
+            name: "大壺春",
+            address: "上海市黄浦区四川中路136号",
+            latitude: 31.2359,
+            longitude: 121.4867,
+            coordinate_system: "GCJ02",
+            category: "food",
+          },
+        ],
+      };
+    },
+  };
+
+  await listDatabasePublicDiscoveryPosts(
+    mockDb,
+    new URL("https://api.example/v0/discovery/posts?bbox=121.40,31.18,121.55,31.28&provider=amap&placeID=B00155LY3Z"),
+    { googleVenues: true, multiVenue: true, now },
+  );
+  assert.equal(seenQueries.length, 1);
+  const { sql, values } = seenQueries[0]!;
+  assert.match(sql, /p\.latitude between \$2 and \$3/i);
+  assert.match(sql, /p\.longitude between \$4 and \$5/i);
+  assert.match(sql, /p\.provider = \$6 and p\.provider_place_id = \$7/i);
+  assert.ok(Math.abs(Number(values?.[1]) - 31.16) < 1e-9);
+  assert.ok(Math.abs(Number(values?.[2]) - 31.3) < 1e-9);
+  assert.ok(Math.abs(Number(values?.[3]) - 121.38) < 1e-9);
+  assert.ok(Math.abs(Number(values?.[4]) - 121.57) < 1e-9);
+  assert.equal(values?.[5], "amap");
+  assert.equal(values?.[6], "B00155LY3Z");
 });
 
 const testDbUrl = process.env.SAVE_TEST_DATABASE_URL?.trim();
