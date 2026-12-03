@@ -76,8 +76,9 @@ enum SaveMapIntentFilter {
 
         if intents.contains(.nearby) {
             guard let nearbyAnchor, place.isMapKitMappable else { return false }
+            let target = place.wgs84Coordinate
             let distance = CLLocation(latitude: nearbyAnchor.latitude, longitude: nearbyAnchor.longitude)
-                .distance(from: CLLocation(latitude: place.latitude, longitude: place.longitude))
+                .distance(from: CLLocation(latitude: target.latitude, longitude: target.longitude))
             if distance > nearbyRadiusMeters {
                 return false
             }

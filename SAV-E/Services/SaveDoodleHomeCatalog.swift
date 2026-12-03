@@ -415,8 +415,9 @@ enum SaveDoodleHomeCatalog {
         to place: Place
     ) -> CLLocationDistance? {
         guard place.isMapKitMappable else { return nil }
+        let target = place.wgs84Coordinate
         return location.distance(
-            from: CLLocation(latitude: place.latitude, longitude: place.longitude)
+            from: CLLocation(latitude: target.latitude, longitude: target.longitude)
         )
     }
 

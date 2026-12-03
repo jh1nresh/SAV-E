@@ -181,7 +181,7 @@ enum PlaceBusinessEnricher {
                     name: place.name,
                     alternateName: place.businessLookupName,
                     address: place.address,
-                    coordinate: place.coordinate,
+                    coordinate: place.wgs84Coordinate,
                     service: service
                 )
                 if let fallbackMatch,
@@ -194,7 +194,7 @@ enum PlaceBusinessEnricher {
                 name: place.name,
                 alternateName: place.businessLookupName,
                 address: place.address,
-                coordinate: place.coordinate,
+                coordinate: place.wgs84Coordinate,
                 service: service
             ) else { return nil }
             details = try? await service.getPlaceDetails(placeId: match.id)

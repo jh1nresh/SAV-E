@@ -13,14 +13,17 @@ struct LiveInteractiveMapSurface: View {
     let activePinID: String?
     let friends: [LiveFriendMapPlace]
     let publicVenues: [LivePublicDiscoveryVenue]
+    let savedVenueKeys: Set<LivePublicDiscoveryVenueKey>
     let ownerSubject: String
     let sessionGeneration: Int
     let onSelect: (LiveMapPlace) -> Void
     let onCameraSettled: (MapCamera, MKCoordinateRegion) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedFeature: MapFeature?
     @State private var cameraDistance: Double
+    @State private var visibleSpan: MKCoordinateSpan
     @State private var itemRequest: MKMapItemRequest?
     @State private var requestTask: Task<Void, Never>?
     @State private var revision = 0
@@ -28,9 +31,22 @@ struct LiveInteractiveMapSurface: View {
     @State private var hasError = false
     @State private var isMounted = false
     @State private var pinGroupSelection: LiveExplorePinGroup?
+    @State private var emptyResetEpoch = 0
+
+    private struct RenderablePinGroup: Identifiable {
+        let group: LiveExplorePinGroup
+        let id: String
+
+        init(group: LiveExplorePinGroup, epoch: Int) {
+            self.group = group
+            let members = group.pins.map(\.id).sorted().joined(separator: ",")
+            self.id = "\(epoch):\(String(describing: group.origin)):\(group.pins.count):\(members)"
+        }
+    }
 
     init(position: Binding<MapCameraPosition>, pins: [LiveMapPlace], routes: [MKRoute], isInteractive: Bool = true,
          activePinID: String?, friends: [LiveFriendMapPlace] = [], publicVenues: [LivePublicDiscoveryVenue] = [],
+         savedVenueKeys: Set<LivePublicDiscoveryVenueKey> = [],
          ownerSubject: String, sessionGeneration: Int,
          onSelect: @escaping (LiveMapPlace) -> Void,
          onCameraSettled: @escaping (MapCamera, MKCoordinateRegion) -> Void) {
@@ -41,11 +57,14 @@ struct LiveInteractiveMapSurface: View {
         self.activePinID = activePinID
         self.friends = friends
         self.publicVenues = publicVenues
+        self.savedVenueKeys = savedVenueKeys
         self.ownerSubject = ownerSubject
         self.sessionGeneration = sessionGeneration
         self.onSelect = onSelect
         self.onCameraSettled = onCameraSettled
         _cameraDistance = State(initialValue: position.wrappedValue.camera?.distance ?? .infinity)
+        _visibleSpan = State(initialValue: position.wrappedValue.region?.span
+            ?? MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07))
     }
 
     var body: some View {
@@ -57,16 +76,19 @@ struct LiveInteractiveMapSurface: View {
         let topicPins = Set(publicByPinID.compactMap { id, venue in
             venue.recentTopicAccountCount(at: now).map { _ in id }
         })
-        let groups = LiveExplorePinGroup.group(pins)
+        let groups = LiveExplorePinGroup.group(pins, span: visibleSpan)
+            .map { RenderablePinGroup(group: $0, epoch: emptyResetEpoch) }
         return Map(position: $position, interactionModes: .all, selection: $selectedFeature) {
-            ForEach(groups) { group in
+            ForEach(groups) { entry in
+                let group = entry.group
                 let pin = group.pins[0]
-                Annotation(pin.place.name, coordinate: pin.coordinate, anchor: .bottom) {
+                Annotation(pin.place.name, coordinate: group.center, anchor: .bottom) {
                     if group.pins.count > 1 {
                         groupedPin(group, hasRecentTopic: group.pins.contains { topicPins.contains($0.id) })
                     } else {
                         LiveInteractivePinButton(pin: pin, showsDetails: cameraDistance < 20_000,
                                                  isActive: activePinID == pin.id,
+                                                 isSaved: isSavedByOwner(pin),
                                                  friends: friendsByPinID[pin.id] ?? [], publicVenue: publicByPinID[pin.id],
                                                  isRecentTopic: topicPins.contains(pin.id),
                                                  ownerSubject: ownerSubject, sessionGeneration: sessionGeneration) {
@@ -76,16 +98,21 @@ struct LiveInteractiveMapSurface: View {
                 }.annotationTitles(.hidden)
             }
             ForEach(Array(routes.enumerated()), id: \.offset) { _, route in
-                MapPolyline(route.polyline).stroke(DateTheme.blue, lineWidth: 5)
+                MapPolyline(route.polyline).stroke(EditsPalette.ink, lineWidth: 5)
             }
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .automatic, pointsOfInterest: .all, showsTraffic: false))
         .mapFeatureSelectionDisabled { $0.kind != .pointOfInterest }
         .mapControls { MapCompass() }
         .onMapCameraChange(frequency: .onEnd) { context in
-            guard isMounted, isInteractive, sessionIsCurrent else { return }
+            guard isMounted else { return }
             cameraDistance = context.camera.distance
+            visibleSpan = context.region.span
+            guard isInteractive, sessionIsCurrent else { return }
             onCameraSettled(context.camera, context.region)
+        }
+        .onChange(of: position) { _, next in
+            if let region = next.region { visibleSpan = region.span }
         }
         .onChange(of: selectedFeature) { _, feature in
             if let feature { resolve(feature) }
@@ -95,6 +122,10 @@ struct LiveInteractiveMapSurface: View {
             if id != nil { invalidateInteraction() }
         }
         .onChange(of: pins.map(\.id)) { _, _ in invalidateInteraction() }
+        .onChange(of: pins.isEmpty) { wasEmpty, isEmpty in
+            // Force fresh MapKit annotation registration across N -> 0 -> N category filter round-trips.
+            if wasEmpty && !isEmpty { emptyResetEpoch &+= 1 }
+        }
         .onChange(of: isInteractive) { _, enabled in
             if !enabled { invalidateInteraction() }
         }
@@ -142,28 +173,69 @@ struct LiveInteractiveMapSurface: View {
     }
 
     private func groupedPin(_ group: LiveExplorePinGroup, hasRecentTopic: Bool) -> some View {
-        Button {
+        let symbol: String = {
+            switch group.origin {
+            case .publicPost: return hasRecentTopic ? "flame.fill" : "text.bubble.fill"
+            case .saved: return group.hasVisitedPlace ? "checkmark.circle.fill" : "bookmark.fill"
+            case .shared: return "person.2.fill"
+            case .search: return "magnifyingglass"
+            }
+        }()
+        let prominent = hasRecentTopic || group.origin == .saved
+        let clusterLabel: String = {
+            switch group.origin {
+            case .saved:
+                return copy("\(group.pins.count) saved places in this area", "這一帶有 \(group.pins.count) 個已收藏地點")
+            case .shared:
+                return copy("\(group.pins.count) shared places in this area", "這一帶有 \(group.pins.count) 個共同分享地點")
+            case .search:
+                return copy("\(group.pins.count) search candidates in this area", "這一帶有 \(group.pins.count) 個搜尋候選地點")
+            case .publicPost:
+                return copy("\(group.pins.count) places in this area", "這一帶有 \(group.pins.count) 個地點")
+            }
+        }()
+        return Button {
             guard isMounted, isInteractive, sessionIsCurrent else { return }
             cancelRequest(clearSelection: true)
-            pinGroupSelection = group
+            if let nextRegion = group.zoomRegion(currentSpan: visibleSpan) {
+                visibleSpan = nextRegion.span
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                    position = .region(nextRegion)
+                }
+                let distance = max(nextRegion.span.latitudeDelta, nextRegion.span.longitudeDelta) * 111_000 * 2.2
+                cameraDistance = distance
+                onCameraSettled(MapCamera(centerCoordinate: nextRegion.center, distance: distance), nextRegion)
+            } else {
+                pinGroupSelection = group
+            }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: hasRecentTopic ? "flame.fill" : "text.bubble.fill")
-                Text(group.pins.count, format: .number)
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(group.pins.count, format: .number).monospacedDigit()
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(hasRecentTopic ? DateTheme.actionInk : DateTheme.ink)
-            .padding(.horizontal, 8)
-            .frame(minHeight: 28)
-            .background(hasRecentTopic ? DateTheme.action : DateTheme.surface, in: Capsule())
-            .overlay(Capsule().strokeBorder(DateTheme.blue, lineWidth: 1.5))
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(prominent ? Color.white : EditsPalette.ink)
+            .padding(.horizontal, 11)
+            .frame(minHeight: 32)
+            .background(prominent ? EditsPalette.ink : Color.white.opacity(0.96), in: Capsule())
+            .overlay(Capsule().strokeBorder(prominent ? Color.white : Color.black.opacity(0.10), lineWidth: prominent ? 2 : 0.75))
+            .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+            .padding(4)
             .frame(minWidth: 44, minHeight: 44, alignment: .bottom)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(copy("\(group.pins.count) places at this spot", "這裡有 \(group.pins.count) 個地點"))
+        .accessibilityLabel(clusterLabel)
         .accessibilityValue(hasRecentTopic ? copy("Includes a recent topic", "包含近期話題店") : "")
+        .accessibilityHint(group.zoomRegion(currentSpan: visibleSpan) != nil
+                           ? copy("Zooms in to expand cluster", "放大地圖以展開地點群組")
+                           : copy("Shows places at this spot", "查看這個位置的地點清單"))
         .accessibilityIdentifier("live.map.pin.group.\(group.id)")
+    }
+
+    private func isSavedByOwner(_ pin: LiveMapPlace) -> Bool {
+        pin.origin == .saved || LivePublicDiscoveryVenueKey(savedPlace: pin.place).map(savedVenueKeys.contains) == true
     }
 
     private func select(_ pin: LiveMapPlace) {
@@ -261,6 +333,7 @@ private struct LiveInteractivePinButton: View {
     let pin: LiveMapPlace
     let showsDetails: Bool
     let isActive: Bool
+    let isSaved: Bool
     let friends: [LiveFriendMapPlace]
     let publicVenue: LivePublicDiscoveryVenue?
     let isRecentTopic: Bool
@@ -271,8 +344,9 @@ private struct LiveInteractivePinButton: View {
     @Environment(\.appLanguageSettings) private var language
     @State private var tapSequence = 0
     private static let selectionSpring = Spring(response: 0.36, dampingRatio: 0.64)
-    private static let selectedPhotoDiameter: CGFloat = 62
-    private static let selectedSymbolDiameter: CGFloat = 36
+    private static let selectedPhotoDiameter: CGFloat = 60
+    private static let compactPhotoDiameter: CGFloat = 38
+    private static let detailedPhotoDiameter: CGFloat = 46
 
     var body: some View {
         Button {
@@ -290,60 +364,134 @@ private struct LiveInteractivePinButton: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(pin.place.name), \(friends.isEmpty ? sourceTitle : friends.map { $0.statusTitle(language.language) }.joined(separator: ", "))")
+        .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(isRecentTopic
                             ? language.localized(english: "Recent topic", traditionalChinese: "近期話題") : "")
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityIdentifier("live.map.pin.\(pin.id)")
     }
 
+    private var accessibilityTitle: String {
+        if friends.isEmpty {
+            return "\(pin.place.name), \(sourceTitle)"
+        }
+        let friendSummary = friends.map { $0.statusTitle(language.language) }.joined(separator: ", ")
+        if isSaved {
+            return "\(pin.place.name), \(friendSummary), \(language.localized(english: "Saved", traditionalChinese: "已收藏"))"
+        }
+        return "\(pin.place.name), \(friendSummary)"
+    }
+
+    private var showsOwnedBookmarkBadge: Bool {
+        isSaved && pin.origin != .saved
+    }
+
+    private var savedBookmarkBadge: some View {
+        Image(systemName: "bookmark.fill")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(Color.white)
+            .padding(4)
+            .background(EditsPalette.ink, in: Circle())
+            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+            .accessibilityHidden(true)
+    }
+
+    /// G6-compliant map photo pin circle: displays strictly verified bundled or non-Google
+    /// business photos (`LiveBusinessPhoto`) with a neutral category icon fallback.
+    /// Never displays unverified `sourceImageUrl` post previews or Google Places photos over Apple MapView.
+    private func photoPinCircle(diameter: CGFloat) -> some View {
+        LiveBusinessPhoto(place: pin.place)
+            .frame(width: diameter, height: diameter)
+            .clipShape(Circle())
+            .overlay(
+                Circle().stroke(
+                    isActive ? EditsPalette.ink : Color.white,
+                    lineWidth: isActive ? 3 : 2.5
+                )
+            )
+            .overlay(
+                Circle().stroke(Color.black.opacity(0.10), lineWidth: 0.5)
+            )
+            .overlay(alignment: .topTrailing) {
+                if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+            }
+            .scaleEffect(isActive ? Self.selectedPhotoDiameter / diameter : 1, anchor: .bottom)
+            .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
+    }
+
     private var artwork: some View {
-        VStack(spacing: showsDetails ? 5 : 0) {
+        let diameter = showsDetails ? Self.detailedPhotoDiameter : Self.compactPhotoDiameter
+        return VStack(spacing: showsDetails ? 5 : 0) {
             if let publicVenue {
                 if showsDetails {
                     ZStack(alignment: .bottomTrailing) {
                         if let post = publicVenue.posts.first(where: { $0.cover != nil }) {
                             LivePublicPostCover(post: post, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration)
-                                .frame(width: 46, height: 46).clipped().clipShape(Circle())
+                                .frame(width: diameter, height: diameter).clipped().clipShape(Circle())
                         } else {
-                            Image(systemName: "text.bubble.fill").foregroundStyle(DateTheme.blue)
-                                .frame(width: 46, height: 46).background(DateTheme.soft, in: Circle())
+                            Image(systemName: "text.bubble.fill").foregroundStyle(EditsPalette.ink)
+                                .frame(width: diameter, height: diameter).background(EditsPalette.searchField, in: Circle())
                         }
                         HStack(spacing: 2) {
                             if isRecentTopic { Image(systemName: "flame.fill") }
-                            Text(publicVenue.posts.count, format: .number)
+                            Text(publicVenue.posts.count, format: .number).monospacedDigit()
                         }
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(DateTheme.actionInk).padding(4).background(DateTheme.action, in: Circle())
+                        .foregroundStyle(Color.white).padding(4).background(EditsPalette.ink, in: Circle())
                     }
-                    .overlay(Circle().stroke(DateTheme.surface, lineWidth: 2))
-                    Text(pin.place.name).font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(DateTheme.surface, in: Capsule())
+                    .overlay(Circle().stroke(Color.white, lineWidth: 2.5))
+                    .overlay(alignment: .topTrailing) {
+                        if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+                    }
+                    VStack(spacing: 2) {
+                        Text(pin.place.name).font(.system(size: 11, weight: .semibold))
+                        if let platformSummary = publicPlatformSummary(for: publicVenue) {
+                            Text(isSaved
+                                 ? "\(platformSummary) · \(language.localized(english: "Saved", traditionalChinese: "已收藏"))"
+                                 : "\(platformSummary) · \(language.localized(english: "Public", traditionalChinese: "公開分享"))")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+                    }
+                    .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.06), lineWidth: 0.5))
                 } else {
-                    Image(systemName: isRecentTopic ? "flame.fill" : "text.bubble.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(isRecentTopic ? DateTheme.actionInk : DateTheme.ink)
-                        .frame(width: 28, height: 28)
-                        .background(isRecentTopic ? DateTheme.action : DateTheme.surface, in: Circle())
-                        .overlay(Circle().stroke(DateTheme.blue, lineWidth: 1.5))
+                    ZStack(alignment: .bottom) {
+                        Image(systemName: isRecentTopic ? "flame.fill" : "text.bubble.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(isRecentTopic ? Color.white : EditsPalette.ink)
+                            .frame(width: 30, height: 30)
+                            .background(isRecentTopic ? EditsPalette.ink : Color.white.opacity(0.96), in: Circle())
+                            .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                            .overlay(alignment: .topTrailing) {
+                                if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+                            }
+                        if let primaryPlatform = primaryPublicPlatformBadge(for: publicVenue) {
+                            Text(primaryPlatform)
+                                .font(.system(size: 8, weight: .semibold))
+                                .lineLimit(1)
+                                .foregroundStyle(EditsPalette.ink)
+                                .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                .background(Color.white.opacity(0.96), in: Capsule())
+                                .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                                .offset(y: 9)
+                        }
+                    }
+                    .padding(.bottom, 10)
                 }
             } else if !friends.isEmpty {
-                LiveBusinessPhoto(place: pin.place)
-                    .frame(width: 46, height: 46).clipShape(Circle())
-                    .overlay(Circle().stroke(DateTheme.blue.opacity(isActive ? 1 : 0.55), lineWidth: 2))
-                    .scaleEffect(isActive ? Self.selectedPhotoDiameter / 46 : 1, anchor: .bottom)
-                    .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
+                photoPinCircle(diameter: Self.detailedPhotoDiameter)
                 ForEach(Array(friends.prefix(2))) { friend in
                     LiveFriendPinBadge(friend: friend)
                 }
                 if friends.count > 2 {
                     Text(language.localized(english: "+\(friends.count - 2) more", traditionalChinese: "另有 \(friends.count - 2) 人"))
-                        .font(.caption2).foregroundStyle(DateTheme.muted)
+                        .font(.caption2).foregroundStyle(EditsPalette.muted)
                 }
                 Text(pin.place.name).font(.system(size: 11, weight: .semibold))
                     .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 9))
+                    .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else if let consensus = pin.canonicalConsensus {
                 if showsDetails {
                     VStack(spacing: 3) {
@@ -353,7 +501,10 @@ private struct LiveInteractivePinButton: View {
                                 .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
                                 .frame(width: 40, height: 40)
                                 .background(Color(red: 0.87, green: 0.96, blue: 0.91), in: Circle())
-                                .overlay(Circle().stroke(DateTheme.surface, lineWidth: 2))
+                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                                .overlay(alignment: .topTrailing) {
+                                    if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+                                }
                             if consensus.effectiveSourceCount > 0 {
                                 Text(consensus.effectiveSourceCount, format: .number)
                                     .font(.system(size: 9, weight: .bold))
@@ -365,57 +516,84 @@ private struct LiveInteractivePinButton: View {
                         .scaleEffect(isActive ? 1.18 : 1, anchor: .bottom)
                         .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
                         Text(pin.place.name)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .font(.system(size: 11, weight: .semibold))
                             .lineLimit(1)
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(DateTheme.surface, in: Capsule())
+                            .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.06), lineWidth: 0.5))
                     }
                 } else {
                     Image(systemName: "checkmark.shield.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                         .background(Color(red: 0.87, green: 0.96, blue: 0.91), in: Circle())
-                        .overlay(Circle().stroke(Color(red: 0.09, green: 0.44, blue: 0.27).opacity(0.65), lineWidth: 1.5))
-                        .scaleEffect(isActive ? Self.selectedSymbolDiameter / 28 : 1, anchor: .bottom)
+                        .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        .overlay(alignment: .topTrailing) {
+                            if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+                        }
+                        .scaleEffect(isActive ? Self.selectedPhotoDiameter / 30 : 1, anchor: .bottom)
                         .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
                 }
             } else if showsDetails {
-                LiveBusinessPhoto(place: pin.place)
-                    .frame(width: 46, height: 46).clipShape(Circle())
-                    .overlay(Circle().stroke(DateTheme.blue.opacity(isActive ? 1 : 0.55), lineWidth: 2))
-                    .scaleEffect(isActive ? Self.selectedPhotoDiameter / 46 : 1, anchor: .bottom)
-                    .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
-                VStack(spacing: 2) {
-                    Text(pin.place.name).font(.system(size: 11, weight: .semibold, design: .rounded))
-                    Text(sourceTitle).font(.system(size: 9, design: .rounded)).foregroundStyle(DateTheme.muted)
-                }
-                .lineLimit(1).padding(.horizontal, 9).padding(.vertical, 5)
-                .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 11))
+                photoPinCircle(diameter: Self.detailedPhotoDiameter)
+                Text(pin.place.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.06), lineWidth: 0.5))
             } else {
-                Image(systemName: pin.origin == .saved ? "bookmark.fill" : "questionmark")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .frame(width: 26, height: 26).background(DateTheme.surface, in: Circle())
-                    .overlay(Circle().stroke(DateTheme.blue.opacity(0.65), lineWidth: 1.5))
-                    .scaleEffect(isActive ? Self.selectedSymbolDiameter / 26 : 1, anchor: .bottom)
-                    .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
+                // Zoomed-out monochrome Edits Photo Pin (38×38pt, fixed reserved frame, zero layout shift).
+                photoPinCircle(diameter: Self.compactPhotoDiameter)
             }
         }
-        .frame(width: showsDetails || !friends.isEmpty ? 140 : 44, alignment: .bottom)
-        .frame(minHeight: 44, alignment: .bottom)
-        .foregroundStyle(DateTheme.ink).contentShape(Rectangle())
-        .shadow(color: .black.opacity(0.12), radius: 5, y: 3)
+        .padding(.top, 6)
+        .padding(.horizontal, 6)
+        .frame(width: showsDetails || !friends.isEmpty ? 148 : 54, alignment: .bottom)
+        .frame(minHeight: 50, alignment: .bottom)
+        .foregroundStyle(EditsPalette.ink).contentShape(Rectangle())
+        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
     }
 
     private var sourceTitle: String {
         switch pin.origin {
-        case .saved: language.localized(english: "Saved", traditionalChinese: "已收藏")
-        case .search: language.localized(english: "Search result · not saved", traditionalChinese: "搜尋結果候選")
-        case .shared: pin.sourceLabel == "朋友已分享"
-            ? language.localized(english: "Shared by friends", traditionalChinese: "朋友已分享")
-            : language.localized(english: "Group candidate", traditionalChinese: "隊伍候選")
-        case .publicPost: language.localized(english: "Public post · not saved", traditionalChinese: "公開貼文 · 尚未收藏")
+        case .saved:
+            return language.localized(english: "Saved", traditionalChinese: "已收藏")
+        case .search:
+            return isSaved
+                ? language.localized(english: "Saved", traditionalChinese: "已收藏")
+                : language.localized(english: "Search result · not saved", traditionalChinese: "搜尋結果候選")
+        case .shared:
+            let base = pin.sourceLabel == "朋友已分享"
+                ? language.localized(english: "Shared by friends", traditionalChinese: "朋友已分享")
+                : language.localized(english: "Group candidate", traditionalChinese: "隊伍候選")
+            return isSaved ? "\(base) · \(language.localized(english: "Saved", traditionalChinese: "已收藏"))" : base
+        case .publicPost:
+            return isSaved
+                ? language.localized(english: "Public post · Saved", traditionalChinese: "公開貼文 · 已收藏")
+                : language.localized(english: "Public post · not saved", traditionalChinese: "公開貼文 · 尚未收藏")
         }
+    }
+
+    private func orderedPublicPlatforms(for venue: LivePublicDiscoveryVenue) -> [String] {
+        var seen = Set<String>()
+        return venue.posts.map { $0.platform.lowercased() }.filter { seen.insert($0).inserted }
+    }
+
+    private func primaryPublicPlatformBadge(for venue: LivePublicDiscoveryVenue) -> String? {
+        guard let first = orderedPublicPlatforms(for: venue).first else { return nil }
+        return LiveExploreSourceFilter.shortBadge(for: first, language: language.language)
+    }
+
+    private func publicPlatformSummary(for venue: LivePublicDiscoveryVenue) -> String? {
+        let platforms = orderedPublicPlatforms(for: venue)
+        guard !platforms.isEmpty else { return nil }
+        let labels = platforms.prefix(2).map { LiveExploreSourceFilter.shortBadge(for: $0, language: language.language) }
+        if platforms.count > 2 {
+            return labels.joined(separator: " · ") + " +\(platforms.count - 2)"
+        }
+        return labels.joined(separator: " · ")
     }
 }
 #endif

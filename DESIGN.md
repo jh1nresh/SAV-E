@@ -30,6 +30,93 @@ Keep clean, rounded cards and native readable typography. The brush wordmark bel
 
 The founder explicitly selected the private-gallery reference for the local Saved collection: asymmetric picture frames, individual picture lights, a pull cord and the illustrated flashlight guide. These photo-frame treatments (including dotted and sawtooth edges) are a bounded exception to the rounded-card rule above, only inside `SavedGalleryWall`; they do not restore the archived notebook shell, alter the pink-purple tokens, or apply to Map, Passport, search, place detail or ordinary controls. Photos still require the correct branch and permitted source. To review remains distinct from confirmed saved places. Respect Dynamic Type and Reduce Motion.
 
+### Collection browsing revision — 2026-12-01
+
+The Saved tab expands into a category card: All, Food, Café, Bar, Attraction,
+Stay and Shopping. Selecting a category filters the same gallery and collapses
+the card; tapping outside dismisses it. Search composes with category selection.
+No automatic city sections or duplicate visit-status picker. The gallery starts
+with photos: no heading, collection count, or Review entry above them or in the menu.
+
+Saved Place detail exposes Want to go / Visited directly in its pinned bottom controls. Only an explicit choice updates the owner’s saved record; failed writes restore its previous state.
+
+Picture lights are on exactly when the place is visited. The flashlight temporarily
+reveals the photo under its beam; releasing it leaves the visit state unchanged.
+Frames keep their style by place identity, newest saved first with a UUID tie-break.
+Filtering retains relative order and the two-column grid (one column for accessibility).
+The dark background fills the page; the upper-right corner stays empty.
+
+The live phone preview presents capture results directly as place cards, with an
+explicit Save action. Multiple results can be browsed within the current capture;
+older pending sources never join that set. An uncertain location asks for an exact
+place on the spot. Opening, browsing, searching or closing a result never confirms
+it. Existing canonical save, account, duplicate and location-validation gates
+remain authoritative. Internal candidate/source records remain preserved; this is
+not an import-accuracy claim or permission to automatically promote uncertain
+matches. The standard Ink shell and its legacy recovery screens remain a separate
+compatibility surface.
+
+### List-first map, shared filters, clustering and review inbox — 2026-12-02
+
+Superseding the earlier restriction against exposing deferred clues in the phone
+preview, whenever `LiveLibraryReviewProjection.eligible` is non-empty, the
+floating header (and Passport) exposes a persistent `"To review (N)"` /
+`"待確認 (N)"` inbox chip (`live.review.inbox.open`) so Share Extension and
+Threads multi-place clues remain reachable. Tapping the chip opens a separate
+sheet (`reviewOnly: true`), and selecting a row resolves its current ID and
+hands it to the canonical review card without auto-confirming; live capture
+results remain scoped to the current capture, and no inline heading or collection
+count sits above the Saved gallery frames.
+
+The floating header also shares compact `City` (`All / Taipei / Shanghai /
+Beijing`), `Category`, and `Status` (`All / Want to go / Visited`) filter pills
+between Saved and Map while keeping the Saved tab's expandable category card
+intact. Map defaults to List-First (`savedOnly = true`), isolates an active
+collaborative list until explicitly broadened, and partitions spatial numeric
+clusters strictly by pin origin (`.saved`, `.shared`, `.search`, `.publicPost`)
+so confirmed personal saves and unconfirmed candidates never merge into one
+marker.
+
+### Edits-inspired home layout & cross-platform Explore — 2026-12-03
+
+Superseding the multi-pill header bar and the hidden double-tap Saved category
+popover in the phone preview, the active Phone Home follows a calm single-row
+top bar and floating Edits-style dock:
+
+- **Top bar**: Crisp pure-white `#FFFFFF` monochrome header with bold `24pt`
+  `#111111` left title (`Trips ⌄` / `Saved ⌄` / `Explore ⌄` / `Memory ⌄`; on
+  Explore rendered in an opaque frosted-white capsule for high legibility over
+  MapKit) owning City, Category, Visit Status, and active Shared List switching;
+  generous center whitespace; compact bare top-right controls (`magnifyingglass`
+  search toggle + `arrow.up.arrow.down` filter/review/share menu on Saved,
+  `LiveMapWeatherCard` on Explore, compact `To review` badge whenever pending
+  clues exist, and a `28pt` circular Savvy blush-pink Profile Avatar opening the
+  Personal Page with explicit **Share Profile** and **Share List** controls).
+- **Bottom floating dock**: Slim `52pt` icon-only frosted-white 4-tab capsule
+  (`Trips` / `Saved` / `Explore` / `Memory` with `#EBEBEF` inner active pill),
+  defaulting to `Saved` on launch so the primary home stays centered on
+  confirming, saving, and revisiting places per `AGENTS.md`. A detached `52pt`
+  far-right circular **Savvy AI** button (`live.ai.open`) opens a strictly
+  grounded local query assistant over the user's real saved places (with link
+  capture handoff and zero hallucinated venues), and a compact `48×48pt`
+  `#111111` rounded-square `+` FAB (`live.library.add`) sits `10pt` above the AI
+  circle inside the root safe-area bounds.
+- **Saved icon-tile row & portrait photo grid**: Pure `#FFFFFF` canvas with a
+  collapsible inline `38pt` `#F2F2F5` search bar (`live.library.search`), a
+  horizontal row of `76×52pt` `#F3F3F6` rounded icon tiles (`All / Want /
+  Visited / Food / Cafe / Bar / Sights / Shop`, crisp `1.5pt` `#111111` stroke
+  when selected), and a 2-column full-bleed `3:4` full-color portrait photo grid
+  (`cornerRadius: 16`) with subtle bottom legibility gradient and compact
+  top-right visited/want-to-go badge — retiring the dark-purple museum frame wall.
+- **Cross-platform Explore (`探索`)**: Single-row `32pt` frosted-white/black
+  floating source filter (`Saved / All / Friends / Threads / Instagram /
+  Xiaohongshu`) with compact `40×40pt` map controls keeps List-First (`Saved`)
+  as the launch default while making cross-platform social shares one tap away.
+  Unconfirmed public-share pins display subtle platform micro-badges in a
+  separate cluster lane from confirmed `.saved` pins, and the place detail sheet
+  surfaces per-platform source receipts, original post links, and explicit
+  Confirm & Save actions.
+
 ## Visual authority
 
 - Main Ink palette, Iansui type and rough shape geometry are owned by `SaveInkPalette`, `SaveInkType` and the primitives in `SAV-E/Views/InkNotebook/SaveInkNotebookChrome.swift`. Use those existing values; do not approximate them with legacy theme names or copy a second palette into a new view.
@@ -67,7 +154,7 @@ Passport is the account's place archive and control surface. It exposes confirme
 
 ## Maps and visits
 
-Ink Home, focused places and walking routes use Pocket City without a map-provider switch. A failed load stays on that surface with retry; retry starts from the last observed region. The phone preview opens Explore and saved places on one Pocket City surface. A bookmark identifies a confirmed personal save. Friends adds shared places to that view, and Saved only narrows the view to personal saves. A circular pin may display a verified branch photo. A tap enlarges the pin and raises a bottom sheet with the branch photo, details, directions and available originals. Dismissing it restores the pin. Map credits are available from Layers. Apple Maps directions use the selected pin’s coordinates. Guide routes display on that surface, and a failed load offers a Pocket City retry. Saved and visited buttons open the native place detail. Explore post buttons open the associated place card. Browsing public atlas landmarks never confirms a save or a visit.
+Ink Home, focused places and walking routes use Pocket City without a map-provider switch. A failed load stays on that surface with retry; retry starts from the last observed region. The phone preview opens Explore and saved places on one native 2D Apple MapKit surface without 3D Pocket City WebView layers. A bookmark identifies a confirmed personal save. Friends adds shared places to that view, and Saved only narrows the view to personal saves. A circular pin may display a verified branch photo. A tap enlarges the pin and raises a bottom sheet with the branch photo, details, directions and available originals. Dismissing it restores the pin. Apple Maps directions use the selected pin’s coordinates, and Guide walking routes display as polylines on that surface. Saved and visited pins open the native place detail, and Explore post pins open the associated place card. Browsing map points of interest never confirms a save or a visit.
 
 Place detail and walking routes render on Pocket City using the existing pin and route bridge. As in the main planning map, the native surface uses bundled tiles so the existing bridge can display private routes. MapKit supplies walking-path coordinates, distances and travel times; it does not replace the rendered map. Ordinary pin or location refreshes preserve the current camera; explicitly choosing a new focus may frame that destination. Fixture and screenshot launches that use the drawn map retain it.
 

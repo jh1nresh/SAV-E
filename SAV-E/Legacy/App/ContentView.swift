@@ -215,8 +215,8 @@ struct ContentView: View {
     @State private var rootPath: [SaveRootRoute]
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var liveReviewInboxRequest: LiveReviewInboxRequest?
     @State private var liveExactSearchReturnRequest: DrawerLaunchRequest?
+    @State private var liveCaptureSession: LiveCaptureSession?
 #endif
     @State private var fullScreenRoute: SaveFullScreenRoute?
     @State private var fullScreenCandidateActionID: UUID?
@@ -244,6 +244,7 @@ struct ContentView: View {
     @State private var didApplyUnplacedCandidateFixture = false
 #endif
     @State private var presentsClipListConfirmation = false
+    @State private var assistantCaptureLink: String? = nil
 
     init(
         incomingPlaceReceipt: Binding<SharedPlaceReceiptDestination?> = .constant(nil),
@@ -381,21 +382,26 @@ struct ContentView: View {
                     guard !usesLiveReviewFixture else { return }
                     isPassportPresented = true
                 },
-                onCapture: { openDrawer(.addLink, tripID: nil) },
-                reviewInboxRequest: liveReviewInboxRequest,
-                onOpenReview: { id in
-                    guard isLivePreviewSessionCurrent,
-                          let candidate = mapVM.reviewCandidates.first(where: { $0.id == id }),
-                          LiveLibraryReviewProjection.isPending(candidate) else { return }
-                    openReviewCandidate(candidate, tripID:
-                        liveReviewInboxRequest?.candidateIDs.contains(id) == true ? pendingCaptureTripID : nil)
+                onCapture: {
+                    openDrawer(.addLink, tripID: nil)
                 },
-                onClearReviewBatch: {
-                    liveReviewInboxRequest = nil
-                    rootPath.removeAll()
-                    pendingCaptureTripID = nil
-                }, dependencies: livePlanningDependencies
+                onCaptureLink: { link in
+                    let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        assistantCaptureLink = trimmed
+                    }
+                    openDrawer(.addLink, tripID: nil)
+                },
+                dependencies: livePlanningDependencies
             )
+            .onChange(of: rootOwner) { _, _ in
+                liveCaptureSession = nil
+                assistantCaptureLink = nil
+            }
+            .onChange(of: rootAuthGeneration) { _, _ in
+                liveCaptureSession = nil
+                assistantCaptureLink = nil
+            }
         } else {
             AuthLoadingView()
         }
@@ -436,12 +442,20 @@ struct ContentView: View {
 #endif
 
     private func showCaptureResults(_ ids: [UUID]) {
-        rootPath = [.captureResults(ids)]
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
         if isLivePreviewSessionCurrent {
-            liveReviewInboxRequest = LiveReviewInboxRequest(candidateIDs: ids)
+            liveCaptureSession = LiveCaptureSession(candidateIDs: ids)
+            rootPath.removeAll()
+            if let candidate = currentLiveCaptureCandidates.first {
+                openReviewCandidate(candidate, tripID: pendingCaptureTripID)
+            } else {
+                liveCaptureSession = nil
+                fullScreenRoute = nil
+            }
+            return
         }
 #endif
+        rootPath = [.captureResults(ids)]
     }
 
     var body: some View {
@@ -1139,6 +1153,7 @@ struct ContentView: View {
             preservesExactSearchClue: preservesClue,
             onClose: {
                 endCanceledExactSearchCorrection()
+                liveCaptureSession = nil
                 isRootSheetPresented = false
             },
             onOpenPlace: openSavedPlaceFromMapSearch,
@@ -1166,9 +1181,15 @@ struct ContentView: View {
         case .capture:
             SaveCaptureFlowView(
                 tripName: captureTripName,
-                initialText: pendingOnboardingClue,
+                initialText: assistantCaptureLink ?? pendingOnboardingClue,
                 existingPlaces: mapVM.places,
-                onDraftChange: { pendingOnboardingClue = $0 },
+                onDraftChange: { draft in
+                    if assistantCaptureLink != nil {
+                        assistantCaptureLink = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
+                    } else {
+                        pendingOnboardingClue = draft
+                    }
+                },
                 onImport: { sharedText in
                     try await mapVM.importSharedTextAsReviewCandidates(sharedText)
                 },
@@ -1176,9 +1197,16 @@ struct ContentView: View {
                     try await mapVM.saveImportedPlaces(drafts)
                 },
                 onComplete: { candidateIDs in
-                    pendingOnboardingClue = ""
+                    if assistantCaptureLink != nil {
+                        assistantCaptureLink = nil
+                    } else {
+                        pendingOnboardingClue = ""
+                    }
                     selectedRootTab = .home
                     showCaptureResults(candidateIDs)
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                    if usesLivePlanningPreview { return }
+#endif
                     if candidateIDs.count == 1,
                        let candidate = mapVM.reviewCandidates.first(where: { $0.id == candidateIDs[0] }) {
                         // Let the existing chrome coordinator dismiss capture
@@ -1201,6 +1229,9 @@ struct ContentView: View {
                 }
             )
             .environment(\.appLanguageSettings, languageSettings)
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+            .onAppear { liveCaptureSession = nil }
+#endif
 
         case .placeDetail(let item):
             MapDetailDrawerView(
@@ -1210,7 +1241,12 @@ struct ContentView: View {
                 editableLists: mapVM.collaborativeLists.filter(\.canEdit),
                 isWorkingReviewCandidateID: fullScreenCandidateActionID,
                 isWorkingMapCandidateID: fullScreenMapCandidateActionID,
-                onClose: { fullScreenRoute = nil },
+                onClose: {
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                    if case .reviewCandidate = item { liveCaptureSession = nil }
+#endif
+                    fullScreenRoute = nil
+                },
                 onDeletePlace: { place in
                     try await mapVM.deletePlace(place)
                     fullScreenRoute = nil
@@ -1250,13 +1286,22 @@ struct ContentView: View {
 #endif
             .background(SaveDottedBackground().ignoresSafeArea())
             .safeAreaInset(edge: .top, spacing: 0) {
-                if case .reviewCandidate(let candidate) = item,
-                   case .captureResults(let ids) = rootPath.last,
-                   ids.contains(candidate.id) {
-                    SaveCaptureResultNotice(count: ids.count)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 8)
-                        .background(SaveAtlasPalette.canvas)
+                if case .reviewCandidate(let candidate) = item {
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                    if usesLivePlanningPreview {
+                        liveCaptureNavigation(candidate)
+                    } else if case .captureResults(let ids) = rootPath.last, ids.contains(candidate.id) {
+                        SaveCaptureResultNotice(count: ids.count)
+                            .padding(.horizontal, 18).padding(.vertical, 8)
+                            .background(SaveAtlasPalette.canvas)
+                    }
+#else
+                    if case .captureResults(let ids) = rootPath.last, ids.contains(candidate.id) {
+                        SaveCaptureResultNotice(count: ids.count)
+                            .padding(.horizontal, 18).padding(.vertical, 8)
+                            .background(SaveAtlasPalette.canvas)
+                    }
+#endif
                 }
             }
             .alert(
@@ -1673,19 +1718,103 @@ struct ContentView: View {
         presentExclusiveCover(.placeDetail(.reviewCandidate(candidate)))
     }
 
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+    private var currentLiveCaptureCandidates: [PlaceReviewCandidate] {
+        guard isLivePreviewSessionCurrent, let liveCaptureSession else { return [] }
+        return LiveCaptureResultSelection.candidates(ids: liveCaptureSession.candidateIDs, from: mapVM.reviewCandidates)
+    }
+
+    private func advanceLiveCapture(after confirmedID: UUID?) {
+        guard isLivePreviewSessionCurrent else { return }
+        liveExactSearchReturnRequest = nil
+        if let next = liveCaptureSession?.next(after: confirmedID, candidates: mapVM.reviewCandidates) {
+            openReviewCandidate(next, tripID: pendingCaptureTripID)
+        } else {
+            liveCaptureSession = nil
+            isRootSheetPresented = false
+            fullScreenRoute = nil
+        }
+    }
+
+    @ViewBuilder
+    private func liveCaptureNavigation(_ candidate: PlaceReviewCandidate) -> some View {
+        let candidates = currentLiveCaptureCandidates
+        if candidates.count > 1, let index = candidates.firstIndex(where: { $0.id == candidate.id }) {
+            HStack {
+                Button {
+                    openReviewCandidate(candidates[index - 1], tripID: pendingCaptureTripID)
+                } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    .disabled(index == 0 || fullScreenCandidateActionID != nil)
+                    .accessibilityLabel(languageSettings.localized(english: "Previous place", traditionalChinese: "上一個地點"))
+                    .accessibilityIdentifier("capture.results.previous")
+                Spacer()
+                Text(languageSettings.localized(english: "Place \(index + 1) of \(candidates.count)",
+                                                traditionalChinese: "第 \(index + 1) 個，共 \(candidates.count) 個地點"))
+                    .font(.subheadline)
+                    .accessibilityIdentifier("capture.results.position")
+                Spacer()
+                Button {
+                    openReviewCandidate(candidates[index + 1], tripID: pendingCaptureTripID)
+                } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    .disabled(index == candidates.count - 1 || fullScreenCandidateActionID != nil)
+                    .accessibilityLabel(languageSettings.localized(english: "Next place", traditionalChinese: "下一個地點"))
+                    .accessibilityIdentifier("capture.results.next")
+            }
+            .buttonStyle(.plain).foregroundStyle(SaveBrandUI.ink)
+            .padding(.horizontal, 18).background(SaveBrandUI.canvas)
+        }
+    }
+#endif
+
+    private var fullScreenActionSession: (owner: String?, generation: Int) {
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+        if usesLiveReviewFixture { return (rootOwner, rootAuthGeneration) }
+#endif
+        let auth = PrivyAuthService.shared
+        return (auth.currentUserId, auth.sessionGeneration)
+    }
+
     private func saveFullScreenCandidate(_ candidate: PlaceReviewCandidate, nameOverride: String?) {
+        guard fullScreenCandidateActionID == nil else { return }
         fullScreenCandidateActionID = candidate.id
+        let actionSession = fullScreenActionSession
+        let actionRouteID = fullScreenRoute?.id
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+        let actionCapture = liveCaptureSession
+#endif
         Task {
-            defer { fullScreenCandidateActionID = nil }
+            defer {
+                if fullScreenActionSession == actionSession,
+                   fullScreenCandidateActionID == candidate.id { fullScreenCandidateActionID = nil }
+            }
             do {
                 let place = try await mapVM.saveReviewCandidateAsPlace(candidate, nameOverride: nameOverride)
+                guard fullScreenActionSession == actionSession,
+                      actionRouteID == fullScreenRoute?.id else { return }
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                if let actionCapture {
+                    guard actionCapture.allowsCompletion(current: liveCaptureSession,
+                        startedRouteID: actionRouteID, currentRouteID: fullScreenRoute?.id) else { return }
+                }
+#endif
                 if pendingOriginPlanCandidateID == candidate.id {
                     pendingOriginPlanCandidateID = nil
                     requestTripAssignment(for: place)
                 } else {
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                    if usesLivePlanningPreview, actionCapture != nil { advanceLiveCapture(after: candidate.id) }
+                    else { fullScreenRoute = nil }
+#else
                     fullScreenRoute = nil
+#endif
                 }
             } catch {
+                guard fullScreenActionSession == actionSession,
+                      actionRouteID == fullScreenRoute?.id else { return }
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                if let actionCapture, !actionCapture.allowsCompletion(current: liveCaptureSession,
+                    startedRouteID: actionRouteID, currentRouteID: fullScreenRoute?.id) { return }
+#endif
                 fullScreenActionError = error.localizedDescription
             }
         }
@@ -1742,21 +1871,51 @@ struct ContentView: View {
     }
 
     private func saveFullScreenMapCandidate(_ candidate: SaveMapCandidate) {
+        guard fullScreenMapCandidateActionID == nil else { return }
+        restoreExactSearchResolutionIfNeeded()
         fullScreenMapCandidateActionID = candidate.id
+        let actionSession = fullScreenActionSession
+        let actionRouteID = fullScreenRoute?.id
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+        let actionCapture = liveCaptureSession
+        let actionClueID = exactSearchClueID
+#endif
         Task {
-            defer { fullScreenMapCandidateActionID = nil }
+            defer {
+                if fullScreenActionSession == actionSession,
+                   fullScreenMapCandidateActionID == candidate.id { fullScreenMapCandidateActionID = nil }
+            }
             do {
                 let resolvesOriginPlan = pendingOriginPlanCandidateID.map {
                     mapVM.mapCandidate(candidate, resolvesReviewCandidateID: $0)
                 } ?? false
                 let place = try await saveMapCandidateAndEndExactSearchIfNeeded(candidate)
+                guard fullScreenActionSession == actionSession,
+                      actionRouteID == fullScreenRoute?.id else { return }
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                if let actionCapture {
+                    guard actionCapture.allowsCompletion(current: liveCaptureSession,
+                        startedRouteID: actionRouteID, currentRouteID: fullScreenRoute?.id) else { return }
+                }
+#endif
                 if resolvesOriginPlan {
                     pendingOriginPlanCandidateID = nil
                     requestTripAssignment(for: place)
                 } else {
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                    if usesLivePlanningPreview, actionCapture != nil { advanceLiveCapture(after: actionClueID) }
+                    else { fullScreenRoute = nil }
+#else
                     fullScreenRoute = nil
+#endif
                 }
             } catch {
+                guard fullScreenActionSession == actionSession,
+                      actionRouteID == fullScreenRoute?.id else { return }
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                if let actionCapture, !actionCapture.allowsCompletion(current: liveCaptureSession,
+                    startedRouteID: actionRouteID, currentRouteID: fullScreenRoute?.id) { return }
+#endif
                 fullScreenActionError = error.localizedDescription
             }
         }
@@ -1874,6 +2033,10 @@ struct ContentView: View {
 
     private func openSavedPlaceFromMapSearch(_ place: Place) {
         let presentationID = exactSearchPresentationID
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+        let actionCapture = liveCaptureSession
+        let actionClueID = exactSearchClueID
+#endif
         Task {
             // Stay on the Map search/correction surface. The embedded drawer
             // binds `mapVM.correctionDrawerError` so a failed decision does
@@ -1891,6 +2054,15 @@ struct ContentView: View {
                 let opened = mapVM.places.first(where: { $0.id == id }) ?? place
                 openMapDetail(.savedPlace(opened))
             case .resolvedStamp(let id):
+#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+                if usesLivePlanningPreview, let actionCapture {
+                    guard actionCapture.id == liveCaptureSession?.id,
+                          presentationID == exactSearchPresentationID, isLivePreviewSessionCurrent else { return }
+                    clearResolvedExactSearchSession()
+                    advanceLiveCapture(after: actionClueID)
+                    return
+                }
+#endif
                 clearResolvedExactSearchSession()
                 let opened = mapVM.places.first(where: { $0.id == id }) ?? place
                 openMapDetail(.savedPlace(opened))
@@ -1907,9 +2079,13 @@ struct ContentView: View {
         _ candidate: SaveMapCandidate
     ) async throws -> Place {
         restoreExactSearchResolutionIfNeeded()
+        let actionSession = fullScreenActionSession
+        let actionPresentationID = exactSearchPresentationID
         let endsExactSearch = isExactSearchSessionActive
             && exactSearchClueID.map { mapVM.mapCandidate(candidate, resolvesReviewCandidateID: $0) } == true
         let place = try await mapVM.saveMapCandidateAsPlace(candidate)
+        guard fullScreenActionSession == actionSession,
+              exactSearchPresentationID == actionPresentationID else { return place }
         if endsExactSearch {
             clearResolvedExactSearchSession()
         }

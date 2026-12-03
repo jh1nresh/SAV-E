@@ -9,14 +9,71 @@ import { resolveProfileSubject } from "./accountStatus.js";
 import { AnalysisUsageStore } from "./analysisUsage.js";
 import { reuseCapture } from "./memoryStorage.js";
 import { putFriendRating } from "./friendRatings.js";
-import { PgSendbluePlaceStore, sendblueSavedPlacesTableSql } from "./sendbluePlaceStore.js";
-import { conversationStateTableSql } from "./sendblueBot.js";
-import { reviewsTableSql } from "./sendblueReviewStore.js";
-import { verifiedVisitsTableSql } from "./sendblueReceiptStore.js";
-import { sllrBuyerTableSql } from "./sllrBuyerStore.js";
 import { selectMissingPlacePhotosSQL, updateMissingPlacePhotosSQL } from "./placePhotoBackfill.js";
 import { appAccountTokenFor, applyAppleNotification, entitlementTier, storeAppleEntitlement } from "./entitlementPersistence.js";
 import { proEntitlementPolicy, type VerifiedAppleTransaction } from "./proEntitlement.js";
+
+// Retired Sendblue/SLL-R/channel tables are intentionally kept in the SQL
+// privacy allowlists (no DROP TABLE) so any historical production tables stay
+// locked down from browser roles until a separately verified manual drop.
+const retiredLegacyTables = [
+  "sendblue_conversation_state",
+  "sendblue_reviews",
+  "sendblue_saved_places",
+  "sendblue_sllr_buyers",
+  "sendblue_sllr_notified_runs",
+  "sendblue_user_locations",
+  "sendblue_verified_visits",
+  "user_channels",
+] as const;
+
+// Minimal test-only DDL reproducing the retired serial/optional tables so the
+// disposable Postgres suite still proves sequence and pre-creation lockdown.
+const legacySavedPlacesFixtureSql = `
+create table if not exists sendblue_saved_places (
+  id serial primary key,
+  phone text not null,
+  name text not null
+);
+create table if not exists sendblue_user_locations (
+  phone text primary key,
+  lat double precision not null,
+  lng double precision not null
+);
+`;
+const legacyReviewsFixtureSql = `
+create table if not exists sendblue_reviews (
+  id serial primary key,
+  phone text not null,
+  merchant text not null
+);
+`;
+const legacyVerifiedVisitsFixtureSql = `
+create table if not exists sendblue_verified_visits (
+  id serial primary key,
+  phone text not null,
+  merchant text not null
+);
+`;
+const legacyOtherRetiredTablesFixtureSql = `
+create table if not exists sendblue_conversation_state (
+  phone text primary key,
+  state jsonb not null default '{}'::jsonb
+);
+create table if not exists sendblue_sllr_buyers (
+  phone text primary key,
+  buyer_id text not null
+);
+create table if not exists sendblue_sllr_notified_runs (
+  run_id text primary key
+);
+create table if not exists user_channels (
+  id uuid primary key default gen_random_uuid(),
+  profile_id text references profiles(id) on delete cascade not null,
+  channel text not null,
+  channel_user_id text not null
+);
+`;
 
 const schemaSQL = readFileSync(new URL("../sql/schema.sql", import.meta.url), "utf8");
 const privacySQL = readFileSync(new URL("../sql/backend-data-privacy.sql", import.meta.url), "utf8");
@@ -25,7 +82,7 @@ const tableNames = (sql: string) => [...sql.matchAll(/\bcreate\s+table\s+(?:if\s
 const sourceSQL = ["../sql/", "../src/"].flatMap(folder => readdirSync(new URL(folder, import.meta.url), { recursive: true, encoding: "utf8", withFileTypes: false })
   .filter(name => name.endsWith(".sql") || (name.endsWith(".ts") && !name.endsWith(".test.ts")))
   .map(name => readFileSync(new URL(folder + name, import.meta.url), "utf8"))).join("\n");
-const managedTables = [...new Set(tableNames(sourceSQL))].sort();
+const managedTables = [...new Set([...tableNames(sourceSQL), ...retiredLegacyTables])].sort();
 const coreTables = tableNames(schemaSQL).sort();
 const optionalTables = managedTables.filter(name => !coreTables.includes(name));
 const optionalSQL = [
@@ -35,7 +92,10 @@ const optionalSQL = [
   readFileSync(new URL("../sql/friend-ratings.sql", import.meta.url), "utf8"),
   readFileSync(new URL("../sql/link-place-intelligence.sql", import.meta.url), "utf8"),
   readFileSync(new URL("../sql/canonical-social-places.sql", import.meta.url), "utf8"),
-  sendblueSavedPlacesTableSql, conversationStateTableSql, reviewsTableSql, verifiedVisitsTableSql, sllrBuyerTableSql,
+  legacySavedPlacesFixtureSql,
+  legacyReviewsFixtureSql,
+  legacyVerifiedVisitsFixtureSql,
+  legacyOtherRetiredTablesFixtureSql,
 ];
 const privileges = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
 const browserRoles = ["anon", "authenticated", "privacy_public_probe"];
@@ -284,9 +344,9 @@ async function assertBackendSerialInsert(db: pg.Pool, table: string): Promise<vo
 }
 
 async function installRuntimeSerialTables(db: pg.Pool): Promise<void> {
-  await db.query(sendblueSavedPlacesTableSql);
-  await db.query(reviewsTableSql);
-  await db.query(verifiedVisitsTableSql);
+  await db.query(legacySavedPlacesFixtureSql);
+  await db.query(legacyReviewsFixtureSql);
+  await db.query(legacyVerifiedVisitsFixtureSql);
 }
 
 async function assertQaSequenceBoundary(db: pg.Pool): Promise<void> {
@@ -338,9 +398,6 @@ async function backendFlow(db: pg.Pool, owner: string): Promise<void> {
   await db.query("insert into places(id,user_id,name,latitude,longitude,note,google_place_id) values($1,$2,'Private place',25,121,'PRIVATE NOTE','fixture-venue')", [place, owner]);
   await db.query("update places set note='PRIVATE UPDATED' where id=$1 and user_id=$2", [place, owner]);
   await putFriendRating(db, owner, place, { stars: 4, eaten: true, shared: false });
-  const sendblue = new PgSendbluePlaceStore(db);
-  assert.equal(await sendblue.save(owner, { name: "Private message place", area: "Fixture" }), 1);
-  assert.equal((await sendblue.list(owner))[0].name, "Private message place");
   await db.query("insert into captures(id,user_id,source_type,source_url,raw_text) values($1,$2,'url','https://fixture.invalid/private','PRIVATE CLUE')", [capture, owner]);
   const captureClient = await db.connect();
   try {
@@ -865,7 +922,7 @@ test("privacy migration refuses sequence grants issued by a delegated grantor", 
 
 test("fresh schema guard refuses foreign-grantor sequence grants before any DDL", { skip: !connectionString }, async () => {
   await withFixture(async fixture => {
-    await fixture.db.query(sendblueSavedPlacesTableSql);
+    await fixture.db.query(legacySavedPlacesFixtureSql);
     await withDelegatedGrantor(fixture, async () => {
       await fixture.db.query("grant all on sequence sendblue_saved_places_id_seq to privacy_delegated_grantor with grant option");
       await fixture.db.query("set role privacy_delegated_grantor");
@@ -881,7 +938,7 @@ test("fresh schema guard refuses foreign-grantor sequence grants before any DDL"
 
 test("fresh schema guard refuses inherited sequence grants before any DDL", { skip: !connectionString }, async () => {
   await withFixture(async fixture => {
-    await fixture.db.query(sendblueSavedPlacesTableSql);
+    await fixture.db.query(legacySavedPlacesFixtureSql);
     await withMembershipParent(fixture, async () => {
       await fixture.db.query("grant privacy_browser_parent to anon, authenticated");
       await fixture.db.query("revoke all on sequence sendblue_saved_places_id_seq from public, anon, authenticated");
@@ -916,10 +973,10 @@ test("privacy migration revokes browser schema CREATE so runtime IF NOT EXISTS c
     assert.equal((await fixture.db.query("select has_schema_privilege('anon', current_schema(), 'CREATE') as allowed")).rows[0].allowed, true, "PG14-style fixture must reproduce browser schema CREATE");
     const backendRole = (await fixture.db.query("select current_user as name")).rows[0].name;
     await rolePool(fixture, "anon", async db => {
-      await db.query(sendblueSavedPlacesTableSql);
+      await db.query(legacySavedPlacesFixtureSql);
       await db.query(`grant all on sendblue_saved_places, sendblue_user_locations to ${backendRole}`);
     });
-    await fixture.db.query(sendblueSavedPlacesTableSql);
+    await fixture.db.query(legacySavedPlacesFixtureSql);
     assert.equal((await fixture.db.query("select pg_get_userbyid(relowner) as owner from pg_class where oid='sendblue_saved_places'::regclass")).rows[0].owner, "anon");
     await fixture.db.query("alter table sendblue_saved_places enable row level security");
     await fixture.db.query("revoke all on sendblue_saved_places from public, authenticated");
@@ -941,12 +998,12 @@ test("privacy migration revokes browser schema CREATE so runtime IF NOT EXISTS c
     }
     await rolePool(fixture, "anon", async db => {
       await assert.rejects(
-        db.query(sendblueSavedPlacesTableSql),
+        db.query(legacySavedPlacesFixtureSql),
         (error: unknown) => (error as { code: string }).code === "42501",
         "anon must not pre-create the runtime table after privacy apply"
       );
     });
-    await fixture.db.query(sendblueSavedPlacesTableSql);
+    await fixture.db.query(legacySavedPlacesFixtureSql);
     const owner = (await fixture.db.query("select pg_get_userbyid(relowner) as owner from pg_class where oid='sendblue_saved_places'::regclass")).rows[0].owner;
     assert.ok(!browserRoles.includes(owner), `runtime table owner must not be a browser role; got ${owner}`);
     for (const role of browserRoles) {
@@ -1042,14 +1099,14 @@ test("privacy migration revokes database CREATE so a $user schema cannot shadow 
       await rolePool(fixture, "anon", async db => {
         await db.query(`create schema ${backendRole}`);
         await db.query(`set search_path to ${backendRole}`);
-        await db.query(sendblueSavedPlacesTableSql);
+        await db.query(legacySavedPlacesFixtureSql);
         await db.query(`grant usage on schema ${backendRole} to ${backendRole}`);
         await db.query(`grant all on all tables in schema ${backendRole} to ${backendRole}`);
         await db.query(`grant all on all sequences in schema ${backendRole} to ${backendRole}`);
       });
       const unpinned = new pg.Pool({ connectionString, max: 1 });
       try {
-        await unpinned.query(sendblueSavedPlacesTableSql);
+        await unpinned.query(legacySavedPlacesFixtureSql);
         const planted = (await unpinned.query(`select pg_get_userbyid(c.relowner) as owner, n.nspname
           from pg_class c join pg_namespace n on n.oid=c.relnamespace
           where c.relname='sendblue_saved_places' and pg_table_is_visible(c.oid)`)).rows[0];

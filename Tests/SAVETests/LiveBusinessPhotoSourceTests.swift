@@ -1,5 +1,6 @@
 #if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
 import Foundation
+import MapKit
 import XCTest
 @testable import SAVE
 
@@ -159,6 +160,295 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
             XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(fixture(sourceImage: value)), .missing)
         }
         XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(fixture()), .missing)
+    }
+
+    func testNonMapSavedCoverAdmitsGoogleBusinessPhotosWithAttributionWhileMapCalloutBlocks() throws {
+        let googleCandidates = [
+            googleURL,
+            "https://places.googleapis.com/v1/places/synthetic/photos/synthetic/media?maxWidthPx=1200",
+            "https://lh3.googleusercontent.com/p/synthetic-place-photo"
+        ]
+        for raw in googleCandidates {
+            let expected = try XCTUnwrap(URL(string: raw))
+            let place = fixture(photos: [raw])
+            // Map callouts stay strictly blocked (Google Maps ToS).
+            XCTAssertEqual(LiveBusinessPhotoSource.resolve(place), .providerRestricted)
+            // Non-map Saved cover & Place Detail admit Google business photos with mandatory attribution.
+            let allowed = LiveSavedPlaceCoverSource.resolve(place, allowsGooglePhotos: true)
+            XCTAssertEqual(allowed, .googleBusiness(expected))
+            XCTAssertEqual(allowed.url, expected)
+            XCTAssertTrue(allowed.requiresGoogleAttribution)
+            // When Google Maps platform availability is off, Google photos are withheld.
+            XCTAssertEqual(LiveSavedPlaceCoverSource.resolve(place, allowsGooglePhotos: false), .missing)
+        }
+
+        // AMap / Mainland China HTTPS photos resolve cleanly on both map callouts and Saved covers without Google attribution.
+        for amapRaw in [
+            "https://store.is.autonavi.com/showpic/synthetic123",
+            "https://aos-comment.amap.com/p/synthetic456.jpg"
+        ] {
+            let expected = try XCTUnwrap(URL(string: amapRaw))
+            let place = fixture(photos: [amapRaw])
+            XCTAssertEqual(LiveBusinessPhotoSource.resolve(place), .available(expected))
+            let savedCover = LiveSavedPlaceCoverSource.resolve(place, allowsGooglePhotos: false)
+            XCTAssertEqual(savedCover, .business(.available(expected)))
+            XCTAssertFalse(savedCover.requiresGoogleAttribution)
+        }
+    }
+
+    func testSavedCoverSourceResolutionPropertyInvariantsAcross100RandomizedURLs() {
+        var state: UInt64 = 0x5A77_9407
+        func nextInt(_ upper: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int(state % UInt64(upper))
+        }
+        let pool = [
+            "https://store.is.autonavi.com/showpic/p1.jpg",
+            "https://aos-comment.amap.com/p/p2.jpg",
+            businessURL,
+            googleURL,
+            "https://places.googleapis.com/v1/places/p/photos/a/media",
+            "https://lh3.googleusercontent.com/p/abc",
+            "http://places.googleapis.com/v1/places/p/photos/a/media",
+            "https://user:pass@places.googleapis.com/v1/places/p/photos/a/media",
+            "file:///tmp/secret.jpg",
+            "relative/image.jpg",
+            "   "
+        ]
+        for trial in 0..<100 {
+            let count = nextInt(5)
+            let photos = (0..<count).map { _ in pool[nextInt(pool.count)] }
+            let allowsGoogle = (trial % 2 == 0)
+            let place = fixture(photos: photos)
+
+            let mapResult = LiveBusinessPhotoSource.resolve(place)
+            if case .available(let url) = mapResult {
+                XCTAssertFalse(GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url),
+                               "Map callout resolver must NEVER admit a Google photo")
+                XCTAssertNil(url.user)
+                XCTAssertNil(url.password)
+            }
+
+            let savedResult = LiveSavedPlaceCoverSource.resolve(place, allowsGooglePhotos: allowsGoogle)
+            if let resolvedURL = savedResult.url {
+                XCTAssertNil(resolvedURL.user)
+                XCTAssertNil(resolvedURL.password)
+                let isGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(resolvedURL)
+                XCTAssertEqual(savedResult.requiresGoogleAttribution, isGoogle,
+                               "Google attribution flag must match Google photo URL exactly")
+                if isGoogle {
+                    XCTAssertTrue(allowsGoogle, "Google photo must never resolve when allowsGooglePhotos == false")
+                    XCTAssertEqual(resolvedURL.scheme?.lowercased(), "https")
+                }
+            } else {
+                XCTAssertFalse(savedResult.requiresGoogleAttribution)
+            }
+        }
+    }
+
+    func testRailwayPhotoProxyClientContractAndSameOriginAuthGuard() throws {
+        let apiBase = "https://api.savvy.example"
+        let v1Photo = try XCTUnwrap(URL(string: "https://places.googleapis.com/v1/places/ChIJ_abc-123/photos/AUc7_xyz-9/media?maxWidthPx=1600"))
+        let proxied = try XCTUnwrap(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: v1Photo, apiBaseURL: apiBase, maxWidth: 9000))
+        XCTAssertEqual(proxied.scheme, "https")
+        XCTAssertEqual(proxied.host, "api.savvy.example")
+        XCTAssertEqual(proxied.path, "/v0/places/photo")
+        let items = try XCTUnwrap(URLComponents(url: proxied, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(items.first(where: { $0.name == "ref" })?.value, "places/ChIJ_abc-123/photos/AUc7_xyz-9")
+        XCTAssertEqual(items.first(where: { $0.name == "maxWidth" })?.value, "1200")
+        XCTAssertTrue(LiveRailwayPlacePhotoClient.isProxyPhotoURL(proxied, apiBaseURL: apiBase))
+
+        // Clamp lower bound to 200 and reject path traversal / non-Google hosts.
+        let tinyProxied = try XCTUnwrap(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: v1Photo, apiBaseURL: apiBase, maxWidth: 10))
+        let tinyItems = try XCTUnwrap(URLComponents(url: tinyProxied, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(tinyItems.first(where: { $0.name == "maxWidth" })?.value, "200")
+
+        for bad in [
+            "https://places.googleapis.com/v1/places/../etc/photos/a/media",
+            "https://evil.example/v1/places/abc/photos/def/media",
+            "http://places.googleapis.com/v1/places/abc/photos/def/media"
+        ] {
+            let url = try XCTUnwrap(URL(string: bad))
+            XCTAssertNil(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBase), bad)
+        }
+
+        // Same-origin auth guard prevents Bearer token leakage to third-party or spoofed hosts.
+        XCTAssertFalse(LiveRailwayPlacePhotoClient.isProxyPhotoURL(
+            try XCTUnwrap(URL(string: "https://api.savvy.example.evil.test/v0/places/photo?ref=places/a/photos/b")),
+            apiBaseURL: apiBase
+        ))
+        XCTAssertFalse(LiveRailwayPlacePhotoClient.isProxyPhotoURL(
+            try XCTUnwrap(URL(string: "https://store.is.autonavi.com/showpic/abc")),
+            apiBaseURL: apiBase
+        ))
+
+        // Validated resolved URL accepts Railway proxy and public HTTPS AMap URLs, rejects private/HTTP.
+        XCTAssertNotNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(proxied.absoluteString, apiBaseURL: apiBase))
+        XCTAssertNotNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL("https://store.is.autonavi.com/showpic/abc", apiBaseURL: apiBase))
+        for unsafe in ["http://store.is.autonavi.com/showpic/abc", "https://127.0.0.1/photo.jpg", "https://169.254.169.254/latest", "https://user:pass@store.is.autonavi.com/a"] {
+            XCTAssertNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(unsafe, apiBaseURL: apiBase), unsafe)
+        }
+
+        // ResolveRequest omits blank names and preserves coordinates & provider fields.
+        let req = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: fixture()))
+        XCTAssertEqual(req.name, "Redacted Business")
+        XCTAssertEqual(req.latitude, 25.03)
+        XCTAssertEqual(req.longitude, 121.54)
+    }
+
+    func testMultiPhotoResolveResponseDecodingLegacyRefsAndAmapProviderPlaceIDGuard() async throws {
+        let apiBase = "https://save-backend-production.up.railway.app"
+
+        // 1) Widen v1 photo ref > 400 chars (up to 1200) and support legacy: refs.
+        let longV1Token = String(repeating: "A", count: 750)
+        let longV1URL = try XCTUnwrap(URL(string: "https://places.googleapis.com/v1/places/ChIJLong123/photos/\(longV1Token)/media?maxWidthPx=1200"))
+        let proxiedLongV1 = try XCTUnwrap(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: longV1URL, apiBaseURL: apiBase))
+        XCTAssertTrue(LiveRailwayPlacePhotoClient.isProxyPhotoURL(proxiedLongV1, apiBaseURL: apiBase))
+        XCTAssertNotNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(proxiedLongV1.absoluteString, apiBaseURL: apiBase))
+
+        let legacyToken = String(repeating: "L", count: 520)
+        let legacyURL = try XCTUnwrap(URL(string: "https://maps.googleapis.com/maps/api/place/photo?maxwidth=800&photo_reference=\(legacyToken)"))
+        let proxiedLegacy = try XCTUnwrap(LiveRailwayPlacePhotoClient.proxyPhotoURL(for: legacyURL, apiBaseURL: apiBase, maxWidth: 600))
+        XCTAssertTrue(LiveRailwayPlacePhotoClient.isProxyPhotoURL(proxiedLegacy, apiBaseURL: apiBase))
+        let legacyItems = try XCTUnwrap(URLComponents(url: proxiedLegacy, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(legacyItems.first(where: { $0.name == "ref" })?.value, "legacy:\(legacyToken)")
+        XCTAssertNotNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(proxiedLegacy.absoluteString, apiBaseURL: apiBase))
+
+        // Reject malformed / traversal / short / >1200-char refs on proxy URL.
+        for badRef in ["legacy:short", "legacy:\(String(repeating: "X", count: 1201))", "../etc/passwd", "places/a/photos/\(String(repeating: "Z", count: 1201))"] {
+            let badProxy = "\(apiBase)/v0/places/photo?ref=\(badRef)&maxWidth=800"
+            XCTAssertNil(LiveRailwayPlacePhotoClient.validatedResolvedPhotoURL(badProxy, apiBaseURL: apiBase), badRef)
+        }
+
+        // 2) Multi-photo ResolveResponse decodes photoUrls + photos + url fallback, dedupes, caps at 6, filters unsafe.
+        let json: [String: Any] = [
+            "provider": "google_places",
+            "url": "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA1&maxWidth=800",
+            "photoUrls": [
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA1&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA2&maxWidth=800",
+                "http://127.0.0.1/evil.jpg",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA3&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA2&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA4&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA5&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA6&maxWidth=800",
+                "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA7&maxWidth=800"
+            ],
+            "photos": [
+                ["url": "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAA1&maxWidth=800", "authorName": "Alice"]
+            ],
+            "requiresGoogleAttribution": true,
+            "attribution": "Google Maps"
+        ]
+        let decoded = try JSONDecoder().decode(
+            LiveRailwayPlacePhotoClient.ResolveResponse.self,
+            from: JSONSerialization.data(withJSONObject: json)
+        )
+        let validated = LiveRailwayPlacePhotoClient.validatedResolvedPhotoURLs(from: decoded, apiBaseURL: apiBase)
+        XCTAssertEqual(validated.count, 6)
+        XCTAssertEqual(Set(validated.map(\.absoluteString)).count, 6)
+        XCTAssertFalse(validated.contains { $0.host == "127.0.0.1" })
+
+        // Backwards compatibility: single-url response without photoUrls still yields [url].
+        let legacyPayload = try JSONDecoder().decode(
+            LiveRailwayPlacePhotoClient.ResolveResponse.self,
+            from: Data(#"{"provider":"amap","url":"https://store.is.autonavi.com/showpic/only1","requiresGoogleAttribution":false}"#.utf8)
+        )
+        XCTAssertEqual(
+            LiveRailwayPlacePhotoClient.validatedResolvedPhotoURLs(from: legacyPayload, apiBaseURL: apiBase).map(\.absoluteString),
+            ["https://store.is.autonavi.com/showpic/only1"]
+        )
+
+        // 3) Only send providerPlaceId when locationProvider == .amap (never Apple MapKit IDs).
+        var applePlace = fixture()
+        applePlace.locationProvider = .appleMaps
+        applePlace.providerPlaceId = "I9876543210APPLE"
+        let appleReq = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: applePlace))
+        XCTAssertNil(appleReq.providerPlaceId)
+        XCTAssertEqual(appleReq.locationProvider, "apple_maps")
+
+        var amapPlace = fixture()
+        amapPlace.locationProvider = .amap
+        amapPlace.providerPlaceId = "B00155L4J9"
+        let amapReq = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: amapPlace))
+        XCTAssertEqual(amapReq.providerPlaceId, "B00155L4J9")
+        XCTAssertEqual(amapReq.locationProvider, "amap")
+
+        // 4) Auth headers prefer Bearer token and fall back to X-SAVE-Guest-Token when unavailable.
+        let bearerHeaders = await LiveRailwayPlacePhotoClient.authHeaders(
+            accessTokenProvider: { "privy-jwt-123" },
+            guestTokenProvider: { "guest-tok-999" }
+        )
+        XCTAssertEqual(bearerHeaders, ["Authorization": "Bearer privy-jwt-123"])
+
+        let guestHeaders = await LiveRailwayPlacePhotoClient.authHeaders(
+            accessTokenProvider: { throw URLError(.userAuthenticationRequired) },
+            guestTokenProvider: { "guest-tok-999" }
+        )
+        XCTAssertEqual(guestHeaders, ["X-SAVE-Guest-Token": "guest-tok-999"])
+    }
+
+    func testPhotoHydratorMultiPhotoSavedAndUnsavedPOIsAndShortErrorCooldown() async throws {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var calls = 0
+        var scriptedOutcomes: [LiveRailwayPlacePhotoClient.ResolveOutcome] = [
+            .transientError,
+            .resolved(.init(
+                urls: (1...6).map { URL(string: "https://store.is.autonavi.com/showpic/p\($0).jpg")! },
+                requiresGoogleAttribution: false
+            )),
+            .notFound,
+            .resolved(.init(
+                urls: [URL(string: "https://store.is.autonavi.com/showpic/recovered.jpg")!],
+                requiresGoogleAttribution: false
+            ))
+        ]
+        let hydrator = LiveSavedPlacePhotoHydrator(
+            railwayResolver: { _ in
+                calls += 1
+                return scriptedOutcomes.isEmpty ? .notFound : scriptedOutcomes.removeFirst()
+            },
+            localEnricher: { _ in nil },
+            socialPreviewLoader: { _ in nil },
+            nowProvider: { now }
+        )
+
+        // 1) Transient error uses 15s cooldown (not 300s) and succeeds on retry after 16s.
+        let saved = fixture(photos: nil, sourceImage: nil)
+        let first = await hydrator.resolveIfNeeded(for: saved)
+        XCTAssertTrue(first.isEmpty)
+        XCTAssertEqual(calls, 1)
+
+        // Still inside 15s cooldown -> does not hammer backend.
+        now.addTimeInterval(10)
+        _ = await hydrator.resolveIfNeeded(for: saved)
+        XCTAssertEqual(calls, 1)
+
+        // Past 15s cooldown -> retries and hydrates all 6 photos!
+        now.addTimeInterval(6)
+        let hydrated = await hydrator.resolveIfNeeded(for: saved)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(hydrated.count, 6)
+        XCTAssertEqual(hydrator.resolvedPhotos(for: saved).count, 6)
+        XCTAssertEqual(hydrator.resolvedPhoto(for: saved), hydrated.first)
+
+        // 2) Confirmed 404 uses 60s cooldown and works for unsaved MapKit POIs too!
+        let mkItem = MKMapItem(placemark: MKPlacemark(coordinate: .init(latitude: 31.2304, longitude: 121.4737)))
+        mkItem.name = "Unsaved Map POI"
+        let unsavedPin = try XCTUnwrap(LiveMapPlace.search(mkItem))
+        let miss = await hydrator.resolveIfNeeded(for: unsavedPin.place)
+        XCTAssertTrue(miss.isEmpty)
+        XCTAssertEqual(calls, 3)
+
+        now.addTimeInterval(30)
+        _ = await hydrator.resolveIfNeeded(for: unsavedPin.place)
+        XCTAssertEqual(calls, 3)
+
+        now.addTimeInterval(31)
+        let recovered = await hydrator.resolveIfNeeded(for: unsavedPin.place)
+        XCTAssertEqual(calls, 4)
+        XCTAssertEqual(recovered.map(\.absoluteString), ["https://store.is.autonavi.com/showpic/recovered.jpg"])
     }
 
     private func catalogRow() -> LiveBundledBusinessPhoto {

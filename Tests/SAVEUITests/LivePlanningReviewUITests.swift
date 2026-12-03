@@ -1,9 +1,91 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
 import XCTest
+import UIKit
 
 /// Actual ContentView/root/canonical modal rail; all input and screenshots are explicitly synthetic.
 final class LivePlanningReviewUITests: SAVEUITestCase {
 
+    @MainActor
+    func testMemoryWalkFollowsCardsAndStopsWithoutChangingTabs() throws {
+        try verifyMemoryWalk(reduceMotion: false)
+    }
+
+    @MainActor
+    func testMemoryWalkReducedMotionKeepsStandingPose() throws {
+        try verifyMemoryWalk(reduceMotion: true)
+    }
+
+    @MainActor
+    private func verifyMemoryWalk(reduceMotion: Bool) throws {
+        executionTimeAllowance = 240
+        let original = UIAccessibility.isReduceMotionEnabled
+        addTeardownBlock { @MainActor in
+            if UIAccessibility.isReduceMotionEnabled != original { try self.setSystemReduceMotion(original) }
+        }
+        if original != reduceMotion { try setSystemReduceMotion(reduceMotion) }
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-reviewed-venue-posts"], launchEnvironment: [
+                "SAVE_UI_TEST_STORAGE_ID": UUID().uuidString,
+                "SAVE_UI_TEST_MEMORY_WALK": "1"
+            ])
+        launch(app)
+        let walker = app.descendants(matching: .any)["live.mosey.walker"].firstMatch
+        guard walker.waitForExistence(timeout: stepTimeout) else {
+            print(app.debugDescription)
+            XCTFail("The rendered walker must expose its image accessibility identifier")
+            return
+        }
+        XCTAssertEqual(walker.value as? String, "Standing")
+        let caption = app.buttons["live.mosey.caption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: stepTimeout))
+        let initialCaption = caption.label
+        attach(app, name: reduceMotion ? "memory-reduced-idle" : "memory-walk-idle")
+        let cards = app.scrollViews["live.mosey.cards"]
+        XCTAssertTrue(cards.exists)
+        cards.swipeLeft(velocity: .slow)
+        cards.swipeLeft(velocity: .slow)
+        XCTAssertTrue(caption.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(caption.isHittable, "Card drags must keep the Memory caption reachable")
+        XCTAssertNotEqual(caption.label, initialCaption)
+        XCTAssertEqual(walker.value as? String, "Standing")
+        attach(app, name: reduceMotion ? "memory-reduced-scrolled" : "memory-walk-scrolled")
+        cards.swipeRight(velocity: .slow)
+        app.buttons["demo.tab.saved"].tap()
+        app.buttons["demo.tab.mosey"].tap()
+        XCTAssertTrue(caption.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(walker.value as? String, "Standing")
+    }
+
+
+    @MainActor
+    func testFivePlaceShareSelectionAndPartialRetry() throws {
+        executionTimeAllowance = 150
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-share-five", "--uitest-share-partial-failure"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
+        launch(app)
+        let confirm = app.buttons["share.selection.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: launchTimeout))
+        let fifth = app.buttons["share.selection.row.4"]
+        for _ in 0..<4 where !fifth.isHittable { app.swipeUp() }
+        XCTAssertTrue(fifth.isHittable, "The fifth venue must be reachable")
+        fifth.tap()
+        XCTAssertEqual(fifth.value as? String, "not selected")
+        fifth.tap()
+        XCTAssertEqual(fifth.value as? String, "selected")
+        attach(app, name: "share-five-all-rows")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["share.selection.error"].waitForExistence(timeout: 5))
+        let completed = app.staticTexts["share.selection.completed"]
+        XCTAssertTrue(completed.label.contains("2"))
+        attach(app, name: "share-five-partial-write")
+        confirm.tap()
+        XCTAssertFalse(confirm.isEnabled)
+        XCTAssertTrue(completed.label.contains("3"))
+        XCTAssertTrue(completed.label.contains("2"))
+        XCTAssertFalse(app.staticTexts["share.selection.error"].exists)
+        attach(app, name: "share-five-mixed-complete")
+    }
 
     @MainActor
     func testReviewedVenueOriginalsFromSavedAndExplore() throws {
@@ -82,6 +164,70 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
     }
 
     @MainActor
+    func testBottomNavigationAndCollapsedSavedSearch() throws {
+        executionTimeAllowance = 90
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--preview-tab-saved", "-save.appLanguage", "en"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
+        launch(app)
+        let searchButton = app.buttons["live.library.search"]
+        XCTAssertTrue(searchButton.waitForExistence(timeout: launchTimeout))
+        let add = app.buttons["live.library.add"]
+        for id in ["demo.tab.mosey", "demo.tab.saved", "demo.tab.map"] {
+            let tab = app.buttons[id]
+            XCTAssertTrue(tab.isHittable)
+            XCTAssertEqual(tab.frame.midY, add.frame.midY, accuracy: 2)
+        }
+        XCTAssertFalse(app.textFields["live.library.search"].exists)
+        attach(app, name: "bottom-navigation-collapsed")
+        tap(searchButton, in: app)
+        let input = app.textFields["live.library.search"]
+        XCTAssertTrue(input.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: stepTimeout))
+        XCTAssertFalse(app.buttons["demo.tab.map"].exists)
+        typeText("no matching saved place", into: input)
+        XCTAssertEqual(input.value as? String, "no matching saved place")
+        attach(app, name: "bottom-navigation-search-expanded")
+        tap(app.buttons["Close search"], in: app)
+        XCTAssertTrue(searchButton.waitForExistence(timeout: stepTimeout))
+        XCTAssertFalse(input.exists)
+        XCTAssertTrue(app.buttons["demo.tab.map"].isHittable)
+        tap(searchButton, in: app)
+        XCTAssertTrue(input.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(input.value as? String, "Search Saved", "Closing search clears its query")
+        tap(app.buttons["Close search"], in: app)
+        tap(app.buttons["demo.tab.map"], in: app)
+        XCTAssertTrue(app.buttons["live.search"].waitForExistence(timeout: stepTimeout))
+        tap(app.buttons["demo.tab.saved"], in: app)
+        XCTAssertTrue(searchButton.waitForExistence(timeout: stepTimeout))
+        XCTAssertFalse(input.exists)
+    }
+
+    @MainActor
+    func testMemoryCardRemainsReadableAtAccessibilitySize() {
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-reviewed-venue-posts",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
+        launch(app)
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "live.mosey.card.")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: launchTimeout))
+        XCTAssertTrue(card.isHittable)
+        let name = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "live.mosey.name.")).firstMatch
+        XCTAssertTrue(name.exists)
+        XCTAssertFalse(name.label.isEmpty)
+        XCTAssertGreaterThanOrEqual(name.frame.minX, 0)
+        XCTAssertLessThanOrEqual(name.frame.maxX, app.frame.maxX)
+        XCTAssertLessThanOrEqual(name.frame.maxY, app.frame.maxY)
+        let savedDate = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "live.mosey.savedDate.")).firstMatch
+        XCTAssertTrue(savedDate.label.hasPrefix("Saved ") || savedDate.label.hasPrefix("收藏於 "),
+                      "A saved timestamp must not be presented as a visit timestamp")
+        attach(app, name: "memory-card-accessibility-size")
+        card.tap()
+        XCTAssertTrue(app.buttons["live.place.close"].waitForExistence(timeout: stepTimeout))
+    }
+
+    @MainActor
     func testActualReviewRecoveryLight() throws { try verifyRecovery(dark: false) }
 
     @MainActor
@@ -132,25 +278,17 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         let library = app.descendants(matching: .any)["live.library"].firstMatch
         XCTAssertTrue(library.waitForExistence(timeout: launchTimeout), "Exact fixture launch must reach the real Saved root")
         XCTAssertFalse(app.descendants(matching: .any)["live.fixture.unavailable"].exists)
-        for id in ["demo.tab.saved", "demo.tab.map", "demo.tab.passport", "gallery.roomSwitch", "live.library.add"] {
+        for id in ["demo.tab.saved", "demo.tab.map", "demo.tab.passport", "live.library.add"] {
             let control = app.buttons[id]
             XCTAssertTrue(control.exists)
             XCTAssertGreaterThanOrEqual(control.frame.minX, app.frame.minX)
             XCTAssertLessThanOrEqual(control.frame.maxX, app.frame.maxX)
         }
-        XCTAssertEqual(app.textFields["live.library.search"].frame.midY,
+        XCTAssertEqual(app.buttons["live.library.search"].frame.midY,
                        app.buttons["live.library.add"].frame.midY, accuracy: 2)
-        XCTAssertFalse(app.buttons["live.library.review.disclosure"].exists,
-                       "Review belongs inside the Saved capsule, not a separate home row")
-        tap(app.buttons["demo.tab.saved"], in: app)
-        let reviewEntry = app.buttons["live.library.review.disclosure"]
-        XCTAssertTrue(reviewEntry.waitForExistence(timeout: stepTimeout))
-        XCTAssertGreaterThanOrEqual(reviewEntry.frame.minY, app.buttons["demo.tab.saved"].frame.maxY - 1)
-        attach(app, name: "saved-tab-expanded-\(theme)")
-        tap(reviewEntry, in: app)
-        let older = reviewRows(app).matching(NSPredicate(format: "label CONTAINS %@", "Earlier fixture clue")).firstMatch
-        XCTAssertTrue(older.waitForExistence(timeout: stepTimeout))
-        attach(app, name: "synthetic-live-review-\(theme)-initial-root")
+        XCTAssertFalse(app.buttons["live.library.review.entry"].exists)
+        XCTAssertFalse(app.buttons["live.library.review.disclosure"].exists)
+        attach(app, name: "gallery-without-review-\(theme)")
 
         tap(app.buttons["live.library.add"], in: app)
         let input = app.textViews["capture.input"]
@@ -159,25 +297,18 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         let keyboardDone = app.buttons["capture.keyboardDone"]
         if keyboardDone.exists { tap(keyboardDone, in: app) }
         tap(app.buttons["capture.analyze"], in: app)
-        let showAll = app.buttons["live.library.review.showAll"]
-        XCTAssertTrue(showAll.waitForExistence(timeout: timeout(20)))
-        XCTAssertTrue(waitUntilHittable(showAll))
-        XCTAssertEqual(reviewRows(app).count, 2)
-        XCTAssertFalse(older.exists, "The current batch must exclude the retained older clue")
-        XCTAssertEqual(savedRows(app).count, 0)
-        attach(app, name: "synthetic-live-review-\(theme)-two-result-batch")
-
-        tap(showAll, in: app)
-        reveal(older, in: app)
-        XCTAssertTrue(older.exists, "Show all must restore the retained older clue")
-        XCTAssertFalse(showAll.exists)
-        let harbor = reviewRows(app).matching(NSPredicate(format: "label CONTAINS %@", "Harbor Oven Pizza")).firstMatch
-        reveal(harbor, in: app, upwards: false)
-        tap(harbor, in: app)
-        XCTAssertTrue(app.descendants(matching: .any)["drawer.review.header"].firstMatch.waitForExistence(timeout: stepTimeout))
-        let searchAction = app.buttons["drawer.review.addClue"].exists
-            ? app.buttons["drawer.review.addClue"] : app.buttons["drawer.review.changePlace"]
-        tap(searchAction, in: app)
+        let card = app.descendants(matching: .any)["capture.place.card"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: timeout(20)))
+        XCTAssertFalse(app.buttons["live.library.review.showAll"].exists)
+        XCTAssertEqual(app.staticTexts["capture.place.title"].label, "Harbor Oven Pizza")
+        XCTAssertEqual(savedRows(app).count, 0, "Showing a place card cannot save it")
+        XCTAssertFalse(app.staticTexts["Earlier fixture clue"].exists, "Previous captures never enter these cards")
+        attach(app, name: "capture-direct-place-card-\(theme)")
+        tap(app.buttons["capture.results.next"], in: app)
+        XCTAssertTrue(app.staticTexts["Fixture Tea House"].waitForExistence(timeout: stepTimeout))
+        tap(app.buttons["capture.results.previous"], in: app)
+        XCTAssertEqual(app.staticTexts["capture.place.title"].label, "Harbor Oven Pizza")
+        tap(app.buttons["capture.place.save"], in: app)
         let search = app.descendants(matching: .any)["live.review.search"].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: stepTimeout))
         let searchInput = app.textFields["map.search.input"]
@@ -206,11 +337,9 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         XCTAssertTrue(searchInput.exists)
         tap(app.buttons["map.search.close"], in: app)
         XCTAssertTrue(library.waitForExistence(timeout: stepTimeout))
-        XCTAssertTrue(app.descendants(matching: .any)["live.library.review"].firstMatch.exists)
-        XCTAssertEqual(savedRows(app).count, 0, "Review/search/result close cannot create a saved place")
-        reveal(harbor, in: app, upwards: false)
-        XCTAssertTrue(harbor.exists)
-        attach(app, name: "synthetic-live-review-\(theme)-returned-root-no-save")
+        XCTAssertFalse(app.descendants(matching: .any)["live.library.review"].firstMatch.exists)
+        XCTAssertEqual(savedRows(app).count, 0, "Closing capture/search/result cannot create a saved place")
+        attach(app, name: "capture-returned-gallery-no-save-\(theme)")
     }
 
     @MainActor
@@ -398,17 +527,20 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
     }
 
     @MainActor
-    func testDarkGalleryTapIlluminatesAndOpensDetailImmediately() {
+    func testVisitedGalleryStartsLitWithoutUpperRightControls() {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
-            "--uitest-reviewed-venue-posts", "--preview-tab-saved", "--uitest-force-light"],
+            "--uitest-reviewed-venue-posts", "--preview-tab-saved"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString, "SAVE_UI_TEST_SOURCE_COVER": "1"])
         launch(app)
-        let bulb = app.buttons["gallery.bulb"]
-        XCTAssertTrue(bulb.waitForExistence(timeout: launchTimeout))
-        bulb.tap()
-        XCTAssertEqual(bulb.value as? String, "Off")
         let first = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
-        XCTAssertEqual(first.value as? String, "Dim")
+        XCTAssertTrue(first.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(first.value as? String, "Illuminated", "Visited places start lit")
+        for id in ["gallery.bulb", "live.library.filter", "live.library.review.disclosure"] {
+            XCTAssertFalse(app.buttons[id].exists, "The upper-right controls are removed")
+        }
+        XCTAssertFalse(app.segmentedControls["live.library.status"].exists)
+        XCTAssertTrue(first.label.contains("Marked visited") || first.label.contains("標記去過"))
+        attach(app, name: "gallery-visited-clean-header")
         XCTAssertTrue(first.label.contains("收藏來源圖片") || first.label.contains("Saved source image"),
                       "The frame exposes source-image provenance to VoiceOver")
         first.tap()
@@ -416,35 +548,176 @@ final class LiveSavedGalleryCordUITests: SAVEUITestCase {
         XCTAssertTrue(close.waitForExistence(timeout: stepTimeout), "A single tap opens details")
         close.tap()
         XCTAssertTrue(first.waitForExistence(timeout: stepTimeout))
-        XCTAssertEqual(first.value as? String, "Illuminated", "The tapped frame stays illuminated behind its detail")
+        XCTAssertEqual(first.value as? String, "Illuminated", "Visited illumination survives opening detail")
         attach(app, name: "gallery-tap-light-after-detail")
-        bulb.tap(); bulb.tap()
-        XCTAssertEqual(first.value as? String, "Dim", "The room switch still resets the gallery")
+
     }
 
     @MainActor
-    func testGalleryCordTracksPullAndResetsForRepeatedInput() {
+    func testPlaceVisitControlsLightGalleryAndPersist() { verifyPlaceVisitControls() }
+
+    @MainActor
+    func testPlaceVisitControlsAtAccessibilitySize() { verifyPlaceVisitControls(largeType: true) }
+
+    @MainActor
+    private func verifyPlaceVisitControls(largeType: Bool = false) {
         let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
-            "--uitest-reviewed-venue-posts", "--preview-tab-saved", "--uitest-force-light"],
-            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
+            "--uitest-reviewed-venue-posts", "--preview-tab-saved"]
+            + (largeType ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []),
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString,
+                                "SAVE_UI_TEST_UNVISITED_GALLERY": "1", "SAVE_UI_TEST_BUSINESS_COVER": "1",
+                                "SAVE_UI_TEST_LANGUAGE": "zh-Hant"])
         launch(app)
-        let lights = app.buttons["gallery.bulb"]
-        let bulb = app.buttons["gallery.bulb"]
-        XCTAssertTrue(bulb.waitForExistence(timeout: launchTimeout))
-        XCTAssertEqual(lights.value as? String, "On")
-        let handle = bulb.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
-            .withOffset(.init(dx: 0, dy: 90))
-        handle.press(forDuration: 0.1, thenDragTo: handle.withOffset(.init(dx: -12, dy: 65)))
-        XCTAssertEqual(lights.value as? String, "Off")
-        attach(app, name: "gallery-cord-off")
-        handle.press(forDuration: 0.1, thenDragTo: handle.withOffset(.init(dx: 5, dy: 12)))
-        XCTAssertEqual(lights.value as? String, "Off", "A short pull must not toggle")
-        handle.press(forDuration: 0.1, thenDragTo: handle.withOffset(.init(dx: 8, dy: 65)))
-        XCTAssertEqual(lights.value as? String, "On", "The returned handle remains draggable")
-        XCTAssertFalse(app.buttons["live.place.close"].exists, "Pulling must not open the underlying place")
-        attach(app, name: "gallery-cord-on")
-        bulb.tap()
-        XCTAssertEqual(lights.value as? String, "Off", "Direct button remains available")
+        let frame = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim")
+        frame.tap()
+        let visited = app.buttons["live.place.visit.visited"]
+        XCTAssertTrue(visited.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(visited.isHittable, "Visit action is reachable in the first detail sheet without opening another editor")
+        XCTAssertLessThanOrEqual(visited.frame.maxY, app.frame.maxY - 8, "The complete visit control stays on screen")
+        attach(app, name: largeType ? "place-visit-controls-large" : "place-visit-controls")
+        visited.tap()
+        let savedVisit = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true AND enabled == true"), object: visited)
+        XCTAssertEqual(XCTWaiter.wait(for: [savedVisit], timeout: stepTimeout), .completed)
+        app.buttons["live.place.close"].tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(frame.value as? String, "Illuminated")
+        attach(app, name: largeType ? "gallery-marked-visited-large" : "gallery-marked-visited")
+        terminate(app)
+        launch(app)
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Illuminated", "Visit writes persist across a real app relaunch")
+        frame.tap()
+        let wanted = app.buttons["live.place.visit.wantToGo"]
+        XCTAssertTrue(wanted.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(wanted.isHittable)
+        wanted.tap()
+        let savedWant = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true AND enabled == true"), object: wanted)
+        XCTAssertEqual(XCTWaiter.wait(for: [savedWant], timeout: stepTimeout), .completed)
+        app.buttons["live.place.close"].tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim")
+        terminate(app)
+        launch(app)
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim", "Returning to Want to go persists too")
+    }
+
+    @MainActor
+    func testMuseumCollectionUsesExpandableCategories() { verifyMuseumCollection() }
+
+    @MainActor
+    func testMuseumCollectionAtAccessibilitySize() { verifyMuseumCollection(largeType: true) }
+
+    @MainActor
+    private func verifyMuseumCollection(largeType: Bool = false) {
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--preview-tab-saved", "-save.appLanguage", "zh-Hant"]
+            + (largeType ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []),
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString,
+                                "SAVE_UI_TEST_GALLERY_COLLECTION": "1", "SAVE_UI_TEST_LANGUAGE": "zh-Hant"])
+        launch(app)
+        let first = app.buttons["live.library.place.00000000-0000-4000-8000-000000000001"]
+        XCTAssertTrue(first.waitForExistence(timeout: launchTimeout))
+        XCTAssertFalse(app.segmentedControls["live.library.status"].exists)
+        XCTAssertFalse(app.buttons["live.library.review.entry"].exists)
+        XCTAssertFalse(app.staticTexts["Your gallery"].exists)
+        XCTAssertFalse(app.staticTexts["我的收藏館"].exists)
+        XCTAssertTrue(first.isHittable, "Photos begin immediately without a gallery header")
+        let firstWidth = first.frame.width
+        let accountTop = app.buttons["demo.tab.passport"].frame.minY
+        attach(app, name: largeType ? "museum-large-type" : "museum-all-collection")
+        app.buttons["demo.tab.saved"].tap()
+        let all = app.buttons["live.library.category.all"]
+        XCTAssertTrue(all.waitForExistence(timeout: stepTimeout))
+        attach(app, name: largeType ? "museum-categories-large" : "museum-categories-expanded")
+        let shopping = app.buttons["live.library.category.shopping"]
+        let categoryScroll = app.descendants(matching: .any)["live.library.categories"].firstMatch.scrollViews.firstMatch
+        for _ in 0..<4 where !shopping.isHittable { categoryScroll.swipeUp() }
+        XCTAssertTrue(shopping.isHittable, "Last category remains reachable at large type")
+        shopping.tap()
+        XCTAssertFalse(first.exists)
+        app.buttons["demo.tab.saved"].tap()
+        let dismiss = app.descendants(matching: .any)["live.library.categories.dismiss"].firstMatch
+        dismiss.coordinate(withNormalizedOffset: .init(dx: 0.9, dy: 0.1)).tap()
+        XCTAssertFalse(all.exists, "Tap outside collapses the card")
+        app.buttons["demo.tab.saved"].tap()
+        app.buttons["live.library.category.cafe"].tap()
+        XCTAssertFalse(first.exists, "Category selection filters the collection")
+        XCTAssertFalse(all.exists, "Choosing a category collapses the card")
+        XCTAssertTrue(app.staticTexts["沒有符合的收藏"].exists)
+        app.buttons["demo.tab.saved"].tap()
+        app.buttons["live.library.category.food"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: stepTimeout))
+        if largeType && !first.isHittable { app.swipeUp() }
+        XCTAssertEqual(first.frame.width, firstWidth, accuracy: 2, "Filtering preserves frame geometry")
+        XCTAssertEqual(first.value as? String, "Illuminated")
+        attach(app, name: "museum-food-category")
+        if !largeType {
+            app.buttons["live.library.search"].tap()
+            let search = app.textFields["live.library.search"]
+            XCTAssertTrue(search.waitForExistence(timeout: stepTimeout))
+            search.typeText("福州")
+            XCTAssertTrue(first.waitForExistence(timeout: stepTimeout))
+            XCTAssertFalse(app.buttons["live.library.place.00000000-0000-4000-8000-000000000002"].exists)
+            XCTAssertEqual(first.frame.width, firstWidth, accuracy: 2, "One search result keeps the same frame width")
+            let closeSearch = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close search", "關閉搜尋")).firstMatch
+            XCTAssertTrue(closeSearch.isHittable, "Keyboard must not cover search controls")
+            XCTAssertEqual(app.buttons["demo.tab.passport"].frame.minY, accountTop, accuracy: 2,
+                           "Keyboard must not shift the gallery header into the status bar")
+            XCTAssertLessThanOrEqual(app.descendants(matching: .any)["gallery.torch"].firstMatch.frame.maxY,
+                                     search.frame.minY, "The gallery guide stays above the search dock")
+            attach(app, name: "museum-category-search-keyboard")
+            closeSearch.tap()
+        }
+        XCTAssertTrue(app.buttons["demo.tab.saved"].waitForExistence(timeout: stepTimeout))
+        app.buttons["demo.tab.saved"].tap()
+        app.buttons["live.library.category.all"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: stepTimeout))
+    }
+
+    @MainActor
+    func testGalleryTorchExploresWithoutOpeningDetail() {
+        let app = makeApp(launchArguments: ["--uitest-live-review-rail", "--uitest-review-demo-offline",
+            "--uitest-reviewed-venue-posts", "--preview-tab-saved"],
+            launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString, "SAVE_UI_TEST_UNVISITED_GALLERY": "1",
+                                "SAVE_UI_TEST_BUSINESS_COVER": "1"])
+        launch(app)
+        let torch = app.descendants(matching: .any)["gallery.torch"].firstMatch
+        let frame = app.buttons["live.library.place.C77AF9C1-064A-45D0-833D-E0C809C1F013"]
+        XCTAssertTrue(torch.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim")
+        torch.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1,
+            thenDragTo: frame.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.48)),
+            withVelocity: .slow, thenHoldForDuration: 3)
+        XCTAssertEqual(frame.value as? String, "Dim", "Releasing the flashlight never turns on the visit lamp")
+        XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
+        attach(app, name: "gallery-full-page-unvisited")
+        XCTAssertFalse(frame.label.contains("Marked visited") || frame.label.contains("標記去過"))
+        XCTAssertFalse(app.buttons["live.place.close"].exists)
+        frame.tap()
+        let close = app.buttons["live.place.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: stepTimeout))
+        close.tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim", "Returning from details preserves the unvisited state")
+        XCTAssertFalse(app.buttons["gallery.bulb"].exists)
+        XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
+        app.buttons["live.library.search"].tap()
+        let search = app.textFields["live.library.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: stepTimeout))
+        search.typeText("no matching saved place")
+        XCTAssertFalse(frame.exists, "The empty search tears down the gallery")
+        let closeSearch = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close search", "關閉搜尋")).firstMatch
+        closeSearch.tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim", "Filtering never changes the visit lamp")
+        terminate(app)
+        launch(app)
+        XCTAssertTrue(frame.waitForExistence(timeout: launchTimeout))
+        XCTAssertEqual(frame.value as? String, "Dim", "Exploration is presentation state, not persisted visit data")
+        XCTAssertTrue(frame.label.contains("Not visited") || frame.label.contains("尚未造訪"))
     }
 
 }

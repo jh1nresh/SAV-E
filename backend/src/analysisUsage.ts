@@ -11,6 +11,8 @@ export type AnalysisPrice = { requestMicros?: number; inputMicrosPerMillion?: nu
 // Gross published retail estimates, before free allowances, tax or infrastructure.
 export const analysisPrices: Record<string, AnalysisPrice> = {
   google_places: { requestMicros: 32_000 },
+  china_places: { requestMicros: 5_000 },
+  rubric: { requestMicros: 2_000 },
   "gemini:gemini-3.5-flash": { inputMicrosPerMillion: 1_500_000, outputMicrosPerMillion: 9_000_000, cachedInputMicrosPerMillion: 150_000 },
   "gemini:gemini-2.5-flash": { inputMicrosPerMillion: 300_000, outputMicrosPerMillion: 2_500_000, cachedInputMicrosPerMillion: 30_000 },
   metadata: { requestMicros: 0 }, public_search: { requestMicros: 0 }, media_download: { requestMicros: 0 },
@@ -102,14 +104,12 @@ export class AnalysisUsageStore {
       if (limits.enabled) {
         if (reserve === null || !Number.isSafeInteger(reserve) || reserve < 0) throw unavailable();
         const usage = await client.query(`select
-          coalesce(sum(greatest(reserved_micros,coalesce(estimated_micros,reserved_micros))) filter(where analysis_id=$1),0)::bigint as analysis_cost,
+          coalesce(sum(greatest(coalesce(reserved_micros,0),coalesce(estimated_micros,0))) filter(where analysis_id=$1),0)::bigint as analysis_cost,
           count(*) filter(where analysis_id=$1)::int as analysis_requests,
-          coalesce(sum(greatest(reserved_micros,coalesce(estimated_micros,reserved_micros))) filter(where user_id=$2 and created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'),0)::bigint as account_cost,
-          coalesce(sum(greatest(reserved_micros,coalesce(estimated_micros,reserved_micros))) filter(where created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'),0)::bigint as global_cost,
-          count(*) filter(where reserved_micros is null and (analysis_id=$1 or created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'))::int as unknown
+          coalesce(sum(greatest(coalesce(reserved_micros,0),coalesce(estimated_micros,0))) filter(where user_id=$2 and created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'),0)::bigint as account_cost,
+          coalesce(sum(greatest(coalesce(reserved_micros,0),coalesce(estimated_micros,0))) filter(where created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'),0)::bigint as global_cost
           from analysis_usage_events where origin='server' and (analysis_id=$1 or created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')`,[id,userId]);
         const used = usage.rows[0];
-        if (used.unknown > 0) throw unavailable();
         if (used.analysis_requests >= limits.analysisRequests! || Number(used.analysis_cost)+reserve > limits.analysisMicros! || Number(used.account_cost)+reserve > limits.accountDailyMicros! || Number(used.global_cost)+reserve > limits.globalDailyMicros!) {
           throw new AnalysisControlError(429,"analysis_limit_exceeded","Analysis usage limit reached");
         }

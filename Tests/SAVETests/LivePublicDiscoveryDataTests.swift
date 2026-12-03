@@ -320,6 +320,20 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         var otherProvider = place(); otherProvider["provider"] = "amap"
         let separate = try decode(page(posts: [first, post(id: "FixtureB", overrides: ["place": otherProvider])])).validated(at: now)
         XCTAssertEqual(Set(separate.venues.map(\.id)), ["apple_maps:fixture-venue", "amap:fixture-venue"])
+        for gcjCode in ["GCJ02", "GCJ-02"] {
+            var amapGCJ = place()
+            amapGCJ["provider"] = "amap"
+            amapGCJ["latitude"] = 31.2304
+            amapGCJ["longitude"] = 121.4737
+            amapGCJ["coordinateSystem"] = gcjCode
+            let validated = try decode(page(posts: [post(overrides: ["place": amapGCJ])])).validated(at: now)
+            let venue = try XCTUnwrap(validated.venues.first)
+            XCTAssertEqual(venue.place.coordinateSystem, gcjCode)
+            let pin = try XCTUnwrap(LiveMapPlace.discovery(venue))
+            XCTAssertEqual(pin.place.resolvedCoordinateSystem, .gcj02)
+            XCTAssertEqual(pin.coordinate.latitude, 31.2304, accuracy: 1e-7)
+            XCTAssertEqual(pin.coordinate.longitude, 121.4737, accuracy: 1e-7)
+        }
         for field in ["name", "address", "category", "latitude"] {
             var inconsistent = place(); inconsistent[field] = field == "latitude" ? 25.031 as Any : "different" as Any
             XCTAssertThrowsError(try decode(page(posts: [first, post(id: "FixtureB", overrides: ["place": inconsistent])])).validated(at: now))
@@ -462,6 +476,90 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
             XCTAssertFalse(LiveReviewedOriginals.matching(key).isEmpty, "Missing entire branch: \(identity)")
         }
         print("FULL_SOURCE_CATALOG references=\(references.count) branches=\(identities.count) mergedBranches=\(Set(LiveReviewedOriginals.rows.filter { $0.isVisible() }.map { $0.place.identity }).count)")
+    }
+
+    func testAmapGCJ02ViewportChecksUseNormalizedWGS84Coordinate() throws {
+        let gcjLat = 31.2016
+        let gcjLon = 121.4601
+        let wgs = ChinaCoordinateTransform.gcj02ToWGS84(latitude: gcjLat, longitude: gcjLon)
+        let tightWGSViewport = try LivePublicDiscoveryViewport(
+            west: wgs.longitude - 0.001,
+            south: wgs.latitude - 0.001,
+            east: wgs.longitude + 0.001,
+            north: wgs.latitude + 0.001
+        )
+        XCTAssertTrue(tightWGSViewport.contains(latitude: wgs.latitude, longitude: wgs.longitude))
+        XCTAssertFalse(tightWGSViewport.contains(latitude: gcjLat, longitude: gcjLon))
+
+        let amapPlace: [String: Any] = [
+            "provider": "amap",
+            "providerPlaceID": "B00155L4J9",
+            "name": "人和館",
+            "address": "上海市徐匯區肇嘉浜路407號",
+            "latitude": gcjLat,
+            "longitude": gcjLon,
+            "coordinateSystem": "GCJ02",
+            "category": "food",
+        ]
+        let amapPost = post(id: "ShanghaiEdge", overrides: ["place": amapPlace])
+        let rawPage = page(posts: [amapPost])
+
+        let decoded = try decode(rawPage)
+        let validated = try decoded.validated(at: now, viewport: tightWGSViewport)
+        XCTAssertEqual(validated.posts.map(\.id), ["threads:ShanghaiEdge"])
+
+        let snapshot = try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: rawPage))
+        let snapshotPage = try snapshot.page(viewport: tightWGSViewport, cursor: nil, venue: nil, at: now)
+        XCTAssertEqual(snapshotPage.posts.map(\.id), ["threads:ShanghaiEdge"])
+    }
+
+    func testAllSevenPlatformsCanonicalSourcesAndCoverageValidation() throws {
+        let sevenCoverage: [[String: Any]] = [
+            "instagram", "threads", "xiaohongshu", "youtube", "tiktok", "douyin", "x"
+        ].map { ["platform": $0, "status": "connected", "indexedPostCount": 5] as [String: Any] }
+
+        let cases: [(platform: String, id: String, rawURL: String, expectedURL: String)] = [
+            ("youtube", "dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?si=tracking", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            ("youtube", "AbCdEf12345", "https://m.youtube.com/watch?v=AbCdEf12345&feature=share", "https://www.youtube.com/watch?v=AbCdEf12345"),
+            ("youtube", "ShortVid99", "https://www.youtube.com/shorts/ShortVid99?feature=share", "https://www.youtube.com/shorts/ShortVid99"),
+            ("tiktok", "7321000000000000001", "https://m.tiktok.com/@taipei_eats/video/7321000000000000001?is_from_webapp=1", "https://www.tiktok.com/@taipei_eats/video/7321000000000000001"),
+            ("douyin", "7321000000000000002", "https://www.iesdouyin.com/share/video/7321000000000000002?region=CN", "https://www.douyin.com/video/7321000000000000002"),
+            ("x", "1850000000000000001", "https://twitter.com/foodie_tw/status/1850000000000000001?s=20", "https://x.com/foodie_tw/status/1850000000000000001")
+        ]
+
+        for entry in cases {
+            let row = post(overrides: [
+                "id": "\(entry.platform):\(entry.id)",
+                "platform": entry.platform,
+                "sourceURL": entry.rawURL
+            ])
+            let validated = try decode(page(posts: [row], overrides: ["coverage": sevenCoverage])).validated(at: now)
+            XCTAssertEqual(validated.posts.first?.sourceURL, entry.expectedURL)
+            XCTAssertEqual(validated.posts.first?.sourceLink?.absoluteString, entry.expectedURL)
+        }
+
+        // Secret query tokens, spoofed hosts, and unrecognized platforms must fail closed.
+        for bad: (String, String, String) in [
+            ("youtube", "dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?api_key=secret"),
+            ("youtube", "dQw4w9WgXcQ", "https://youtube.com.evil.invalid/watch?v=dQw4w9WgXcQ"),
+            ("tiktok", "7321000000000000001", "https://www.tiktok.com/@taipei_eats"),
+            ("douyin", "7321000000000000002", "https://v.douyin.com/shortlink"),
+            ("x", "1850000000000000001", "https://x.com/foodie_tw/status/1850000000000000001?token=leak")
+        ] {
+            let row = post(overrides: ["id": "\(bad.0):\(bad.1)", "platform": bad.0, "sourceURL": bad.2])
+            XCTAssertThrowsError(try decode(page(posts: [row], overrides: ["coverage": sevenCoverage])).validated(at: now), bad.2)
+        }
+
+        var unknownCoverage = sevenCoverage
+        unknownCoverage.append(["platform": "facebook", "status": "connected", "indexedPostCount": 0])
+        XCTAssertThrowsError(try decode(page(posts: [], overrides: ["coverage": unknownCoverage])).validated(at: now))
+
+        // Official cover CDNs for the new platforms are allowed only for their matching platform.
+        XCTAssertNotNil(LivePublicDiscoveryCover.validatedURL("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", platform: "youtube"))
+        XCTAssertNil(LivePublicDiscoveryCover.validatedURL("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", platform: "threads"))
+        XCTAssertNotNil(LivePublicDiscoveryCover.validatedURL("https://p16-sign-va.tiktokcdn.com/thumb.jpeg", platform: "tiktok"))
+        XCTAssertNotNil(LivePublicDiscoveryCover.validatedURL("https://p3-sign.douyinpic.com/thumb.jpeg", platform: "douyin"))
+        XCTAssertNotNil(LivePublicDiscoveryCover.validatedURL("https://pbs.twimg.com/media/FixturePhoto.jpg", platform: "x"))
     }
 
     private func page(posts: [[String: Any]]? = nil, overrides: [String: Any] = [:]) -> [String: Any] {

@@ -4,6 +4,7 @@ import SwiftUI
 struct SavedGalleryItem: Identifiable, Equatable {
     let id: UUID
     let title: String
+    var regionName: String? = nil
     let location: String
     let symbol: String
     let photoURL: URL?
@@ -13,6 +14,25 @@ struct SavedGalleryItem: Identifiable, Equatable {
     var markedVisited = false
     var photoKindLabel: String? = nil
     var consensusBadge: String? = nil
+}
+
+/// Constructed when collection inputs change, never for each flashlight position.
+struct SavedGalleryLayout {
+    let items: [SavedGalleryItem]
+    let itemsByID: [UUID: SavedGalleryItem]
+
+    init(items: [SavedGalleryItem]) {
+        var unique: [SavedGalleryItem] = []
+        var byID: [UUID: SavedGalleryItem] = [:]
+        for item in items where byID[item.id] == nil {
+            unique.append(item)
+            byID[item.id] = item
+        }
+        self.items = unique
+        itemsByID = byID
+    }
+
+    static func frameSeed(for id: UUID) -> Int { Int(id.uuid.15) }
 }
 
 struct SavedGalleryPalette {
@@ -27,84 +47,62 @@ struct SavedGalleryPalette {
 @MainActor
 struct SavedGalleryWall<Photo: View>: View {
     let items: [SavedGalleryItem]
+    private let layout: SavedGalleryLayout
     let palette: SavedGalleryPalette
+    var drawsBackdrop = true
     let chinese: Bool
-    @Binding var lightsOn: Bool
     let onOpen: (UUID) -> Void
     @ViewBuilder let photo: (SavedGalleryItem) -> Photo
-    @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var revealed = Set<UUID>()
-    @State private var spotlight: CGPoint?
-    @State private var activeFrame: UUID?
-    @GestureState private var cordDrag = CGSize.zero
+    @GestureState private var dragPoint: CGPoint?
+    @AccessibilityFocusState private var torchFocused: Bool
+    @State private var accessibleTarget: UUID?
     @State private var bounds: [UUID: CGRect] = [:]
     @State private var torchOrigin = CGPoint.zero
     @State private var wallViewport = CGRect.zero
 
-    private var singleColumn: Bool { typeSize.isAccessibilitySize || voiceOver }
-    private var spotlightTitle: String? {
-        guard let spotlight else { return nil }
-        return items.first { bounds[$0.id]?.contains(spotlight) == true }?.title
+    init(items: [SavedGalleryItem], palette: SavedGalleryPalette, drawsBackdrop: Bool = true,
+         chinese: Bool,
+         onOpen: @escaping (UUID) -> Void, @ViewBuilder photo: @escaping (SavedGalleryItem) -> Photo) {
+        self.items = items
+        self.layout = SavedGalleryLayout(items: items)
+        self.palette = palette
+        self.drawsBackdrop = drawsBackdrop
+        self.chinese = chinese
+        self.onOpen = onOpen
+        self.photo = photo
     }
-    private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.64) }
+
+    private var singleColumn: Bool { typeSize.isAccessibilitySize || voiceOver }
+    private var spotlight: CGPoint? {
+        if let dragPoint { return wallViewport.contains(dragPoint) ? dragPoint : nil }
+        guard torchFocused, let accessibleTarget, let rect = bounds[accessibleTarget] else { return nil }
+        let visible = rect.intersection(wallViewport)
+        return visible.isEmpty ? nil : CGPoint(x: visible.midX, y: visible.midY)
+    }
+
+    private var torchTarget: SavedGalleryItem? {
+        guard let spotlight else { return nil }
+        guard let id = bounds.first(where: { $0.value.contains(spotlight) && layout.itemsByID[$0.key] != nil })?.key else { return nil }
+        return layout.itemsByID[id]
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let target = torchTarget
+        return VStack(spacing: 0) {
             ScrollView {
-                if !singleColumn && items.count > 4 {
-                    let grouped = Dictionary(grouping: items) { item in
-                        item.location.isEmpty ? (chinese ? "其他收藏" : "Saved") : item.location
-                    }
-                    let keys = grouped.keys.sorted()
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(keys, id: \.self) { groupKey in
-                            let groupItems = grouped[groupKey] ?? []
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 6) {
-                                    Text(groupKey)
-                                        .font(.system(.subheadline, design: .rounded, weight: .bold))
-                                        .foregroundStyle(palette.ink)
-                                    Text("\(groupItems.count)")
-                                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                                        .foregroundStyle(palette.muted)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(palette.surface.opacity(0.85), in: Capsule())
-                                }
-                                .padding(.horizontal, 12)
-
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(alignment: .top, spacing: 12) {
-                                        ForEach(Array(groupItems.enumerated()), id: \.element.id) { idx, item in
-                                            frame(item, index: idx)
-                                                .frame(width: 118)
-                                        }
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4)
-                                }
-                            }
+                LazyVStack(alignment: .leading, spacing: 28) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20),
+                                             count: singleColumn ? 1 : 2), alignment: .leading, spacing: 22) {
+                        ForEach(layout.items) { item in
+                            frame(item, index: SavedGalleryLayout.frameSeed(for: item.id),
+                                  torchOnPhoto: target?.id == item.id)
                         }
                     }
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
-                } else {
-                    HStack(alignment: .top, spacing: 22) {
-                        ForEach(0..<(singleColumn ? 1 : 2), id: \.self) { column in
-                            LazyVStack(spacing: 14) {
-                                ForEach(Array(items.enumerated()).filter { singleColumn || $0.offset % 2 == column }, id: \.element.id) { index, item in
-                                    frame(item, index: index)
-                                }
-                            }.frame(maxWidth: .infinity)
-                            .padding(.top, column == 1 ? 18 : 0)
-                        }
-                    }
-                    .padding(.horizontal, 12).padding(.trailing, singleColumn ? 0 : 30)
-                    .padding(.top, 4).padding(.bottom, 12)
                 }
+                .padding(.horizontal, 4).padding(.top, 8).padding(.bottom, 20)
             }
             .onGeometryChange(for: CGRect.self) { geometry in
                 geometry.frame(in: .named("saved.gallery"))
@@ -112,19 +110,22 @@ struct SavedGalleryWall<Photo: View>: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .top) {
+                if drawsBackdrop {
                 LinearGradient(colors: [palette.canvas, palette.canvas.opacity(0)], startPoint: .top, endPoint: .bottom)
                     .frame(height: 16).allowsHitTesting(false)
+                }
             }
             .overlay(alignment: .bottom) {
+                if drawsBackdrop {
                 LinearGradient(colors: [palette.canvas.opacity(0), palette.canvas], startPoint: .top, endPoint: .bottom)
                     .frame(height: 16).allowsHitTesting(false)
+                }
             }
 
             HStack(alignment: .bottom, spacing: 8) {
                 torchControl
-                Text(spotlightTitle ?? (lightsOn
-                    ? (chinese ? "你的私人收藏館" : "Your private collection")
-                    : (chinese ? "點照片，照亮並打開地點" : "Tap a picture to light it and open the place")))
+                if !typeSize.isAccessibilitySize {
+                Text(target?.title ?? (chinese ? "畫燈記錄去過的地方。拖動手電筒，看看下一站。" : "Picture lights mark visits. Drag the flashlight to explore your next stop."))
                     .font(.system(.caption, design: .rounded, weight: .semibold))
                     .foregroundStyle(palette.ink)
                     .lineLimit(2)
@@ -139,60 +140,63 @@ struct SavedGalleryWall<Photo: View>: View {
                             .fill(palette.pink)
                             .offset(x: 3, y: 3)
                     )
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 8)
                     .contentTransition(.opacity)
+                }
                 Spacer(minLength: 0)
             }.padding(.top, 8).padding(.bottom, 4)
 
         }
         .background {
-            UpstairsNightSkyBackdrop()
+            if drawsBackdrop { SavedGalleryBackdrop(palette: palette) }
         }
         .environment(\.colorScheme, .dark)
         .coordinateSpace(name: "saved.gallery")
         .onPreferenceChange(GalleryFrameBounds.self) { bounds = $0 }
         .onPreferenceChange(GalleryTorchOrigin.self) { torchOrigin = $0 }
-        .overlay { if !lightsOn, let spotlight, !reduceMotion { beam(to: spotlight).allowsHitTesting(false) } }
-        .onChange(of: lightsOn) { _, _ in
-            // Header switch and pull cord share one room state and reset behavior.
-            revealed.removeAll()
-            spotlight = nil
-            activeFrame = nil
+        .overlay { if let spotlight, !reduceMotion { beam(to: spotlight).allowsHitTesting(false) } }
+        .onChange(of: torchFocused) { _, focused in
+            if !focused { accessibleTarget = nil }
         }
-        .onChange(of: items.map(\.id)) { _, ids in
-            revealed.formIntersection(ids)
-            bounds = bounds.filter { ids.contains($0.key) }
-            spotlight = nil
-            activeFrame = nil
-        }
+        .onChange(of: items.map(\.id)) { _, _ in accessibleTarget = nil }
+        .onDisappear { accessibleTarget = nil }
     }
 
-    private func frame(_ item: SavedGalleryItem, index: Int) -> some View {
-        let illuminated = lightsOn || item.markedVisited || activeFrame == item.id || revealed.contains(item.id)
+    private func frame(_ item: SavedGalleryItem, index: Int, torchOnPhoto: Bool) -> some View {
+        let illuminated = item.markedVisited
         let ratio: CGFloat = index % 5 == 4 ? 1.35 : (index % 2 == 0 ? 0.76 : 0.84)
         let style = index % 3
         let tilt: Double = style == 2 ? (index % 2 == 0 ? -1.4 : 1.4) : 0
         return Button {
-            if !lightsOn {
-                // One tap aims the light and opens the place; no second tap or delay.
-                activeFrame = item.id
-                revealed.insert(item.id)
-                if let rect = bounds[item.id] {
-                    spotlight = CGPoint(x: rect.midX, y: rect.midY)
-                }
-            }
             onOpen(item.id)
         } label: {
             VStack(spacing: 4) {
-                GalleryPictureLight(lit: illuminated || activeFrame == item.id, palette: palette)
+                GalleryPictureLight(lit: item.markedVisited, palette: palette)
                     .frame(width: 44, height: 14).accessibilityHidden(true)
                 Color.clear.aspectRatio(ratio, contentMode: .fit)
                     .overlay {
                         if item.photoURL != nil {
+                            GeometryReader { geometry in
+                            // Constrain both copies before masking: scaled-to-fill images
+                            // may otherwise propose a wider coordinate space than the frame.
                             photo(item)
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                                .clipped()
                                 .saturation(illuminated ? 1 : 0)
-                                .brightness(!lightsOn && illuminated ? 0.08 : 0)
+                                .brightness(illuminated ? 0.08 : 0)
                                 .opacity(illuminated ? 1 : 0.32)
+                                .overlay {
+                                    if !illuminated, torchOnPhoto, let spotlight, let rect = bounds[item.id] {
+                                        photo(item)
+                                            .frame(width: geometry.size.width, height: geometry.size.height)
+                                            .clipped()
+                                            .mask {
+                                                Circle().frame(width: 84, height: 84)
+                                                    .position(x: spotlight.x - rect.minX, y: spotlight.y - rect.minY)
+                                            }
+                                    }
+                                }
+                            }
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: item.symbol).font(.title3)
@@ -201,7 +205,7 @@ struct SavedGalleryWall<Photo: View>: View {
                         }
                     }
                     .overlay(alignment: .top) {
-                        if !lightsOn && illuminated {
+                        if illuminated {
                             LinearGradient(
                                 colors: [Color(red: 1.0, green: 0.86, blue: 0.44).opacity(0.30), .clear],
                                 startPoint: .top,
@@ -211,23 +215,27 @@ struct SavedGalleryWall<Photo: View>: View {
                         }
                     }
                     .clipShape(GalleryFrameShape(style: style))
+                    .background(GeometryReader { geometry in
+                        Color.clear.preference(key: GalleryFrameBounds.self,
+                                               value: [item.id: geometry.frame(in: .named("saved.gallery"))])
+                    })
                     .padding(10)
                     .background(palette.surface, in: GalleryFrameShape(style: style))
                     .overlay {
-                        GalleryFrame(style: style, lit: illuminated, palette: palette)
+                        GalleryFrame(style: style, lit: item.markedVisited, palette: palette)
                             .opacity(illuminated ? 1 : 0.35)
                             .allowsHitTesting(false)
                     }
                     .shadow(
-                        color: !lightsOn && illuminated
+                        color: item.markedVisited
                             ? Color(red: 1.0, green: 0.84, blue: 0.42).opacity(0.32)
                             : palette.ink.opacity(0.14),
-                        radius: !lightsOn && illuminated ? 10 : 3,
+                        radius: item.markedVisited ? 10 : 3,
                         x: 2, y: 3
                     )
                     .rotationEffect(.degrees(tilt))
-                Text(item.title).font(.caption2.weight(.medium))
-                    .foregroundStyle(palette.ink).lineLimit(singleColumn ? nil : 1)
+                Text(item.title).font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .foregroundStyle(palette.ink).lineLimit(singleColumn ? nil : 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let badge = item.consensusBadge, !badge.isEmpty {
                     HStack(spacing: 3) {
@@ -243,7 +251,16 @@ struct SavedGalleryWall<Photo: View>: View {
                     .background(Color(red: 0.10, green: 0.28, blue: 0.20).opacity(0.92), in: Capsule())
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if singleColumn {
+                Label(
+                    item.markedVisited
+                        ? (chinese ? "標記去過" : "Marked visited")
+                        : (chinese ? "尚未造訪" : "Not visited"),
+                    systemImage: item.markedVisited ? "checkmark.circle.fill" : "circle"
+                )
+                .font(.caption2)
+                .foregroundStyle(palette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !item.location.isEmpty {
                     Text(item.location).font(.caption).foregroundStyle(palette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -253,92 +270,27 @@ struct SavedGalleryWall<Photo: View>: View {
                 }
             }
             .frame(maxWidth: singleColumn ? 220 : .infinity)
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: GalleryFrameBounds.self,
-                                       value: [item.id: geometry.frame(in: .named("saved.gallery"))])
-            })
             .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: illuminated)
             .contentShape(Rectangle())
         }
         .buttonStyle(GalleryPressStyle(reduceMotion: reduceMotion))
         .accessibilityIdentifier("live.library.place.\(item.id.uuidString)")
         .accessibilityLabel([item.title, item.location, item.photoKindLabel,
-                             item.markedVisited ? (chinese ? "標記去過" : "Marked visited") : nil]
+                             item.markedVisited ? (chinese ? "標記去過" : "Marked visited")
+                                : (chinese ? "尚未造訪" : "Not visited")]
             .compactMap { $0 }.joined(separator: chinese ? "，" : ", "))
         .accessibilityValue(illuminated ? "Illuminated" : "Dim")
-        .accessibilityHint(lightsOn
-            ? (chinese ? "開啟地點詳細資訊" : "Open place details")
-            : (chinese ? "照亮並開啟地點詳細資訊" : "Illuminate and open place details"))
+        .accessibilityHint(chinese ? "開啟地點詳細資訊" : "Open place details")
         .contextMenu {
             if let credit = item.photoCredit, let source = item.photoSource { Link(credit, destination: source) }
         }
     }
 
-    private var bulbControl: some View {
-        Button(action: toggleLights) {
-            ZStack {
-                Circle()
-                    .fill(lightsOn ? palette.surface : Color(red: 1.0, green: 0.84, blue: 0.42))
-                    .frame(width: 36, height: 36)
-                    .overlay(Circle().stroke(palette.ink.opacity(0.85), lineWidth: 2))
-                    .shadow(
-                        color: lightsOn ? .clear : Color(red: 1.0, green: 0.84, blue: 0.42).opacity(0.55),
-                        radius: 8
-                    )
-                Image(systemName: lightsOn ? "lightbulb" : "lightbulb.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(lightsOn ? palette.ink : Color(red: 0.14, green: 0.09, blue: 0.21))
-            }
-            .frame(width: 44, height: 44)
-        }
-        .buttonStyle(GalleryPressStyle(reduceMotion: reduceMotion))
-        .accessibilityLabel(chinese ? "拉燈開關" : "Gallery light switch")
-        .accessibilityValue(lightsOn ? "On" : "Off")
-        .accessibilityIdentifier("gallery.bulb")
-    }
-
-    // Own a stable hit area outside the button and measure movement in the gallery,
-    // not in the handle that is itself moving under the finger.
-    private var pullCordControl: some View {
-        let warmBulb = Color(red: 1.0, green: 0.84, blue: 0.42)
-        return ZStack(alignment: .top) {
-            cord.allowsHitTesting(false)
-            VStack(spacing: 0) {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(palette.ink.opacity(0.75))
-                    .frame(width: 7, height: 5)
-                Image(systemName: "drop.fill")
-                    .font(.system(size: 15))
-                    .rotationEffect(.degrees(180))
-                    .foregroundStyle(lightsOn ? palette.pink : warmBulb)
-                    .shadow(color: (lightsOn ? palette.accent : warmBulb).opacity(lightsOn ? 0.25 : 0.75), radius: lightsOn ? 3 : 8)
-            }
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-            .offset(x: cordDrag.width, y: 90 + cordDrag.height)
-            .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("saved.gallery"))
-                .updating($cordDrag) { value, state, transaction in
-                    transaction.animation = nil
-                    state = CGSize(width: max(-35, min(20, value.translation.width)),
-                                   height: max(0, min(90, value.translation.height)))
-                }
-                .onEnded { value in
-                    if value.translation.height > 28 { toggleLights() }
-                })
-            .accessibilityHidden(true)
-        }
-        .frame(width: 44, height: 224, alignment: .top)
-        .animation(spring, value: cordDrag == .zero)
-    }
-    private var cord: some View {
-        GalleryCord(displacement: cordDrag)
-        .stroke(palette.muted.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-        .accessibilityHidden(true)
-    }
     private var torchControl: some View {
         Image("GalleryGuide")
             .resizable().scaledToFit()
-            .frame(width: 98, height: 146)
-            .opacity(lightsOn || spotlight != nil ? 1 : 0.62)
+            .frame(width: 64, height: 94)
+            .opacity(spotlight != nil ? 1 : 0.62)
             .background(GeometryReader { geometry in
                 let rect = geometry.frame(in: .named("saved.gallery"))
                 // The illustration's flashlight lens is 80% across and 16% down.
@@ -349,38 +301,22 @@ struct SavedGalleryWall<Photo: View>: View {
 
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("saved.gallery"))
-                .onChanged { value in
-                    guard !lightsOn else { return }
-                    // Lazy stacks also report offscreen frame bounds. Only the visible
-                    // wall can receive light; the guide/footer is not a hidden photo.
-                    guard wallViewport.contains(value.location) else {
-                        if let activeFrame { revealed.insert(activeFrame) }
-                        activeFrame = nil
-                        spotlight = nil
-                        return
-                    }
-                    spotlight = value.location
-                    let hit = items.first { bounds[$0.id]?.contains(value.location) == true }?.id
-                    if activeFrame != hit {
-                        if let activeFrame { revealed.insert(activeFrame) }
-                        activeFrame = hit
-                    }
-                }
-                .onEnded { _ in
-                    withAnimation(spring) {
-                        if let activeFrame { revealed.insert(activeFrame) }
-                        activeFrame = nil
-                        spotlight = nil
-                    }
-                })
+                .updating($dragPoint) { value, point, _ in point = value.location })
             .accessibilityLabel(chinese ? "小女孩的手電筒" : "Gallery guide flashlight")
-            .accessibilityHint(lightsOn
-                ? (chinese ? "先用右上角開關關燈，再照亮收藏" : "Turn off the top-right light switch to explore")
-                : (chinese ? "拖向照片照亮收藏；點兩下照亮下一個地方" : "Drag toward a photo, or double tap to illuminate the next place"))
+            .accessibilityHint(chinese ? "點兩下暫時照看下一張照片，移開焦點後恢復；不會標記去過" : "Double tap to explore the next photo while focused. This does not mark it visited.")
+            .accessibilityValue(torchTarget?.title ?? "")
             .accessibilityAddTraits(.isButton)
+            .accessibilityFocused($torchFocused)
             .accessibilityAction {
-                guard !lightsOn else { return }
-                if let next = items.first(where: { !revealed.contains($0.id) }) { revealed.insert(next.id) }
+                let visible = items.filter { item in
+                    guard let rect = bounds[item.id] else { return false }
+                    return !rect.intersection(wallViewport).isEmpty
+                }
+                if let index = visible.firstIndex(where: { $0.id == accessibleTarget }) {
+                    accessibleTarget = visible.dropFirst(index + 1).first?.id
+                } else {
+                    accessibleTarget = visible.first?.id
+                }
             }
             .accessibilityIdentifier("gallery.torch")
     }
@@ -408,30 +344,6 @@ struct SavedGalleryWall<Photo: View>: View {
             }
         }.accessibilityHidden(true)
     }
-    private func toggleLights() {
-        // Avoid crossfading preferredColorScheme trees and ghosting text.
-        lightsOn.toggle()
-        revealed.removeAll()
-        spotlight = nil
-        activeFrame = nil
-    }
-}
-
-/// The curve participates in the same spring as the pull handle; a raw Path
-/// would snap back while the handle animates.
-nonisolated private struct GalleryCord: Shape {
-    var displacement: CGSize
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(displacement.width, displacement.height) }
-        set { displacement = CGSize(width: newValue.first, height: newValue.second) }
-    }
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: 22, y: 0))
-        path.addQuadCurve(to: CGPoint(x: 22 + displacement.width, y: 92 + displacement.height),
-                         control: CGPoint(x: 22 + displacement.width * 0.15, y: 54))
-        return path
-    }
 }
 
 nonisolated private struct GalleryTorchOrigin: PreferenceKey {
@@ -455,11 +367,13 @@ private struct GalleryPressStyle: ButtonStyle {
     }
 }
 
-private struct UpstairsNightSkyBackdrop: View {
+struct SavedGalleryBackdrop: View {
+    let palette: SavedGalleryPalette
+
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(red: 0.06, green: 0.09, blue: 0.18), Color(red: 0.11, green: 0.13, blue: 0.27)],
+                colors: [palette.canvas, palette.surface],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -482,7 +396,7 @@ private struct UpstairsNightSkyBackdrop: View {
                     var moon = Path(ellipseIn: CGRect(x: mx - 11, y: my - 11, width: 22, height: 22))
                     ctx.fill(moon, with: .color(starColor.opacity(0.9)))
                     moon = Path(ellipseIn: CGRect(x: mx - 5, y: my - 14, width: 20, height: 20))
-                    ctx.fill(moon, with: .color(Color(red: 0.07, green: 0.10, blue: 0.20)))
+                    ctx.fill(moon, with: .color(palette.canvas))
                 }
             }
             .allowsHitTesting(false)

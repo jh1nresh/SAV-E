@@ -977,7 +977,8 @@ private struct AuthenticatedRootView: View {
         await accountGate.resetDeviceBinding(
             sessionGeneration: sessionGeneration,
             sessionOrigin: sessionOrigin,
-            reviewerDemo: authService.isReviewerDemo
+            reviewerDemo: authService.isReviewerDemo,
+            currentUserId: authService.currentUserId
         )
     }
 
@@ -1031,7 +1032,8 @@ private struct AuthenticatedRootView: View {
         await accountGate.verify(
             sessionGeneration: sessionGeneration,
             sessionOrigin: sessionOrigin,
-            reviewerDemo: authService.isReviewerDemo
+            reviewerDemo: authService.isReviewerDemo,
+            currentUserId: authService.currentUserId
         )
     }
 
@@ -1150,6 +1152,18 @@ private struct AccountGateTaskID: Hashable {
     let origin: AccountSessionOrigin
 }
 
+private enum AuthEditsPalette {
+    static let canvas = Color.white
+    static let field = Color(hex: "F2F2F5")
+    static let pill = Color(hex: "EBEBEF")
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "6E6E73")
+    static let hairline = Color.black.opacity(0.08)
+    static let divider = Color(hex: "E5E5EA")
+    static let blushFill = Color(hex: "FCDDEA")
+    static let blushInk = Color(hex: "4F43B9")
+}
+
 private struct AccountAccessView: View {
     let icon: String
     let title: String
@@ -1168,56 +1182,53 @@ private struct AccountAccessView: View {
 
     var body: some View {
         ZStack {
-            SaveDottedBackground()
+            AuthEditsPalette.canvas
                 .ignoresSafeArea()
 
             VStack(spacing: 22) {
                 Image(systemName: icon)
-                    .font(.system(size: 42, weight: .bold))
-                    .foregroundColor(.saveInk)
-                    .frame(width: 82, height: 82)
-                    .background(Color.saveHoney.opacity(0.58))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.saveNotebookLine, lineWidth: 1.4))
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(AuthEditsPalette.ink)
+                    .frame(width: 72, height: 72)
+                    .background(AuthEditsPalette.field, in: Circle())
+                    .overlay(Circle().stroke(AuthEditsPalette.hairline, lineWidth: 0.75))
 
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     Text(title)
-                        .font(.title2.weight(.bold))
-                        .foregroundColor(.saveInk)
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(AuthEditsPalette.ink)
                         .multilineTextAlignment(.center)
                     Text(message)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundColor(.saveMutedText)
+                        .font(.system(size: 15))
+                        .foregroundStyle(AuthEditsPalette.muted)
                         .multilineTextAlignment(.center)
                         .lineSpacing(3)
                 }
 
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Button(primaryTitle) {
                         run(primaryAction)
                     }
-                    .font(.headline)
-                    .foregroundColor(.saveNotebookPage)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(Color.saveInk)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(height: 50)
+                    .background(AuthEditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityIdentifier(primaryAccessibilityID)
 
                     if let secondaryTitle, let secondaryAction {
                         Button(secondaryTitle) {
                             run(secondaryAction)
                         }
-                        .font(.headline)
-                        .foregroundColor(.saveInk)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(AuthEditsPalette.ink)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .background(Color.saveNotebookPage)
+                        .frame(height: 50)
+                        .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(Color.saveNotebookLine, lineWidth: 1.4)
+                                .stroke(AuthEditsPalette.hairline, lineWidth: 0.5)
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .accessibilityIdentifier(secondaryAccessibilityID ?? "")
                     }
 
@@ -1225,23 +1236,25 @@ private struct AccountAccessView: View {
                         Button(tertiaryTitle) {
                             tertiaryAction()
                         }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.saveMutedText)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(AuthEditsPalette.muted)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
                         .accessibilityIdentifier(tertiaryAccessibilityID ?? "")
                     }
                 }
+                .buttonStyle(.plain)
                 .disabled(isWorking)
 
                 if isWorking {
                     ProgressView()
-                        .tint(.saveInk)
+                        .tint(AuthEditsPalette.ink)
                 }
             }
             .padding(24)
-            .frame(maxWidth: 430)
+            .frame(maxWidth: 420)
         }
+        .preferredColorScheme(.light)
     }
 
     private func run(_ action: @escaping () async -> Void) {
@@ -1267,14 +1280,14 @@ struct AuthLoadingView: View {
 #if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
         GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 8) {
+                VStack(spacing: 14) {
                     SaveInkEntryBrand(usesBrandTint: true)
                     Group {
                         if showsOpeningAnimation {
                             SavvyOriginalOpening(startedAt: openingStartedAt)
                         } else {
                             ProgressView()
-                                .tint(SaveBrandUI.ink)
+                                .tint(AuthEditsPalette.ink)
                                 .accessibilityLabel(languageSettings.text(.opening))
                         }
                     }
@@ -1285,8 +1298,9 @@ struct AuthLoadingView: View {
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }.clipped()
         }
-        .foregroundStyle(SaveBrandUI.ink)
-        .background(SaveBrandUI.canvas.ignoresSafeArea())
+        .foregroundStyle(AuthEditsPalette.ink)
+        .background(AuthEditsPalette.canvas.ignoresSafeArea())
+        .preferredColorScheme(.light)
 #else
         originalLoading
 #endif
@@ -1299,10 +1313,10 @@ struct AuthLoadingView: View {
                     SaveInkEntryBrand()
                     HStack(spacing: 12) {
                         ProgressView()
-                            .tint(SaveInkPalette.ink)
+                            .tint(AuthEditsPalette.ink)
                             .accessibilityHidden(true)
                         Text(languageSettings.text(.opening))
-                            .font(SaveInkType.secondaryButton)
+                            .font(.system(size: 16, weight: .semibold))
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(languageSettings.text(.opening))
@@ -1311,8 +1325,8 @@ struct AuthLoadingView: View {
                         english: "Just a moment.",
                         traditionalChinese: "稍等一下，就好。"
                     ))
-                    .font(SaveInkType.body)
-                    .foregroundStyle(SaveInkPalette.inkSub)
+                    .font(.system(size: 15))
+                    .foregroundStyle(AuthEditsPalette.muted)
                 }
                 .frame(maxWidth: 390, alignment: .leading)
                 .padding(24)
@@ -1320,8 +1334,8 @@ struct AuthLoadingView: View {
             }
             .clipped()
         }
-        .foregroundStyle(SaveInkPalette.ink)
-        .background(SaveInkPalette.paper.ignoresSafeArea())
+        .foregroundStyle(AuthEditsPalette.ink)
+        .background(AuthEditsPalette.canvas.ignoresSafeArea())
         .preferredColorScheme(.light)
     }
 }
@@ -1330,14 +1344,25 @@ private struct SaveInkEntryBrand: View {
     var usesBrandTint = false
 
     var body: some View {
-        Image("SavvyWordmark")
-            .renderingMode(usesBrandTint ? .template : .original)
-            .resizable()
-            .foregroundStyle(SaveBrandUI.brand)
-            .scaledToFit()
-            .frame(width: 164)
-            .accessibilityLabel("Savvy")
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().fill(AuthEditsPalette.blushFill)
+                Text("S")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(AuthEditsPalette.blushInk)
+            }
+            .frame(width: 38, height: 38)
+            .overlay(Circle().stroke(AuthEditsPalette.blushInk.opacity(0.14), lineWidth: 0.75))
+            .accessibilityHidden(true)
+
+            Text("Savvy")
+                .font(.system(size: 26, weight: .bold))
+                .tracking(-0.4)
+                .foregroundStyle(AuthEditsPalette.ink)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Savvy")
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1373,15 +1398,17 @@ struct SignInView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if focusedActionID == nil {
                         SaveInkEntryBrand()
-                            .padding(.bottom, 28)
+                            .padding(.top, 20)
+                            .padding(.bottom, 32)
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text(showEmailCode
                             ? languageSettings.localized(english: "Enter your code", traditionalChinese: "輸入驗證碼")
                             : languageSettings.localized(english: "Sign in to Savvy", traditionalChinese: "登入 Savvy"))
-                            .font(SaveInkType.subpageTitle)
-                            .foregroundStyle(SaveInkPalette.ink)
+                            .font(.system(size: 28, weight: .bold))
+                            .tracking(-0.4)
+                            .foregroundStyle(AuthEditsPalette.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("signin.title")
                         if !showEmailCode && focusedActionID == nil {
@@ -1389,14 +1416,14 @@ struct SignInView: View {
                                 english: "Keep the places you want to visit.",
                                 traditionalChinese: "把想去的地方，留在自己的手帳裡。"
                             ))
-                            .font(SaveInkType.body)
-                            .foregroundStyle(SaveInkPalette.inkSub)
+                            .font(.system(size: 15))
+                            .foregroundStyle(AuthEditsPalette.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 26)
 
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         if !showEmailCode && focusedActionID == nil {
                             appleSignInButton
                             googleSignInButton
@@ -1412,23 +1439,23 @@ struct SignInView: View {
                             showEmailCode = false
                         } label: {
                             Text(languageSettings.localized(english: "Back to sign-in options", traditionalChinese: "返回登入選項"))
-                                .font(SaveInkType.body)
-                                .foregroundStyle(SaveInkPalette.inkSub)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(AuthEditsPalette.muted)
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }
                         .buttonStyle(.plain)
                         .disabled(isLoading)
-                        .padding(.top, 12)
+                        .padding(.top, 10)
                         .accessibilityIdentifier("signin.backToOptions")
                     }
 
                     if isLoading {
                         HStack(spacing: 10) {
-                            ProgressView().tint(SaveInkPalette.ink)
+                            ProgressView().tint(AuthEditsPalette.ink)
                             Text(signingInLabel)
-                            .font(SaveInkType.aux)
+                                .font(.system(size: 14))
                         }
-                        .foregroundStyle(SaveInkPalette.inkSub)
+                        .foregroundStyle(AuthEditsPalette.muted)
                         .padding(.top, 16)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("signin.loading")
@@ -1453,8 +1480,9 @@ struct SignInView: View {
                 }
             }
         }
-        .background(SaveInkPalette.paper.ignoresSafeArea())
+        .background(AuthEditsPalette.canvas.ignoresSafeArea())
         .preferredColorScheme(.light)
+        .tint(AuthEditsPalette.ink)
         .onChange(of: isLoading) { _, loading in
             if loading {
                 UIAccessibility.post(notification: .announcement, argument: signingInLabel)
@@ -1503,8 +1531,8 @@ struct SignInView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frame(height: 50)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityIdentifier("signin.apple")
     }
 
@@ -1520,24 +1548,21 @@ struct SignInView: View {
         }) {
             HStack(spacing: 10) {
                 Image(systemName: "g.circle.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(SaveInkPalette.ink)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(AuthEditsPalette.ink)
                 Text(languageSettings.text(.continueWithGoogle))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(SaveInkType.secondaryButton)
-            .foregroundStyle(SaveInkPalette.ink)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(AuthEditsPalette.ink)
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .background(
-                SaveInkRoughRoundedRect(cornerRadius: 20, seed: 511)
-                    .fill(SaveInkPalette.card)
-            )
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                SaveInkRoughRoundedRect(cornerRadius: 20, seed: 511)
-                    .stroke(SaveInkPalette.ink, lineWidth: 2)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AuthEditsPalette.hairline, lineWidth: 0.5)
             )
         }
         .buttonStyle(.plain)
@@ -1545,22 +1570,23 @@ struct SignInView: View {
     }
 
     private var emailSignInSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             if !showEmailCode && focusedActionID == nil {
                 HStack(spacing: 10) {
                     Rectangle()
-                        .fill(SaveInkPalette.emptyLine)
-                        .frame(height: 1)
+                        .fill(AuthEditsPalette.divider)
+                        .frame(height: 0.75)
                     Text(languageSettings.text(.orUseEmail))
-                        .font(SaveInkType.aux)
-                        .foregroundStyle(SaveInkPalette.inkSub)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(AuthEditsPalette.muted)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
                     Rectangle()
-                        .fill(SaveInkPalette.emptyLine)
-                        .frame(height: 1)
+                        .fill(AuthEditsPalette.divider)
+                        .frame(height: 0.75)
                 }
+                .padding(.vertical, 6)
             }
 
             if !showEmailCode {
@@ -1600,8 +1626,8 @@ struct SignInView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .font(SaveInkType.aux)
-                .foregroundStyle(SaveInkPalette.inkSub)
+                .font(.system(size: 13))
+                .foregroundStyle(AuthEditsPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("signin.codeHint")
@@ -1663,15 +1689,15 @@ private struct SignInInputRow: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(SaveInkPalette.inkSub))
-                .font(SaveInkType.secondaryButton)
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(AuthEditsPalette.muted))
+                .font(.system(size: 16))
                 .keyboardType(keyboardType)
                 .textContentType(keyboardType == .emailAddress ? .emailAddress : .oneTimeCode)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.done)
-                .foregroundStyle(SaveInkPalette.ink)
+                .foregroundStyle(AuthEditsPalette.ink)
                 .accessibilityLabel(placeholder)
                 .accessibilityIdentifier(fieldAccessibilityID)
                 .focused($isFocused)
@@ -1680,16 +1706,13 @@ private struct SignInInputRow: View {
                 }
                 .onSubmit { isFocused = false }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(minHeight: 56)
-                .background {
-                    SaveInkRoughRoundedRect(cornerRadius: 18, seed: 512)
-                        .fill(SaveInkPalette.card)
-                }
-                .overlay {
-                    SaveInkRoughRoundedRect(cornerRadius: 18, seed: 512)
-                        .stroke(SaveInkPalette.ink, lineWidth: 2)
-                }
+                .padding(.vertical, 12)
+                .frame(minHeight: 50)
+                .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(AuthEditsPalette.hairline, lineWidth: 0.5)
+                )
                 .toolbar {
                     ToolbarItemGroup(placement: .keyboard) {
                         Spacer()
@@ -1705,20 +1728,15 @@ private struct SignInInputRow: View {
                 action()
             } label: {
                 Text(buttonTitle)
-                    .font(SaveInkType.secondaryButton)
-                    .foregroundStyle(isDisabled ? SaveInkPalette.inkSub : SaveInkPalette.ink)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isDisabled ? AuthEditsPalette.muted : Color.white)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 50)
                     .padding(.horizontal, 16)
-                    .background {
-                        SaveInkRoughRoundedRect(cornerRadius: 24, seed: 513)
-                            .fill(isDisabled ? SaveInkPalette.unverifiedFill : SaveInkPalette.card)
-                    }
-                    .overlay {
-                        SaveInkRoughRoundedRect(cornerRadius: 24, seed: 513)
-                            .stroke(isDisabled ? SaveInkPalette.emptyLine : SaveInkPalette.ink, lineWidth: 2)
-                    }
+                    .background(
+                        isDisabled ? AuthEditsPalette.pill : AuthEditsPalette.ink,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(buttonAccessibilityID)

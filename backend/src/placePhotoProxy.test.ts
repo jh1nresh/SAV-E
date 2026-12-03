@@ -1,0 +1,1247 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import {
+  clampPhotoMaxWidth,
+  createPlacePhotoProxyRateLimiter,
+  createPlacePhotoResolveRateLimiter,
+  executePlacePhotoProxy,
+  executePlacePhotoResolve,
+  isInsideMainlandChinaCoords,
+  isValidGooglePhotoRef,
+  PLACE_PHOTO_MAX_WIDTH,
+  PLACE_PHOTO_MIN_WIDTH,
+  PlacePhotoResolveCache,
+  resolvePublicApiOrigin,
+} from "./placePhotoProxy.js";
+
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state |= 0;
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test("property: isValidGooglePhotoRef accepts widened v1 (<=1200) and legacy:<token> refs while rejecting path traversal, query injection, SSRF URLs across 100+ adversarial inputs", () => {
+  const validRefs = [
+    "places/ChIJN1t_tDeuEmsRUsoyG83frY4/photos/AUGGfZk123_abc-DEF",
+    "places/abc123/photos/photo_01-AZ",
+    "places/ChIJ123/photos/" + "a".repeat(520),
+    "places/ChIJ123/photos/" + "a".repeat(1200),
+    "legacy:AZose0_1234567890-abcdef",
+    "legacy:" + "B".repeat(1200),
+  ];
+  for (const ref of validRefs) {
+    assert.equal(isValidGooglePhotoRef(ref), true, `expected valid ref: ${ref.slice(0, 64)}`);
+  }
+
+  const adversarial = [
+    "",
+    "https://169.254.169.254/latest/meta-data",
+    "places/../etc/passwd",
+    "places/ChIJ123/photos/abc?key=stolen",
+    "places/ChIJ123/photos/abc#frag",
+    "places/ChIJ123/photos/abc/../../other",
+    "places/ChIJ123/photos/abc%2F..%2F",
+    "places/ChIJ123/photos/a b",
+    "places//photos/abc",
+    "places/ChIJ123/photos/",
+    "http://localhost:8080/admin",
+    "places/ChIJ123/photos/" + "a".repeat(1201),
+    "legacy:",
+    "legacy:short",
+    "legacy:" + "a".repeat(1201),
+    "legacy:abc123456789&key=evil",
+    "legacy:abc123456789/../../etc/passwd",
+    "legacy:abc:def123456789",
+    "legacy:http://169.254.169.254",
+  ];
+  for (const bad of adversarial) {
+    assert.equal(isValidGooglePhotoRef(bad), false, `must reject adversarial ref: ${bad.slice(0, 64)}`);
+  }
+
+  const rng = mulberry32(20261203);
+  const badChars = ["/", ".", "?", "#", "&", "@", ":", "%", " ", "\\", "\n"];
+  for (let i = 0; i < 100; i += 1) {
+    const ch = badChars[Math.floor(rng() * badChars.length)]!;
+    const injectedV1 = `places/ChIJ${i}/photos/abc${ch}def`;
+    const injectedLegacy = `legacy:token12345${ch}67890`;
+    assert.equal(isValidGooglePhotoRef(injectedV1), false, `must reject injected v1 char ${JSON.stringify(ch)}`);
+    assert.equal(isValidGooglePhotoRef(injectedLegacy), false, `must reject injected legacy char ${JSON.stringify(ch)}`);
+  }
+});
+
+test("property: clampPhotoMaxWidth always clamps valid numeric widths into [200, 1200] and rejects non-numeric strings", () => {
+  assert.equal(clampPhotoMaxWidth(null), 800);
+  assert.equal(clampPhotoMaxWidth(undefined), 800);
+  assert.equal(clampPhotoMaxWidth(""), 800);
+  assert.equal(clampPhotoMaxWidth("50"), PLACE_PHOTO_MIN_WIDTH);
+  assert.equal(clampPhotoMaxWidth("-100"), PLACE_PHOTO_MIN_WIDTH);
+  assert.equal(clampPhotoMaxWidth("99999"), PLACE_PHOTO_MAX_WIDTH);
+  assert.equal(clampPhotoMaxWidth("640"), 640);
+
+  const rng = mulberry32(99123);
+  for (let i = 0; i < 100; i += 1) {
+    const input = Math.floor(rng() * 5_000) - 1_000;
+    const clamped = clampPhotoMaxWidth(String(input));
+    assert.ok(
+      clamped >= PLACE_PHOTO_MIN_WIDTH && clamped <= PLACE_PHOTO_MAX_WIDTH,
+      `out of bounds for ${input}: ${clamped}`,
+    );
+  }
+
+  for (const bad of ["abc", "800px", "800&foo=1", "NaN", "Infinity"]) {
+    assert.throws(() => clampPhotoMaxWidth(bad), /maxWidth/);
+  }
+});
+
+test("isInsideMainlandChinaCoords separates Shanghai/Beijing from Taipei/Hong Kong/Macau/Tokyo", () => {
+  assert.equal(isInsideMainlandChinaCoords(31.2359, 121.4867), true); // Shanghai
+  assert.equal(isInsideMainlandChinaCoords(39.9042, 116.4074), true); // Beijing
+  assert.equal(isInsideMainlandChinaCoords(25.0442, 121.5248), false); // Taipei
+  assert.equal(isInsideMainlandChinaCoords(22.28, 114.16), false); // Hong Kong
+  assert.equal(isInsideMainlandChinaCoords(22.2, 113.54), false); // Macau
+  assert.equal(isInsideMainlandChinaCoords(35.6762, 139.6503), false); // Tokyo
+});
+
+test("executePlacePhotoResolve routes Mainland China places to AMap first, upgrades http to https, and caches hits", async () => {
+  const fetchCalls: string[] = [];
+  const cache = new PlacePhotoResolveCache();
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    fetchCalls.push(url);
+    return Response.json({
+      status: "1",
+      info: "OK",
+      pois: [
+        {
+          id: "B00155LY3Z",
+          name: "大壺春（四川中路店）",
+          address: "上海市黄浦区四川中路136号",
+          location: "121.4867,31.2359",
+          type: "餐饮服务;中餐厅",
+          photos: [
+            { url: "http://evil.example/bad.jpg" },
+            { url: "http://store.is.autonavi.com/showpic/abc123.jpg" },
+          ],
+        },
+      ],
+    });
+  };
+
+  const req = {
+    name: "大壺春（四川中路店）",
+    address: "上海市黄浦区四川中路136号",
+    latitude: 31.2359,
+    longitude: 121.4867,
+    locationProvider: "amap",
+    providerPlaceId: "B00155LY3Z",
+  };
+  const env = {
+    AMAP_USAGE_AUTHORIZED: "true",
+    AMAP_WEB_SERVICE_KEY: "amap-key",
+    GOOGLE_PLACES_API_KEY: "google-key",
+  };
+
+  const first = await executePlacePhotoResolve(req, {
+    publicOrigin: "https://api.savvy.example",
+    env,
+    fetchImpl,
+    cache,
+  });
+  const second = await executePlacePhotoResolve(req, {
+    publicOrigin: "https://api.savvy.example",
+    env,
+    fetchImpl,
+    cache,
+  });
+
+  assert.equal(first.statusCode, 200);
+  assert.deepEqual(first.body, {
+    provider: "amap",
+    url: "https://store.is.autonavi.com/showpic/abc123.jpg",
+    photoUrls: ["https://store.is.autonavi.com/showpic/abc123.jpg"],
+    photos: [{ url: "https://store.is.autonavi.com/showpic/abc123.jpg" }],
+    requiresGoogleAttribution: false,
+    attribution: "AMap",
+  });
+  assert.deepEqual(second, first);
+  assert.equal(fetchCalls.length, 1, "second resolve call must hit LRU cache with 0 upstream calls");
+  assert.match(fetchCalls[0] ?? "", /restapi\.amap\.com\/v5\/place\/text/);
+  assert.match(fetchCalls[0] ?? "", /show_fields=photos/);
+});
+
+test("executePlacePhotoResolve routes Taipei/global places to Google Places v1 and returns proxied URL with attribution", async () => {
+  const calls: Array<{ url: string; method?: string }> = [];
+  const cache = new PlacePhotoResolveCache();
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, method: init?.method });
+    return Response.json({
+      photos: [
+        {
+          name: "places/ChIJ_taipei_fuhang/photos/AUGGfZphoto01",
+          authorAttributions: [{ displayName: "Taipei Diner" }],
+        },
+      ],
+    });
+  };
+
+  const result = await executePlacePhotoResolve(
+    {
+      name: "阜杭豆漿",
+      address: "台北市中正區忠孝東路一段108號",
+      latitude: 25.0442,
+      longitude: 121.5248,
+      googlePlaceId: "ChIJ_taipei_fuhang",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key", AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl,
+      cache,
+    },
+  );
+
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(result.body, {
+    provider: "google_places",
+    url: "https://api.savvy.example/v0/places/photo?ref=places%2FChIJ_taipei_fuhang%2Fphotos%2FAUGGfZphoto01&maxWidth=800",
+    photoUrls: [
+      "https://api.savvy.example/v0/places/photo?ref=places%2FChIJ_taipei_fuhang%2Fphotos%2FAUGGfZphoto01&maxWidth=800",
+    ],
+    photos: [
+      {
+        url: "https://api.savvy.example/v0/places/photo?ref=places%2FChIJ_taipei_fuhang%2Fphotos%2FAUGGfZphoto01&maxWidth=800",
+        authorName: "Taipei Diner",
+      },
+    ],
+    requiresGoogleAttribution: true,
+    attribution: "Google Maps",
+    authorName: "Taipei Diner",
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.url, "https://places.googleapis.com/v1/places/ChIJ_taipei_fuhang");
+});
+
+test("executePlacePhotoResolve falls back from AMap (no photo) to Google searchText and evicts LRU cache cleanly", async () => {
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("amap.com")) {
+      return Response.json({ status: "1", pois: [{ id: "B1", name: "蘭心", location: "121.46,31.22", photos: [] }] });
+    }
+    return Response.json({
+      places: [
+        {
+          id: "ChIJ_shanghai_lanxin",
+          photos: [{ name: "places/ChIJ_shanghai_lanxin/photos/photo_99" }],
+        },
+      ],
+    });
+  };
+
+  const tinyCache = new PlacePhotoResolveCache(2);
+  const res = await executePlacePhotoResolve(
+    { name: "蘭心餐廳", latitude: 31.22, longitude: 121.46 },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key", GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl,
+      cache: tinyCache,
+    },
+  );
+  assert.equal(res.statusCode, 200);
+  if (res.statusCode === 200) {
+    assert.equal(res.body.provider, "google_places");
+    assert.equal(res.body.requiresGoogleAttribution, true);
+  }
+  tinyCache.set("k2", null);
+  tinyCache.set("k3", null);
+  assert.equal(tinyCache.size, 2, "LRU cache must never exceed maxEntries");
+});
+
+test("executePlacePhotoResolve never substitutes another branch photo when providerPlaceId has no photo, and retries domestic AMap when international returns empty photos", async () => {
+  // 1. Exact providerPlaceId has empty photos while another branch has a photo -> must NOT borrow other branch's photo.
+  const branchRes = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      locationProvider: "amap",
+      providerPlaceId: "B_TARGET_BRANCH",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "domestic-key" },
+      fetchImpl: async () =>
+        Response.json({
+          status: "1",
+          pois: [
+            { id: "B_TARGET_BRANCH", name: "大壺春(目標分店)", location: "121.4867,31.2359", photos: [] },
+            {
+              id: "B_OTHER_BRANCH",
+              name: "大壺春(其他分店)",
+              location: "121.48,31.23",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/wrong-branch.jpg" }],
+            },
+          ],
+        }),
+    },
+  );
+  assert.equal(branchRes.statusCode, 404, "must not substitute another branch's photo when exact providerPlaceId has none");
+
+  // 2. International AMap returns matches with empty photos -> must retry domestic AMap (v5 show_fields=photos).
+  const hosts: string[] = [];
+  const retryRes = await executePlacePhotoResolve(
+    {
+      name: "大壺春（四川中路店）",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      locationProvider: "amap",
+      providerPlaceId: "B00155LY3Z",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {
+        AMAP_USAGE_AUTHORIZED: "true",
+        AMAP_INTERNATIONAL_WEB_SERVICE_KEY: "intl-key",
+        AMAP_WEB_SERVICE_KEY: "domestic-key",
+      },
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        hosts.push(url.hostname);
+        if (url.hostname === "sg-restapi.opnavi.com") {
+          return Response.json({
+            status: "1",
+            pois: [{ id: "B00155LY3Z", name: "大壺春", location: "121.4867,31.2359", photos: [] }],
+          });
+        }
+        return Response.json({
+          status: "1",
+          pois: [
+            {
+              id: "B00155LY3Z",
+              name: "大壺春",
+              location: "121.4867,31.2359",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/domestic-photo.jpg" }],
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.deepEqual(hosts, ["sg-restapi.opnavi.com", "restapi.amap.com"]);
+  assert.equal(retryRes.statusCode, 200);
+  if (retryRes.statusCode === 200) {
+    assert.equal(retryRes.body.provider, "amap");
+    assert.equal(retryRes.body.url, "https://store.is.autonavi.com/showpic/domestic-photo.jpg");
+  }
+});
+
+test("executePlacePhotoProxy follows validated googleusercontent redirect without leaking API key, blocks SSRF redirects and non-images", async () => {
+  const seenRequests: Array<{ url: string; hasApiKey: boolean }> = [];
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+  const happyFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    seenRequests.push({ url, hasApiKey: headers.has("x-goog-api-key") });
+    if (url.startsWith("https://places.googleapis.com/")) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: "https://lh3.googleusercontent.com/places/fake-image-id=s800" },
+      });
+    }
+    return new Response(fakeJpeg, {
+      status: 200,
+      headers: { "content-type": "image/jpeg; charset=binary" },
+    });
+  };
+
+  const ok = await executePlacePhotoProxy(
+    new URL("https://api.savvy.example/v0/places/photo?ref=places/ChIJ123/photos/P1&maxWidth=9999"),
+    { env: { GOOGLE_PLACES_API_KEY: "secret-key" }, fetchImpl: happyFetch },
+  );
+  assert.equal(ok.statusCode, 200);
+  if (ok.statusCode === 200) {
+    assert.equal(ok.contentType, "image/jpeg");
+    assert.deepEqual(ok.bytes, fakeJpeg);
+  }
+  assert.deepEqual(seenRequests, [
+    { url: "https://places.googleapis.com/v1/places/ChIJ123/photos/P1/media?maxWidthPx=1200", hasApiKey: true },
+    { url: "https://lh3.googleusercontent.com/places/fake-image-id=s800", hasApiKey: false },
+  ]);
+
+  // Reject SSRF redirect to arbitrary/metadata host
+  const ssrfRedirect = await executePlacePhotoProxy(
+    new URL("https://api.savvy.example/v0/places/photo?ref=places/ChIJ123/photos/P1"),
+    {
+      env: { GOOGLE_PLACES_API_KEY: "secret-key" },
+      fetchImpl: async () => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest" } }),
+    },
+  );
+  assert.equal(ssrfRedirect.statusCode, 502);
+
+  // Reject non-image content-type (e.g. text/html or image/svg+xml)
+  const badMime = await executePlacePhotoProxy(
+    new URL("https://api.savvy.example/v0/places/photo?ref=places/ChIJ123/photos/P1"),
+    {
+      env: { GOOGLE_PLACES_API_KEY: "secret-key" },
+      fetchImpl: async () => new Response("<svg/>", { status: 200, headers: { "content-type": "image/svg+xml" } }),
+    },
+  );
+  assert.equal(badMime.statusCode, 502);
+
+  // Reject oversized image (> maxBytes)
+  const oversized = await executePlacePhotoProxy(
+    new URL("https://api.savvy.example/v0/places/photo?ref=places/ChIJ123/photos/P1"),
+    {
+      env: { GOOGLE_PLACES_API_KEY: "secret-key" },
+      maxBytes: 4,
+      fetchImpl: async () => new Response(fakeJpeg, { status: 200, headers: { "content-type": "image/jpeg" } }),
+    },
+  );
+  assert.equal(oversized.statusCode, 502);
+
+  // Rate limit check
+  const limiter = createPlacePhotoProxyRateLimiter(1, 60_000, () => 10_000);
+  assert.equal(
+    (await executePlacePhotoProxy(
+      new URL("https://api.savvy.example/v0/places/photo?ref=places/ChIJ123/photos/P1"),
+      { env: { GOOGLE_PLACES_API_KEY: "secret-key" }, fetchImpl: happyFetch, consumeQuota: () => limiter.consume("u1") },
+    )).statusCode,
+    200,
+  );
+  assert.equal(
+    (await executePlacePhotoProxy(
+      new URL("https://api.savvy.example/v0/places/photo?ref=places/ChIJ123/photos/P1"),
+      { env: { GOOGLE_PLACES_API_KEY: "secret-key" }, fetchImpl: happyFetch, consumeQuota: () => limiter.consume("u1") },
+    )).statusCode,
+    429,
+  );
+
+  // Resolve rate limit check
+  const resolveLimiter = createPlacePhotoResolveRateLimiter(1, 60_000, () => 10_000);
+  await executePlacePhotoResolve(
+    { name: "Cafe" },
+    { publicOrigin: "https://api.savvy.example", env: {}, consumeQuota: () => resolveLimiter.consume("u1") },
+  );
+  assert.equal(
+    (await executePlacePhotoResolve(
+      { name: "Cafe" },
+      { publicOrigin: "https://api.savvy.example", env: {}, consumeQuota: () => resolveLimiter.consume("u1") },
+    )).statusCode,
+    429,
+  );
+});
+
+test("resolvePublicApiOrigin sanitizes host headers, defaults to save-backend-production, and server.ts wires both photo routes behind auth", async () => {
+  assert.equal(
+    resolvePublicApiOrigin({ host: "save-backend-production.up.railway.app", "x-forwarded-proto": "https" }, {}),
+    "https://save-backend-production.up.railway.app",
+  );
+  assert.equal(resolvePublicApiOrigin({ host: "localhost:3000" }, {}), "http://localhost:3000");
+  assert.equal(
+    resolvePublicApiOrigin({ host: "evil.com/path@hack" }, {}),
+    "https://save-backend-production.up.railway.app",
+  );
+
+  const serverSource = await readFile(new URL("../src/server.ts", import.meta.url), "utf8");
+  const authIndex = serverSource.indexOf("const userId = await resolveUserId(request);");
+  const resolveRoute = serverSource.indexOf('id === "photos" && segments[2] === "resolve"');
+  const proxyRoute = serverSource.indexOf('id === "photo" && segments.length === 2');
+  const placesFallback = serverSource.indexOf('if (resource === "places")');
+  assert.ok(authIndex > 0 && resolveRoute > authIndex && proxyRoute > authIndex);
+  assert.ok(placesFallback < 0 || (resolveRoute < placesFallback && proxyRoute < placesFallback));
+});
+
+test("executePlacePhotoResolve falls back to Legacy Google Places API when Places API v1 returns 403 and returns up to 6 gallery photos", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.startsWith("https://places.googleapis.com/v1/")) {
+      return Response.json({ error: { code: 403, message: "Places API (New) has not been used" } }, { status: 403 });
+    }
+    if (url.startsWith("https://maps.googleapis.com/maps/api/place/details/json")) {
+      return Response.json({
+        status: "OK",
+        result: {
+          photos: Array.from({ length: 8 }, (_, idx) => ({
+            photo_reference: `AZose0LegacyToken0000${idx + 1}`,
+            html_attributions: [`<a href="https://maps.google.com/contrib/${idx}">Photographer ${idx + 1}</a>`],
+          })),
+        },
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const res = await executePlacePhotoResolve(
+    {
+      name: "阜杭豆漿",
+      address: "台北市中正區忠孝東路一段108號",
+      latitude: 25.0442,
+      longitude: 121.5248,
+      googlePlaceId: "ChIJ_taipei_fuhang",
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl,
+    },
+  );
+
+  assert.equal(res.statusCode, 200);
+  if (res.statusCode === 200) {
+    assert.equal(res.body.provider, "google_places");
+    assert.equal(res.body.photoUrls.length, 6, "gallery must cap at 6 photos");
+    assert.equal(res.body.photos.length, 6);
+    assert.equal(res.body.url, res.body.photoUrls[0]);
+    assert.equal(res.body.authorName, "Photographer 1");
+    assert.equal(res.body.photos[5]?.authorName, "Photographer 6");
+    assert.match(
+      res.body.url,
+      /^https:\/\/save-backend-production\.up\.railway\.app\/v0\/places\/photo\?ref=legacy%3AAZose0LegacyToken00001&maxWidth=800$/,
+    );
+  }
+  assert.equal(calls.length, 2, "must short-circuit v1 searchText after v1 403 and hit legacy details");
+  assert.match(calls[0] ?? "", /^https:\/\/places\.googleapis\.com\/v1\/places\/ChIJ_taipei_fuhang$/);
+  assert.match(calls[1] ?? "", /^https:\/\/maps\.googleapis\.com\/maps\/api\/place\/details\/json\?/);
+});
+
+test("executePlacePhotoResolve selects nearest candidate within 300m across pageSize=3 and retries name-only when address query misses", async () => {
+  const seenQueries: Array<{ url: string; body?: Record<string, unknown> }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const parsedBody = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    seenQueries.push({ url, body: parsedBody });
+
+    // First query includes verbose Apple MapKit address -> returns only a far-away candidate (>300m).
+    if (url.includes("places:searchText") && String(parsedBody?.textQuery ?? "").includes("Verbose District")) {
+      return Response.json({
+        places: [
+          {
+            id: "ChIJ_far",
+            location: { latitude: 25.06, longitude: 121.55 },
+            photos: [{ name: "places/ChIJ_far/photos/too_far_photo" }],
+          },
+        ],
+      });
+    }
+    // Second query is name-only with tight 500m bias -> returns 3 candidates; candidate #2 is nearest within 300m with photos.
+    if (url.includes("places:searchText")) {
+      return Response.json({
+        places: [
+          {
+            id: "ChIJ_no_photos",
+            location: { latitude: 25.04421, longitude: 121.52481 },
+            photos: [],
+          },
+          {
+            id: "ChIJ_250m",
+            location: { latitude: 25.0462, longitude: 121.5248 },
+            photos: [{ name: "places/ChIJ_250m/photos/farther_photo" }],
+          },
+          {
+            id: "ChIJ_50m",
+            location: { latitude: 25.0445, longitude: 121.5248 },
+            photos: [
+              { name: "places/ChIJ_50m/photos/closest_photo_1" },
+              { name: "places/ChIJ_50m/photos/closest_photo_2" },
+            ],
+          },
+        ],
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const res = await executePlacePhotoResolve(
+    {
+      name: "阜杭豆漿",
+      address: "Verbose District, 108 Sec 1 Zhongxiao E Rd, Taipei",
+      latitude: 25.0442,
+      longitude: 121.5248,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl,
+    },
+  );
+
+  assert.equal(res.statusCode, 200);
+  if (res.statusCode === 200) {
+    assert.equal(res.body.photoUrls.length, 2);
+    assert.match(res.body.url, /closest_photo_1/);
+    assert.match(res.body.photoUrls[1] ?? "", /closest_photo_2/);
+  }
+  assert.equal(seenQueries.length, 2);
+  assert.equal(seenQueries[0]?.body?.pageSize, 3);
+  assert.equal(seenQueries[1]?.body?.textQuery, "阜杭豆漿");
+  assert.equal((seenQueries[1]?.body?.locationBias as { circle?: { radius?: number } })?.circle?.radius, 500);
+});
+
+test("executePlacePhotoResolve does not block AMap lookup when Apple MapKit providerPlaceId is supplied, and returns up to 6 AMap photos", async () => {
+  const seenQueries: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    seenQueries.push(url.searchParams.get("keywords") ?? "");
+    // First pass with verbose Apple address misses; second pass (name-only) succeeds with 7 AMap photos.
+    if ((url.searchParams.get("keywords") ?? "").includes("Huangpu")) {
+      return Response.json({ status: "1", info: "OK", pois: [] });
+    }
+    return Response.json({
+      status: "1",
+      info: "OK",
+      pois: [
+        {
+          id: "B00155LY3Z",
+          name: "大壺春",
+          address: "上海市黄浦区四川中路136号",
+          location: "121.4867,31.2359",
+          photos: Array.from({ length: 7 }, (_, i) => ({
+            url: `http://store.is.autonavi.com/showpic/amap_${i + 1}.jpg`,
+          })),
+        },
+      ],
+    });
+  };
+
+  const res = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      address: "136 Sichuan Middle Rd, Huangpu, Shanghai",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      locationProvider: "apple_maps",
+      providerPlaceId: "I_APPLE_MAPKIT_ID_999",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl,
+    },
+  );
+
+  assert.equal(res.statusCode, 200);
+  if (res.statusCode === 200) {
+    assert.equal(res.body.provider, "amap");
+    assert.equal(res.body.photoUrls.length, 6);
+    assert.equal(res.body.url, "https://store.is.autonavi.com/showpic/amap_1.jpg");
+    assert.equal(res.body.photos.length, 6);
+  }
+  assert.equal(seenQueries.length, 2, "must retry AMap with name-only when address query misses");
+  assert.equal(seenQueries[1], "大壺春");
+});
+
+test("executePlacePhotoResolve never negative-caches upstream errors (403/5xx/timeout) while caching confirmed no_photo", async () => {
+  const cache = new PlacePhotoResolveCache();
+  let attempt = 0;
+
+  // 1. First request encounters upstream 500 -> must NOT be negative-cached; second request succeeds.
+  const transientFetch: typeof fetch = async (input) => {
+    attempt += 1;
+    const url = String(input);
+    if (attempt <= 2) {
+      return new Response("upstream error", { status: 500 });
+    }
+    if (url.includes("places:searchText")) {
+      return Response.json({
+        places: [{ id: "ChIJ_recovered", photos: [{ name: "places/ChIJ_recovered/photos/recovered_01" }] }],
+      });
+    }
+    return Response.json({ status: "ZERO_RESULTS", results: [] });
+  };
+
+  const firstErr = await executePlacePhotoResolve(
+    { name: "Transient Cafe", latitude: 25.04, longitude: 121.52 },
+    { publicOrigin: "https://api.savvy.example", env: { GOOGLE_PLACES_API_KEY: "k" }, fetchImpl: transientFetch, cache },
+  );
+  assert.equal(firstErr.statusCode, 404);
+  assert.equal(cache.size, 0, "upstream errors must NEVER be negative-cached");
+
+  const recovered = await executePlacePhotoResolve(
+    { name: "Transient Cafe", latitude: 25.04, longitude: 121.52 },
+    { publicOrigin: "https://api.savvy.example", env: { GOOGLE_PLACES_API_KEY: "k" }, fetchImpl: transientFetch, cache },
+  );
+  assert.equal(recovered.statusCode, 200);
+  assert.equal(cache.size, 1);
+
+  // 2. Confirmed no_photo (clean 200 empty results from v1 + ZERO_RESULTS from legacy) IS negative-cached.
+  let emptyCalls = 0;
+  const emptyFetch: typeof fetch = async (input) => {
+    emptyCalls += 1;
+    const url = String(input);
+    if (url.includes("places:searchText")) {
+      return Response.json({ places: [] });
+    }
+    return Response.json({ status: "ZERO_RESULTS", results: [] });
+  };
+  const empty1 = await executePlacePhotoResolve(
+    { name: "Photo-Free Alley", latitude: 25.05, longitude: 121.53 },
+    { publicOrigin: "https://api.savvy.example", env: { GOOGLE_PLACES_API_KEY: "k" }, fetchImpl: emptyFetch, cache },
+  );
+  const callsAfterFirst = emptyCalls;
+  const empty2 = await executePlacePhotoResolve(
+    { name: "Photo-Free Alley", latitude: 25.05, longitude: 121.53 },
+    { publicOrigin: "https://api.savvy.example", env: { GOOGLE_PLACES_API_KEY: "k" }, fetchImpl: emptyFetch, cache },
+  );
+  assert.equal(empty1.statusCode, 404);
+  assert.equal(empty2.statusCode, 404);
+  assert.equal(emptyCalls, callsAfterFirst, "confirmed no_photo must be negative-cached");
+});
+
+test("executePlacePhotoProxy proxies legacy:<token> refs via maps.googleapis.com and strips API keys on CDN redirect", async () => {
+  const seenRequests: Array<{ url: string; hasApiKeyHeader: boolean }> = [];
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  const legacyFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    seenRequests.push({ url, hasApiKeyHeader: headers.has("x-goog-api-key") });
+    if (url.startsWith("https://maps.googleapis.com/maps/api/place/photo")) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          // Include a defensive key param to prove the proxy strips it before hitting CDN.
+          location: "https://lh3.googleusercontent.com/places/legacy-img=s800?key=leaked-key&s=1",
+        },
+      });
+    }
+    return new Response(fakePng, {
+      status: 200,
+      headers: { "content-type": "image/png" },
+    });
+  };
+
+  const ok = await executePlacePhotoProxy(
+    new URL("https://api.savvy.example/v0/places/photo?ref=legacy:AZose0LegacyToken12345&maxWidth=720"),
+    { env: { GOOGLE_PLACES_API_KEY: "secret-key" }, fetchImpl: legacyFetch },
+  );
+  assert.equal(ok.statusCode, 200);
+  if (ok.statusCode === 200) {
+    assert.equal(ok.contentType, "image/png");
+    assert.deepEqual(ok.bytes, fakePng);
+  }
+  assert.deepEqual(seenRequests, [
+    {
+      url: "https://maps.googleapis.com/maps/api/place/photo?maxwidth=720&photo_reference=AZose0LegacyToken12345&key=secret-key",
+      hasApiKeyHeader: false,
+    },
+    {
+      url: "https://lh3.googleusercontent.com/places/legacy-img=s800?s=1",
+      hasApiKeyHeader: false,
+    },
+  ]);
+
+  // SSRF redirect from legacy endpoint must still be blocked
+  const ssrf = await executePlacePhotoProxy(
+    new URL("https://api.savvy.example/v0/places/photo?ref=legacy:AZose0LegacyToken12345"),
+    {
+      env: { GOOGLE_PLACES_API_KEY: "secret-key" },
+      fetchImpl: async () => new Response(null, { status: 302, headers: { location: "https://evil.example/steal" } }),
+    },
+  );
+  assert.equal(ssrf.statusCode, 502);
+});
+
+test("executePlacePhotoResolve hydrates multi-photo gallery via Legacy details/json after Legacy textsearch returns 1 photo for a map-saved place (googlePlaceId omitted), and gracefully falls back on Details failure", async () => {
+  // 1. Happy path: v1 403 -> Legacy textsearch (1 photo + place_id) -> Legacy details/json (5 photos)
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.startsWith("https://places.googleapis.com/v1/")) {
+      return Response.json({ error: { code: 403, message: "Places API (New) disabled" } }, { status: 403 });
+    }
+    if (url.startsWith("https://maps.googleapis.com/maps/api/place/textsearch/json")) {
+      return Response.json({
+        status: "OK",
+        results: [
+          {
+            place_id: "ChIJ_taipei_map_saved_1",
+            geometry: { location: { lat: 25.0443, lng: 121.5249 } },
+            photos: [{ photo_reference: "AZose0TextSearchPhoto01" }],
+          },
+        ],
+      });
+    }
+    if (url.startsWith("https://maps.googleapis.com/maps/api/place/details/json")) {
+      return Response.json({
+        status: "OK",
+        result: {
+          photos: Array.from({ length: 5 }, (_, i) => ({
+            photo_reference: `AZose0DetailsPhoto0000${i + 1}`,
+            html_attributions: [`<a href="https://maps.google.com/contrib/${i}">Reviewer ${i + 1}</a>`],
+          })),
+        },
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const hydrated = await executePlacePhotoResolve(
+    {
+      name: "興波咖啡 Simple Kaffa",
+      address: "台北市中正區忠孝東路二段27號",
+      latitude: 25.0442,
+      longitude: 121.5248,
+      locationProvider: "apple_maps",
+      providerPlaceId: "I_APPLE_TAIPEI_01",
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl,
+    },
+  );
+
+  assert.equal(hydrated.statusCode, 200);
+  if (hydrated.statusCode === 200) {
+    assert.equal(hydrated.body.provider, "google_places");
+    assert.equal(hydrated.body.photoUrls.length, 5, "must hydrate all 5 gallery photos from Legacy details/json");
+    assert.equal(hydrated.body.photos.length, 5);
+    assert.equal(hydrated.body.url, hydrated.body.photoUrls[0]);
+    assert.equal(hydrated.body.authorName, "Reviewer 1");
+    assert.match(hydrated.body.photoUrls[0] ?? "", /ref=legacy%3AAZose0DetailsPhoto00001/);
+    assert.match(hydrated.body.photoUrls[4] ?? "", /ref=legacy%3AAZose0DetailsPhoto00005/);
+  }
+  assert.equal(calls.length, 3);
+  assert.match(calls[0] ?? "", /^https:\/\/places\.googleapis\.com\/v1\/places:searchText$/);
+  assert.match(calls[1] ?? "", /^https:\/\/maps\.googleapis\.com\/maps\/api\/place\/textsearch\/json\?/);
+  assert.match(calls[2] ?? "", /^https:\/\/maps\.googleapis\.com\/maps\/api\/place\/details\/json\?place_id=ChIJ_taipei_map_saved_1&fields=photos&/);
+
+  // 2. Graceful fallback: Legacy details/json returns 500 -> still returns 200 with the 1 textsearch photo
+  const fallbackRes = await executePlacePhotoResolve(
+    {
+      name: "興波咖啡 Simple Kaffa",
+      latitude: 25.0442,
+      longitude: 121.5248,
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://places.googleapis.com/v1/")) {
+          return new Response("forbidden", { status: 403 });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/textsearch/json")) {
+          return Response.json({
+            status: "OK",
+            results: [
+              {
+                place_id: "ChIJ_taipei_map_saved_2",
+                geometry: { location: { lat: 25.04425, lng: 121.52485 } },
+                photos: [{ photo_reference: "AZose0FallbackSinglePhoto" }],
+              },
+            ],
+          });
+        }
+        return new Response("upstream error", { status: 500 });
+      },
+    },
+  );
+  assert.equal(fallbackRes.statusCode, 200);
+  if (fallbackRes.statusCode === 200) {
+    assert.equal(fallbackRes.body.photoUrls.length, 1);
+    assert.match(fallbackRes.body.url, /ref=legacy%3AAZose0FallbackSinglePhoto/);
+  }
+});
+
+test("executePlacePhotoResolve normalizes Mainland China GCJ-02 coordinates to WGS-84 before 300m Google candidate cutoff and locationBias, while still rejecting distant branches", async () => {
+  // Shanghai GCJ-02 (31.2359, 121.4867) maps to WGS-84 ~(31.237863, 121.482205) (~480m raw shift).
+  let capturedBiasCenter: { latitude?: number; longitude?: number } | undefined;
+  const fetchMatch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("amap.com")) {
+      return Response.json({ status: "1", info: "OK", pois: [{ id: "B00155LY3Z", name: "大壺春", location: "121.4867,31.2359", photos: [] }] });
+    }
+    if (url.includes("places:searchText")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        locationBias?: { circle?: { center?: { latitude?: number; longitude?: number } } };
+      };
+      capturedBiasCenter = body.locationBias?.circle?.center;
+      return Response.json({
+        places: [
+          {
+            id: "ChIJ_shanghai_exact_wgs84",
+            location: { latitude: 31.237863, longitude: 121.482205 },
+            photos: [{ name: "places/ChIJ_shanghai_exact_wgs84/photos/wgs84_exact_match" }],
+          },
+        ],
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  // 1. AMap place with explicit GCJ-02 coords falling back to Google -> must convert bias & match WGS-84 venue within 300m
+  const amapGcjFallback = await executePlacePhotoResolve(
+    {
+      name: "大壺春（四川中路店）",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      coordinateSystem: "GCJ02",
+      locationProvider: "amap",
+      providerPlaceId: "B00155LY3Z",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key", GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: fetchMatch,
+    },
+  );
+  assert.equal(amapGcjFallback.statusCode, 200);
+  if (amapGcjFallback.statusCode === 200) {
+    assert.equal(amapGcjFallback.body.provider, "google_places");
+    assert.match(amapGcjFallback.body.url, /wgs84_exact_match/);
+  }
+  assert.ok(capturedBiasCenter?.latitude && capturedBiasCenter?.longitude);
+  assert.ok(
+    Math.abs(capturedBiasCenter.latitude - 31.237863) < 0.001
+    && Math.abs(capturedBiasCenter.longitude - 121.482205) < 0.001,
+    `expected WGS-84 converted locationBias for declared GCJ-02 coords, got ${JSON.stringify(capturedBiasCenter)}`,
+  );
+
+  // 2. International AMap place with WGS-84 coords (both explicit coordinateSystem="WGS84" and omitted)
+  // must NOT be double-shifted and must still match Google WGS-84 within 300m.
+  for (const coordinateSystem of ["WGS84", undefined] as const) {
+    const amapWgsRes = await executePlacePhotoResolve(
+      {
+        name: "大壺春（四川中路店）",
+        latitude: 31.237863,
+        longitude: 121.482205,
+        locationProvider: "amap",
+        ...(coordinateSystem ? { coordinateSystem } : {}),
+      },
+      {
+        publicOrigin: "https://api.savvy.example",
+        env: { GOOGLE_PLACES_API_KEY: "google-key" },
+        fetchImpl: fetchMatch,
+      },
+    );
+    assert.equal(amapWgsRes.statusCode, 200, `International AMap WGS-84 (${coordinateSystem ?? "omitted"}) must match`);
+  }
+
+  // 3. Unlabelled Mainland China GCJ-02 coords (with or without locationProvider="amap") still match WGS-84 venue via min(raw, converted)
+  for (const locationProvider of ["amap", undefined] as const) {
+    const unlabelledRes = await executePlacePhotoResolve(
+      {
+        name: "大壺春（四川中路店）",
+        latitude: 31.2359,
+        longitude: 121.4867,
+        ...(locationProvider ? { locationProvider } : {}),
+      },
+      {
+        publicOrigin: "https://api.savvy.example",
+        env: { GOOGLE_PLACES_API_KEY: "google-key" },
+        fetchImpl: fetchMatch,
+      },
+    );
+    assert.equal(unlabelledRes.statusCode, 200, `Unlabelled Mainland GCJ-02 (${locationProvider ?? "none"}) must match`);
+  }
+
+  // 3. Distant wrong branch (>300m from BOTH raw GCJ-02 and converted WGS-84) must STILL be rejected
+  const distantReject = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      locationProvider: "amap",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("places:searchText")) {
+          return Response.json({
+            places: [
+              {
+                id: "ChIJ_shanghai_wrong_branch",
+                location: { latitude: 31.255, longitude: 121.505 },
+                photos: [{ name: "places/ChIJ_shanghai_wrong_branch/photos/wrong_branch" }],
+              },
+            ],
+          });
+        }
+        return Response.json({ status: "ZERO_RESULTS", results: [] });
+      },
+    },
+  );
+  assert.equal(distantReject.statusCode, 404, "distant wrong branch >300m from both GCJ-02 and WGS-84 must be rejected");
+});
+
+test("executePlacePhotoResolve bounds optional Legacy Details hydration by client deadline and returns the 1 textsearch photo promptly on stall or tight remaining budget", async () => {
+  // 1. Stalled Details call with 950ms total timeout -> hydration gets ~450ms (<= remaining - 500ms),
+  // aborts promptly inside deadline, and returns the 1 already-matched textsearch photo.
+  let detailsCalled = 0;
+  const start = Date.now();
+  const stalledRes = await executePlacePhotoResolve(
+    {
+      name: "Stalled Details Cafe",
+      latitude: 25.0442,
+      longitude: 121.5248,
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      timeoutMs: 950,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.startsWith("https://places.googleapis.com/v1/")) {
+          return new Response("forbidden", { status: 403 });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/textsearch/json")) {
+          return Response.json({
+            status: "OK",
+            results: [
+              {
+                place_id: "ChIJ_stalled_details_1",
+                geometry: { location: { lat: 25.0442, lng: 121.5248 } },
+                photos: [{ photo_reference: "AZose0MatchedTextSearch1" }],
+              },
+            ],
+          });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/details/json")) {
+          detailsCalled += 1;
+          return await new Promise<Response>((resolve, reject) => {
+            // Keep a ref'd timer simulating a 5s-stalled upstream socket; AbortSignal.timeout must fire first.
+            const stallTimer = setTimeout(() => {
+              resolve(Response.json({ status: "OK", result: { photos: [] } }));
+            }, 5_000);
+            init?.signal?.addEventListener("abort", () => {
+              clearTimeout(stallTimer);
+              reject(new Error("aborted"));
+            }, { once: true });
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  const elapsedMs = Date.now() - start;
+  assert.equal(detailsCalled, 1, "should attempt bounded optional hydration when >=400ms budget remains");
+  assert.equal(stalledRes.statusCode, 200);
+  if (stalledRes.statusCode === 200) {
+    assert.equal(stalledRes.body.photoUrls.length, 1);
+    assert.match(stalledRes.body.url, /AZose0MatchedTextSearch1/);
+  }
+  assert.ok(elapsedMs < 850, `stalled optional hydration must abort well inside 950ms deadline (took ${elapsedMs}ms)`);
+
+  // 2. Tight remaining budget (<400ms after 500ms reserve, e.g., timeoutMs: 700) -> skips Details completely
+  let skippedDetailsCalls = 0;
+  const skippedRes = await executePlacePhotoResolve(
+    {
+      name: "Tight Budget Cafe",
+      latitude: 25.0442,
+      longitude: 121.5248,
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      timeoutMs: 700,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://places.googleapis.com/v1/")) {
+          return new Response("forbidden", { status: 403 });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/textsearch/json")) {
+          return Response.json({
+            status: "OK",
+            results: [
+              {
+                place_id: "ChIJ_tight_budget_1",
+                geometry: { location: { lat: 25.0442, lng: 121.5248 } },
+                photos: [{ photo_reference: "AZose0TightBudgetPhoto1" }],
+              },
+            ],
+          });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/details/json")) {
+          skippedDetailsCalls += 1;
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(skippedDetailsCalls, 0, "optional hydration must be skipped when <400ms remains after 500ms reserve");
+  assert.equal(skippedRes.statusCode, 200);
+  if (skippedRes.statusCode === 200) {
+    assert.equal(skippedRes.body.photoUrls.length, 1);
+    assert.match(skippedRes.body.url, /AZose0TightBudgetPhoto1/);
+  }
+});
+
+test("executePlacePhotoResolve never drops address for name-only retry when coordinates are omitted (Google v1, Google Legacy, and AMap)", async () => {
+  // 1. Google v1 + Legacy without coordinates: address-qualified query misses -> must NOT issue name-only query
+  const seenGoogleQueries: string[] = [];
+  const googleNoCoordRes = await executePlacePhotoResolve(
+    {
+      name: "Blue Bottle Coffee",
+      address: "No. 108 Zhongxiao E Rd, Taipei",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.includes("places:searchText")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { textQuery?: string };
+          const q = body.textQuery ?? "";
+          seenGoogleQueries.push(`v1:${q}`);
+          // Simulate an unrelated namesake in another city that WOULD match if address were dropped
+          if (!q.includes("Taipei")) {
+            return Response.json({
+              places: [{ id: "ChIJ_london", photos: [{ name: "places/ChIJ_london/photos/wrong_city" }] }],
+            });
+          }
+          return Response.json({ places: [] });
+        }
+        if (url.includes("textsearch/json")) {
+          const q = new URL(url).searchParams.get("query") ?? "";
+          seenGoogleQueries.push(`legacy:${q}`);
+          if (!q.includes("Taipei")) {
+            return Response.json({
+              status: "OK",
+              results: [{ place_id: "ChIJ_london", photos: [{ photo_reference: "AZose0WrongCityPhoto123" }] }],
+            });
+          }
+          return Response.json({ status: "ZERO_RESULTS", results: [] });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(googleNoCoordRes.statusCode, 404, "must return 404 instead of matching unrelated city when coords are omitted");
+  assert.deepEqual(seenGoogleQueries, [
+    "v1:Blue Bottle Coffee No. 108 Zhongxiao E Rd, Taipei",
+    "legacy:Blue Bottle Coffee No. 108 Zhongxiao E Rd, Taipei",
+  ]);
+
+  // 2. AMap without coordinates: address-qualified query misses -> must NOT issue name-only query
+  const seenAmapQueries: string[] = [];
+  const amapNoCoordRes = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      address: "上海市黄浦区四川中路136号",
+      locationProvider: "amap",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl: async (input) => {
+        const q = new URL(String(input)).searchParams.get("keywords") ?? "";
+        seenAmapQueries.push(q);
+        if (!q.includes("四川中路")) {
+          return Response.json({
+            status: "1",
+            info: "OK",
+            pois: [
+              {
+                id: "B_WRONG_CITY",
+                name: "大壺春",
+                location: "116.40,39.90",
+                photos: [{ url: "http://store.is.autonavi.com/showpic/wrong-city.jpg" }],
+              },
+            ],
+          });
+        }
+        return Response.json({ status: "1", info: "OK", pois: [] });
+      },
+    },
+  );
+  assert.equal(amapNoCoordRes.statusCode, 404, "AMap without coords must not drop address on retry");
+  assert.deepEqual(seenAmapQueries, ["大壺春 上海市黄浦区四川中路136号"]);
+});
+
+test("executePlacePhotoResolve rejects distant AMap branches (>300m) on name-only retry while accepting local Shanghai matches in GCJ-02 or WGS-84", async () => {
+  // 1. Shanghai Apple Maps place (WGS-84 ~(31.237863, 121.482205)) whose AMap name-only retry returns a Beijing branch -> must REJECT (>300m) and return 404.
+  const remoteReject = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      address: "136 Sichuan Middle Rd, Huangpu, Shanghai",
+      latitude: 31.237863,
+      longitude: 121.482205,
+      coordinateSystem: "WGS84",
+      locationProvider: "apple_maps",
+      providerPlaceId: "I_APPLE_SHANGHAI_01",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl: async (input) => {
+        const keywords = new URL(String(input)).searchParams.get("keywords") ?? "";
+        if (keywords.includes("Sichuan")) {
+          return Response.json({ status: "1", info: "OK", pois: [] });
+        }
+        return Response.json({
+          status: "1",
+          info: "OK",
+          pois: [
+            {
+              id: "B_BEIJING_BRANCH",
+              name: "大壺春（北京店）",
+              location: "116.4074,39.9042",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/beijing-wrong-city.jpg" }],
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.equal(remoteReject.statusCode, 404, "must reject Beijing AMap branch >300m from Shanghai coordinates");
+
+  // 2. Local Shanghai Domestic AMap match (GCJ-02 31.2359, 121.4867 -> WGS-84 ~31.237863, 121.482205) within 300m of Shanghai Apple Maps WGS-84 succeeds, picking nearest over a distant branch.
+  const localMatch = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      address: "136 Sichuan Middle Rd, Huangpu, Shanghai",
+      latitude: 31.237863,
+      longitude: 121.482205,
+      coordinateSystem: "WGS84",
+      locationProvider: "apple_maps",
+      providerPlaceId: "I_APPLE_SHANGHAI_01",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl: async (input) => {
+        const keywords = new URL(String(input)).searchParams.get("keywords") ?? "";
+        if (keywords.includes("Sichuan")) {
+          return Response.json({ status: "1", info: "OK", pois: [] });
+        }
+        return Response.json({
+          status: "1",
+          info: "OK",
+          pois: [
+            {
+              id: "B_BEIJING_BRANCH",
+              name: "大壺春（北京店）",
+              location: "116.4074,39.9042",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/beijing-wrong-city.jpg" }],
+            },
+            {
+              id: "B00155LY3Z",
+              name: "大壺春（四川中路店）",
+              location: "121.4867,31.2359",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/shanghai-local.jpg" }],
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.equal(localMatch.statusCode, 200);
+  if (localMatch.statusCode === 200) {
+    assert.equal(localMatch.body.provider, "amap");
+    assert.equal(localMatch.body.url, "https://store.is.autonavi.com/showpic/shanghai-local.jpg");
+  }
+});

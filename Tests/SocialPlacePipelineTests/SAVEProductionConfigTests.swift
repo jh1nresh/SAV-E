@@ -3740,7 +3740,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             "instance Amap helpers must qualify static providerLocation"
         )
         XCTAssertTrue(
-            pending.contains("let keepCoordinates = place.isMapKitMappable || !canReconstructProvider"),
+            pending.contains("let keepCoordinates = place.hasWGS84Coordinate || !canReconstructProvider"),
             "P2 4366358729: never nil lat/lon unless provider evidence can rebuild the venue"
         )
         XCTAssertFalse(
@@ -4494,7 +4494,8 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertEqual(parked[0].name, "Current cafe")
         XCTAssertEqual(parked[0].resolvedCoordinateSystem, .gcj02)
         XCTAssertEqual(parked[0].providerPlaceId, "amap-cafe")
-        XCTAssertFalse(parked[0].isMapKitMappable)
+        XCTAssertTrue(parked[0].isMapKitMappable)
+        XCTAssertFalse(parked[0].hasWGS84Coordinate)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let vault = SaveLocalVaultService(overrideVaultURL: directory.appendingPathComponent("vault.json"))
@@ -9470,7 +9471,14 @@ final class SAVEAnalysisTransportTests: XCTestCase {
         GoogleMapsPlatformAvailability.updateTerritory(regionCode: "TW")
         defer { GoogleMapsPlatformAvailability.updateTerritory(regionCode: nil) }
         let result = #"{"status":"OK","results":[{"place_id":"fixture","name":"Fixture","geometry":{"location":{"lat":25.03,"lng":121.56}}}]}"#
-        AnalysisRequestURLProtocol.handler = { _ in (200, result) }
+        let directResult = #"{"places":[{"id":"direct-fixture","displayName":{"text":"Direct fixture"},"location":{"latitude":25.03,"longitude":121.56}}]}"#
+        AnalysisRequestURLProtocol.handler = { request in
+            switch request.url?.host {
+            case "analysis.test": return (200, result)
+            case "places.googleapis.com": return (200, directResult)
+            default: throw URLError(.unsupportedURL)
+            }
+        }
         let places = GooglePlacesService(apiKey: "REPLACE_ME", session: session(), apiBaseURL: "https://analysis.test",
             accessTokenProvider: { "synthetic-token" })
         let context = SAVEAnalysisContext(id: UUID())
@@ -9484,9 +9492,12 @@ final class SAVEAnalysisTransportTests: XCTestCase {
         XCTAssertNil(request.url?.query)
         let ordinary = GooglePlacesService(apiKey: "synthetic-key", session: session(), apiBaseURL: "https://analysis.test",
             accessTokenProvider: { XCTFail("Ordinary search must keep its route"); return "unused" })
-        _ = try await ordinary.searchPlace(query: "Fixture", near: nil)
+        let directMatches = try await ordinary.searchPlace(query: "Fixture", near: nil)
+        XCTAssertEqual(directMatches.first?.id, "direct-fixture")
         let unscoped = try XCTUnwrap(AnalysisRequestURLProtocol.requests.last)
-        XCTAssertEqual(unscoped.url?.host, "maps.googleapis.com")
+        XCTAssertEqual(unscoped.url?.host, "places.googleapis.com")
+        XCTAssertEqual(unscoped.url?.path, "/v1/places:searchText")
+        XCTAssertEqual(unscoped.httpMethod, "POST")
         XCTAssertNil(unscoped.value(forHTTPHeaderField: "x-save-analysis-id"))
     }
 
@@ -10243,5 +10254,129 @@ private final class ClipTokenSuspension {
     func resume() {
         continuation?.resume()
         continuation = nil
+    }
+}
+
+@MainActor
+final class SharePlaceSelectionTests: XCTestCase {
+    private let source = "https://www.threads.com/@fixture/post/FivePlaces"
+    private func candidate(_ index: Int, verified: Bool = true) -> ShareAnalysisCandidate {
+        ShareAnalysisCandidate(name: "店家 \(index)", address: "台北市測試路\(index)號",
+            latitude: verified ? 25.03 : nil, longitude: verified ? 121.56 : nil,
+            placeId: verified ? "branch-\(index)" : nil,
+            evidence: ["Map identity: \(verified ? "matched" : "unverified")"], confidence: 0.85,
+            missingInfo: verified ? ["User confirmation before saving as Map Stamp"] : ["Verified coordinates"])
+    }
+    func testDecodedFiveVenueResponsePreservesMatchedAndUnresolvedTogether() throws {
+        let records: [[String: Any]] = (0..<5).map { index in
+            var record: [String: Any] = ["name": "店家 \(index)", "address": "台北市測試路\(index)號",
+                "evidence": ["Map identity: \(index < 3 ? "matched" : "unverified")"],
+                "confidence": 0.8, "missingInfo": index < 3 ? [] : ["Verified coordinates"]]
+            if index < 3 { record["placeId"] = "fixture-\(index)"; record["latitude"] = 25.03; record["longitude"] = 121.56 }
+            return record
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["owner_subject": "owner-a",
+            "semanticStatus": "ready", "candidates": records])
+        let response = try JSONDecoder().decode(ShareAnalysisResponse.self, from: data)
+        let selection = SharePlaceSelection(candidates: response.candidates, sourceURL: source)
+        XCTAssertEqual(selection.rows.count, 5)
+        XCTAssertEqual(selection.rows.filter { $0.destination == .saved }.count, 3)
+        XCTAssertEqual(selection.rows.filter { $0.destination == .review }.count, 2)
+    }
+
+    func testFiveMixedPlacesAllListedAndRoutedWithOriginal() throws {
+        var selection = SharePlaceSelection(candidates: (0..<5).map { candidate($0, verified: $0 < 3) }, sourceURL: source)
+        XCTAssertEqual(selection.rows.count, 5)
+        XCTAssertEqual(selection.pendingSelection.count, 5)
+        XCTAssertTrue(selection.completed.isEmpty, "Analysis does not save")
+        var writes: [(Int, SharePlaceSelection.Destination, String)] = []
+        try selection.addSelected { row, url in writes.append((row.id, row.destination, url)) }
+        XCTAssertEqual(writes.map { $0.0 }, [0,1,2,3,4])
+        XCTAssertTrue(writes.allSatisfy { $0.2 == source })
+        XCTAssertEqual(selection.savedCount, 3)
+        XCTAssertEqual(selection.reviewCount, 2)
+        try selection.addSelected { _, _ in XCTFail("A second tap must not duplicate a handoff") }
+    }
+    func testAllVerifiedAndAllUnresolvedRetainAllFive() throws {
+        for verified in [true, false] {
+            var selection = SharePlaceSelection(candidates: (0..<5).map { candidate($0, verified: verified) }, sourceURL: source)
+            var count = 0
+            try selection.addSelected { _, _ in count += 1 }
+            XCTAssertEqual(count, 5)
+            XCTAssertEqual(selection.savedCount, verified ? 5 : 0)
+            XCTAssertEqual(selection.reviewCount, verified ? 0 : 5)
+        }
+    }
+    func testSelectionEmptyFifthRowAndSameNameBranches() throws {
+        var places = (0..<5).map { candidate($0) }
+        places[1].name = places[0].name
+        var selection = SharePlaceSelection(candidates: places, sourceURL: source)
+        XCTAssertEqual(selection.rows.count, 5, "Same name is not same branch")
+        selection.selectAll(false)
+        try selection.addSelected { _, _ in XCTFail("Empty selection cannot save") }
+        selection.toggle(4)
+        var written: [Int] = []
+        try selection.addSelected { row, _ in written.append(row.id) }
+        XCTAssertEqual(written, [4])
+        selection.toggle(4)
+        XCTAssertTrue(selection.pendingSelection.isEmpty)
+        selection.selectAll(true)
+        XCTAssertEqual(selection.pendingSelection.map(\.id), [0,1,2,3])
+    }
+    func testPartialFailureKeepsProgressAndRetryOnlyRemainder() throws {
+        var selection = SharePlaceSelection(candidates: (0..<5).map { candidate($0, verified: $0 < 3) }, sourceURL: source)
+        var written: [Int] = []
+        XCTAssertThrowsError(try selection.addSelected { row, _ in
+            if row.id == 2 { throw CocoaError(.fileWriteUnknown) }
+            written.append(row.id)
+        })
+        XCTAssertEqual(selection.savedCount, 2)
+        XCTAssertEqual(selection.pendingSelection.map(\.id), [2,3,4])
+        try selection.addSelected { row, _ in written.append(row.id) }
+        XCTAssertEqual(written, [0,1,2,3,4])
+        XCTAssertEqual(selection.reviewCount, 2)
+    }
+    func testAmbiguousCoordinatesAndOtherMissingEvidenceCannotConfirm() {
+        var ambiguous = candidate(0)
+        ambiguous.missingInfo.append("Choose the correct map candidate")
+        var conflict = candidate(1)
+        conflict.evidence = ["Map identity: conflict"]
+        var invalid = candidate(2)
+        invalid.latitude = .nan
+        let selection = SharePlaceSelection(candidates: [ambiguous, conflict, invalid], sourceURL: source)
+        XCTAssertTrue(selection.rows.allSatisfy { $0.destination == .review })
+    }
+    func testAmbiguousBranchesRemainOneUnresolvedVenue() throws {
+        var first = candidate(0)
+        first.evidence = ["Source URL: \(source)", "Source caption quote: 想去這家咖啡店", "Extracted venue: 咖啡店", "Map identity: ambiguous"]
+        first.missingInfo = ["Choose the correct map candidate"]
+        var second = first
+        second.address = "另一分店地址"
+        second.placeId = "other-branch"
+        var selection = SharePlaceSelection(candidates: [first, second] + (1..<5).map { candidate($0) }, sourceURL: source)
+        XCTAssertEqual(selection.rows.count, 5)
+        XCTAssertEqual(selection.rows[0].destination, .review)
+        XCTAssertNil(selection.rows[0].candidate.placeId)
+        XCTAssertNil(selection.rows[0].candidate.latitude)
+        XCTAssertTrue(selection.rows[0].candidate.evidence.contains { $0.contains("另一分店地址") })
+        try selection.addSelected { _, url in XCTAssertEqual(url, source) }
+        XCTAssertEqual(selection.savedCount, 4)
+        XCTAssertEqual(selection.reviewCount, 1)
+    }
+    func testOwnerChangeStopsFurtherWritesWithoutDiscardingCompletedRows() throws {
+        let snapshot = ShareOwnerSnapshot(cachedActiveOwner: "owner-a")
+        var owner = "owner-a"
+        var selection = SharePlaceSelection(candidates: (0..<5).map { candidate($0) }, sourceURL: source)
+        XCTAssertThrowsError(try selection.addSelected { _, _ in
+            try snapshot.validate(cachedActiveOwner: owner, credential: nil)
+            owner = "owner-b"
+        })
+        XCTAssertEqual(selection.completed.count, 1)
+        XCTAssertEqual(selection.pendingSelection.count, 4)
+    }
+    func testInvalidSourceNeverWrites() {
+        var selection = SharePlaceSelection(candidates: [candidate(0)], sourceURL: "file:///private/source")
+        XCTAssertThrowsError(try selection.addSelected { _, _ in XCTFail("Invalid source") })
+        XCTAssertTrue(selection.completed.isEmpty)
     }
 }

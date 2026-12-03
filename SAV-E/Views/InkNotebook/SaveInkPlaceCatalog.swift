@@ -136,6 +136,7 @@ enum SaveInkPlaceCatalog {
         let source = nonempty(ink?.sourceLabel)
             ?? ((place.sourceUrl?.isEmpty == false) ? "來自 分享" : "來自 已存的地點")
         let mappable = place.isMapKitMappable
+        let wgs84 = place.wgs84Coordinate
         let row = SaveInkPlace(
             id: ink?.id ?? place.id.uuidString,
             name: name,
@@ -151,8 +152,8 @@ enum SaveInkPlaceCatalog {
             addressLine: address.isEmpty ? ink?.addressLine : address,
             videoTitle: ink?.videoTitle,
             videoSource: ink?.videoSource,
-            shopLatitude: mappable ? place.latitude : ink?.shopLatitude,
-            shopLongitude: mappable ? place.longitude : ink?.shopLongitude,
+            shopLatitude: mappable ? wgs84.latitude : ink?.shopLatitude,
+            shopLongitude: mappable ? wgs84.longitude : ink?.shopLongitude,
             aliasIDs: (place.mergedPlaceIDs ?? []).map(\.uuidString),
             blurbIsUserContent: nonempty(ink?.blurb) != nil ? (ink?.blurbIsUserContent ?? false) : note != nil,
             detailNoteIsUserContent: nonempty(ink?.detailNote) != nil ? (ink?.detailNoteIsUserContent ?? false) : note != nil
@@ -253,6 +254,44 @@ struct SaveInkLivePlaceLoader {
     }
 }
 
+/// Tracks confirmed stamp IDs this device has already observed on or uploaded to
+/// the remote backend per account, distinguishing never-synced offline saves
+/// from previously synced stamps that were later deleted on another device.
+final class SaveInkRemoteSyncedStampStore {
+    static let shared = SaveInkRemoteSyncedStampStore()
+
+    private let defaults: UserDefaults
+    private let keyPrefix = "save.ink.remoteSyncedStampIDs.v1."
+
+    init(defaults: UserDefaults = UserDefaults(suiteName: SAVEProductionConfig.appGroupSuiteName) ?? .standard) {
+        self.defaults = defaults
+    }
+
+    func syncedIDs(for owner: String) -> Set<UUID> {
+        guard !owner.isEmpty,
+              let raw = defaults.stringArray(forKey: keyPrefix + owner) else {
+            return []
+        }
+        return Set(raw.compactMap(UUID.init(uuidString:)))
+    }
+
+    func recordSynced(_ ids: Set<UUID>, for owner: String) {
+        guard !owner.isEmpty, !ids.isEmpty else { return }
+        let merged = syncedIDs(for: owner).union(ids)
+        defaults.set(merged.map(\.uuidString).sorted(), forKey: keyPrefix + owner)
+    }
+
+    func forgetSynced(_ ids: Set<UUID>, for owner: String) {
+        guard !owner.isEmpty, !ids.isEmpty else { return }
+        let remaining = syncedIDs(for: owner).subtracting(ids)
+        if remaining.isEmpty {
+            defaults.removeObject(forKey: keyPrefix + owner)
+        } else {
+            defaults.set(remaining.map(\.uuidString).sorted(), forKey: keyPrefix + owner)
+        }
+    }
+}
+
 @MainActor
 struct SaveInkLivePlaceEngine {
     /// Pro storage is unlimited. A short read would hide stamps past the cutoff
@@ -269,6 +308,7 @@ struct SaveInkLivePlaceEngine {
     var currentSession: @MainActor () -> (owner: String?, generation: Int) = {
         Self.liveSession()
     }
+    var syncedRemoteStore: SaveInkRemoteSyncedStampStore = .shared
 
     /// While auth is still restoring, the cached owner is the account. `currentUserId`
     /// is nil until restore finishes, so the two must not be compared as different owners.
@@ -499,17 +539,33 @@ struct SaveInkLivePlaceEngine {
                     authoritative.mergedPlaceIDs = aliases.isEmpty ? nil : aliases.sorted { $0.uuidString < $1.uuidString }
                     return authoritative
                 }
-                remoteIDs = Set(remotePlaces.map(\.id))
+                remoteIDs = Set(remotePlaces.flatMap(\.savedIDs))
+                let previouslySyncedIDs = syncedRemoteStore.syncedIDs(for: owner)
+                syncedRemoteStore.recordSynced(remoteIDs, for: owner)
                 let localOnly = confirmed.filter { place in
                     !remotePlaces.contains { $0.matches(place) }
                 }
                 let retryable = localOnly.filter { place in
                     queued.contains { place.matches(Place.from($0)) }
                 }
+                var preservedLocalOnly: [Place] = []
                 for place in localOnly where !retryable.contains(where: { $0.savedIDs.contains(place.id) }) {
-                    dropQueueStamp(place.id, owner: owner)
+                    guard stillHere() else {
+                        return SaveInkLivePlaceLoad(places: ink, userCoordinate: nil)
+                    }
+                    if !place.savedIDs.isDisjoint(with: previouslySyncedIDs) {
+                        if dropQueueStamp(place.id, owner: owner) {
+                            syncedRemoteStore.forgetSynced(place.savedIDs, for: owner)
+                        }
+                    } else {
+                        preservedLocalOnly.append(place)
+                        if await upload(place, owner: owner, generation: started.generation, remoteConfigured: remote.isConfigured) == .uploaded {
+                            remoteIDs.formUnion(place.savedIDs)
+                            syncedRemoteStore.recordSynced(place.savedIDs, for: owner)
+                        }
+                    }
                 }
-                confirmed = Place.consolidated(remotePlaces + retryable)
+                confirmed = Place.consolidated(remotePlaces + retryable + preservedLocalOnly)
                 admitQueue = true
                 countIsAuthoritative = true
             } catch {
@@ -598,6 +654,9 @@ struct SaveInkLivePlaceEngine {
                     case .uploaded:
                         claimedItems.append(item)
                         remoteIDs.formUnion(merged.savedIDs)
+                        if let owner, !owner.isEmpty, remote.isConfigured {
+                            syncedRemoteStore.recordSynced(merged.savedIDs, for: owner)
+                        }
                     case .retryLater:
                         if !retain(item) {
                             holdUnbound(item)
@@ -637,6 +696,9 @@ struct SaveInkLivePlaceEngine {
                 case .uploaded:
                     claimedItems.append(item)
                     remoteIDs.insert(candidate.id)
+                    if let owner, !owner.isEmpty, remote.isConfigured {
+                        syncedRemoteStore.recordSynced(candidate.savedIDs, for: owner)
+                    }
                 case .retryLater:
                     if !retain(item) {
                         dropQueueStamp(candidate.id, owner: owner)
@@ -730,9 +792,23 @@ enum SaveInkMapKitLookup {
         from origin: CLLocationCoordinate2D,
         to destination: CLLocationCoordinate2D
     ) async -> MKRoute? {
+        let projectedOrigin = ChinaCoordinateTransform.mapKitCoordinate(
+            latitude: origin.latitude,
+            longitude: origin.longitude,
+            coordinateSystem: nil
+        )
+        let projectedDestination = ChinaCoordinateTransform.mapKitCoordinate(
+            latitude: destination.latitude,
+            longitude: destination.longitude,
+            coordinateSystem: nil
+        )
         let request = MKDirections.Request()
-        request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin))
-        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination))
+        request.source = MKMapItem(placemark: MKPlacemark(
+            coordinate: CLLocationCoordinate2D(latitude: projectedOrigin.latitude, longitude: projectedOrigin.longitude)
+        ))
+        request.destination = MKMapItem(placemark: MKPlacemark(
+            coordinate: CLLocationCoordinate2D(latitude: projectedDestination.latitude, longitude: projectedDestination.longitude)
+        ))
         request.transportType = .walking
         return try? await MKDirections(request: request).calculate().routes.first
     }

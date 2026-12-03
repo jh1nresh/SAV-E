@@ -1634,7 +1634,7 @@ struct MapDetailDrawerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background {
-                    if usesBrandSearchResultStyle {
+                    if usesBrandSearchResultStyle || usesBrandCaptureStyle {
                         SaveBrandUI.canvas
                     } else {
                         AtlasPostcardDrawerBackground(colorScheme: colorScheme)
@@ -1654,7 +1654,8 @@ struct MapDetailDrawerView: View {
         case .savedPlace(let place):
             liftedPostcardHeader(place)
         case .reviewCandidate(let candidate):
-            reviewPostcardHeader(candidate)
+            if useBrandDetailStyle { brandCaptureHeader }
+            else { reviewPostcardHeader(candidate) }
         case .unsavedCandidate, .socialPlace:
             if usesBrandSearchResultStyle { brandSearchResultHeader }
             else { compactHeader }
@@ -1831,6 +1832,30 @@ struct MapDetailDrawerView: View {
         return address.isEmpty
             ? languageSettings.localized(english: "Saved in your Savvy", traditionalChinese: "已收藏到 Savvy")
             : address
+    }
+
+    private var usesBrandCaptureStyle: Bool {
+        guard useBrandDetailStyle else { return false }
+        if case .reviewCandidate = item { return true }
+        return false
+    }
+
+    private var brandCaptureHeader: some View {
+        HStack {
+            Text(languageSettings.localized(english: "Not saved", traditionalChinese: "尚未收藏"))
+                .font(.subheadline).foregroundStyle(SaveBrandUI.muted)
+            Spacer()
+            Button(action: onClose) {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+                    .background(SaveBrandUI.surface, in: Circle())
+            }
+            .buttonStyle(.plain).foregroundStyle(SaveBrandUI.ink)
+            .accessibilityLabel(languageSettings.localized(english: "Close place detail", traditionalChinese: "關閉地點詳情"))
+            .accessibilityIdentifier("drawer.place.close")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("capture.place.header")
     }
 
     private var usesBrandSearchResultStyle: Bool {
@@ -2027,7 +2052,7 @@ struct MapDetailDrawerView: View {
                     ReviewCandidateDetailCard(
                         candidate: candidate,
                         captureTripName: captureTripName,
-                        isWorking: isWorkingReviewCandidateID == candidate.id,
+                        isWorking: isWorkingReviewCandidateID != nil,
                         onFindExactPlace: { onFindExactPlaceCandidate(candidate) },
                         onFocusOnMap: { onFocusReviewCandidateOnMap(candidate) },
                         onAddClue: onAddReviewClue.map { action in { action(candidate) } },
@@ -2041,7 +2066,7 @@ struct MapDetailDrawerView: View {
                 case .unsavedCandidate(let candidate):
                     UnsavedMapCandidateCard(
                         candidate: candidate,
-                        isWorking: isWorkingMapCandidateID == candidate.id,
+                        isWorking: isWorkingMapCandidateID != nil,
                         onSave: { onSaveMapCandidate($0) }
                     )
                 case .socialPlace(let place):
@@ -3449,6 +3474,7 @@ private struct NotebookBandLabel: View {
 
 private struct ReviewCandidateDetailCard: View {
     @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.useSaveBrandDetailStyle) private var useBrandDetailStyle
     var candidate: PlaceReviewCandidate
     var captureTripName: String?
     var isWorking: Bool
@@ -3486,7 +3512,64 @@ private struct ReviewCandidateDetailCard: View {
         _displayNameDraft = State(initialValue: candidate.name)
     }
 
+    @ViewBuilder
     var body: some View {
+        if useBrandDetailStyle { capturePlaceCard }
+        else { legacyReviewCard }
+    }
+
+    private var capturePlaceCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Image(systemName: candidate.category?.iconName ?? "mappin.and.ellipse")
+                .font(.largeTitle).foregroundStyle(SaveBrandUI.accent)
+                .frame(width: 72, height: 72).background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 22))
+                .accessibilityHidden(true)
+            Text(candidate.name).font(.system(.title, design: .rounded, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("capture.place.title")
+            Text(presentationContextLine).font(.body).foregroundStyle(SaveBrandUI.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let summary = ReviewSourceReceiptPresentation(candidate: candidate).summary {
+                Text(summary).font(.subheadline).foregroundStyle(SaveBrandUI.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let source = ReviewSourceReceiptPresentation(candidate: candidate).sourceURL,
+               source.user == nil, source.password == nil, source.host != nil {
+                Link(languageSettings.localized(english: "View source", traditionalChinese: "查看來源"), destination: source)
+                    .font(.subheadline).frame(minHeight: 44)
+            }
+            if !primaryAction.confirmsMapStamp {
+                Text(languageSettings.localized(english: "Which place did you mean? Choose its exact location before saving.",
+                                                traditionalChinese: "你指的是哪個地點？選好確切位置就能收藏。"))
+                    .font(.body).foregroundStyle(SaveBrandUI.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(action: primaryAction.confirmsMapStamp ? performPrimaryAction : onFindExactPlace) {
+                HStack {
+                    if isWorking { ProgressView() }
+                    Text(primaryAction.confirmsMapStamp
+                         ? languageSettings.localized(english: "Save", traditionalChinese: "收藏")
+                         : languageSettings.localized(english: "Find this place", traditionalChinese: "選擇地點"))
+                }
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(SaveBrandUI.actionInk)
+                .background(SaveBrandUI.action, in: Capsule())
+            }
+            .buttonStyle(.plain).disabled(isWorking)
+            .accessibilityIdentifier("capture.place.save")
+            if primaryAction.confirmsMapStamp {
+                Button(languageSettings.localized(english: "Choose another place", traditionalChinese: "改選其他地點"), action: onFindExactPlace)
+                    .font(.subheadline).frame(minHeight: 44)
+                    .disabled(isWorking).accessibilityIdentifier("capture.place.change")
+            }
+        }
+        .foregroundStyle(SaveBrandUI.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("capture.place.card")
+    }
+
+    private var legacyReviewCard: some View {
         PostcardDetailPaper(
             tint: candidate.hasSavableLocation ? SaveAtlasPalette.sky : SaveAtlasPalette.coral,
             accessibilityIdentifier: "drawer.review.postcardBody"
@@ -4600,231 +4683,5 @@ private struct AIResultActionBar: View {
                 .stroke(SaveAtlasPalette.line.opacity(0.35), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-}
-
-private enum AgentCommandTone {
-    case signal, honey, sky, cocoa
-
-    var color: Color {
-        switch self {
-        case .signal: return SaveAtlasPalette.coral
-        case .honey: return SaveAtlasPalette.kraft
-        case .sky: return SaveAtlasPalette.canvas
-        case .cocoa: return SaveAtlasPalette.canvas
-        }
-    }
-
-    var textColor: Color {
-        switch self {
-        case .signal: return SaveAtlasPalette.coral
-        case .honey: return .saveInk
-        case .sky: return .saveInk
-        case .cocoa: return .saveInk
-        }
-    }
-
-    var chipFill: Color {
-        switch self {
-        case .signal: return SaveAtlasPalette.coral.opacity(0.16)
-        case .honey: return SaveAtlasPalette.kraft.opacity(0.58)
-        case .sky: return SaveAtlasPalette.canvas
-        case .cocoa: return SaveAtlasPalette.canvas
-        }
-    }
-}
-
-private struct AgentCommandRow: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let icon: String
-    let title: String
-    let subtitle: String
-    let commandLabel: String
-    let tone: AgentCommandTone
-    var isPrimary: Bool = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 11) {
-                Image(systemName: icon)
-                    .font(.system(size: isPrimary ? 19 : 16, weight: .black))
-                    .foregroundColor(.saveInk)
-                    .frame(width: 40, height: 40)
-                    .background {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(.thinMaterial)
-                            .overlay(tone.color.opacity(isPrimary ? 0.34 : 0.20))
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .stroke(SaveAtlasPalette.line.opacity(isPrimary ? 0.40 : 0.26), lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(isPrimary ? .headline : .subheadline)
-                        .fontWeight(.black)
-                        .foregroundColor(.saveInk)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundColor(.saveInk.opacity(0.82))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
-
-                VStack(alignment: .trailing, spacing: 8) {
-                    Image(systemName: "arrow.up.right")
-                        .font(.caption2.weight(.bold))
-                        .foregroundColor(.saveInk)
-                        .padding(5)
-                        .background(tone.chipFill)
-                        .overlay(Circle().stroke(SaveAtlasPalette.line, lineWidth: 1))
-                        .clipShape(Circle())
-                    Text(commandLabel.uppercased())
-                        .font(.caption2.weight(.bold))
-                        .foregroundColor(tone.textColor)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.trailing)
-                        .minimumScaleFactor(0.72)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(tone.chipFill)
-                        .overlay(Capsule().stroke(SaveAtlasPalette.line, lineWidth: 1))
-                        .clipShape(Capsule())
-                }
-                .frame(maxWidth: 82, alignment: .trailing)
-            }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isPrimary ? .regularMaterial : .ultraThinMaterial)
-                    .overlay(commandSurfaceTint)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(SaveAtlasPalette.line.opacity(isPrimary ? 0.38 : 0.22), lineWidth: 1.1)
-            )
-            .overlay(alignment: .leading) {
-                VStack(spacing: 6) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        Circle()
-                            .fill(tone.color.opacity(0.35))
-                            .frame(width: 5, height: 5)
-                    }
-                }
-                .frame(width: 18)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityHint(subtitle)
-    }
-
-    private var commandSurfaceTint: Color {
-        if isPrimary {
-            return tone.color.opacity(colorScheme == .dark ? 0.30 : 0.36)
-        }
-        return colorScheme == .dark ? SaveAtlasPalette.paper.opacity(0.32) : Color.white.opacity(0.16)
-    }
-}
-
-private struct AgentCommandCard: View {
-    @Environment(\.colorScheme) private var colorScheme
-    typealias Tone = AgentCommandTone
-
-    let icon: String
-    let title: String
-    let subtitle: String
-    let commandLabel: String
-    let tone: AgentCommandTone
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: icon)
-                        .font(.system(size: 16, weight: .black))
-                        .foregroundColor(.saveInk)
-                        .frame(width: 34, height: 34)
-                        .background {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(.thinMaterial)
-                                .overlay(tone.color.opacity(0.20))
-                        }
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(SaveAtlasPalette.line.opacity(0.26), lineWidth: 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                    Spacer(minLength: 0)
-
-                    Image(systemName: "arrow.up.right")
-                        .font(.caption2)
-                        .fontWeight(.bold)
-                        .foregroundColor(tone.color)
-                        .padding(6)
-                        .background(tone.color.opacity(0.24))
-                        .clipShape(Circle())
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.subheadline)
-                        .fontWeight(.black)
-                        .foregroundColor(.saveInk)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.86)
-
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundColor(.saveInk.opacity(0.82))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Text(commandLabel.uppercased())
-                    .font(.caption2)
-                    .fontWeight(.black)
-                    .foregroundColor(tone.textColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(tone.chipFill)
-                    .overlay(Capsule().stroke(SaveAtlasPalette.line, lineWidth: 1))
-                    .clipShape(Capsule())
-
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, minHeight: 134, alignment: .topLeading)
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(commandSurfaceTint)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(SaveAtlasPalette.line.opacity(0.22), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityHint(subtitle)
-    }
-
-    private var commandSurfaceTint: Color {
-        colorScheme == .dark ? SaveAtlasPalette.paper.opacity(0.30) : Color.white.opacity(0.16)
     }
 }

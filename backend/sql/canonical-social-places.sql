@@ -1,11 +1,11 @@
 -- Apply after schema.sql, separately authorized. Never run on boot.
 -- Atomic and additive; enables RLS and revokes PUBLIC grants on all new tables.
 -- Breaks google_place_id-only coupling by introducing provider-agnostic
--- canonical_places (keyed by savvy_place_id), canonical_place_aliases, and
+-- canonical_social_places (keyed by savvy_place_id), canonical_place_aliases, and
 -- many-to-many place_social_links with anti-shill quarantine enforcement.
 begin;
 
-create table if not exists canonical_places (
+create table if not exists canonical_social_places (
   savvy_place_id text primary key
     check (savvy_place_id ~ '^svp_[a-z0-9]+(?:_[a-z0-9]+)+$'),
   canonical_name text not null
@@ -53,7 +53,7 @@ create table if not exists canonical_places (
     check (btrim(pack_version) <> ''),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint canonical_places_jurisdiction_coords_kit_check check (
+  constraint canonical_social_places_jurisdiction_coords_kit_check check (
     (
       region_jurisdiction = 'CN_MAINLAND'
       and gcj02_lat is not null
@@ -69,28 +69,28 @@ create table if not exists canonical_places (
   )
 );
 
-alter table canonical_places enable row level security;
-revoke all privileges on table canonical_places from public;
+alter table canonical_social_places enable row level security;
+revoke all privileges on table canonical_social_places from public;
 
-create index if not exists idx_canonical_places_city_jurisdiction
-  on canonical_places(city, region_jurisdiction);
-create index if not exists idx_canonical_places_category
-  on canonical_places(category);
-create index if not exists idx_canonical_places_wgs84
-  on canonical_places(wgs84_lat, wgs84_lng);
-create index if not exists idx_canonical_places_google_ref
-  on canonical_places((external_refs ->> 'google_place_id'))
+create index if not exists idx_canonical_social_places_city_jurisdiction
+  on canonical_social_places(city, region_jurisdiction);
+create index if not exists idx_canonical_social_places_category
+  on canonical_social_places(category);
+create index if not exists idx_canonical_social_places_wgs84
+  on canonical_social_places(wgs84_lat, wgs84_lng);
+create index if not exists idx_canonical_social_places_google_ref
+  on canonical_social_places((external_refs ->> 'google_place_id'))
   where external_refs ->> 'google_place_id' is not null;
-create index if not exists idx_canonical_places_amap_ref
-  on canonical_places((external_refs ->> 'amap_id'))
+create index if not exists idx_canonical_social_places_amap_ref
+  on canonical_social_places((external_refs ->> 'amap_id'))
   where external_refs ->> 'amap_id' is not null;
-create index if not exists idx_canonical_places_apple_ref
-  on canonical_places((external_refs ->> 'apple_muid'))
+create index if not exists idx_canonical_social_places_apple_ref
+  on canonical_social_places((external_refs ->> 'apple_muid'))
   where external_refs ->> 'apple_muid' is not null;
 
 create table if not exists canonical_place_aliases (
   savvy_place_id text not null
-    references canonical_places(savvy_place_id) on delete cascade,
+    references canonical_social_places(savvy_place_id) on delete cascade,
   alias text not null
     check (btrim(alias) <> ''),
   normalized_alias text not null
@@ -110,7 +110,7 @@ create table if not exists place_social_links (
   link_id text primary key
     check (link_id ~ '^psl_[a-z0-9]{12,32}$'),
   savvy_place_id text not null
-    references canonical_places(savvy_place_id) on delete cascade,
+    references canonical_social_places(savvy_place_id) on delete cascade,
   canonical_url text not null
     check (canonical_url ~ '^https?://'),
   platform text not null
@@ -168,7 +168,7 @@ create index if not exists idx_place_social_links_handle_tier
   on place_social_links(lower(creator_handle), trust_tier);
 
 -- Optional additive linkage column on user-saved places so CN/TW/Global places
--- can bind to canonical_places without requiring google_place_id.
+-- can bind to canonical_social_places without requiring google_place_id.
 alter table places add column if not exists savvy_place_id text;
 create index if not exists idx_places_savvy_place_id
   on places(savvy_place_id)

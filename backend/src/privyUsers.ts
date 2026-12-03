@@ -12,7 +12,6 @@ export class PrivyUserProvisioningError extends Error {
 }
 
 export type PrivyUserProvisioner = {
-  ensureUserForPhone(phoneE164: string): Promise<PrivyUser | null>;
   findUserForApple(appleSubject: string): Promise<PrivyUser | null>;
   ensureUserForApple(appleSubject: string): Promise<PrivyUser>;
   deleteUser(userId: string): Promise<void>;
@@ -73,29 +72,6 @@ export function createPrivyUserProvisioner(
   };
 
   return {
-    async ensureUserForPhone(phoneE164: string): Promise<PrivyUser | null> {
-      const existing = await request("/v1/users/phone/number", { number: phoneE164 });
-      if (existing.ok) return await parseUser(existing);
-      if (existing.status !== 404) {
-        throw new Error(`Privy phone lookup failed: HTTP ${existing.status}`);
-      }
-
-      const created = await request("/v1/users", {
-        linked_accounts: [{ type: "phone", number: phoneE164 }],
-        custom_metadata: {
-          save_origin: "imessage",
-        },
-      });
-      if (created.ok) return await parseUser(created);
-
-      // A concurrent worker may have imported the phone after our lookup.
-      if (created.status === 409 || created.status === 400) {
-        const retried = await request("/v1/users/phone/number", { number: phoneE164 });
-        if (retried.ok) return await parseUser(retried);
-      }
-
-      throw new Error(`Privy user import failed: HTTP ${created.status}`);
-    },
     async findUserForApple(appleSubject: string): Promise<PrivyUser | null> {
       const subject = appleSubject.trim();
       if (!subject) {

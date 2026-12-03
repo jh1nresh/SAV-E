@@ -1,3 +1,4 @@
+import MapKit
 import XCTest
 @testable import SAVE
 
@@ -157,7 +158,8 @@ final class ShareRouteCodecTests: XCTestCase {
         XCTAssertEqual(gcjDecoded.providerMapUrl, "https://uri.amap.com/marker?position=139.699,35.644")
         let receipt = SharedPlaceReceipt.embedded(gcjDecoded)
         XCTAssertEqual(receipt.recipientOwnedPlace().coordinateSystem, .gcj02)
-        XCTAssertFalse(receipt.recipientOwnedPlace().isMapKitMappable)
+        XCTAssertTrue(receipt.recipientOwnedPlace().isMapKitMappable)
+        XCTAssertFalse(receipt.recipientOwnedPlace().hasWGS84Coordinate)
         XCTAssertNil(ShareRoutePayloadSanitizer.publicNote(SavvyGeneratedLine.marking("Debug: private pipeline state")))
         XCTAssertNil(ShareRoutePayloadSanitizer.publicNote("Debug: private pipeline state"))
         XCTAssertEqual(ShareRoutePayloadSanitizer.publicNote("Highlight: the bun was amazing"), "Highlight: the bun was amazing")
@@ -664,4 +666,137 @@ final class ShareRouteCodecTests: XCTestCase {
       "sender": null
     }
     """#
+
+    @MainActor
+    func testChinaCoordinateTransformAndAmapMapKitProjection() throws {
+        // Mainland China cities convert deterministically and round-trip within sub-meter accuracy.
+        for (name, lat, lon) in [
+            ("Shanghai Bund", 31.2397, 121.4998),
+            ("Shanghai Disney", 31.1434, 121.6580),
+            ("Beijing Forbidden City", 39.9163, 116.3972),
+            ("Shenzhen Shekou", 22.4850, 113.9160),
+            ("Sanya Hainan", 18.2528, 109.5120),
+        ] {
+            XCTAssertTrue(ChinaCoordinateTransform.isInsideMainlandChina(latitude: lat, longitude: lon), name)
+            let gcj = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: lat, longitude: lon)
+            let roundTrip = ChinaCoordinateTransform.gcj02ToWGS84(latitude: gcj.latitude, longitude: gcj.longitude)
+            XCTAssertEqual(roundTrip.latitude, lat, accuracy: 1e-6, name)
+            XCTAssertEqual(roundTrip.longitude, lon, accuracy: 1e-6, name)
+
+            let bd = ChinaCoordinateTransform.gcj02ToBD09(latitude: gcj.latitude, longitude: gcj.longitude)
+            let bdBack = ChinaCoordinateTransform.bd09ToGCJ02(latitude: bd.latitude, longitude: bd.longitude)
+            XCTAssertEqual(bdBack.latitude, gcj.latitude, accuracy: 1e-5, name)
+            XCTAssertEqual(bdBack.longitude, gcj.longitude, accuracy: 1e-5, name)
+        }
+
+        // Taiwan, Kinmen, Matsu, Hong Kong, Macau, and rest of world remain untouched WGS-84.
+        for (name, lat, lon) in [
+            ("Taipei 101", 25.0339, 121.5645),
+            ("Kinmen", 24.4321, 118.3171),
+            ("Matsu", 26.1505, 119.9265),
+            ("Hong Kong Central", 22.2819, 114.1577),
+            ("Macau", 22.1977, 113.5408),
+            ("Tokyo", 35.6440, 139.6990),
+        ] {
+            XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: lat, longitude: lon), name)
+            let projected = ChinaCoordinateTransform.mapKitCoordinate(latitude: lat, longitude: lon, coordinateSystem: "WGS84")
+            XCTAssertEqual(projected.latitude, lat, name)
+            XCTAssertEqual(projected.longitude, lon, name)
+        }
+
+        // Shanghai Amap GCJ-02 stamp stays exact on MapKit, converts to WGS-84 for Ink/CoreLocation,
+        // and rejects provider mismatches or (0, 0).
+        var shanghai = Place(
+            id: UUID(),
+            name: "人和館",
+            address: "上海市肇嘉浜路407號",
+            latitude: 31.2016,
+            longitude: 121.4601,
+            googlePlaceId: nil,
+            category: .food,
+            status: .wantToGo,
+            rating: nil,
+            note: nil,
+            sourceUrl: nil,
+            sourcePlatform: .amap,
+            coordinateSystem: .gcj02,
+            locationProvider: .amap,
+            providerPlaceId: "B00155L4J9",
+            providerMapUrl: "https://uri.amap.com/marker?position=121.4601,31.2016&name=%E4%BA%BA%E5%92%8C%E9%A6%86&src=save",
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: nil,
+            googlePriceLevel: nil,
+            openingHours: nil,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        XCTAssertTrue(shanghai.isMapKitMappable)
+        XCTAssertFalse(shanghai.hasWGS84Coordinate)
+        XCTAssertEqual(shanghai.coordinate.latitude, 31.2016)
+        XCTAssertEqual(shanghai.coordinate.longitude, 121.4601)
+
+        let expectedWGS = ChinaCoordinateTransform.gcj02ToWGS84(latitude: 31.2016, longitude: 121.4601)
+        let inkRow = SaveInkPlaceCatalog.row(place: shanghai, ink: nil)
+        XCTAssertEqual(try XCTUnwrap(inkRow.shopLatitude), expectedWGS.latitude, accuracy: 1e-7)
+        XCTAssertEqual(try XCTUnwrap(inkRow.shopLongitude), expectedWGS.longitude, accuracy: 1e-7)
+        let inkAppleMaps = try XCTUnwrap(SaveInkAppleMaps.mapKitCoordinate(of: inkRow))
+        XCTAssertEqual(inkAppleMaps.latitude, 31.2016, accuracy: 1e-6)
+        XCTAssertEqual(inkAppleMaps.longitude, 121.4601, accuracy: 1e-6)
+
+        // MapCandidateSearchService normalizes Mainland MKMapItem GCJ-02 into WGS-84 without double-shift.
+        let mapSearch = MapCandidateSearchService()
+        let shanghaiItem = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: 31.2016, longitude: 121.4601)))
+        shanghaiItem.name = "人和館"
+        let mapCandidate = try XCTUnwrap(mapSearch.mapItemCandidate(
+            from: shanghaiItem,
+            query: "人和館",
+            searchCenter: CLLocationCoordinate2D(latitude: expectedWGS.latitude, longitude: expectedWGS.longitude)
+        ))
+        XCTAssertEqual(mapCandidate.latitude, expectedWGS.latitude, accuracy: 1e-7)
+        XCTAssertEqual(mapCandidate.longitude, expectedWGS.longitude, accuracy: 1e-7)
+        XCTAssertEqual(mapCandidate.coordinate.latitude, 31.2016, accuracy: 1e-6)
+        XCTAssertEqual(mapCandidate.coordinate.longitude, 121.4601, accuracy: 1e-6)
+        XCTAssertLessThan(try XCTUnwrap(mapCandidate.distanceMeters), 1.0)
+        XCTAssertTrue(mapCandidate.sourceURL?.contains("31.2016,121.4601") == true)
+
+        shanghai.locationProvider = .googlePlaces
+        XCTAssertFalse(shanghai.isMapKitMappable, "GCJ-02 requires Amap provider provenance")
+        shanghai.locationProvider = .amap
+        shanghai.latitude = 0
+        shanghai.longitude = 0
+        XCTAssertFalse(shanghai.isMapKitMappable, "(0, 0) coordinates must never become mappable")
+    }
+
+    @MainActor
+    func testDalianMainlandBoundaryAndSelectMapPOINormalization() throws {
+        // Central Dalian on the Liaodong Peninsula must be inside Mainland China.
+        XCTAssertTrue(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 38.9140, longitude: 121.6147))
+        let dalianGCJ = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: 38.9140, longitude: 121.6147)
+        XCTAssertGreaterThan(abs(dalianGCJ.longitude - 121.6147), 0.002)
+        let dalianRoundTrip = ChinaCoordinateTransform.gcj02ToWGS84(latitude: dalianGCJ.latitude, longitude: dalianGCJ.longitude)
+        XCTAssertEqual(dalianRoundTrip.latitude, 38.9140, accuracy: 1e-5)
+        XCTAssertEqual(dalianRoundTrip.longitude, 121.6147, accuracy: 1e-5)
+
+        // Nearby Korea / Taiwan / Hong Kong / Macau remain outside Mainland China.
+        XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 37.5665, longitude: 126.9780))
+        XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 25.0339, longitude: 121.5645))
+        XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 22.2819, longitude: 114.1583))
+        XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: 22.1987, longitude: 113.5439))
+
+        // MapViewModel.selectMapPOI normalizes MapKit GCJ-02 into WGS-84 before storing on SaveMapCandidate.
+        let vm = MapViewModel()
+        vm.selectMapPOI(
+            title: "人和館",
+            coordinate: CLLocationCoordinate2D(latitude: 31.2016, longitude: 121.4601),
+            pointOfInterestCategory: "MKPOICategoryRestaurant"
+        )
+        let selected = try XCTUnwrap(vm.selectedMapCandidate)
+        let expectedWGS = ChinaCoordinateTransform.gcj02ToWGS84(latitude: 31.2016, longitude: 121.4601)
+        XCTAssertEqual(selected.latitude, expectedWGS.latitude, accuracy: 1e-7)
+        XCTAssertEqual(selected.longitude, expectedWGS.longitude, accuracy: 1e-7)
+        XCTAssertEqual(selected.coordinate.latitude, 31.2016, accuracy: 1e-6)
+        XCTAssertEqual(selected.coordinate.longitude, 121.4601, accuracy: 1e-6)
+    }
 }

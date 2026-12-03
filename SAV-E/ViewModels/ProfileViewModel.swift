@@ -8,6 +8,7 @@ final class ProfileViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var isSaving = false
     @Published var isDeletingAccount = false
+    @Published private(set) var hasPendingAccountDeletion = false
     @Published var errorMessage: String?
     @Published private(set) var localAvatarData: Data?
     @Published private(set) var identityOwnerID: String?
@@ -19,6 +20,7 @@ final class ProfileViewModel: ObservableObject {
     private let saveLocalVaultService: SaveLocalVaultService
     private let pendingPlaceImportService: PendingPlaceImportService
     private let accountReferenceStore: AccountReferenceStoring
+    private let verifiedOwnerStore: AccountVerifiedOwnerStoring
     private let fetchProfileRemotely: (String) async throws -> UserProfile?
     private var identityLoadID = UUID()
     private let updateProfileRemotely: (UserProfile) async throws -> Void
@@ -36,6 +38,7 @@ final class ProfileViewModel: ObservableObject {
         saveLocalVaultService: SaveLocalVaultService = .shared,
         pendingPlaceImportService: PendingPlaceImportService = .shared,
         accountReferenceStore: AccountReferenceStoring = KeychainAccountReferenceStore.shared,
+        verifiedOwnerStore: AccountVerifiedOwnerStoring = UserDefaultsAccountVerifiedOwnerStore.shared,
         fetchProfileRemotely: ((String) async throws -> UserProfile?)? = nil,
         updateProfileRemotely: ((UserProfile) async throws -> Void)? = nil,
         currentUserIDProvider: @escaping () -> String? = { PrivyAuthService.shared.currentUserId },
@@ -47,6 +50,7 @@ final class ProfileViewModel: ObservableObject {
         self.saveLocalVaultService = saveLocalVaultService
         self.pendingPlaceImportService = pendingPlaceImportService
         self.accountReferenceStore = accountReferenceStore
+        self.verifiedOwnerStore = verifiedOwnerStore
         self.fetchProfileRemotely = fetchProfileRemotely ?? { userID in
             try await supabaseService.fetchProfile(for: userID)
         }
@@ -60,6 +64,10 @@ final class ProfileViewModel: ObservableObject {
 
     var isAuthenticated: Bool { authService.isAuthenticated }
 
+    func refreshPendingAccountDeletionState() {
+        hasPendingAccountDeletion = ((try? saveLocalVaultService.pendingAccountDeletionIntent()) != nil)
+    }
+
     func resetForCurrentSession() {
         let userID = reviewerDemoProvider() ? nil : currentUserIDProvider()
         guard loadedUserID != userID || userID == nil else { return }
@@ -72,25 +80,40 @@ final class ProfileViewModel: ObservableObject {
         errorMessage = nil
     }
 
-    func loadProfile() async {
-        guard !isDeletingAccount else { return }
-        resetForCurrentSession()
+    @discardableResult
+    func finishPendingAccountDeletionIfNeeded() async -> Bool {
+        guard !isDeletingAccount else { return false }
         // Recovery is local-only and works even when the deleted identity can no
         // longer sign in. Unknown remote outcomes never trigger an automatic DELETE.
         do {
             if let pending = try saveLocalVaultService.pendingAccountDeletionIntent() {
-                guard !Self.inFlightAccountDeletionIDs.contains(pending.id) else { return }
+                guard !Self.inFlightAccountDeletionIDs.contains(pending.id) else {
+                    hasPendingAccountDeletion = true
+                    return true
+                }
                 let generation = authService.sessionGeneration
                 Self.inFlightAccountDeletionIDs.insert(pending.id)
                 defer { Self.inFlightAccountDeletionIDs.remove(pending.id) }
                 try await finishLocalAccountDeletion(pending, sessionGeneration: generation)
+                hasPendingAccountDeletion = false
                 errorMessage = pending.remoteOutcome == .succeeded
                     ? "Previous account’s local cleanup is complete."
                     : "Local cleanup is complete. The remote account deletion result could not be confirmed."
-                return
+                return true
             }
+            hasPendingAccountDeletion = false
+            return false
         } catch {
+            hasPendingAccountDeletion = true
             errorMessage = "Local account cleanup could not finish. Retry to remove the hidden data from this device. \(error.localizedDescription)"
+            return true
+        }
+    }
+
+    func loadProfile() async {
+        guard !isDeletingAccount else { return }
+        resetForCurrentSession()
+        if await finishPendingAccountDeletionIfNeeded() {
             return
         }
         await fetchIdentity(migratingLegacyAvatar: true)
@@ -315,6 +338,9 @@ final class ProfileViewModel: ObservableObject {
                    authService.sessionGeneration == sessionGeneration {
                     do {
                         try accountReferenceStore.clear()
+                        if verifiedOwnerStore.confirmedOwner() == intent.owner {
+                            verifiedOwnerStore.clear()
+                        }
                     } catch {
                         bindingClearError = error
                     }
@@ -326,6 +352,9 @@ final class ProfileViewModel: ObservableObject {
                     // retryable; only a different active account keeps
                     // its binding.
                     try accountReferenceStore.clear()
+                    if verifiedOwnerStore.confirmedOwner() == intent.owner {
+                        verifiedOwnerStore.clear()
+                    }
                 }
             }
             // The owner may already be signed out or replaced by B. Only remove

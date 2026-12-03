@@ -694,7 +694,8 @@ enum ClipListHandoff {
         let left = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let right = place.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !left.isEmpty, left == right, place.hasValidCoordinate else { return false }
-        return CLLocation(latitude: place.latitude, longitude: place.longitude)
+        let target = place.mapKitCoordinate
+        return CLLocation(latitude: target.latitude, longitude: target.longitude)
             .distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) < 120
     }
 
@@ -702,8 +703,10 @@ enum ClipListHandoff {
         let leftName = left.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let rightName = right.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !leftName.isEmpty, leftName == rightName else { return false }
-        return CLLocation(latitude: left.latitude, longitude: left.longitude)
-            .distance(from: CLLocation(latitude: right.latitude, longitude: right.longitude)) < 120
+        let leftPoint = left.coordinate
+        let rightPoint = right.coordinate
+        return CLLocation(latitude: leftPoint.latitude, longitude: leftPoint.longitude)
+            .distance(from: CLLocation(latitude: rightPoint.latitude, longitude: rightPoint.longitude)) < 120
     }
 
     private static func identities(of item: SaveListItem) -> [String] {

@@ -336,6 +336,130 @@ final class AccountSessionGateTests: XCTestCase {
             accountRefMatch: accountRefMatch
         )
     }
+
+    func testRestoredConfirmedAccountEntersOfflineVaultOnNetworkOrTimeoutErrors() async {
+        let offlineErrors: [Error] = [
+            URLError(.notConnectedToInternet),
+            URLError(.timedOut),
+            SupabaseError.networkError(URLError(.cannotConnectToHost)),
+            SupabaseError.apiError(504, "Gateway timeout"),
+        ]
+        for (index, offlineError) in offlineErrors.enumerated() {
+            let store = InMemoryAccountReferenceStore(value: firstRef)
+            let ownerStore = InMemoryAccountVerifiedOwnerStore(confirmed: "did:privy:shanghai-traveler")
+            let gate = AccountSessionGate(
+                statusProvider: StubAccountStatusProvider(error: offlineError),
+                referenceStore: store,
+                verifiedOwnerStore: ownerStore
+            )
+            let generation = 30 + index
+            await gate.verify(
+                sessionGeneration: generation,
+                sessionOrigin: .restored,
+                reviewerDemo: false,
+                currentUserId: "did:privy:shanghai-traveler"
+            )
+            XCTAssertEqual(gate.state, .verified(sessionGeneration: generation))
+            XCTAssertEqual(store.saveCount, 0)
+            XCTAssertEqual(store.value, firstRef)
+        }
+    }
+
+    func testExplicitAuthRejectionInteractiveOrDifferentOwnerNeverEntersOfflineVault() async {
+        for authError in [
+            SupabaseError.notAuthenticated,
+            SupabaseError.apiError(401, "Token revoked"),
+            SupabaseError.apiError(403, "Account deleted"),
+        ] {
+            let gate = AccountSessionGate(
+                statusProvider: StubAccountStatusProvider(error: authError),
+                referenceStore: InMemoryAccountReferenceStore(value: firstRef),
+                verifiedOwnerStore: InMemoryAccountVerifiedOwnerStore(confirmed: "did:privy:user-a")
+            )
+            await gate.verify(
+                sessionGeneration: 40,
+                sessionOrigin: .restored,
+                reviewerDemo: false,
+                currentUserId: "did:privy:user-a"
+            )
+            XCTAssertEqual(gate.state, .reauthenticationRequired)
+        }
+
+        let interactiveOfflineGate = AccountSessionGate(
+            statusProvider: StubAccountStatusProvider(error: URLError(.notConnectedToInternet)),
+            referenceStore: InMemoryAccountReferenceStore(value: firstRef),
+            verifiedOwnerStore: InMemoryAccountVerifiedOwnerStore(confirmed: "did:privy:user-a")
+        )
+        await interactiveOfflineGate.verify(
+            sessionGeneration: 41,
+            sessionOrigin: .interactive,
+            reviewerDemo: false,
+            currentUserId: "did:privy:user-a"
+        )
+        XCTAssertEqual(interactiveOfflineGate.state, .unavailable)
+
+        let differentUserOfflineGate = AccountSessionGate(
+            statusProvider: StubAccountStatusProvider(error: URLError(.notConnectedToInternet)),
+            referenceStore: InMemoryAccountReferenceStore(value: firstRef),
+            verifiedOwnerStore: InMemoryAccountVerifiedOwnerStore(confirmed: "did:privy:user-a")
+        )
+        await differentUserOfflineGate.verify(
+            sessionGeneration: 42,
+            sessionOrigin: .restored,
+            reviewerDemo: false,
+            currentUserId: "did:privy:user-b"
+        )
+        XCTAssertEqual(differentUserOfflineGate.state, .unavailable)
+    }
+
+    func testExplicitAuthRejectionRevokesOfflineEligibilityOnSubsequentOfflineRetry() async {
+        let store = InMemoryAccountReferenceStore(value: firstRef)
+        let ownerStore = InMemoryAccountVerifiedOwnerStore(confirmed: "did:privy:user-a")
+        let revokedGate = AccountSessionGate(
+            statusProvider: StubAccountStatusProvider(error: SupabaseError.apiError(401, "Token revoked")),
+            referenceStore: store,
+            verifiedOwnerStore: ownerStore
+        )
+        await revokedGate.verify(
+            sessionGeneration: 50,
+            sessionOrigin: .restored,
+            reviewerDemo: false,
+            currentUserId: "did:privy:user-a"
+        )
+        XCTAssertEqual(revokedGate.state, .reauthenticationRequired)
+        XCTAssertTrue(ownerStore.isOfflineEligibilityRevoked())
+
+        // Retrying while offline after an explicit 401/403 must NOT enter the offline vault.
+        let offlineRetryGate = AccountSessionGate(
+            statusProvider: StubAccountStatusProvider(error: URLError(.notConnectedToInternet)),
+            referenceStore: store,
+            verifiedOwnerStore: ownerStore
+        )
+        await offlineRetryGate.verify(
+            sessionGeneration: 50,
+            sessionOrigin: .restored,
+            reviewerDemo: false,
+            currentUserId: "did:privy:user-a"
+        )
+        XCTAssertEqual(offlineRetryGate.state, .unavailable)
+
+        // Online verification restores offline eligibility.
+        let onlineRecoveryGate = AccountSessionGate(
+            statusProvider: StubAccountStatusProvider(
+                response: response(.ready, ref: firstRef, stamps: 3, accountRefMatch: .current)
+            ),
+            referenceStore: store,
+            verifiedOwnerStore: ownerStore
+        )
+        await onlineRecoveryGate.verify(
+            sessionGeneration: 51,
+            sessionOrigin: .restored,
+            reviewerDemo: false,
+            currentUserId: "did:privy:user-a"
+        )
+        XCTAssertEqual(onlineRecoveryGate.state, .verified(sessionGeneration: 51))
+        XCTAssertFalse(ownerStore.isOfflineEligibilityRevoked())
+    }
 }
 
 private final class StubAccountStatusProvider: AccountStatusProviding {
@@ -400,5 +524,48 @@ final class InMemoryAccountReferenceStore: AccountReferenceStoring {
         if let clearError { throw clearError }
         value = nil
         clearCount += 1
+    }
+}
+
+private final class InMemoryAccountVerifiedOwnerStore: AccountVerifiedOwnerStoring {
+    var confirmed: String?
+    var unverifiedInteractive: String?
+    var offlineRevoked = false
+
+    init(confirmed: String? = nil, unverifiedInteractive: String? = nil, offlineRevoked: Bool = false) {
+        self.confirmed = confirmed
+        self.unverifiedInteractive = unverifiedInteractive
+        self.offlineRevoked = offlineRevoked
+    }
+
+    func confirmedOwner() -> String? { confirmed }
+
+    func saveConfirmedOwner(_ userId: String) {
+        confirmed = userId
+        unverifiedInteractive = nil
+        offlineRevoked = false
+    }
+
+    func unverifiedInteractiveOwner() -> String? { unverifiedInteractive }
+
+    func markUnverifiedInteractiveOwner(_ userId: String?) {
+        unverifiedInteractive = userId
+    }
+
+    func isOfflineEligibilityRevoked() -> Bool { offlineRevoked }
+
+    func revokeOfflineEligibility() {
+        confirmed = nil
+        offlineRevoked = true
+    }
+
+    func restoreOfflineEligibility() {
+        offlineRevoked = false
+    }
+
+    func clear() {
+        confirmed = nil
+        unverifiedInteractive = nil
+        offlineRevoked = false
     }
 }

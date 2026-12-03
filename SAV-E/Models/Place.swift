@@ -499,7 +499,25 @@ struct Place: Identifiable, Codable, Hashable {
     }
 
     var coordinate: CLLocationCoordinate2D {
-        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        mapKitCoordinate
+    }
+
+    var wgs84Coordinate: CLLocationCoordinate2D {
+        let converted = ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: latitude,
+            longitude: longitude,
+            coordinateSystem: resolvedCoordinateSystem.rawValue
+        )
+        return CLLocationCoordinate2D(latitude: converted.latitude, longitude: converted.longitude)
+    }
+
+    var mapKitCoordinate: CLLocationCoordinate2D {
+        let projected = ChinaCoordinateTransform.mapKitCoordinate(
+            latitude: latitude,
+            longitude: longitude,
+            coordinateSystem: resolvedCoordinateSystem.rawValue
+        )
+        return CLLocationCoordinate2D(latitude: projected.latitude, longitude: projected.longitude)
     }
 
     var resolvedCoordinateSystem: PlaceCoordinateSystem {
@@ -512,8 +530,20 @@ struct Place: Identifiable, Codable, Hashable {
             (latitude != 0 || longitude != 0)
     }
 
-    var isMapKitMappable: Bool {
+    var hasWGS84Coordinate: Bool {
         hasValidCoordinate && resolvedCoordinateSystem == .wgs84
+    }
+
+    var isMapKitMappable: Bool {
+        guard hasValidCoordinate else { return false }
+        switch resolvedCoordinateSystem {
+        case .wgs84:
+            return true
+        case .gcj02:
+            return locationProvider == .amap
+        case .bd09:
+            return locationProvider == .baidu
+        }
     }
 
     var providerMapDestinationURL: URL? {
@@ -657,17 +687,19 @@ struct Place: Identifiable, Codable, Hashable {
 
     var appleMapsURL: URL? {
         guard isMapKitMappable else { return nil }
+        let target = mapKitCoordinate
         var components = URLComponents(string: "https://maps.apple.com/")
         components?.queryItems = [
             URLQueryItem(name: "q", value: name),
-            URLQueryItem(name: "ll", value: "\(latitude),\(longitude)")
+            URLQueryItem(name: "ll", value: "\(target.latitude),\(target.longitude)")
         ]
         return components?.url
     }
 
     func matchesMapFeature(title: String, coordinate: CLLocationCoordinate2D) -> Bool {
         guard isMapKitMappable else { return false }
-        let distance = CLLocation(latitude: latitude, longitude: longitude)
+        let target = mapKitCoordinate
+        let distance = CLLocation(latitude: target.latitude, longitude: target.longitude)
             .distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
         guard distance < 120 else { return false }
 

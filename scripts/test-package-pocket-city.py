@@ -40,7 +40,7 @@ class PocketCityPackageTests(unittest.TestCase):
 
     def test_runtime_includes_scene_worker_and_no_working_inputs(self):
         runtime = set(pkg.runtime_paths())
-        self.assertTrue({'ios-map.js', 'taiwan-search-worker.js', 'assets/maplibre-gl-worker.mjs',
+        self.assertTrue({'ios-map.js', 'settled-map-update.js', 'taiwan-search-worker.js', 'assets/maplibre-gl-worker.mjs',
                          'taipei101-indoor.js', 'taipei101-indoor-data.js', 'taipei101-indoor.css',
                          'taipei101-floor-guide.js', 'taipei101-directory.js', 'taipei101-mall-tenants.js',
                          'taipei101-wayfinding.js', 'taipei101-wayfinding-data.js',
@@ -91,7 +91,7 @@ class PocketCityPackageTests(unittest.TestCase):
     def test_pocket_facades_and_camera_are_packaged(self):
         runtime=set(pkg.runtime_paths())
         root='assets/pocket-survey/'
-        self.assertTrue({'free-camera.js','free-camera.css',root+'facades.png',root+'facades.json',root+'classes/index.json'} <= runtime)
+        self.assertTrue({'free-camera.js','free-camera.css','native-map-resolution.js','map-material-masks.js',root+'facades.png',root+'facades.json',root+'classes/index.json'} <= runtime)
         index=json.loads((pkg.WEB/root/'classes/index.json').read_text())
         self.assertEqual(len(index['tiles']),4816)
         self.assertEqual({p for p in runtime if p.startswith(root+'classes/')},
@@ -230,6 +230,22 @@ class PocketCityPackageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Checksum mismatch'):
                     pkg.package(output)
                 self.assertEqual((output / 'index.html').read_text(), 'second')
+
+    def test_cli_packages_full_by_default_and_stubs_only_when_opt_out_set(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / 'Product.app' / 'PocketCity'
+            with patch.dict(os.environ, {'SAVVY_SKIP_POCKET_CITY': ''}):
+                with patch.object(pkg, 'package') as full_pkg, patch.object(pkg, 'package_stub') as stub_pkg:
+                    pkg.main([str(output)])
+                    full_pkg.assert_called_once_with(output)
+                    stub_pkg.assert_not_called()
+            with patch.dict(os.environ, {'SAVVY_SKIP_POCKET_CITY': '1', 'CONFIGURATION': 'Release'}):
+                pkg.main([str(output)])
+                self.assertEqual(json.loads((output / 'stub.json').read_text()),
+                                 {'packaged': False, 'flag': 'SAVVY_SKIP_POCKET_CITY'})
+                self.assertFalse((output / 'index.html').exists())
+                self.assertFalse((output.parent / 'ReviewedOriginalLinks.json').exists())
 
 
 if __name__ == '__main__':

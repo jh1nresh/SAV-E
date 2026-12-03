@@ -1155,7 +1155,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
 
       for (const place of pack.places) {
         await client.query(
-          `insert into canonical_places (
+          `insert into canonical_social_places (
              savvy_place_id,
              canonical_name,
              localized_names,
@@ -1348,7 +1348,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
   }
 
   async hasCanonicalData(): Promise<boolean> {
-    const { rows } = await this.db.query("select 1 from canonical_places limit 1");
+    const { rows } = await this.db.query("select 1 from canonical_social_places limit 1");
     return rows.length > 0;
   }
 
@@ -1380,7 +1380,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
            unbiased_consensus,
            pack_version,
            updated_at
-         from canonical_places
+         from canonical_social_places
          order by updated_at desc, savvy_place_id asc`,
       ),
       this.db.query(
@@ -1527,7 +1527,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
            unbiased_consensus,
            pack_version,
            updated_at
-         from canonical_places
+         from canonical_social_places
          where savvy_place_id = $1
          limit 1`,
         [savvyPlaceId],

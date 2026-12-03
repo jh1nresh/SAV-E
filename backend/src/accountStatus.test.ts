@@ -444,7 +444,7 @@ test("account status route runs before ensureProfile and stays outside the mutat
   assert.match(confirmBlock, /finally\s*{\s*client\.release\(\)/s);
 
   const linkStart = serverSource.indexOf("async function linkPrivyUserToProfile");
-  const linkEnd = serverSource.indexOf("async function ensurePrivyPhoneProfile");
+  const linkEnd = serverSource.indexOf("async function lookupAppleLinkedPrivySubject");
   const linkBlock = serverSource.slice(linkStart, linkEnd);
   assert.match(linkBlock, /pool\.connect\(\)/);
   assert.match(linkBlock, /client\.query\("begin"\)/);

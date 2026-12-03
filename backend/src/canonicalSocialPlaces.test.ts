@@ -623,8 +623,8 @@ test("Postgres store enforces SQL-level quarantine exclusion, idempotent import,
   const fakePool = {
     query: async (sql: string) => {
       executedSql.push(sql);
-      if (sql.includes("from canonical_places limit 1")) {
-        const err = new Error("relation canonical_places does not exist") as Error & { code: string };
+      if (sql.includes("from canonical_social_places limit 1")) {
+        const err = new Error("relation canonical_social_places does not exist") as Error & { code: string };
         err.code = "42P01";
         throw err;
       }
@@ -678,12 +678,12 @@ test("canonical-social-places.sql follows additive privacy conventions and impor
   assert.match(sql, /^begin;/m);
   assert.match(sql, /^commit;/m);
   assert.doesNotMatch(sql, /^\s*drop\b/im);
-  for (const table of ["canonical_places", "canonical_place_aliases", "place_social_links"]) {
+  for (const table of ["canonical_social_places", "canonical_place_aliases", "place_social_links"]) {
     assert.match(sql, new RegExp(`create table if not exists ${table}\\b`, "i"));
     assert.match(sql, new RegExp(`alter table ${table} enable row level security;`, "i"));
     assert.match(sql, new RegExp(`revoke all privileges on table ${table} from public;`, "i"));
   }
-  assert.match(sql, /canonical_places_jurisdiction_coords_kit_check/);
+  assert.match(sql, /canonical_social_places_jurisdiction_coords_kit_check/);
   assert.match(sql, /place_social_links_anti_shill_quarantine_check/);
   assert.match(sql, /place_social_links_external_copyright_check/);
 

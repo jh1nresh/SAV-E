@@ -85,7 +85,7 @@ test("real HTTP analysis ownership metering and quota enforcement", { skip: !dat
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "test", PORT: String(port),
       DATABASE_URL: databaseURL, PGSSLMODE: "disable", PRIVY_APP_ID: "fixture-app", PRIVY_VERIFICATION_KEY: "fixture-unused-key",
-      SAVE_GUEST_SESSION_SECRET: "analysis-api-fixture-only", SLLR_NOTIFY_INTERVAL_MS: "0",
+      SAVE_GUEST_SESSION_SECRET: "analysis-api-fixture-only",
       GOOGLE_PLACES_API_KEY: "synthetic-google-key", GEMINI_API_KEY: "synthetic-gemini-key",
       SAVE_ANALYSIS_LIMITS_ENABLED: "true", SAVE_ANALYSIS_ACCOUNT_DAILY_LIMIT: "10000", SAVE_ANALYSIS_REQUEST_LIMIT: String(fixtureRequestLimit),
       SAVE_ANALYSIS_ACCOUNT_DAILY_BUDGET_MICROS: "1000000000000", SAVE_ANALYSIS_GLOBAL_DAILY_BUDGET_MICROS: "1000000000000",

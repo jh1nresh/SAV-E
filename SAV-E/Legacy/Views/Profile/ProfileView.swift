@@ -2728,23 +2728,6 @@ private struct ProfileAvatarView: View {
     }
 }
 
-private struct PassportBadge: View {
-    let text: String
-    let color: Color
-
-    var body: some View {
-        Text(text)
-            .font(SaveTheme.Typography.stamp)
-            .foregroundColor(.saveInk)
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .padding(.horizontal, SaveTheme.Spacing.sm)
-            .padding(.vertical, SaveTheme.Spacing.xs)
-            .background(color.opacity(0.38))
-            .clipShape(Capsule())
-    }
-}
-
 private struct PassportStampSection: View {
     @Environment(\.appLanguageSettings) private var languageSettings
     let stats: PassportStats
@@ -3307,32 +3290,6 @@ private struct PassportVisibilityRow: View {
             } else {
                 errorMessage = error.localizedDescription
             }
-        }
-    }
-}
-
-private struct PassportRuleLine: View {
-    let icon: String
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: SaveTheme.Spacing.md) {
-            SaveIconTile(
-                systemName: icon,
-                size: 32,
-                iconSize: 13,
-                fill: Color.saveCocoa.opacity(0.16),
-                foreground: .saveCocoa,
-                strokeOpacity: 0.48,
-                cornerRadius: 10
-            )
-
-            Text(text)
-                .font(SaveTheme.Typography.supporting)
-                .foregroundColor(.saveInk)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
         }
     }
 }

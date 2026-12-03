@@ -45,7 +45,16 @@ struct LivePublicDiscoverySummary: View {
     }
 
     static func platformName(_ platform: String) -> String {
-        switch platform { case "instagram": "Instagram"; case "threads": "Threads"; case "xiaohongshu": "小紅書"; default: platform }
+        switch platform.lowercased() {
+        case "instagram": "Instagram"
+        case "threads": "Threads"
+        case "xiaohongshu": "小紅書"
+        case "youtube": "YouTube"
+        case "tiktok": "TikTok"
+        case "douyin": "抖音"
+        case "x", "twitter": "X"
+        default: platform
+        }
     }
     private func copy(_ english: String, _ chinese: String) -> String { language.localized(english: english, traditionalChinese: chinese) }
 }
@@ -64,13 +73,49 @@ struct LivePublicDiscoveryDetail: View {
     var discoveryExpiresAt: Date? = nil
     var onGuideDestination: ((LivePublicGuideDestination) -> Void)? = nil
     var canReadPost: @MainActor (LivePublicDiscoveryPost) -> Bool = { _ in false }
+    var initialPlatformFilter: String? = nil
     @State private var guidePresented = false
     @State private var showAllPosts = false
+    @State private var activePlatformFilter: String?
     @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @Environment(\.appLanguageSettings) private var language
 
+    init(venue: LivePublicDiscoveryVenue, ownerSubject: String, sessionGeneration: Int,
+         alreadySaved: Bool, isSaving: Bool, saveError: String?,
+         onSave: @escaping () -> Void, onDirections: @escaping () -> Void, onClose: @escaping () -> Void,
+         discoveryExpiresAt: Date? = nil,
+         onGuideDestination: ((LivePublicGuideDestination) -> Void)? = nil,
+         canReadPost: @escaping @MainActor (LivePublicDiscoveryPost) -> Bool = { _ in false },
+         initialPlatformFilter: String? = nil) {
+        self.venue = venue
+        self.ownerSubject = ownerSubject
+        self.sessionGeneration = sessionGeneration
+        self.alreadySaved = alreadySaved
+        self.isSaving = isSaving
+        self.saveError = saveError
+        self.onSave = onSave
+        self.onDirections = onDirections
+        self.onClose = onClose
+        self.discoveryExpiresAt = discoveryExpiresAt
+        self.onGuideDestination = onGuideDestination
+        self.canReadPost = canReadPost
+        self.initialPlatformFilter = initialPlatformFilter
+        let available = Set(venue.posts.map { $0.platform.lowercased() })
+        let matched = initialPlatformFilter.flatMap { available.contains($0.lowercased()) ? $0.lowercased() : nil }
+        _activePlatformFilter = State(initialValue: matched)
+    }
+
+    private var availablePlatforms: [String] {
+        var seen = Set<String>()
+        return venue.postsByHighlight.map { $0.platform.lowercased() }.filter { seen.insert($0).inserted }
+    }
+
     var body: some View {
-        let displayedPosts = showAllPosts ? venue.postsByHighlight : venue.highlightedPosts
+        let basePosts = showAllPosts ? venue.postsByHighlight : venue.highlightedPosts
+        let displayedPosts: [LivePublicDiscoveryPost] = {
+            guard let activePlatformFilter else { return basePosts }
+            return venue.postsByHighlight.filter { $0.platform.lowercased() == activePlatformFilter }
+        }()
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -131,18 +176,44 @@ struct LivePublicDiscoveryDetail: View {
                     ) {
                         UnbiasedConsensusSection(resolved: resolvedConsensus, style: .liveCard)
                     }
+                    if availablePlatforms.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                platformFilterChip(title: copy("All (\(venue.posts.count))", "全部 (\(venue.posts.count))"),
+                                                   symbol: "globe.asia.australia",
+                                                   selected: activePlatformFilter == nil) {
+                                    activePlatformFilter = nil
+                                }
+                                ForEach(availablePlatforms, id: \.self) { platform in
+                                    let count = venue.posts.filter { $0.platform.lowercased() == platform }.count
+                                    platformFilterChip(
+                                        title: "\(LivePublicDiscoverySummary.platformName(platform)) (\(count))",
+                                        symbol: LiveExploreSourceFilter.symbol(for: platform),
+                                        selected: activePlatformFilter == platform
+                                    ) {
+                                        activePlatformFilter = platform
+                                    }
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("live.discovery.platformFilter")
+                    }
                     ForEach(displayedPosts) { post in
                         VStack(alignment: .leading, spacing: 12) {
                             if post.cover != nil {
                                 LivePublicPostCover(post: post, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration)
                                     .frame(height: 190).clipped().clipShape(RoundedRectangle(cornerRadius: 18))
                             }
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .top, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Label(LivePublicDiscoverySummary.platformName(post.platform),
+                                          systemImage: LiveExploreSourceFilter.symbol(for: post.platform))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(DateTheme.blue)
+                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(DateTheme.soft, in: Capsule())
                                     Text(post.authorName ?? post.authorHandle ?? copy("Author unavailable", "作者資料暫缺"))
                                         .font(.subheadline.weight(.semibold))
-                                    Text(LivePublicDiscoverySummary.platformName(post.platform))
-                                        .font(.caption).foregroundStyle(DateTheme.muted)
                                 }
                                 Spacer()
                                 LivePublicPostDateLabel(post: post)
@@ -154,7 +225,7 @@ struct LivePublicDiscoveryDetail: View {
                         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
                             .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 22))
                     }
-                    if venue.posts.count > LivePublicDiscoveryVenue.highlightLimit {
+                    if activePlatformFilter == nil, venue.posts.count > LivePublicDiscoveryVenue.highlightLimit {
                         Button(showAllPosts ? copy("Show highlights", "只看精選")
                                : copy("Show all \(venue.posts.count) posts", "查看全部 \(venue.posts.count) 篇貼文")) {
                             showAllPosts.toggle()
@@ -176,7 +247,11 @@ struct LivePublicDiscoveryDetail: View {
                 }
         }.accessibilityElement(children: .contain)
             .accessibilityIdentifier("live.discovery.detail")
-            .onChange(of: venue.id) { _, _ in showAllPosts = false }
+            .onChange(of: venue.id) { _, _ in
+                showAllPosts = false
+                let available = Set(venue.posts.map { $0.platform.lowercased() })
+                activePlatformFilter = initialPlatformFilter.flatMap { available.contains($0.lowercased()) ? $0.lowercased() : nil }
+            }
             .sheet(isPresented: $guidePresented) {
                 if let expiry = discoveryExpiresAt {
                     LivePublicGuideChooser(venue: venue, expiresAt: expiry, ownerSubject: ownerSubject,
@@ -187,6 +262,20 @@ struct LivePublicDiscoveryDetail: View {
                 }
             }
     }
+
+    private func platformFilterChip(title: String, symbol: String, selected: Bool,
+                                    action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12).frame(minHeight: 34)
+                .foregroundStyle(selected ? DateTheme.actionInk : DateTheme.ink)
+                .background(selected ? DateTheme.action : DateTheme.soft, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func copy(_ english: String, _ chinese: String) -> String { language.localized(english: english, traditionalChinese: chinese) }
 }
 

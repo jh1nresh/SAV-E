@@ -31,17 +31,18 @@ struct LiveMapLocationControl: View {
         Button(action: locate) {
             Group {
                 if isLoading {
-                    ProgressView().tint(DateTheme.ink)
+                    ProgressView().tint(Color(hex: "111111"))
                 } else {
                     Image(systemName: "location.fill")
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                 }
             }
-            .foregroundStyle(DateTheme.ink)
-            .frame(width: 48, height: 48)
-            .background(DateTheme.surface, in: Circle())
+            .foregroundStyle(Color(hex: "111111"))
+            .frame(width: 40, height: 40)
+            .background(Color.white.opacity(0.94), in: Circle())
+            .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
             .contentShape(Circle())
-            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
         }
         .buttonStyle(.plain)
         .disabled(isLoading || scenePhase != .active || !sessionIsCurrent)

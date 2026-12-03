@@ -47,6 +47,7 @@ declare
         'candidate_extraction_inputs',
         'canonical_place_aliases',
         'canonical_places',
+        'canonical_social_places',
         'captures',
         'claim_usage_receipts',
         'clearing_block_items',

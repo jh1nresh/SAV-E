@@ -1,0 +1,1248 @@
+import {
+  normalizeChinaPlaceResolveRequest,
+  resolveChinaPlace,
+} from "./chinaPlaceResolver.js";
+import { gcj02ToWgs84 } from "./publicDiscovery.js";
+import {
+  RelatedPlaceSourcesOwnerRateLimiter,
+  type RelatedPlaceSourcesQuotaResult,
+} from "./relatedPlaceSourcesEndpoint.js";
+
+export type PlacePhotoResolveRequest = {
+  name: string;
+  address?: string;
+  latitude?: number;
+  longitude?: number;
+  coordinateSystem?: string;
+  googlePlaceId?: string;
+  providerPlaceId?: string;
+  locationProvider?: string;
+};
+
+export type PlacePhotoItem = {
+  url: string;
+  authorName?: string;
+};
+
+export type PlacePhotoResolveResult =
+  | {
+      provider: "amap";
+      url: string;
+      photoUrls: string[];
+      photos: PlacePhotoItem[];
+      requiresGoogleAttribution: false;
+      attribution: "AMap";
+    }
+  | {
+      provider: "google_places";
+      url: string;
+      photoUrls: string[];
+      photos: PlacePhotoItem[];
+      requiresGoogleAttribution: true;
+      attribution: "Google Maps";
+      authorName?: string;
+    };
+
+export const PLACE_PHOTO_RESOLVE_MAX_BODY_BYTES = 16 * 1_024;
+export const PLACE_PHOTO_PROXY_MAX_BYTES = 4 * 1_024 * 1_024;
+export const PLACE_PHOTO_TIMEOUT_MS = 8_000;
+export const PLACE_PHOTO_DEFAULT_MAX_WIDTH = 800;
+export const PLACE_PHOTO_MIN_WIDTH = 200;
+export const PLACE_PHOTO_MAX_WIDTH = 1_200;
+export const PLACE_PHOTO_MAX_GALLERY_COUNT = 6;
+export const PLACE_PHOTO_CANDIDATE_MAX_DISTANCE_METERS = 300;
+export const PLACE_PHOTO_CACHE_TTL_MS = 30 * 60 * 1_000;
+export const PLACE_PHOTO_NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1_000;
+export const PLACE_PHOTO_CACHE_MAX_ENTRIES = 1_000;
+
+const GOOGLE_PHOTO_REF_PATTERN = /^places\/[A-Za-z0-9_-]{1,200}\/photos\/[A-Za-z0-9_-]{1,1200}$/;
+const LEGACY_GOOGLE_PHOTO_TOKEN_PATTERN = /^[A-Za-z0-9_-]{10,1200}$/;
+const LEGACY_GOOGLE_PHOTO_REF_PATTERN = /^legacy:([A-Za-z0-9_-]{10,1200})$/;
+const GOOGLE_PLACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,180}$/;
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/avif",
+  "image/gif",
+]);
+
+export class PlacePhotoInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PlacePhotoInputError";
+  }
+}
+
+export function createPlacePhotoResolveRateLimiter(
+  limit = 60,
+  windowMs = 60 * 1_000,
+  now: () => number = Date.now,
+): RelatedPlaceSourcesOwnerRateLimiter {
+  return new RelatedPlaceSourcesOwnerRateLimiter(limit, windowMs, 10_000, now);
+}
+
+export function createPlacePhotoProxyRateLimiter(
+  limit = 120,
+  windowMs = 60 * 1_000,
+  now: () => number = Date.now,
+): RelatedPlaceSourcesOwnerRateLimiter {
+  return new RelatedPlaceSourcesOwnerRateLimiter(limit, windowMs, 10_000, now);
+}
+
+type CacheEntry = {
+  value: PlacePhotoResolveResult | null;
+  expiresAt: number;
+};
+
+export class PlacePhotoResolveCache {
+  private readonly entries = new Map<string, CacheEntry>();
+
+  constructor(
+    private readonly maxEntries = PLACE_PHOTO_CACHE_MAX_ENTRIES,
+    private readonly positiveTtlMs = PLACE_PHOTO_CACHE_TTL_MS,
+    private readonly negativeTtlMs = PLACE_PHOTO_NEGATIVE_CACHE_TTL_MS,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  get(key: string): { hit: true; value: PlacePhotoResolveResult | null } | { hit: false } {
+    const entry = this.entries.get(key);
+    if (!entry) return { hit: false };
+    if (entry.expiresAt <= this.now()) {
+      this.entries.delete(key);
+      return { hit: false };
+    }
+    // Refresh LRU order.
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return { hit: true, value: entry.value };
+  }
+
+  set(key: string, value: PlacePhotoResolveResult | null): void {
+    const ttl = value ? this.positiveTtlMs : this.negativeTtlMs;
+    if (this.entries.has(key)) {
+      this.entries.delete(key);
+    } else if (this.entries.size >= this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey !== undefined) this.entries.delete(oldestKey);
+    }
+    this.entries.set(key, { value, expiresAt: this.now() + ttl });
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+}
+
+function cleanBoundedText(value: unknown, maxChars: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const clean = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "").trim();
+  if (!clean) return undefined;
+  const chars = Array.from(clean);
+  return chars.length <= maxChars ? clean : chars.slice(0, maxChars).join("");
+}
+
+export function normalizePlacePhotoResolveRequest(raw: unknown): PlacePhotoResolveRequest {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new PlacePhotoInputError("Request body must be a JSON object");
+  }
+  const body = raw as Record<string, unknown>;
+  const name = cleanBoundedText(body.name, 200);
+  if (!name) {
+    throw new PlacePhotoInputError("name is required");
+  }
+  const address = cleanBoundedText(body.address, 300);
+  const coordinateSystem = cleanBoundedText(body.coordinateSystem, 20)?.toUpperCase();
+  const googlePlaceId = cleanBoundedText(body.googlePlaceId, 180);
+  const providerPlaceId = cleanBoundedText(body.providerPlaceId, 200);
+  const locationProvider = cleanBoundedText(body.locationProvider, 40)?.toLowerCase();
+
+  let latitude: number | undefined;
+  let longitude: number | undefined;
+  if (body.latitude !== undefined && body.latitude !== null) {
+    if (typeof body.latitude !== "number" || !Number.isFinite(body.latitude) || body.latitude < -90 || body.latitude > 90) {
+      throw new PlacePhotoInputError("latitude must be a finite number between -90 and 90");
+    }
+    latitude = body.latitude;
+  }
+  if (body.longitude !== undefined && body.longitude !== null) {
+    if (typeof body.longitude !== "number" || !Number.isFinite(body.longitude) || body.longitude < -180 || body.longitude > 180) {
+      throw new PlacePhotoInputError("longitude must be a finite number between -180 and 180");
+    }
+    longitude = body.longitude;
+  }
+  if ((latitude !== undefined) !== (longitude !== undefined)) {
+    throw new PlacePhotoInputError("latitude and longitude must be provided together");
+  }
+  if (latitude === 0 && longitude === 0) {
+    latitude = undefined;
+    longitude = undefined;
+  }
+
+  return {
+    name,
+    ...(address ? { address } : {}),
+    ...(latitude !== undefined && longitude !== undefined ? { latitude, longitude } : {}),
+    ...(coordinateSystem ? { coordinateSystem } : {}),
+    ...(googlePlaceId ? { googlePlaceId } : {}),
+    ...(providerPlaceId ? { providerPlaceId } : {}),
+    ...(locationProvider ? { locationProvider } : {}),
+  };
+}
+
+export function isValidGooglePhotoRef(ref: unknown): ref is string {
+  return (
+    typeof ref === "string"
+    && (GOOGLE_PHOTO_REF_PATTERN.test(ref) || LEGACY_GOOGLE_PHOTO_REF_PATTERN.test(ref))
+  );
+}
+
+export function extractLegacyGooglePhotoToken(ref: string): string | null {
+  const match = LEGACY_GOOGLE_PHOTO_REF_PATTERN.exec(ref);
+  return match?.[1] ?? null;
+}
+
+export function clampPhotoMaxWidth(raw: string | null | undefined): number {
+  if (raw === null || raw === undefined || raw.trim() === "") {
+    return PLACE_PHOTO_DEFAULT_MAX_WIDTH;
+  }
+  if (!/^-?\d+(?:\.\d+)?$/.test(raw.trim())) {
+    throw new PlacePhotoInputError("maxWidth must be a number");
+  }
+  const parsed = Math.round(Number(raw.trim()));
+  if (!Number.isFinite(parsed)) {
+    throw new PlacePhotoInputError("maxWidth must be a finite number");
+  }
+  return Math.min(PLACE_PHOTO_MAX_WIDTH, Math.max(PLACE_PHOTO_MIN_WIDTH, parsed));
+}
+
+export function isInsideMainlandChinaCoords(latitude: number, longitude: number): boolean {
+  if (latitude < 18.1 || latitude > 53.6 || longitude < 73.4 || longitude > 135.1) {
+    return false;
+  }
+  // Exclude Taiwan/Penghu/Kinmen/Matsu & HK/Macau boxes matching iOS ChinaCoordinateTransform.
+  if (
+    (latitude >= 21.75 && latitude <= 25.45 && longitude >= 119.3 && longitude <= 122.3)
+    || (latitude >= 24.38 && latitude <= 24.53 && longitude >= 118.2 && longitude <= 118.5)
+    || (latitude >= 25.94 && latitude <= 26.4 && longitude >= 119.88 && longitude <= 120.55)
+    || (latitude >= 22.1 && latitude <= 22.58 && longitude >= 113.5 && longitude <= 114.45)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function shouldPreferAmap(request: PlacePhotoResolveRequest): boolean {
+  if (request.locationProvider === "amap") return true;
+  if (request.latitude !== undefined && request.longitude !== undefined) {
+    return isInsideMainlandChinaCoords(request.latitude, request.longitude);
+  }
+  return false;
+}
+
+function cacheKeyFor(request: PlacePhotoResolveRequest, publicOrigin: string): string {
+  const latKey = request.latitude !== undefined ? request.latitude.toFixed(3) : "";
+  const lngKey = request.longitude !== undefined ? request.longitude.toFixed(3) : "";
+  return JSON.stringify([
+    publicOrigin,
+    request.locationProvider ?? "",
+    request.coordinateSystem ?? "",
+    request.googlePlaceId ?? "",
+    request.providerPlaceId ?? "",
+    request.name.toLowerCase(),
+    (request.address ?? "").toLowerCase(),
+    latKey,
+    lngKey,
+  ]);
+}
+
+function isAllowedGoogleImageHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === "places.googleapis.com"
+    || host === "maps.googleapis.com"
+    || host === "lh3.googleusercontent.com"
+    || host.endsWith(".googleusercontent.com")
+    || host.endsWith(".ggpht.com")
+  );
+}
+
+function haversineDistanceMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2
+    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6_371_000 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+}
+
+async function readBoundedBytes(response: Response, maxBytes: number): Promise<Buffer> {
+  const declaredLength = Number(response.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new Error("Upstream response exceeded size limit");
+  }
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error("Upstream response exceeded size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
+type GooglePhotoEntry = {
+  name?: unknown;
+  authorAttributions?: unknown;
+};
+
+type LegacyGooglePhotoEntry = {
+  photo_reference?: unknown;
+  html_attributions?: unknown;
+};
+
+type ExtractedGooglePhoto = {
+  ref: string;
+  authorName?: string;
+};
+
+type GooglePhotoLookupOutcome = {
+  photos: ExtractedGooglePhoto[];
+  hadUpstreamError: boolean;
+};
+
+type CandidateWithLocation = {
+  photos: ExtractedGooglePhoto[];
+  placeId?: string;
+  latitude?: number;
+  longitude?: number;
+};
+
+function extractGoogleV1Photos(
+  rawPhotos: unknown,
+  maxPhotos = PLACE_PHOTO_MAX_GALLERY_COUNT,
+): ExtractedGooglePhoto[] {
+  if (!Array.isArray(rawPhotos)) return [];
+  const out: ExtractedGooglePhoto[] = [];
+  const seen = new Set<string>();
+  for (const item of rawPhotos) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const photo = item as GooglePhotoEntry;
+    if (typeof photo.name !== "string" || !GOOGLE_PHOTO_REF_PATTERN.test(photo.name)) continue;
+    if (seen.has(photo.name)) continue;
+    seen.add(photo.name);
+    let authorName: string | undefined;
+    if (Array.isArray(photo.authorAttributions)) {
+      const firstAuthor = photo.authorAttributions[0];
+      if (firstAuthor && typeof firstAuthor === "object" && !Array.isArray(firstAuthor)) {
+        authorName = cleanBoundedText((firstAuthor as Record<string, unknown>).displayName, 120);
+      }
+    }
+    out.push({ ref: photo.name, ...(authorName ? { authorName } : {}) });
+    if (out.length >= maxPhotos) break;
+  }
+  return out;
+}
+
+function extractLegacyGooglePhotos(
+  rawPhotos: unknown,
+  maxPhotos = PLACE_PHOTO_MAX_GALLERY_COUNT,
+): ExtractedGooglePhoto[] {
+  if (!Array.isArray(rawPhotos)) return [];
+  const out: ExtractedGooglePhoto[] = [];
+  const seen = new Set<string>();
+  for (const item of rawPhotos) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const photo = item as LegacyGooglePhotoEntry;
+    if (typeof photo.photo_reference !== "string" || !LEGACY_GOOGLE_PHOTO_TOKEN_PATTERN.test(photo.photo_reference)) {
+      continue;
+    }
+    const ref = `legacy:${photo.photo_reference}`;
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    let authorName: string | undefined;
+    if (Array.isArray(photo.html_attributions) && typeof photo.html_attributions[0] === "string") {
+      const stripped = photo.html_attributions[0].replace(/<[^>]*>/g, "");
+      authorName = cleanBoundedText(stripped, 120);
+    }
+    out.push({ ref, ...(authorName ? { authorName } : {}) });
+    if (out.length >= maxPhotos) break;
+  }
+  return out;
+}
+
+function isDeclaredGcj02(request: PlacePhotoResolveRequest): boolean {
+  return (
+    request.coordinateSystem === "GCJ02"
+    || request.coordinateSystem === "GCJ-02"
+  );
+}
+
+function isDeclaredWgs84(request: PlacePhotoResolveRequest): boolean {
+  return (
+    request.coordinateSystem === "WGS84"
+    || request.coordinateSystem === "WGS-84"
+  );
+}
+
+function googleBiasCoordsFor(
+  request: PlacePhotoResolveRequest,
+): { latitude: number; longitude: number } | undefined {
+  if (request.latitude === undefined || request.longitude === undefined) return undefined;
+  if (isDeclaredGcj02(request)) {
+    return gcj02ToWgs84(request.latitude, request.longitude);
+  }
+  return { latitude: request.latitude, longitude: request.longitude };
+}
+
+function googleRetryRadiusMeters(request: PlacePhotoResolveRequest): number {
+  if (
+    !isDeclaredGcj02(request)
+    && !isDeclaredWgs84(request)
+    && request.latitude !== undefined
+    && request.longitude !== undefined
+    && isInsideMainlandChinaCoords(request.latitude, request.longitude)
+  ) {
+    // Unlabelled Mainland China coords may be either GCJ-02 or WGS-84 (~500m apart).
+    return 900;
+  }
+  return 500;
+}
+
+function googleCandidateDistanceMeters(
+  request: PlacePhotoResolveRequest,
+  candidateLat: number,
+  candidateLng: number,
+): number {
+  const reqLat = request.latitude!;
+  const reqLng = request.longitude!;
+  if (isDeclaredGcj02(request)) {
+    const wgs = gcj02ToWgs84(reqLat, reqLng);
+    return haversineDistanceMeters(wgs.latitude, wgs.longitude, candidateLat, candidateLng);
+  }
+  const rawDistance = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
+  if (!isDeclaredWgs84(request) && isInsideMainlandChinaCoords(reqLat, reqLng)) {
+    // Callers in Mainland China (including both Domestic AMap GCJ-02 and International AMap WGS-84)
+    // may omit coordinateSystem. Accept whichever datum aligns within 300m.
+    const wgs = gcj02ToWgs84(reqLat, reqLng);
+    const convertedDistance = haversineDistanceMeters(
+      wgs.latitude,
+      wgs.longitude,
+      candidateLat,
+      candidateLng,
+    );
+    return Math.min(rawDistance, convertedDistance);
+  }
+  return rawDistance;
+}
+
+function selectBestCandidate(
+  candidates: CandidateWithLocation[],
+  request: PlacePhotoResolveRequest,
+): CandidateWithLocation | null {
+  const withPhotos = candidates.filter((c) => c.photos.length > 0);
+  if (withPhotos.length === 0) return null;
+  if (request.latitude === undefined || request.longitude === undefined) {
+    return withPhotos[0]!;
+  }
+  const withCoords = withPhotos.filter(
+    (c): c is CandidateWithLocation & { latitude: number; longitude: number } =>
+      typeof c.latitude === "number"
+      && typeof c.longitude === "number"
+      && Number.isFinite(c.latitude)
+      && Number.isFinite(c.longitude),
+  );
+  if (withCoords.length === 0) {
+    return withPhotos[0]!;
+  }
+  let best: { candidate: CandidateWithLocation; distance: number } | null = null;
+  for (const candidate of withCoords) {
+    const distance = googleCandidateDistanceMeters(
+      request,
+      candidate.latitude,
+      candidate.longitude,
+    );
+    if (distance <= PLACE_PHOTO_CANDIDATE_MAX_DISTANCE_METERS && (!best || distance < best.distance)) {
+      best = { candidate, distance };
+    }
+  }
+  return best ? best.candidate : null;
+}
+
+function selectBestCandidatePhotos(
+  candidates: CandidateWithLocation[],
+  request: PlacePhotoResolveRequest,
+): ExtractedGooglePhoto[] {
+  return selectBestCandidate(candidates, request)?.photos ?? [];
+}
+
+async function searchGoogleV1Text(
+  textQuery: string,
+  radiusMeters: number,
+  request: PlacePhotoResolveRequest,
+  apiKey: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<{ photos: ExtractedGooglePhoto[]; hadUpstreamError: boolean; authBlocked: boolean }> {
+  const body: Record<string, unknown> = {
+    textQuery,
+    pageSize: 3,
+  };
+  const biasCoords = googleBiasCoordsFor(request);
+  if (biasCoords) {
+    body.locationBias = {
+      circle: {
+        center: { latitude: biasCoords.latitude, longitude: biasCoords.longitude },
+        radius: radiusMeters,
+      },
+    };
+  }
+  try {
+    const searchRes = await fetchImpl("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": "places.id,places.location,places.photos",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!searchRes.ok) {
+      console.warn(`[place-photo] google_v1_search status=${searchRes.status}`);
+      return {
+        photos: [],
+        hadUpstreamError: true,
+        authBlocked: searchRes.status === 401 || searchRes.status === 403,
+      };
+    }
+    const bytes = await readBoundedBytes(searchRes, 256 * 1_024);
+    const parsed = JSON.parse(bytes.toString("utf8")) as {
+      places?: Array<{
+        location?: { latitude?: unknown; longitude?: unknown };
+        photos?: unknown;
+      }>;
+    };
+    const candidates: CandidateWithLocation[] = (parsed.places ?? []).slice(0, 3).map((place) => ({
+      photos: extractGoogleV1Photos(place.photos),
+      latitude: typeof place.location?.latitude === "number" ? place.location.latitude : undefined,
+      longitude: typeof place.location?.longitude === "number" ? place.location.longitude : undefined,
+    }));
+    return {
+      photos: selectBestCandidatePhotos(candidates, request),
+      hadUpstreamError: false,
+      authBlocked: false,
+    };
+  } catch {
+    console.warn("[place-photo] google_v1_search error=network_or_timeout");
+    return { photos: [], hadUpstreamError: true, authBlocked: false };
+  }
+}
+
+async function lookupGoogleLegacyPlaceDetails(
+  placeId: string,
+  apiKey: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<{ photos: ExtractedGooglePhoto[]; hadUpstreamError: boolean; authBlocked: boolean }> {
+  const detailParams = new URLSearchParams({
+    place_id: placeId,
+    fields: "photos",
+    key: apiKey,
+  });
+  try {
+    const legacyDetailRes = await fetchImpl(
+      `https://maps.googleapis.com/maps/api/place/details/json?${detailParams.toString()}`,
+      {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
+    if (!legacyDetailRes.ok) {
+      console.warn(`[place-photo] google_legacy_detail status=${legacyDetailRes.status}`);
+      return {
+        photos: [],
+        hadUpstreamError: true,
+        authBlocked: legacyDetailRes.status === 401 || legacyDetailRes.status === 403,
+      };
+    }
+    const bytes = await readBoundedBytes(legacyDetailRes, 256 * 1_024);
+    const parsed = JSON.parse(bytes.toString("utf8")) as {
+      status?: unknown;
+      result?: { photos?: unknown };
+    };
+    const apiStatus = typeof parsed.status === "string" ? parsed.status : "UNKNOWN";
+    if (apiStatus === "OK") {
+      return {
+        photos: extractLegacyGooglePhotos(parsed.result?.photos),
+        hadUpstreamError: false,
+        authBlocked: false,
+      };
+    }
+    if (apiStatus === "ZERO_RESULTS" || apiStatus === "NOT_FOUND") {
+      return { photos: [], hadUpstreamError: false, authBlocked: false };
+    }
+    console.warn(`[place-photo] google_legacy_detail api_status=${apiStatus}`);
+    return {
+      photos: [],
+      hadUpstreamError: true,
+      authBlocked: apiStatus === "REQUEST_DENIED",
+    };
+  } catch {
+    console.warn("[place-photo] google_legacy_detail error=network_or_timeout");
+    return { photos: [], hadUpstreamError: true, authBlocked: false };
+  }
+}
+
+async function searchGoogleLegacyText(
+  textQuery: string,
+  radiusMeters: number,
+  request: PlacePhotoResolveRequest,
+  apiKey: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<{ photos: ExtractedGooglePhoto[]; placeId?: string; hadUpstreamError: boolean; authBlocked: boolean }> {
+  const params = new URLSearchParams({
+    query: textQuery,
+    key: apiKey,
+  });
+  const biasCoords = googleBiasCoordsFor(request);
+  if (biasCoords) {
+    params.set("location", `${biasCoords.latitude},${biasCoords.longitude}`);
+    params.set("radius", String(radiusMeters));
+  }
+  try {
+    const res = await fetchImpl(
+      `https://maps.googleapis.com/maps/api/place/textsearch/json?${params.toString()}`,
+      {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
+    if (!res.ok) {
+      console.warn(`[place-photo] google_legacy_search status=${res.status}`);
+      return {
+        photos: [],
+        hadUpstreamError: true,
+        authBlocked: res.status === 401 || res.status === 403,
+      };
+    }
+    const bytes = await readBoundedBytes(res, 256 * 1_024);
+    const parsed = JSON.parse(bytes.toString("utf8")) as {
+      status?: unknown;
+      results?: Array<{
+        place_id?: unknown;
+        geometry?: { location?: { lat?: unknown; lng?: unknown } };
+        photos?: unknown;
+      }>;
+    };
+    const apiStatus = typeof parsed.status === "string" ? parsed.status : "UNKNOWN";
+    if (apiStatus === "ZERO_RESULTS") {
+      return { photos: [], hadUpstreamError: false, authBlocked: false };
+    }
+    if (apiStatus !== "OK") {
+      console.warn(`[place-photo] google_legacy_search api_status=${apiStatus}`);
+      return {
+        photos: [],
+        hadUpstreamError: true,
+        authBlocked: apiStatus === "REQUEST_DENIED",
+      };
+    }
+    const candidates: CandidateWithLocation[] = (parsed.results ?? []).slice(0, 3).map((item) => ({
+      photos: extractLegacyGooglePhotos(item.photos),
+      placeId: typeof item.place_id === "string" && GOOGLE_PLACE_ID_PATTERN.test(item.place_id)
+        ? item.place_id
+        : undefined,
+      latitude: typeof item.geometry?.location?.lat === "number" ? item.geometry.location.lat : undefined,
+      longitude: typeof item.geometry?.location?.lng === "number" ? item.geometry.location.lng : undefined,
+    }));
+    const best = selectBestCandidate(candidates, request);
+    return {
+      photos: best?.photos ?? [],
+      ...(best?.placeId ? { placeId: best.placeId } : {}),
+      hadUpstreamError: false,
+      authBlocked: false,
+    };
+  } catch {
+    console.warn("[place-photo] google_legacy_search error=network_or_timeout");
+    return { photos: [], hadUpstreamError: true, authBlocked: false };
+  }
+}
+
+async function lookupGooglePlacePhotos(
+  request: PlacePhotoResolveRequest,
+  apiKey: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+  deadlineMs: number = Date.now() + timeoutMs,
+): Promise<GooglePhotoLookupOutcome> {
+  let hadUpstreamError = false;
+  let v1AuthBlocked = false;
+  const remainingTimeoutMs = (): number => Math.max(0, Math.min(timeoutMs, deadlineMs - Date.now()));
+  const hasValidGooglePlaceId = Boolean(
+    request.googlePlaceId && GOOGLE_PLACE_ID_PATTERN.test(request.googlePlaceId),
+  );
+
+  // Stage 1: Google Places API (New) v1
+  if (hasValidGooglePlaceId) {
+    const budgetMs = remainingTimeoutMs();
+    if (budgetMs < 100) {
+      return { photos: [], hadUpstreamError: true };
+    }
+    try {
+      const detailRes = await fetchImpl(
+        `https://places.googleapis.com/v1/places/${encodeURIComponent(request.googlePlaceId!)}`,
+        {
+          method: "GET",
+          headers: {
+            "X-Goog-Api-Key": apiKey,
+            "X-Goog-FieldMask": "photos",
+            Accept: "application/json",
+          },
+          redirect: "manual",
+          signal: AbortSignal.timeout(budgetMs),
+        },
+      );
+      if (detailRes.ok) {
+        const bytes = await readBoundedBytes(detailRes, 256 * 1_024);
+        const parsed = JSON.parse(bytes.toString("utf8")) as { photos?: unknown };
+        const found = extractGoogleV1Photos(parsed.photos);
+        if (found.length > 0) return { photos: found, hadUpstreamError: false };
+      } else if (detailRes.status !== 404) {
+        hadUpstreamError = true;
+        v1AuthBlocked = detailRes.status === 401 || detailRes.status === 403;
+        console.warn(`[place-photo] google_v1_detail status=${detailRes.status}`);
+      }
+    } catch {
+      hadUpstreamError = true;
+      console.warn("[place-photo] google_v1_detail error=network_or_timeout");
+    }
+  }
+
+  const queryWithAddress = [request.name, request.address].filter(Boolean).join(" ").slice(0, 240);
+  const nameOnlyQuery = request.name.slice(0, 240);
+  const hasCoords = request.latitude !== undefined && request.longitude !== undefined;
+
+  if (!v1AuthBlocked) {
+    const firstBudgetMs = remainingTimeoutMs();
+    if (firstBudgetMs < 100) {
+      return { photos: [], hadUpstreamError: true };
+    }
+    const firstV1 = await searchGoogleV1Text(
+      queryWithAddress,
+      1_500,
+      request,
+      apiKey,
+      fetchImpl,
+      firstBudgetMs,
+    );
+    if (firstV1.photos.length > 0) {
+      return { photos: firstV1.photos, hadUpstreamError: false };
+    }
+    if (firstV1.hadUpstreamError) hadUpstreamError = true;
+    if (firstV1.authBlocked) v1AuthBlocked = true;
+
+    if (!v1AuthBlocked && !firstV1.hadUpstreamError && hasCoords && request.address && nameOnlyQuery !== queryWithAddress) {
+      const retryBudgetMs = remainingTimeoutMs();
+      if (retryBudgetMs >= 100) {
+        const retryV1 = await searchGoogleV1Text(
+          nameOnlyQuery,
+          googleRetryRadiusMeters(request),
+          request,
+          apiKey,
+          fetchImpl,
+          retryBudgetMs,
+        );
+        if (retryV1.photos.length > 0) {
+          return { photos: retryV1.photos, hadUpstreamError: false };
+        }
+        if (retryV1.hadUpstreamError) hadUpstreamError = true;
+      }
+    }
+  }
+
+  // Stage 2: Legacy Google Places API fallback (handles projects where Places API (New) is disabled or returned no photos)
+  let legacyAuthBlocked = false;
+  if (hasValidGooglePlaceId) {
+    const detailBudgetMs = remainingTimeoutMs();
+    if (detailBudgetMs < 100) {
+      return { photos: [], hadUpstreamError: true };
+    }
+    const legacyDetail = await lookupGoogleLegacyPlaceDetails(
+      request.googlePlaceId!,
+      apiKey,
+      fetchImpl,
+      detailBudgetMs,
+    );
+    if (legacyDetail.photos.length > 0) {
+      return { photos: legacyDetail.photos, hadUpstreamError: false };
+    }
+    if (legacyDetail.hadUpstreamError) hadUpstreamError = true;
+    if (legacyDetail.authBlocked) legacyAuthBlocked = true;
+  }
+
+  // Legacy textsearch/json returns at most 1 photo per result; when it matches a valid place_id,
+  // hydrate up to 6 business photos via a single Details call bounded strictly inside the client deadline
+  // (skipping if < 400ms remains after a 500ms reserve, and gracefully falling back to the 1 photo on error).
+  const hydrateLegacyGallery = async (
+    matched: { photos: ExtractedGooglePhoto[]; placeId?: string },
+  ): Promise<ExtractedGooglePhoto[]> => {
+    if (
+      matched.photos.length < 2
+      && matched.placeId
+      && matched.placeId !== request.googlePlaceId
+    ) {
+      const remainingMs = deadlineMs - Date.now();
+      const hydrationTimeoutMs = Math.min(2_500, remainingMs - 500);
+      if (hydrationTimeoutMs < 400) {
+        return matched.photos;
+      }
+      const details = await lookupGoogleLegacyPlaceDetails(
+        matched.placeId,
+        apiKey,
+        fetchImpl,
+        hydrationTimeoutMs,
+      );
+      if (details.photos.length > matched.photos.length) {
+        return details.photos;
+      }
+    }
+    return matched.photos;
+  };
+
+  if (!legacyAuthBlocked) {
+    const firstBudgetMs = remainingTimeoutMs();
+    if (firstBudgetMs < 100) {
+      return { photos: [], hadUpstreamError: true };
+    }
+    const firstLegacy = await searchGoogleLegacyText(
+      queryWithAddress,
+      1_500,
+      request,
+      apiKey,
+      fetchImpl,
+      firstBudgetMs,
+    );
+    if (firstLegacy.photos.length > 0) {
+      return { photos: await hydrateLegacyGallery(firstLegacy), hadUpstreamError: false };
+    }
+    if (firstLegacy.hadUpstreamError) hadUpstreamError = true;
+    if (firstLegacy.authBlocked) legacyAuthBlocked = true;
+
+    if (!legacyAuthBlocked && !firstLegacy.hadUpstreamError && hasCoords && request.address && nameOnlyQuery !== queryWithAddress) {
+      const retryBudgetMs = remainingTimeoutMs();
+      if (retryBudgetMs >= 100) {
+        const retryLegacy = await searchGoogleLegacyText(
+          nameOnlyQuery,
+          googleRetryRadiusMeters(request),
+          request,
+          apiKey,
+          fetchImpl,
+          retryBudgetMs,
+        );
+        if (retryLegacy.photos.length > 0) {
+          return { photos: await hydrateLegacyGallery(retryLegacy), hadUpstreamError: false };
+        }
+        if (retryLegacy.hadUpstreamError) hadUpstreamError = true;
+      }
+    }
+  }
+
+  return { photos: [], hadUpstreamError };
+}
+
+export function resolvePublicApiOrigin(
+  headers: Record<string, string | string[] | undefined>,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const configured = env.SAVE_PUBLIC_API_ORIGIN?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed override.
+    }
+  }
+  const rawHost = Array.isArray(headers.host) ? headers.host[0] : headers.host;
+  const host = (rawHost ?? "").trim();
+  const isValidHost =
+    host.length > 0
+    && host.length <= 253
+    && !host.includes("..")
+    && (/^[a-z0-9.-]+(?::\d{1,5})?$/i.test(host) || /^\[::1\](?::\d{1,5})?$/.test(host));
+  if (!isValidHost) {
+    return "https://save-backend-production.up.railway.app";
+  }
+  const rawProto = Array.isArray(headers["x-forwarded-proto"])
+    ? headers["x-forwarded-proto"][0]
+    : headers["x-forwarded-proto"];
+  const forwardedProto = (rawProto ?? "").split(",")[0]?.trim().toLowerCase();
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host);
+  const proto = forwardedProto === "http" || forwardedProto === "https"
+    ? forwardedProto
+    : (isLocal ? "http" : "https");
+  return `${proto}://${host}`;
+}
+
+export type ResolvePlacePhotoEndpointResult =
+  | { statusCode: 200; body: PlacePhotoResolveResult }
+  | { statusCode: 400 | 404 | 503; body: { error: string } }
+  | { statusCode: 429; body: { error: string; retry_after_seconds: number }; retryAfterSeconds: number };
+
+export async function executePlacePhotoResolve(
+  rawBody: unknown,
+  options: {
+    publicOrigin: string;
+    env?: NodeJS.ProcessEnv;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    cache?: PlacePhotoResolveCache;
+    consumeQuota?: () => RelatedPlaceSourcesQuotaResult;
+  },
+): Promise<ResolvePlacePhotoEndpointResult> {
+  let request: PlacePhotoResolveRequest;
+  try {
+    request = normalizePlacePhotoResolveRequest(rawBody);
+  } catch (error) {
+    return {
+      statusCode: 400,
+      body: { error: error instanceof Error ? error.message : "Invalid place photo resolve request" },
+    };
+  }
+
+  if (options.consumeQuota) {
+    const quota = options.consumeQuota();
+    if (!quota.allowed) {
+      return {
+        statusCode: 429,
+        retryAfterSeconds: quota.retryAfterSeconds,
+        body: {
+          error: "Too many photo resolve requests; please try again shortly",
+          retry_after_seconds: quota.retryAfterSeconds,
+        },
+      };
+    }
+  }
+
+  const origin = options.publicOrigin.replace(/\/+$/, "");
+  const key = cacheKeyFor(request, origin);
+  const cached = options.cache?.get(key);
+  if (cached?.hit) {
+    return cached.value
+      ? { statusCode: 200, body: cached.value }
+      : { statusCode: 404, body: { error: "No photo found for place" } };
+  }
+
+  const env = options.env ?? process.env;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? PLACE_PHOTO_TIMEOUT_MS;
+  const deadlineMs = Date.now() + timeoutMs;
+  const amapDomesticKey = env.AMAP_WEB_SERVICE_KEY?.trim();
+  const amapIntlKey = env.AMAP_INTERNATIONAL_WEB_SERVICE_KEY?.trim();
+  const amapAuthorized = env.AMAP_USAGE_AUTHORIZED === "true";
+  const googleApiKey = env.GOOGLE_PLACES_API_KEY?.trim();
+
+  let resolved: PlacePhotoResolveResult | null = null;
+  let hadUpstreamError = false;
+
+  if (shouldPreferAmap(request) && amapAuthorized && (amapDomesticKey || amapIntlKey)) {
+    const enforceExactBranchId = request.locationProvider === "amap" && Boolean(request.providerPlaceId);
+    const pickAmapPhotos = (
+      matches: Awaited<ReturnType<typeof resolveChinaPlace>>["matches"],
+    ): string[] => {
+      if (enforceExactBranchId) {
+        // Never substitute another branch/business's photo when an exact AMap providerPlaceId was requested.
+        const exact = matches.find((m) => m.id === request.providerPlaceId && m.photoUrls.length > 0);
+        return exact ? exact.photoUrls.slice(0, PLACE_PHOTO_MAX_GALLERY_COUNT) : [];
+      }
+      const withPhotos = matches.filter((m) => m.photoUrls.length > 0);
+      if (withPhotos.length === 0) return [];
+      if (request.latitude === undefined || request.longitude === undefined) {
+        return withPhotos[0]!.photoUrls.slice(0, PLACE_PHOTO_MAX_GALLERY_COUNT);
+      }
+      let best: { photoUrls: string[]; distance: number } | null = null;
+      for (const match of withPhotos) {
+        const matchWgs = match.coordinateSystem === "GCJ-02"
+          ? gcj02ToWgs84(match.latitude, match.longitude)
+          : { latitude: match.latitude, longitude: match.longitude };
+        const distance = googleCandidateDistanceMeters(
+          request,
+          matchWgs.latitude,
+          matchWgs.longitude,
+        );
+        if (distance <= PLACE_PHOTO_CANDIDATE_MAX_DISTANCE_METERS && (!best || distance < best.distance)) {
+          best = { photoUrls: match.photoUrls, distance };
+        }
+      }
+      return best ? best.photoUrls.slice(0, PLACE_PHOTO_MAX_GALLERY_COUNT) : [];
+    };
+
+    const runAmapPass = async (queryText: string): Promise<string[]> => {
+      const chinaReq = normalizeChinaPlaceResolveRequest({
+        query: queryText,
+        provider: "china",
+        ...(request.latitude !== undefined && request.longitude !== undefined
+          ? { near: { latitude: request.latitude, longitude: request.longitude } }
+          : {}),
+      });
+      const firstPass = await resolveChinaPlace(chinaReq, {
+        usageAuthorized: true,
+        internationalApiKey: amapIntlKey,
+        domesticApiKey: amapDomesticKey,
+        fetcher: fetchImpl,
+        timeoutMs,
+      });
+      let photoUrls = pickAmapPhotos(firstPass.matches);
+
+      // If international AMap returned matches with empty photoUrls, resolveChinaPlace
+      // stops before querying domestic AMap (v5 show_fields=photos). Retry domestic directly.
+      if (
+        photoUrls.length === 0
+        && amapIntlKey
+        && amapDomesticKey
+        && firstPass.matches.length > 0
+        && firstPass.matches[0]?.coordinateSystem === "WGS84"
+      ) {
+        const domesticPass = await resolveChinaPlace(chinaReq, {
+          usageAuthorized: true,
+          domesticApiKey: amapDomesticKey,
+          fetcher: fetchImpl,
+          timeoutMs,
+        });
+        photoUrls = pickAmapPhotos(domesticPass.matches);
+      }
+      return photoUrls;
+    };
+
+    try {
+      const queryWithAddress = [request.name, request.address].filter(Boolean).join(" ").slice(0, 80);
+      const nameOnlyQuery = request.name.slice(0, 80);
+      const hasCoords = request.latitude !== undefined && request.longitude !== undefined;
+      let photoUrls = await runAmapPass(queryWithAddress);
+      if (photoUrls.length === 0 && hasCoords && request.address && nameOnlyQuery !== queryWithAddress) {
+        photoUrls = await runAmapPass(nameOnlyQuery);
+      }
+
+      if (photoUrls.length > 0) {
+        resolved = {
+          provider: "amap",
+          url: photoUrls[0]!,
+          photoUrls,
+          photos: photoUrls.map((url) => ({ url })),
+          requiresGoogleAttribution: false,
+          attribution: "AMap",
+        };
+      }
+    } catch {
+      hadUpstreamError = true;
+      console.warn("[place-photo] amap_lookup error=upstream_failed");
+      // Fall through to Google Places if available.
+    }
+  }
+
+  if (!resolved && googleApiKey) {
+    const googleOutcome = await lookupGooglePlacePhotos(
+      request,
+      googleApiKey,
+      fetchImpl,
+      timeoutMs,
+      deadlineMs,
+    );
+    if (googleOutcome.hadUpstreamError) {
+      hadUpstreamError = true;
+    }
+    if (googleOutcome.photos.length > 0) {
+      const photos: PlacePhotoItem[] = googleOutcome.photos
+        .slice(0, PLACE_PHOTO_MAX_GALLERY_COUNT)
+        .map((photo) => ({
+          url: `${origin}/v0/places/photo?ref=${encodeURIComponent(photo.ref)}&maxWidth=${PLACE_PHOTO_DEFAULT_MAX_WIDTH}`,
+          ...(photo.authorName ? { authorName: photo.authorName } : {}),
+        }));
+      const photoUrls = photos.map((photo) => photo.url);
+      resolved = {
+        provider: "google_places",
+        url: photoUrls[0]!,
+        photoUrls,
+        photos,
+        requiresGoogleAttribution: true,
+        attribution: "Google Maps",
+        ...(photos[0]?.authorName ? { authorName: photos[0].authorName } : {}),
+      };
+    }
+  }
+
+  if (!resolved && !googleApiKey && !(amapAuthorized && (amapDomesticKey || amapIntlKey))) {
+    return { statusCode: 503, body: { error: "Place photo resolution is not configured" } };
+  }
+
+  if (resolved) {
+    options.cache?.set(key, resolved);
+    return { statusCode: 200, body: resolved };
+  }
+
+  // Only negative-cache confirmed no_photo responses; never cache upstream errors (403/5xx/timeout).
+  if (!hadUpstreamError) {
+    options.cache?.set(key, null);
+  }
+  return { statusCode: 404, body: { error: "No photo found for place" } };
+}
+
+export type ProxyPlacePhotoResult =
+  | { statusCode: 200; contentType: string; bytes: Buffer }
+  | { statusCode: 400 | 404 | 502 | 503; body: { error: string } }
+  | { statusCode: 429; body: { error: string; retry_after_seconds: number }; retryAfterSeconds: number };
+
+export async function executePlacePhotoProxy(
+  url: URL,
+  options: {
+    env?: NodeJS.ProcessEnv;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    maxBytes?: number;
+    consumeQuota?: () => RelatedPlaceSourcesQuotaResult;
+  } = {},
+): Promise<ProxyPlacePhotoResult> {
+  const ref = url.searchParams.get("ref");
+  if (!isValidGooglePhotoRef(ref)) {
+    return { statusCode: 400, body: { error: "Invalid photo ref" } };
+  }
+
+  let maxWidth: number;
+  try {
+    maxWidth = clampPhotoMaxWidth(url.searchParams.get("maxWidth"));
+  } catch (error) {
+    return {
+      statusCode: 400,
+      body: { error: error instanceof Error ? error.message : "Invalid maxWidth" },
+    };
+  }
+
+  if (options.consumeQuota) {
+    const quota = options.consumeQuota();
+    if (!quota.allowed) {
+      return {
+        statusCode: 429,
+        retryAfterSeconds: quota.retryAfterSeconds,
+        body: {
+          error: "Too many photo proxy requests; please try again shortly",
+          retry_after_seconds: quota.retryAfterSeconds,
+        },
+      };
+    }
+  }
+
+  const env = options.env ?? process.env;
+  const apiKey = env.GOOGLE_PLACES_API_KEY?.trim();
+  if (!apiKey) {
+    return { statusCode: 503, body: { error: "Place photo proxy is not configured" } };
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? PLACE_PHOTO_TIMEOUT_MS;
+  const maxBytes = options.maxBytes ?? PLACE_PHOTO_PROXY_MAX_BYTES;
+
+  const legacyToken = extractLegacyGooglePhotoToken(ref);
+  let currentUrl = legacyToken
+    ? `https://maps.googleapis.com/maps/api/place/photo?maxwidth=${maxWidth}&photo_reference=${encodeURIComponent(legacyToken)}&key=${encodeURIComponent(apiKey)}`
+    : `https://places.googleapis.com/v1/${ref}/media?maxWidthPx=${maxWidth}`;
+  let sendApiKeyHeader = !legacyToken;
+
+  for (let hop = 0; hop < 3; hop += 1) {
+    let upstream: Response;
+    try {
+      const headers: Record<string, string> = {
+        Accept: "image/jpeg,image/png,image/webp,image/avif,image/*",
+      };
+      if (sendApiKeyHeader) headers["X-Goog-Api-Key"] = apiKey;
+      upstream = await fetchImpl(currentUrl, {
+        method: "GET",
+        headers,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      return { statusCode: 502, body: { error: "Upstream photo fetch failed" } };
+    }
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const location = upstream.headers.get("location");
+      if (!location || hop === 2) {
+        return { statusCode: 502, body: { error: "Photo redirect rejected" } };
+      }
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, currentUrl);
+      } catch {
+        return { statusCode: 502, body: { error: "Photo redirect invalid" } };
+      }
+      if (
+        nextUrl.protocol !== "https:"
+        || nextUrl.username
+        || nextUrl.password
+        || nextUrl.port
+        || !isAllowedGoogleImageHost(nextUrl.hostname)
+      ) {
+        return { statusCode: 502, body: { error: "Photo redirect host not allowed" } };
+      }
+      const nextHost = nextUrl.hostname.toLowerCase();
+      // Never forward Google API keys (header or query param) to redirected googleusercontent/ggpht CDN hosts.
+      if (nextHost !== "places.googleapis.com" && nextHost !== "maps.googleapis.com") {
+        nextUrl.searchParams.delete("key");
+      }
+      currentUrl = nextUrl.href;
+      sendApiKeyHeader = nextHost === "places.googleapis.com";
+      continue;
+    }
+
+    if (upstream.status === 404) {
+      return { statusCode: 404, body: { error: "Photo not found" } };
+    }
+    if (!upstream.ok) {
+      return { statusCode: 502, body: { error: "Upstream photo unavailable" } };
+    }
+
+    const rawContentType = (upstream.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!ALLOWED_IMAGE_MIME_TYPES.has(rawContentType)) {
+      return { statusCode: 502, body: { error: "Upstream response is not a supported image" } };
+    }
+
+    try {
+      const bytes = await readBoundedBytes(upstream, maxBytes);
+      if (bytes.byteLength === 0) {
+        return { statusCode: 502, body: { error: "Upstream photo was empty" } };
+      }
+      return { statusCode: 200, contentType: rawContentType, bytes };
+    } catch {
+      return { statusCode: 502, body: { error: "Upstream photo exceeded size limit" } };
+    }
+  }
+
+  return { statusCode: 502, body: { error: "Too many photo redirects" } };
+}

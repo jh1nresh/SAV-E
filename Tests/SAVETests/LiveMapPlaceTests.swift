@@ -226,6 +226,47 @@ final class LiveMapPlaceTests: XCTestCase {
         XCTAssertEqual(projected.origin, .shared)
     }
 
+    func testAmapGCJ02ProjectionsMapAccuratelyInMainlandChina() throws {
+        var amapSaved = savedFixture()
+        amapSaved.latitude = 31.2397
+        amapSaved.longitude = 121.4998
+        amapSaved.coordinateSystem = .gcj02
+        amapSaved.locationProvider = .amap
+        amapSaved.googlePlaceId = nil
+        amapSaved.providerPlaceId = "B00155SHBUND"
+        amapSaved.providerMapUrl = "https://uri.amap.com/marker?position=121.4998,31.2397&name=Bund&src=save"
+
+        let savedPin = try XCTUnwrap(LiveMapPlace.saved(amapSaved))
+        XCTAssertEqual(savedPin.coordinate.latitude, 31.2397, accuracy: 1e-7)
+        XCTAssertEqual(savedPin.coordinate.longitude, 121.4998, accuracy: 1e-7)
+        XCTAssertEqual(savedPin.listPayload.coordinateSystem, .gcj02)
+        XCTAssertEqual(savedPin.listPayload.locationProvider, .amap)
+
+        var amapShared = teamFixture()
+        amapShared.latitude = 31.1434
+        amapShared.longitude = 121.6580
+        amapShared.coordinateSystem = .gcj02
+        amapShared.locationProvider = .amap
+        let sharedPin = try XCTUnwrap(LiveMapPlace.shared(amapShared, listID: listID))
+        XCTAssertEqual(sharedPin.coordinate.latitude, 31.1434, accuracy: 1e-7)
+        XCTAssertEqual(sharedPin.coordinate.longitude, 121.6580, accuracy: 1e-7)
+        let candidate = try XCTUnwrap(sharedPin.confirmationCandidate)
+        let expectedWGS = ChinaCoordinateTransform.gcj02ToWGS84(latitude: 31.1434, longitude: 121.6580)
+        XCTAssertEqual(candidate.latitude, expectedWGS.latitude, accuracy: 1e-7)
+        XCTAssertEqual(candidate.longitude, expectedWGS.longitude, accuracy: 1e-7)
+        XCTAssertEqual(candidate.coordinate.latitude, 31.1434, accuracy: 1e-6)
+        XCTAssertEqual(candidate.coordinate.longitude, 121.6580, accuracy: 1e-6)
+
+        // Apple MapKit search inside Mainland China normalizes GCJ-02 placemark coordinates into WGS-84 storage.
+        let shanghaiSearch = try XCTUnwrap(LiveMapPlace.search(searchFixture(latitude: 31.2397, longitude: 121.4998)))
+        let searchWGS = ChinaCoordinateTransform.gcj02ToWGS84(latitude: 31.2397, longitude: 121.4998)
+        XCTAssertEqual(shanghaiSearch.place.latitude, searchWGS.latitude, accuracy: 1e-7)
+        XCTAssertEqual(shanghaiSearch.place.longitude, searchWGS.longitude, accuracy: 1e-7)
+        XCTAssertEqual(shanghaiSearch.coordinate.latitude, 31.2397, accuracy: 1e-6)
+        XCTAssertEqual(shanghaiSearch.coordinate.longitude, 121.4998, accuracy: 1e-6)
+        XCTAssertNotNil(shanghaiSearch.existingSavedProjection(in: [amapSaved]))
+    }
+
     private var invalidCoordinates: [(Double, Double)] {
         [(.nan, 121.54), (25.03, .nan), (.infinity, 121.54),
          (0, 0), (90.01, 121.54), (25.03, 180.01)]

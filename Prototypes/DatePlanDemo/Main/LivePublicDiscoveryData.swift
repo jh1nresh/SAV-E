@@ -219,6 +219,25 @@ struct LivePublicDiscoveryPlace: Codable, Equatable, Sendable {
 
     var identity: String { "\(provider):\(providerPlaceID)" }
 
+    var placeCoordinateSystem: PlaceCoordinateSystem {
+        switch coordinateSystem {
+        case "GCJ02", "GCJ-02":
+            return .gcj02
+        case "BD09", "BD-09":
+            return .bd09
+        default:
+            return .wgs84
+        }
+    }
+
+    var wgs84Coordinate: ChinaCoordinateTransform.Coordinate {
+        ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: latitude,
+            longitude: longitude,
+            coordinateSystem: coordinateSystem
+        )
+    }
+
     fileprivate func normalized() throws -> Self {
         let validProvider: Bool
         switch provider {
@@ -229,7 +248,9 @@ struct LivePublicDiscoveryPlace: Codable, Equatable, Sendable {
         default:
             validProvider = ["apple_maps", "amap"].contains(provider)
         }
-        guard validProvider, coordinateSystem == "WGS84",
+        let validCoordinateSystem = coordinateSystem == "WGS84"
+            || (provider == "amap" && (coordinateSystem == "GCJ02" || coordinateSystem == "GCJ-02"))
+        guard validProvider, validCoordinateSystem,
               LivePublicDiscoveryPolicy.text(providerPlaceID, limit: 200),
               LivePublicDiscoveryPolicy.text(name, limit: 80), LivePublicDiscoveryPolicy.text(address, limit: 500),
               LivePublicDiscoveryPolicy.text(category, limit: 80),
@@ -256,9 +277,17 @@ struct LivePublicDiscoveryCover: Codable, Equatable, Sendable {
               !LivePublicDiscoveryPolicy.hasToken(components) else { return nil }
         let meta = ["cdninstagram.com", "fbcdn.net"].contains { host == $0 || host.hasSuffix("." + $0) }
         let xhs = host == "xhscdn.com" || host.hasSuffix(".xhscdn.com") || isXiaohongshuImageHost(host)
-        guard (platform == nil && (meta || xhs))
+        let youtube = ["ytimg.com", "img.youtube.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+        let tiktok = ["tiktokcdn.com", "tiktokcdn-us.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+        let douyin = ["douyinpic.com", "byteimg.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+        let x = host == "pbs.twimg.com"
+        guard (platform == nil && (meta || xhs || youtube || tiktok || douyin || x))
             || (["instagram", "threads"].contains(platform ?? "") && meta)
-            || (platform == "xiaohongshu" && xhs) else { return nil }
+            || (platform == "xiaohongshu" && xhs)
+            || (platform == "youtube" && youtube)
+            || (platform == "tiktok" && tiktok)
+            || (platform == "douyin" && douyin)
+            || (platform == "x" && x) else { return nil }
         return components.url
     }
 
@@ -288,6 +317,7 @@ struct LivePublicDiscoveryPage: Codable, Sendable {
 
     func validated(at now: Date, viewport: LivePublicDiscoveryViewport? = nil,
                    venue: LivePublicDiscoveryVenueKey? = nil, limit: Int = 50) throws -> LivePublicDiscoveryValidatedPage {
+        let coveragePlatforms = Set(coverage.map(\.platform))
         guard now.timeIntervalSince1970.isFinite, schemaVersion == 1,
               indexRevision.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
               let generated = LivePublicDiscoveryPolicy.date(generatedAt),
@@ -297,7 +327,9 @@ struct LivePublicDiscoveryPage: Codable, Sendable {
               expiry.timeIntervalSince(generated) <= 86_400,
               (1...50).contains(limit), posts.count <= limit,
               nextCursor == nil || nextCursor!.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
-              coverage.count == 3, Set(coverage.map(\.platform)) == LivePublicDiscoveryPolicy.platforms,
+              coverage.count == coveragePlatforms.count,
+              LivePublicDiscoveryPolicy.corePlatforms.isSubset(of: coveragePlatforms),
+              coveragePlatforms.isSubset(of: LivePublicDiscoveryPolicy.platforms),
               coverage.allSatisfy({ row in
                   ["connected", "not_connected"].contains(row.status) && row.indexedPostCount >= 0
                     && (row.status == "connected" || row.indexedPostCount == 0)
@@ -331,7 +363,8 @@ struct LivePublicDiscoveryPage: Codable, Sendable {
                 throw LivePublicDiscoveryValidationError.invalidPost
             }
             let normalizedPlace = try post.place.normalized()
-            if let viewport, !viewport.contains(latitude: post.place.latitude, longitude: post.place.longitude) {
+            let normalizedCoordinate = normalizedPlace.wgs84Coordinate
+            if let viewport, !viewport.contains(latitude: normalizedCoordinate.latitude, longitude: normalizedCoordinate.longitude) {
                 throw LivePublicDiscoveryValidationError.invalidPlace
             }
             let validated = LivePublicDiscoveryPost(id: post.id, platform: post.platform,
@@ -535,7 +568,8 @@ struct LivePublicDiscoveryValidatedPage: Sendable {
 }
 
 private enum LivePublicDiscoveryPolicy {
-    static let platforms: Set<String> = ["instagram", "threads", "xiaohongshu"]
+    static let corePlatforms: Set<String> = ["instagram", "threads", "xiaohongshu"]
+    static let platforms: Set<String> = ["instagram", "threads", "xiaohongshu", "youtube", "tiktok", "douyin", "x"]
 
     static func recentTopicHandle(for post: LivePublicDiscoveryPost) -> String? {
         guard let handle = post.authorHandle?.lowercased(),
@@ -568,9 +602,9 @@ private enum LivePublicDiscoveryPolicy {
     static func date(_ value: String) -> Date? {
         let bytes = Array(value.utf8)
         let n = bytes.count
-        guard n == 20 || (n >= 22 && n <= 24), bytes[n - 1] == 0x5A, // 'Z'
-              bytes[4] == 0x2D, bytes[7] == 0x2D, bytes[10] == 0x54,  // '-', '-', 'T'
-              bytes[13] == 0x3A, bytes[16] == 0x3A else { return nil } // ':', ':'
+        guard n == 20 || (n >= 22 && n <= 24), bytes[n - 1] == 0x5A,
+              bytes[4] == 0x2D, bytes[7] == 0x2D, bytes[10] == 0x54,
+              bytes[13] == 0x3A, bytes[16] == 0x3A else { return nil }
         @inline(__always)
         func digit(_ i: Int) -> Int? {
             let b = bytes[i]
@@ -598,7 +632,7 @@ private enum LivePublicDiscoveryPolicy {
         guard day >= 1 && day <= maxDay else { return nil }
         var millis = 0
         if n > 20 {
-            guard bytes[19] == 0x2E else { return nil } // '.'
+            guard bytes[19] == 0x2E else { return nil }
             let fracCount = n - 21
             guard (1...3).contains(fracCount) else { return nil }
             var scale = 100
@@ -608,7 +642,6 @@ private enum LivePublicDiscoveryPolicy {
                 scale /= 10
             }
         }
-        // Howard Hinnant's civil-from-days inverse: days since 1970-01-01.
         let y = month <= 2 ? year - 1 : year
         let era = (y >= 0 ? y : y - 399) / 400
         let yoe = y - era * 400
@@ -646,6 +679,7 @@ private enum LivePublicDiscoveryPolicy {
               let host = value.host?.lowercased(), !value.percentEncodedPath.contains("%"), !value.path.contains("//") else { return nil }
         let parts = value.path.split(separator: "/").map(String.init)
         let postID: String
+        var canonicalQueryItems: [URLQueryItem]? = nil
         switch platform {
         case "instagram":
             guard ["instagram.com", "www.instagram.com"].contains(host), parts.count == 2,
@@ -658,16 +692,76 @@ private enum LivePublicDiscoveryPolicy {
                   parts[1] == "post" else { return nil }
             postID = parts[2]; value.host = "www.threads.com"
             value.path = "/" + parts.joined(separator: "/")
-        default:
+        case "xiaohongshu":
             guard ["xiaohongshu.com", "www.xiaohongshu.com"].contains(host),
                   (parts.count == 2 && parts[0] == "explore")
                     || (parts.count == 3 && parts[0] == "discovery" && parts[1] == "item") else { return nil }
             guard parts.last!.range(of: "^[A-Fa-f0-9]{24}$", options: .regularExpression) != nil else { return nil }
             postID = parts.last!.lowercased(); value.host = "www.xiaohongshu.com"
             value.path = "/explore/\(postID)"
+        case "youtube":
+            if host == "youtu.be" {
+                guard parts.count == 1,
+                      parts[0].range(of: "^[A-Za-z0-9_-]{6,32}$", options: .regularExpression) != nil else { return nil }
+                postID = parts[0]
+                value.host = "www.youtube.com"
+                value.path = "/watch"
+                canonicalQueryItems = [URLQueryItem(name: "v", value: postID)]
+            } else if ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) {
+                if parts.count == 2, parts[0] == "shorts",
+                   parts[1].range(of: "^[A-Za-z0-9_-]{6,32}$", options: .regularExpression) != nil {
+                    postID = parts[1]
+                    value.host = "www.youtube.com"
+                    value.path = "/shorts/\(postID)"
+                } else if parts == ["watch"],
+                          let videoID = value.queryItems?.first(where: { $0.name == "v" })?.value,
+                          videoID.range(of: "^[A-Za-z0-9_-]{6,32}$", options: .regularExpression) != nil {
+                    postID = videoID
+                    value.host = "www.youtube.com"
+                    value.path = "/watch"
+                    canonicalQueryItems = [URLQueryItem(name: "v", value: postID)]
+                } else {
+                    return nil
+                }
+            } else {
+                return nil
+            }
+        case "tiktok":
+            guard ["tiktok.com", "www.tiktok.com", "m.tiktok.com"].contains(host),
+                  parts.count == 3,
+                  parts[0].range(of: "^@[A-Za-z0-9_.]{1,100}$", options: .regularExpression) != nil,
+                  ["video", "photo"].contains(parts[1]),
+                  parts[2].range(of: "^[0-9]{1,32}$", options: .regularExpression) != nil else { return nil }
+            postID = parts[2]
+            value.host = "www.tiktok.com"
+            value.path = "/\(parts[0])/\(parts[1])/\(postID)"
+        case "douyin":
+            guard ["douyin.com", "www.douyin.com", "iesdouyin.com", "www.iesdouyin.com"].contains(host) else { return nil }
+            let kind: String
+            if parts.count == 2, ["video", "note"].contains(parts[0]) {
+                kind = parts[0]; postID = parts[1]
+            } else if parts.count == 3, parts[0] == "share", ["video", "note"].contains(parts[1]) {
+                kind = parts[1]; postID = parts[2]
+            } else {
+                return nil
+            }
+            guard postID.range(of: "^[0-9]{1,32}$", options: .regularExpression) != nil else { return nil }
+            value.host = "www.douyin.com"
+            value.path = "/\(kind)/\(postID)"
+        case "x":
+            guard ["x.com", "www.x.com", "twitter.com", "www.twitter.com"].contains(host),
+                  parts.count == 3,
+                  parts[0].range(of: "^[A-Za-z0-9_]{1,50}$", options: .regularExpression) != nil,
+                  parts[1] == "status",
+                  parts[2].range(of: "^[0-9]{1,32}$", options: .regularExpression) != nil else { return nil }
+            postID = parts[2]
+            value.host = "x.com"
+            value.path = "/\(parts[0])/status/\(postID)"
+        default:
+            return nil
         }
         guard postID.range(of: "^[A-Za-z0-9_-]{1,100}$", options: .regularExpression) != nil else { return nil }
-        value.scheme = "https"; value.port = nil; value.query = nil; value.fragment = nil
+        value.scheme = "https"; value.port = nil; value.queryItems = canonicalQueryItems; value.fragment = nil
         guard let url = value.url else { return nil }
         return (url, postID)
     }
@@ -795,7 +889,8 @@ struct LivePublicDiscoveryLocalSnapshot {
         let inferred = LivePublicDiscoveryVenueKey(provider: google?.provider ?? venue?.provider,
                                                   id: google?.providerPlaceID ?? apple?.providerPlaceID ?? venue?.id)
         let matched = active.filter { row in
-            viewport.contains(latitude: row.post.place.latitude, longitude: row.post.place.longitude)
+            let wgs = row.post.place.wgs84Coordinate
+            return viewport.contains(latitude: wgs.latitude, longitude: wgs.longitude)
                 && (inferred?.matches(row.post.place) ?? (venue == nil))
         }
         let coverage = manifest.coverage.map { platform in
@@ -849,7 +944,9 @@ struct LivePublicDiscoveryLocalSnapshot {
             multiVenue: post.multiVenue, publishedOn: post.publishedOn)
     }
 }
+#endif
 
+#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
 struct LiveReviewedOriginal: Identifiable, Equatable {
     let id: String
     let source: LiveSourcePostURL
@@ -874,12 +971,16 @@ enum LiveReviewedOriginals {
 #else
         var rows: [LiveReviewedOriginal] = []
         var suppressed = Set<String>()
+#if SAVVY_TAIPEI_SOURCE_SNAPSHOT
         if let url = Bundle.main.url(forResource: "TaipeiPublicSourceSnapshot", withExtension: "json"),
            let data = try? Data(contentsOf: url), data.count <= 6 * 1_024 * 1_024,
            let snapshot = try? LivePublicDiscoveryLocalSnapshot(data: data) {
             rows = snapshot.originalReferences(at: Date())
             suppressed = snapshot.suppressedOriginalIDs
         }
+#else
+        _ = suppressed
+#endif
         if let url = Bundle.main.url(forResource: "ReviewedOriginalLinks", withExtension: "json"),
            let data = try? Data(contentsOf: url) {
             // An unrestricted supplement cannot override snapshot withdrawal or
@@ -931,11 +1032,13 @@ enum LiveReviewedOriginals {
                 .folding(options: [.widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_TW"))
                 .replacingOccurrences(of: "臺", with: "台").components(separatedBy: .whitespacesAndNewlines).joined()
         }
+        let targetWGS = place.wgs84Coordinate
         let matched = rows.filter { row in
-            row.isVisible() && text(place.name) == text(row.place.name)
+            let rowWGS = row.place.wgs84Coordinate
+            return row.isVisible() && text(place.name) == text(row.place.name)
                 && text(LivePlaceAddress.display(place.address)) == text(LivePlaceAddress.display(row.place.address))
-                && hypot((place.latitude - row.place.latitude) * 110540,
-                         (place.longitude - row.place.longitude) * 111320 * cos(place.latitude * .pi / 180)) <= 35
+                && hypot((targetWGS.latitude - rowWGS.latitude) * 110540,
+                         (targetWGS.longitude - rowWGS.longitude) * 111320 * cos(targetWGS.latitude * .pi / 180)) <= 35
         }
         guard let first = matched.first,
               Set(matched.map { "\($0.place.provider):\($0.place.providerPlaceID)" }).count == 1 else { return [] }
