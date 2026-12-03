@@ -85,13 +85,6 @@ struct LiveInteractiveMapSurface: View {
         )
     }
 
-    static func acceptedWebsiteURL(for place: Place) -> URL? {
-        guard let raw = place.sourceUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty,
-              let url = URL(string: raw) else { return nil }
-        return LiveBusinessWebsitePhotoModel.acceptedWebsite(url)
-    }
-
     var body: some View {
         let friendsByPinID = Dictionary(uniqueKeysWithValues: LiveFriendMapPlace.groupedByVenue(friends).compactMap { group in
             group.first.map { ($0.pin.id, group) }
@@ -376,7 +369,6 @@ private struct LiveInteractivePinButton: View {
     let onTap: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguageSettings) private var language
-    @StateObject private var websitePhoto = LiveBusinessWebsitePhotoModel()
     @State private var tapSequence = 0
     private static let selectionSpring = Spring(response: 0.36, dampingRatio: 0.64)
     private static let photoDiameter: CGFloat = 40
@@ -400,15 +392,6 @@ private struct LiveInteractivePinButton: View {
             }
         }
         .buttonStyle(.plain)
-        .task(id: websitePhotoTaskKey) {
-            guard !LiveBusinessPhotoSource.resolve(pin.place).hasPhoto,
-                  showsDetails || isActive,
-                  let website = LiveInteractiveMapSurface.acceptedWebsiteURL(for: pin.place) else {
-                return
-            }
-            await websitePhoto.load(website: website, ownerSubject: ownerSubject, generation: sessionGeneration)
-        }
-        .onDisappear { websitePhoto.cancel() }
         .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(isRecentTopic
                             ? language.localized(english: "Recent topic", traditionalChinese: "近期話題") : "")
@@ -416,12 +399,8 @@ private struct LiveInteractivePinButton: View {
         .accessibilityIdentifier("live.map.pin.\(pin.id)")
     }
 
-    private var websitePhotoTaskKey: String {
-        "\(pin.place.id.uuidString):\(showsDetails || isActive):\(ownerSubject):\(sessionGeneration)"
-    }
-
     private var hasVerifiedMapPhoto: Bool {
-        LiveBusinessPhotoSource.resolve(pin.place).hasPhoto || websitePhoto.image != nil
+        LiveBusinessPhotoSource.resolve(pin.place).hasPhoto
     }
 
     private var accessibilityTitle: String {
@@ -450,36 +429,30 @@ private struct LiveInteractivePinButton: View {
     }
 
     /// Smarter Edits map pin:
-    /// - Verified G6-compliant map-safe photo (bundled, AMap/non-Google business, or resolved official website):
+    /// - Verified G6-compliant map-safe business photo (`LiveBusinessPhotoSource.hasPhoto`):
     ///   crisp `40×40pt` circular photo pin (`2.5pt` white border), expanding to `54×54pt` when active.
     /// - No map-safe photo (e.g. Google-only venue): sleek `30×30pt` monochrome `#111111` circle with crisp
     ///   white `13pt` category icon and `2pt` white border, expanding to `42×42pt` when active.
     @ViewBuilder
     private var smartPinCircle: some View {
         if hasVerifiedMapPhoto {
-            Group {
-                if let websiteImage = websitePhoto.image, !LiveBusinessPhotoSource.resolve(pin.place).hasPhoto {
-                    Image(uiImage: websiteImage).resizable().scaledToFill()
-                } else {
-                    LiveBusinessPhoto(place: pin.place)
-                }
-            }
-            .frame(width: Self.photoDiameter, height: Self.photoDiameter)
-            .clipShape(Circle())
-            .overlay(
-                Circle().stroke(
-                    isActive ? EditsPalette.ink : Color.white,
-                    lineWidth: isActive ? 3 : 2.5
+            LiveBusinessPhoto(place: pin.place)
+                .frame(width: Self.photoDiameter, height: Self.photoDiameter)
+                .clipShape(Circle())
+                .overlay(
+                    Circle().stroke(
+                        isActive ? EditsPalette.ink : Color.white,
+                        lineWidth: isActive ? 3 : 2.5
+                    )
                 )
-            )
-            .overlay(
-                Circle().stroke(Color.black.opacity(0.10), lineWidth: 0.5)
-            )
-            .overlay(alignment: .topTrailing) {
-                if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
-            }
-            .scaleEffect(isActive ? Self.activePhotoDiameter / Self.photoDiameter : 1, anchor: .bottom)
-            .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
+                .overlay(
+                    Circle().stroke(Color.black.opacity(0.10), lineWidth: 0.5)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+                }
+                .scaleEffect(isActive ? Self.activePhotoDiameter / Self.photoDiameter : 1, anchor: .bottom)
+                .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
         } else {
             Image(systemName: pin.place.category.iconName)
                 .font(.system(size: 13, weight: .semibold))

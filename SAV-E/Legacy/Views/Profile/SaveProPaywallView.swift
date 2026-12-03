@@ -106,18 +106,13 @@ struct SaveProPaywallView: View {
 
     private var topBar: some View {
         ZStack {
-            HStack(spacing: 8) {
-                Text("Savvy")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(PaywallEditsPalette.blushInk)
-                    .frame(width: 34, height: 34)
-                    .background(PaywallEditsPalette.blushFill, in: Circle())
-                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
-                Text("Savvy")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(PaywallEditsPalette.ink)
-            }
-            .accessibilityElement(children: .combine)
+            Text("Savvy")
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(PaywallEditsPalette.blushInk)
+                .frame(width: 40, height: 40)
+                .background(PaywallEditsPalette.blushFill, in: Circle())
+                .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                .accessibilityAddTraits(.isHeader)
             HStack {
                 Button {
                     SaveHaptics.tap()
@@ -160,11 +155,12 @@ struct SaveProPaywallView: View {
             pointSize: 34,
             relativeTo: .title
         )
-        .padding(.trailing, 4)
+        .padding(.horizontal, 6)
         .overlay {
             PaywallEditsPalette.ink.blendMode(.sourceAtop)
         }
         .compositingGroup()
+        .padding(.leading, -6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("paywall.header")

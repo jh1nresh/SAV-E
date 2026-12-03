@@ -347,7 +347,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
-    func testMapDeclutterLabelThresholdsClusteringSpanAndWebsiteFilter() {
+    func testMapDeclutterLabelThresholdsAndClusteringSpan() {
         // City / district zoom hides floating name pills unless the pin is active.
         let citySpan = MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
         let districtSpan = MKCoordinateSpan(latitudeDelta: 0.025, longitudeDelta: 0.025)
@@ -365,21 +365,6 @@ final class LivePlanningSurfaceTests: XCTestCase {
         let extreme = LiveInteractiveMapSurface.clusteringSpan(for: MKCoordinateSpan(latitudeDelta: 170, longitudeDelta: 340))
         XCTAssertLessThanOrEqual(extreme.latitudeDelta, 180.0)
         XCTAssertLessThanOrEqual(extreme.longitudeDelta, 360.0)
-
-        // Official business website URLs are accepted; social/Google/insecure URLs are rejected.
-        var place = fixtures[0]
-        place.sourceUrl = "https://www.simplekaffa.com/menu"
-        XCTAssertEqual(LiveInteractiveMapSurface.acceptedWebsiteURL(for: place)?.host, "www.simplekaffa.com")
-        for blocked in [
-            "https://maps.google.com/place/123",
-            "https://www.instagram.com/p/abc",
-            "https://www.threads.net/@demo/post/1",
-            "http://www.simplekaffa.com/insecure",
-            "https://127.0.0.1/local"
-        ] {
-            place.sourceUrl = blocked
-            XCTAssertNil(LiveInteractiveMapSurface.acceptedWebsiteURL(for: place), "Should reject \(blocked)")
-        }
     }
 
     func testFriendsMapComponentLightAndDark() async throws {
