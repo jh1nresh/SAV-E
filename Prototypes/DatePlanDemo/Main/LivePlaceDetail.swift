@@ -26,6 +26,8 @@ struct LivePlaceDetail: View {
     @StateObject private var websitePhoto: LiveBusinessWebsitePhotoModel
     @State private var nativeCardPresented = false
     @State private var reloadGeneration = 0
+    @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
+    @State private var isHydratingCover = false
 
     init(pin: LiveMapPlace, isSaving: Bool, saveError: String?,
          ownerSubject: String? = nil, sessionGeneration: Int? = nil,
@@ -83,14 +85,14 @@ struct LivePlaceDetail: View {
                                                 sessionGeneration: sessionGeneration)
                     }
                     Label(pin.place.category.displayName(language: language.language), systemImage: pin.place.category.iconName)
-                        .font(.subheadline).foregroundStyle(DateTheme.muted)
+                        .font(.subheadline).foregroundStyle(EditsPalette.muted)
                     address
                     neighborhoodMap
                     actions
                     businessInformation
                     if onChangeVisitStatus == nil, let saveError, !saveError.isEmpty {
                         Label(saveError, systemImage: "exclamationmark.circle")
-                            .font(.subheadline).foregroundStyle(DateTheme.ink)
+                            .font(.subheadline).foregroundStyle(EditsPalette.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("live.place.saveError")
                     }
@@ -99,7 +101,7 @@ struct LivePlaceDetail: View {
                             .font(.subheadline).frame(minHeight: 44)
                     } else if let error = information.error {
                         Text(error.message(language: language.language))
-                            .font(.caption).foregroundStyle(DateTheme.muted)
+                            .font(.caption).foregroundStyle(EditsPalette.muted)
                         Button(copy("Reload place information", "重新取得店家資訊")) {
                             reloadGeneration &+= 1
                         }.frame(minHeight: 44)
@@ -117,12 +119,12 @@ struct LivePlaceDetail: View {
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain).foregroundStyle(DateTheme.blue)
+                            .buttonStyle(.plain).foregroundStyle(EditsPalette.ink)
                             .disabled(!canAddToOuting || isSaving)
                             .accessibilityIdentifier("live.place.addToOuting")
                             Text(copy("Only place details are shared. Your notes and photos stay private.",
                                       "只分享地點資料，不包含你的筆記與照片。"))
-                                .font(.caption).foregroundStyle(DateTheme.muted)
+                                .font(.caption).foregroundStyle(EditsPalette.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -152,13 +154,13 @@ struct LivePlaceDetail: View {
                         }
                     }
                     .padding(.horizontal, 20).padding(.vertical, 12)
-                    .background(DateTheme.canvas)
+                    .background(EditsPalette.canvas)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("live.place.visitStatus")
                 }
             }
-            .background(Color.clear)
-            .foregroundStyle(DateTheme.ink).tint(DateTheme.blue)
+            .background(EditsPalette.canvas)
+            .foregroundStyle(EditsPalette.ink).tint(EditsPalette.ink)
             .navigationTitle(copy("Place", "地點"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -170,6 +172,7 @@ struct LivePlaceDetail: View {
                 }
             }
         }
+        .preferredColorScheme(.light)
     }
 
     @ViewBuilder
@@ -185,7 +188,7 @@ struct LivePlaceDetail: View {
             }
         } else {
             Label(copy("Location unavailable", "尚無可顯示的位置"), systemImage: "mappin.slash")
-                .font(.subheadline).foregroundStyle(DateTheme.muted)
+                .font(.subheadline).foregroundStyle(EditsPalette.muted)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
     }
@@ -198,7 +201,7 @@ struct LivePlaceDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Label(sourceTitle, systemImage: sourceSymbol)
-                    .font(.subheadline).foregroundStyle(DateTheme.muted)
+                    .font(.subheadline).foregroundStyle(EditsPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("live.place.source")
             }
@@ -210,7 +213,7 @@ struct LivePlaceDetail: View {
     private var address: some View {
         Text(verbatim: displayIdentity.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
              ? copy("Address unavailable", "尚無地址") : LivePlaceAddress.display(displayIdentity.address))
-            .font(.body).foregroundStyle(DateTheme.muted)
+            .font(.body).foregroundStyle(EditsPalette.muted)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
     }
@@ -240,7 +243,7 @@ struct LivePlaceDetail: View {
         } label: {
             HStack(spacing: 8) {
                 if isSaving && !saved {
-                    ProgressView().tint(DateTheme.actionInk)
+                    ProgressView().tint(Color.white)
                 } else {
                     Image(systemName: saved ? "bookmark.fill" : "bookmark")
                 }
@@ -249,9 +252,9 @@ struct LivePlaceDetail: View {
                      : (isSaving ? copy("Saving…", "儲存中…") : copy("Save", "收藏")))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.body.weight(.semibold)).foregroundStyle(DateTheme.actionInk)
+            .font(.body.weight(.semibold)).foregroundStyle(Color.white)
             .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 48)
-            .background(DateTheme.action, in: RoundedRectangle(cornerRadius: 14))
+            .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isSaving || (saved ? onOpenSaved == nil : onSave == nil))
@@ -270,8 +273,8 @@ struct LivePlaceDetail: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .foregroundStyle(selected ? DateTheme.actionInk : DateTheme.ink)
-                .background(selected ? DateTheme.action : DateTheme.soft, in: RoundedRectangle(cornerRadius: 14))
+                .foregroundStyle(selected ? Color.white : EditsPalette.ink)
+                .background(selected ? EditsPalette.ink : EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain).disabled(isSaving)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -281,10 +284,10 @@ struct LivePlaceDetail: View {
     private var directionsAction: some View {
         Button(action: onDirections) {
             Label(copy("Directions", "路線"), systemImage: "arrow.turn.up.right")
-                .font(.body.weight(.semibold)).foregroundStyle(DateTheme.ink)
+                .font(.body.weight(.semibold)).foregroundStyle(EditsPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 48)
-                .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 14))
+                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain).disabled(!pin.place.isMapKitMappable)
         .accessibilityIdentifier("live.place.directions")
@@ -299,39 +302,72 @@ struct LivePlaceDetail: View {
     }
 
     @ViewBuilder private var businessPhotos: some View {
-        if displayedPhoto.url != nil {
-            LiveSavedPlaceCover(place: pin.place).frame(height: 200)
-                .contentShape([.interaction, .accessibility], Rectangle())
-                .allowsHitTesting(false)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .accessibilityIdentifier("live.place.businessPhoto")
-            if displayedPhoto.isSavedSource || displayedPhoto.isPostPreview {
-                Label(displayedPhoto.isPostPreview ? copy("Original post preview image", "原文預覽圖片")
-                      : copy("Saved source image", "收藏來源圖片"), systemImage: "link")
-                    .font(.caption).foregroundStyle(DateTheme.muted)
-                    .accessibilityIdentifier("live.place.sourcePhotoLabel")
-            }
-            if case .business(.bundled(let photo)) = displayedPhoto, let source = photo.original {
-                Link(photo.credit, destination: source).font(.caption).foregroundStyle(DateTheme.muted)
-            }
-        } else if let image = websitePhoto.image {
-            VStack(alignment: .leading, spacing: 4) {
-                Image(uiImage: image).resizable().scaledToFill().frame(height: 200).clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                    .accessibilityLabel(copy("Business website image", "店家網站圖片"))
-                if let source = websitePhoto.sourceURL {
-                    Link(copy("Image · business website", "圖片來源・店家網站"), destination: source)
-                        .font(.caption).foregroundStyle(DateTheme.muted)
+        Group {
+            if displayedPhoto.url != nil || hydratedCover?.hasVisual == true {
+                LiveSavedPlaceCover(place: pin.place).frame(maxWidth: .infinity).frame(height: 200)
+                    .contentShape([.interaction, .accessibility], Rectangle())
+                    .allowsHitTesting(false)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityIdentifier("live.place.businessPhoto")
+                if displayedPhoto.isSavedSource || displayedPhoto.isPostPreview {
+                    Label(displayedPhoto.isPostPreview ? copy("Original post preview image", "原文預覽圖片")
+                          : copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.sourcePhotoLabel")
                 }
-            }.accessibilityIdentifier("live.place.businessPhoto")
-        } else if information.isLoading || websitePhoto.isLoading {
-            ProgressView(copy("Loading place photo…", "正在取得店家圖片…"))
-                .frame(maxWidth: .infinity, minHeight: 130)
-                .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 18))
-        } else {
-            Label(copy("Business photos unavailable", "暫無店家照片"), systemImage: "photo")
-                .font(.subheadline).foregroundStyle(DateTheme.muted)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                if case .business(.bundled(let photo)) = displayedPhoto, let source = photo.original {
+                    Link(photo.credit, destination: source).font(.caption).foregroundStyle(EditsPalette.muted)
+                }
+            } else if let image = websitePhoto.image {
+                VStack(alignment: .leading, spacing: 4) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(maxWidth: .infinity).frame(height: 200).clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .accessibilityLabel(copy("Business website image", "店家網站圖片"))
+                    if let source = websitePhoto.sourceURL {
+                        Link(copy("Image · business website", "圖片來源・店家網站"), destination: source)
+                            .font(.caption).foregroundStyle(EditsPalette.muted)
+                    }
+                }.accessibilityIdentifier("live.place.businessPhoto")
+            } else if information.isLoading || websitePhoto.isLoading || isHydratingCover {
+                // Fixed 200pt neutral skeleton prevents vertical layout shift when async photos arrive.
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(EditsPalette.searchField)
+                    ProgressView(copy("Loading place photo…", "正在取得店家圖片…"))
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                }
+                .frame(maxWidth: .infinity).frame(height: 200)
+            } else {
+                // Reserve the exact 200pt hero slot so async hydration never shifts the sheet below.
+                VStack(spacing: 8) {
+                    Image(systemName: pin.place.category.iconName)
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(EditsPalette.muted)
+                    Text(copy("Business photos unavailable", "暫無店家照片"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(EditsPalette.muted)
+                }
+                .frame(maxWidth: .infinity).frame(height: 200)
+                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        }
+        .task(id: pin.place.id) {
+            guard pin.origin == .saved, displayedPhoto == .missing else {
+                hydratedCover = nil
+                isHydratingCover = false
+                return
+            }
+            if let cached = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id) {
+                hydratedCover = cached
+                isHydratingCover = false
+                return
+            }
+            isHydratingCover = true
+            let result = await LiveSavedPlacePhotoHydrator.shared.hydrate(pin.place)
+            guard !Task.isCancelled else { return }
+            isHydratingCover = false
+            hydratedCover = result
         }
     }
 
@@ -372,7 +408,7 @@ struct LivePlaceDetail: View {
                 }.accessibilityIdentifier("live.place.sourceLink")
             } else if LiveCreatorCatalog.shared.match(pin.place) == nil {
                 Label(copy("No source link attached", "未附來源連結"), systemImage: "link")
-                    .font(.caption).foregroundStyle(DateTheme.muted).frame(minHeight: 32)
+                    .font(.caption).foregroundStyle(EditsPalette.muted).frame(minHeight: 32)
             }
         }
     }
@@ -612,7 +648,7 @@ struct LiveCreatorSourceSection: View {
                           systemImage: otherMentionsExpanded ? "chevron.up" : "chevron.down")
                         .font(.subheadline).frame(minHeight: 44, alignment: .leading)
                 }
-                .buttonStyle(.plain).foregroundStyle(DateTheme.blue)
+                .buttonStyle(.plain).foregroundStyle(EditsPalette.ink)
                 .accessibilityIdentifier("live.place.otherMentions")
                 .accessibilityValue(otherMentionsExpanded ? copy("Expanded", "已展開") : copy("Collapsed", "已收起"))
                 if otherMentionsExpanded {
@@ -630,15 +666,15 @@ struct LiveCreatorSourceSection: View {
             Text(verbatim: post.text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             if let url = URL(string: post.url) {
                 Text("Threads · @\(post.author) · \(post.date)")
-                    .font(.caption).foregroundStyle(DateTheme.muted)
+                    .font(.caption).foregroundStyle(EditsPalette.muted)
                 Link(destination: url) {
                     Label(copy("Open original in Threads", "在 Threads 開啟原文"), systemImage: "arrow.up.right.square")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .padding(.horizontal, 14).padding(.vertical, 4)
-                        .foregroundStyle(DateTheme.blue)
-                        .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 14))
-                        .contentShape(RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(EditsPalette.ink)
+                        .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("live.place.original." + post.id)

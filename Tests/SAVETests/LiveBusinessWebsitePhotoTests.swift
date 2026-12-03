@@ -179,6 +179,107 @@ final class LiveBusinessWebsitePhotoTests: XCTestCase {
         XCTAssertNil(model.image)
     }
 
+    func testSocialPreviewRedirectPolicyAllowsCanonicalHTTPSAndBlocksSSRF() throws {
+        let threadsSource = try XCTUnwrap(LiveSourcePostURL.parse(URL(string: "https://www.threads.net/@author/post/Branch1")!))
+        let igSource = try XCTUnwrap(LiveSourcePostURL.parse(URL(string: "https://instagram.com/reel/DL1XY90vtPU/")!))
+
+        // Safe canonical HTTPS redirects allowed for hops 0, 1, 2; blocked once hop >= maxRedirects (3).
+        let canonicalThreads = try XCTUnwrap(URL(string: "https://www.threads.com/@author/post/Branch1/"))
+        for hop in 0..<LiveSocialPreviewRedirectPolicy.maxRedirects {
+            XCTAssertEqual(
+                LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(canonicalThreads, redirectCount: hop, for: threadsSource, image: false),
+                canonicalThreads
+            )
+        }
+        XCTAssertNil(
+            LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(canonicalThreads, redirectCount: LiveSocialPreviewRedirectPolicy.maxRedirects, for: threadsSource, image: false)
+        )
+
+        let canonicalIG = try XCTUnwrap(URL(string: "https://www.instagram.com/creator.name/reel/DL1XY90vtPU/"))
+        XCTAssertEqual(
+            LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(canonicalIG, redirectCount: 0, for: igSource, image: false),
+            canonicalIG
+        )
+
+        // Safe CDN image redirects allowed up to 3 hops.
+        let cdnTarget = try XCTUnwrap(URL(string: "https://scontent-tpe1-1.cdninstagram.com/v/t51.2885-15/photo.jpg"))
+        XCTAssertEqual(
+            LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(cdnTarget, redirectCount: 2, for: igSource, image: true),
+            cdnTarget
+        )
+        XCTAssertNil(
+            LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(cdnTarget, redirectCount: 3, for: igSource, image: true)
+        )
+
+        // Unsafe / SSRF / login / non-HTTPS / private-IP redirects strictly blocked.
+        let unsafeTargets = [
+            "http://www.threads.com/@author/post/Branch1",
+            "https://127.0.0.1/@author/post/Branch1",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://2130706433/@author/post/Branch1",
+            "https://0x7f000001/@author/post/Branch1",
+            "https://[::1]/@author/post/Branch1",
+            "https://localhost/@author/post/Branch1",
+            "https://threads.local/@author/post/Branch1",
+            "https://user:pass@www.threads.com/@author/post/Branch1",
+            "https://www.threads.com:8443/@author/post/Branch1",
+            "https://www.threads.com.evil.test/@author/post/Branch1",
+            "https://www.threads.com/@author/post/OTHER",
+            "https://www.instagram.com/accounts/login/",
+            "https://evil.example/photo.jpg",
+            "https://fbcdn.net.evil.test/photo.jpg"
+        ]
+        for raw in unsafeTargets {
+            let url = try XCTUnwrap(URL(string: raw), raw)
+            XCTAssertNil(
+                LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(url, redirectCount: 0, for: threadsSource, image: false),
+                "HTML redirect must reject \(raw)"
+            )
+            XCTAssertNil(
+                LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(url, redirectCount: 0, for: threadsSource, image: true),
+                "Image redirect must reject \(raw)"
+            )
+        }
+    }
+
+    func testSocialPreviewRedirectPolicyFuzzPropertyInvariants() throws {
+        var state: UInt64 = 0xBEEF_5061
+        func nextInt(_ upper: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int(state % UInt64(upper))
+        }
+        let source = try XCTUnwrap(LiveSourcePostURL.parse(URL(string: "https://www.threads.net/@demo/post/ABC_123")!))
+        let schemes = ["https", "http", "file", "ftp"]
+        let hosts = ["www.threads.com", "threads.net", "scontent.cdninstagram.com", "scontent.fbcdn.net",
+                     "127.0.0.1", "169.254.169.254", "localhost", "evil.internal", "threads.com.evil.com"]
+        let paths = ["/@demo/post/ABC_123", "/@demo/post/OTHER", "/accounts/login/", "/v/photo.jpg"]
+
+        for _ in 0..<200 {
+            let scheme = schemes[nextInt(schemes.count)]
+            let host = hosts[nextInt(hosts.count)]
+            let path = paths[nextInt(paths.count)]
+            let hasCreds = nextInt(4) == 0
+            let hasPort = nextInt(4) == 0
+            let hop = nextInt(6)
+            let isImage = nextInt(2) == 0
+            let raw = "\(scheme)://\(hasCreds ? "u:p@" : "")\(host)\(hasPort ? ":8443" : "")\(path)"
+            guard let url = URL(string: raw) else { continue }
+            let accepted = LiveSocialPreviewRedirectPolicy.validatedRedirectTarget(url, redirectCount: hop, for: source, image: isImage)
+            if let accepted {
+                XCTAssertLessThan(hop, LiveSocialPreviewRedirectPolicy.maxRedirects)
+                XCTAssertEqual(accepted.scheme?.lowercased(), "https")
+                XCTAssertNil(accepted.user)
+                XCTAssertNil(accepted.password)
+                XCTAssertNil(accepted.port)
+                if isImage {
+                    XCTAssertTrue(LiveSocialPreviewRedirectPolicy.isAllowedCDNImageURL(accepted))
+                } else {
+                    XCTAssertTrue(LiveSocialPreviewStore.samePost(accepted, as: source))
+                }
+            }
+        }
+    }
+
     private func model(_ reader: WebsiteFixtureReader) -> LiveBusinessWebsitePhotoModel {
         LiveBusinessWebsitePhotoModel(readerFactory: { reader }, sessionIsCurrent: { _, _ in true })
     }
