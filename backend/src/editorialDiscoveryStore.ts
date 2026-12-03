@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   canonicalSource,
   isPublicDiscoveryVenueID,
@@ -284,6 +285,41 @@ function clampText(value: unknown, maxChars: number): string {
   return chars.length <= maxChars ? clean : chars.slice(0, maxChars).join("");
 }
 
+const EMPTY_DISCOVERY_INDEX_REVISION = createHash("sha256")
+  .update(JSON.stringify({ schemaVersion: 1, empty: true, platforms: ["instagram", "threads", "xiaohongshu"] }))
+  .digest("hex");
+
+function isUndefinedTableError(error: unknown): boolean {
+  return (
+    typeof error === "object"
+    && error !== null
+    && "code" in error
+    && (error as { code?: unknown }).code === "42P01"
+  );
+}
+
+function buildEmptyPublicDiscoveryResponse(
+  now: Date,
+  cursor: string | null,
+): PublicDiscoveryResponse {
+  if (cursor !== null) {
+    throw new PublicDiscoveryError(400);
+  }
+  return {
+    schemaVersion: 1,
+    indexRevision: EMPTY_DISCOVERY_INDEX_REVISION,
+    generatedAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + 4 * 60 * 1_000).toISOString(),
+    coverage: [
+      { platform: "instagram", status: "not_connected", indexedPostCount: 0 },
+      { platform: "threads", status: "not_connected", indexedPostCount: 0 },
+      { platform: "xiaohongshu", status: "not_connected", indexedPostCount: 0 },
+    ],
+    posts: [],
+    nextCursor: null,
+  };
+}
+
 /**
  * Loads curated public venues from Postgres (`canonical_places` JOIN `place_social_links`)
  * and serves them through the exact same validated PublicDiscoveryResponse contract
@@ -295,7 +331,7 @@ export async function listDatabasePublicDiscoveryPosts(
   options: PublicDiscoveryCapabilities & { now?: Date } = {},
 ): Promise<PublicDiscoveryResponse> {
   // Always validate query params first so malformed bbox/cursor returns 400.
-  const { bounds, venue } = parsePublicDiscoveryQuery(url, options.catalogVenues === true);
+  const { bounds, venue, cursor } = parsePublicDiscoveryQuery(url, options.catalogVenues === true);
   const now = options.now ?? new Date();
   const nowMs = now.getTime();
   const dayMs = 24 * 60 * 60 * 1_000;
@@ -335,37 +371,45 @@ export async function listDatabasePublicDiscoveryPosts(
     whereClauses.push(`p.provider = $${params.length - 1} and p.provider_place_id = $${params.length}`);
   }
 
-  const { rows } = await db.query(
-    `select
-       l.platform,
-       l.external_post_id,
-       l.source_url,
-       l.author_name,
-       l.author_handle,
-       l.title,
-       l.published_at,
-       l.published_on,
-       l.verified_at,
-       l.location_evidence,
-       l.highlight_rank,
-       p.provider,
-       p.provider_place_id,
-       p.name,
-       p.address,
-       p.latitude,
-       p.longitude,
-       p.coordinate_system,
-       p.category
-     from place_social_links l
-     join canonical_places p on p.id = l.canonical_place_id
-     where ${whereClauses.join("\n       and ")}
-     order by l.verified_at desc, l.platform asc, l.external_post_id asc, p.provider asc, p.provider_place_id asc
-     limit 5000`,
-    params,
-  );
+  let rows: Record<string, unknown>[];
+  try {
+    ({ rows } = await db.query(
+      `select
+         l.platform,
+         l.external_post_id,
+         l.source_url,
+         l.author_name,
+         l.author_handle,
+         l.title,
+         l.published_at,
+         l.published_on,
+         l.verified_at,
+         l.location_evidence,
+         l.highlight_rank,
+         p.provider,
+         p.provider_place_id,
+         p.name,
+         p.address,
+         p.latitude,
+         p.longitude,
+         p.coordinate_system,
+         p.category
+       from place_social_links l
+       join canonical_places p on p.id = l.canonical_place_id
+       where ${whereClauses.join("\n       and ")}
+       order by l.verified_at desc, l.platform asc, l.external_post_id asc, p.provider asc, p.provider_place_id asc
+       limit 5000`,
+      params,
+    ));
+  } catch (error) {
+    if (isUndefinedTableError(error)) {
+      return buildEmptyPublicDiscoveryResponse(now, cursor);
+    }
+    throw error;
+  }
 
   if (rows.length === 0) {
-    throw new PublicDiscoveryError(503);
+    return buildEmptyPublicDiscoveryResponse(now, cursor);
   }
 
   const rawPosts: PublicDiscoveryPost[] = [];
@@ -432,7 +476,7 @@ export async function listDatabasePublicDiscoveryPosts(
   }
 
   if (rawPosts.length === 0) {
-    throw new PublicDiscoveryError(503);
+    return buildEmptyPublicDiscoveryResponse(now, cursor);
   }
 
   // Group by post.id so a single non-reviewed_match duplicate or mismatched
@@ -502,7 +546,7 @@ export async function listDatabasePublicDiscoveryPosts(
   }
 
   if (posts.length === 0) {
-    throw new PublicDiscoveryError(503);
+    return buildEmptyPublicDiscoveryResponse(now, cursor);
   }
 
   // Derive data-driven manifest timestamps from max(verifiedAt) so indexRevision
