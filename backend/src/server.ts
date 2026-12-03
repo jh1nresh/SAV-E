@@ -54,6 +54,18 @@ import {
   resolveChinaPlace,
 } from "./chinaPlaceResolver.js";
 import {
+  CANONICAL_SCHEMA_VERSION,
+  CanonicalSocialPlacesInputError,
+  CanonicalSocialPlacesUnavailableError,
+  createCanonicalSocialPlacesStore,
+  createPlaceTrustFeedbackStore,
+  evaluatePublicCanonicalPlacesRequest,
+  evaluatePublicPlaceFeedbackRequest,
+  PUBLIC_PACK_POLICY,
+  resolveDefaultCanonicalPackPath,
+  resolveFeedbackLogPath,
+} from "./canonicalSocialPlaces.js";
+import {
   createPlacePhotoProxyRateLimiter,
   createPlacePhotoResolveRateLimiter,
   executePlacePhotoProxy,
@@ -308,6 +320,14 @@ analysisHealthPool.on("error", () => console.error("Analysis health database con
 const relatedPlaceSourcesStore = new PgRelatedPlaceSourcesStore(
   (sql, values) => pool.query(sql, [...values] as QueryValue[]),
 );
+const canonicalSocialPlacesStore = createCanonicalSocialPlacesStore({
+  pool,
+  packFilePath: resolveDefaultCanonicalPackPath(process.env),
+});
+const placeTrustFeedbackStore = createPlaceTrustFeedbackStore({
+  pool,
+  logFilePath: resolveFeedbackLogPath(process.env),
+});
 
 let verificationKeyPromise: Promise<KeyLike> | undefined;
 const privyUserProvisioner = createPrivyUserProvisioner({
@@ -775,7 +795,7 @@ createServer(async (request, response) => {
     }
     const isPublicV0 = rawSegments[0] === "public" && rawSegments[1] === "v0";
     if (isPublicV0) {
-      return await handlePublicV0(request, response, rawSegments.slice(2));
+      return await handlePublicV0(request, response, rawSegments.slice(2), url);
     }
 
     const isV0 = rawSegments[0] === "v0";
@@ -1000,6 +1020,9 @@ createServer(async (request, response) => {
     }
     if (isV0 && resource === "places" && id && segments[2] === "related-sources") {
       return await handlePlaceRelatedSources(request, response, id, userId);
+    }
+    if (isV0 && resource === "places" && id && segments[2] === "consensus" && segments.length === 3) {
+      return await handleOwnedPlaceConsensus(request, response, id, url, userId);
     }
     if (isV0 && resource === "places" && id && segments[2] === "trust-summary") {
       return await handlePlaceTrustSummary(request, response, id, userId);
@@ -1630,13 +1653,114 @@ async function fetchPlacesWithOptionalVisibility(userId: string): Promise<JsonBo
   }
 }
 
+async function handleOwnedPlaceConsensus(
+  request: IncomingMessage,
+  response: ServerResponse,
+  placeId: string,
+  url: URL,
+  userId: string,
+): Promise<void> {
+  response.setHeader("Cache-Control", "private, no-store");
+  response.setHeader("Vary", "Authorization");
+
+  if (request.method !== "GET") {
+    return sendJson(response, { error: "Unsupported place consensus route" }, 405);
+  }
+  if (!hasAccountBearerAuthorization(request.headers.authorization)) {
+    return sendJson(response, { error: "Bearer account required" }, 401);
+  }
+
+  try {
+    const owned = await ownedPlaceForAnalysis(placeId, userId);
+    const provider = stringValue(owned.location_provider);
+    const providerPlaceId = stringValue(owned.provider_place_id);
+    const matched = await canonicalSocialPlacesStore.matchPlace({
+      savvyPlaceId: stringValue(owned.savvy_place_id),
+      googlePlaceId: stringValue(owned.google_place_id),
+      amapId: provider === "amap" ? providerPlaceId : undefined,
+      appleMuid: provider === "apple_maps" ? providerPlaceId : undefined,
+      name: stringValue(owned.name),
+      address: stringValue(owned.address),
+      creator: url.searchParams.get("creator") ?? undefined,
+    });
+    if (!matched) {
+      return sendJson(response, {
+        schema_version: CANONICAL_SCHEMA_VERSION,
+        matched: false,
+        place_id: String(owned.id),
+        policy: PUBLIC_PACK_POLICY,
+        canonical_place: null,
+        unbiased_consensus: null,
+        inbound_china_kit: null,
+        social_links: [],
+      });
+    }
+    return sendJson(response, {
+      schema_version: matched.schema_version,
+      pack_version: matched.pack_version,
+      source: matched.source,
+      matched: true,
+      place_id: String(owned.id),
+      policy: matched.policy,
+      savvy_place_id: matched.place.savvy_place_id,
+      canonical_place: matched.place,
+      unbiased_consensus: matched.place.unbiased_consensus,
+      inbound_china_kit: matched.place.inbound_china_kit,
+      social_links: matched.place.social_links,
+    });
+  } catch (error) {
+    if (error instanceof CanonicalSocialPlacesInputError) {
+      return sendJson(response, { error: error.message }, 400);
+    }
+    if (error instanceof CanonicalSocialPlacesUnavailableError) {
+      return sendJson(response, { error: "canonical_places_unavailable" }, 503);
+    }
+    throw error;
+  }
+}
+
 async function handlePublicV0(
   request: IncomingMessage,
   response: ServerResponse,
   segments: string[],
+  url: URL,
 ): Promise<void> {
-  const [resource, id] = segments;
+  const [resource, id, subResource] = segments;
 
+  if (resource === "places" && id && subResource === "feedback" && segments.length === 3) {
+    response.setHeader("Cache-Control", "no-store");
+    if (request.method !== "POST") {
+      return sendJson(response, { error: "Method not allowed" }, 405);
+    }
+    const body = await readJson(request, 2_048);
+    const forwardedFor = typeof request.headers["x-forwarded-for"] === "string"
+      ? request.headers["x-forwarded-for"].split(",")[0]?.trim() ?? ""
+      : "";
+    const remoteAddress = request.socket.remoteAddress ?? "";
+    const userAgent = typeof request.headers["user-agent"] === "string"
+      ? request.headers["user-agent"].slice(0, 120)
+      : "";
+    const reporterIdentity = `${forwardedFor || remoteAddress}|${userAgent}`;
+    const result = await evaluatePublicPlaceFeedbackRequest({
+      method: request.method,
+      savvyPlaceId: decodeURIComponent(id),
+      body,
+      reporterIdentity,
+      feedbackStore: placeTrustFeedbackStore,
+    });
+    return sendJson(response, result.body, result.statusCode);
+  }
+
+  if (resource === "places" || resource === "creators") {
+    response.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+    const result = await evaluatePublicCanonicalPlacesRequest({
+      method: request.method,
+      segments,
+      url,
+      store: canonicalSocialPlacesStore,
+    });
+    return sendJson(response, result.body, result.statusCode);
+  }
   if (resource === "cards" && id) {
     return await handlePublicPlaceCard(request, response, id);
   }

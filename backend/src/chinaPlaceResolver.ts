@@ -1,5 +1,12 @@
 import { AnalysisControlError, trackAnalysisOperation } from "./analysisUsage.js";
 export type ChinaPlaceCoordinateSystem = "WGS84" | "GCJ-02";
+export type ChinaPlaceCategory = "all" | "general" | "restaurant" | "attraction" | "hotel";
+
+export const CHINA_POI_TYPE_CODES = {
+  restaurant: "050000",
+  attraction: "110000",
+  hotel: "100000",
+} as const;
 
 export interface ChinaPlaceNearCoordinate {
   latitude: number;
@@ -10,6 +17,8 @@ export interface ChinaPlaceResolveRequest {
   query: string;
   provider: "china";
   near?: ChinaPlaceNearCoordinate;
+  category?: ChinaPlaceCategory;
+  types?: string;
 }
 
 export interface ChinaPlaceMatch {
@@ -71,6 +80,15 @@ type AmapResponse = {
   pois?: unknown;
 };
 
+const validCategories = new Set<ChinaPlaceCategory>([
+  "all",
+  "general",
+  "restaurant",
+  "attraction",
+  "hotel",
+]);
+const amapTypeCodePattern = /^\d{6}$/;
+
 export function normalizeChinaPlaceResolveRequest(raw: unknown): ChinaPlaceResolveRequest {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new ChinaPlaceResolverInputError("Place resolver body must be an object");
@@ -82,7 +100,52 @@ export function normalizeChinaPlaceResolveRequest(raw: unknown): ChinaPlaceResol
     throw new ChinaPlaceResolverInputError("provider must equal china");
   }
   const near = normalizeNearCoordinate(body.near);
-  return near ? { query, provider: "china", near } : { query, provider: "china" };
+
+  let category: ChinaPlaceCategory | undefined;
+  if (body.category !== undefined) {
+    if (typeof body.category !== "string") {
+      throw new ChinaPlaceResolverInputError("category must be a string");
+    }
+    const normalizedCategory = body.category.trim().toLowerCase() as ChinaPlaceCategory;
+    if (!validCategories.has(normalizedCategory)) {
+      throw new ChinaPlaceResolverInputError(
+        "category must be one of all, general, restaurant, attraction, hotel",
+      );
+    }
+    category = normalizedCategory;
+  }
+
+  let types: string | undefined;
+  if (body.types !== undefined) {
+    const rawCodes = Array.isArray(body.types)
+      ? body.types
+      : typeof body.types === "string"
+        ? body.types.split("|")
+        : undefined;
+    if (!rawCodes || rawCodes.length === 0 || rawCodes.length > 10) {
+      throw new ChinaPlaceResolverInputError("types must contain 1-10 six-digit Amap POI codes");
+    }
+    const codes: string[] = [];
+    for (const entry of rawCodes) {
+      if (typeof entry !== "string") {
+        throw new ChinaPlaceResolverInputError("types must contain six-digit Amap POI codes");
+      }
+      const trimmed = entry.trim();
+      if (!amapTypeCodePattern.test(trimmed)) {
+        throw new ChinaPlaceResolverInputError("types must contain six-digit Amap POI codes");
+      }
+      if (!codes.includes(trimmed)) codes.push(trimmed);
+    }
+    types = codes.join("|");
+  }
+
+  return {
+    query,
+    provider: "china",
+    ...(near !== undefined ? { near } : {}),
+    ...(category !== undefined ? { category } : {}),
+    ...(types !== undefined ? { types } : {}),
+  };
 }
 
 function normalizeNearCoordinate(raw: unknown): ChinaPlaceNearCoordinate | undefined {
@@ -103,6 +166,14 @@ function normalizeNearCoordinate(raw: unknown): ChinaPlaceNearCoordinate | undef
     throw new ChinaPlaceResolverInputError("near coordinates cannot be 0,0");
   }
   return { latitude, longitude };
+}
+
+function resolvedAmapTypes(request: ChinaPlaceResolveRequest): string {
+  if (request.types) return request.types;
+  if (request.category === "restaurant") return CHINA_POI_TYPE_CODES.restaurant;
+  if (request.category === "attraction") return CHINA_POI_TYPE_CODES.attraction;
+  if (request.category === "hotel") return CHINA_POI_TYPE_CODES.hotel;
+  return defaultChinaPlaceTypes;
 }
 
 export async function resolveChinaPlace(
@@ -153,7 +224,7 @@ async function requestAmapMatches(
   const url = new URL(endpoint);
   url.searchParams.set("key", apiKey);
   url.searchParams.set("keywords", request.query);
-  url.searchParams.set("types", defaultChinaPlaceTypes);
+  url.searchParams.set("types", resolvedAmapTypes(request));
   if (request.near) {
     url.searchParams.set("location", `${request.near.longitude},${request.near.latitude}`);
     const regionHint = inferMainlandCityHint(request.near);

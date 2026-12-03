@@ -22,6 +22,7 @@ struct LivePlaceDetail: View {
     let onChangeVisitStatus: ((PlaceStatus) -> Void)?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @StateObject private var information: LivePlaceInformationModel
     @StateObject private var websitePhoto: LiveBusinessWebsitePhotoModel
     @State private var nativeCardPresented = false
@@ -68,9 +69,14 @@ struct LivePlaceDetail: View {
     }
 
     private func loadInformation() async {
-        guard let ownerSubject, let sessionGeneration else { return }
+        async let consensusLookup: Void = consensusStore.fetchMatchIfNeeded(for: pin.place)
+        guard let ownerSubject, let sessionGeneration else {
+            await consensusLookup
+            return
+        }
         websitePhoto.cancel()
         await information.load(pin: pin, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration)
+        await consensusLookup
         guard !Task.isCancelled else { return }
         if displayedPhoto.url != nil { return }
         await websitePhoto.load(website: information.item?.url, ownerSubject: ownerSubject, generation: sessionGeneration)
@@ -83,6 +89,9 @@ struct LivePlaceDetail: View {
                 VStack(alignment: .leading, spacing: 16) {
                     identity
                     actions
+                    if let resolvedConsensus = pin.canonicalConsensus ?? consensusStore.resolve(for: pin.place) {
+                        UnbiasedConsensusSection(resolved: resolvedConsensus, style: .liveCard)
+                    }
                     businessPhotos
                     infoCard
                     if onChangeVisitStatus == nil, let saveError, !saveError.isEmpty {

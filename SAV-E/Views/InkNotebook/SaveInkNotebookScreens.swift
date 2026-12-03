@@ -3,6 +3,7 @@ import SwiftUI
 struct SaveInkHomeScreen: View {
     @Environment(\.appLanguageSettings) private var languageSettings
     @ObservedObject var store: SaveInkNotebookStore
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @Environment(\.saveInkScreenshot) private var saveInkScreenshot
     @Environment(\.scenePhase) private var scenePhase
 
@@ -75,7 +76,10 @@ struct SaveInkHomeScreen: View {
         .background(SaveInkPalette.paper.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ink.home")
-        .task { await store.refreshLivePlaces() }
+        .task {
+            await store.refreshLivePlaces()
+            await consensusStore.refreshFromBackendIfNeeded()
+        }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await store.refreshLivePlaces() }
@@ -177,6 +181,14 @@ struct SaveInkHomeScreen: View {
             HStack(spacing: 6) {
                 Text("▣")
                 Text(SaveInkSystemCopy.text(place.sourceLabel, language: languageSettings.language))
+                Spacer(minLength: 4)
+                if let resolvedConsensus = consensusStore.resolve(for: place) {
+                    ConsensusIndicatorPill(
+                        resolved: resolvedConsensus,
+                        chinese: languageSettings.language == .traditionalChinese,
+                        isDarkSurface: false
+                    )
+                }
             }
             .font(SaveInkType.aux)
             .foregroundStyle(SaveInkPalette.inkSub)
@@ -923,6 +935,7 @@ private struct SaveInkPassportAccountControls: View {
 struct SaveInkPlaceScreen: View {
     @Environment(\.appLanguageSettings) private var languageSettings
     @ObservedObject var store: SaveInkNotebookStore
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @Environment(\.saveInkScreenshot) private var saveInkScreenshot
     var placeID: String
 
@@ -1017,6 +1030,9 @@ struct SaveInkPlaceScreen: View {
                     }
                 }
                 facts(place)
+                if let resolvedConsensus = consensusStore.resolve(for: place) {
+                    UnbiasedConsensusSection(resolved: resolvedConsensus, style: .inkNotebook)
+                }
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
                 SaveInkPublicSourcesEntry(store: store, placeID: place.id)
 #endif

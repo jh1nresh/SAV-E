@@ -2723,6 +2723,10 @@ private struct SavedMapDetailDrawerContent: View {
             .buttonStyle(.plain)
             .disabled(isSavingPlaceEdit || isDeleting)
 
+            if let resolvedConsensus = CanonicalSocialConsensusStore.shared.resolve(for: detailPlace) {
+                UnbiasedConsensusSection(resolved: resolvedConsensus, style: .liveCard)
+            }
+
             RelatedPlaceSourcesPanel(
                 place: detailPlace,
                 discover: onFindRelatedSources

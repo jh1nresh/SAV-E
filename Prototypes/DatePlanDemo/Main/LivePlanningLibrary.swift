@@ -152,6 +152,7 @@ struct LivePlanningLibraryView: View {
     let onDismissSearch: (() -> Void)?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @State private var query = ""
     @FocusState private var searchFocused: Bool
 
@@ -375,7 +376,14 @@ struct LivePlanningLibraryView: View {
                         .accessibilityHidden(true)
                 }
                 .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let resolvedConsensus = consensusStore.resolve(for: entry.place) {
+                            ConsensusIndicatorPill(
+                                resolved: resolvedConsensus,
+                                chinese: language.language == .traditionalChinese,
+                                isDarkSurface: true
+                            )
+                        }
                         Text(title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)

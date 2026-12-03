@@ -468,6 +468,7 @@ struct LiveMapPlace: Identifiable {
     var publicSourceURL: String? = nil
     var publicSourcePlatform: SourcePlatform? = nil
     var publicSourcePlatforms: Set<String> = []
+    var canonicalConsensus: ResolvedPlaceConsensus? = nil
     private let payload: SaveListItem
 
     var mapKitCoordinate: CLLocationCoordinate2D { place.mapKitCoordinate }
@@ -603,6 +604,41 @@ struct LiveMapPlace: Identifiable {
         pin?.publicSourceURL = venue.posts.first?.sourceURL
         pin?.publicSourcePlatform = venue.posts.first.flatMap { SourcePlatform(rawValue: $0.platform) }
         pin?.publicSourcePlatforms = Set(venue.posts.map { $0.platform.lowercased() })
+        return pin
+    }
+
+    static func consensus(_ resolved: ResolvedPlaceConsensus) -> LiveMapPlace? {
+        let record = resolved.place
+        guard record.canonicalWgs84.isValid else { return nil }
+        let id = "consensus:\(record.savvyPlaceId)"
+        let mappedCategory: PlaceCategory
+        switch record.category.lowercased() {
+        case "cafe": mappedCategory = .cafe
+        case "bar": mappedCategory = .bar
+        case "hotel": mappedCategory = .stay
+        case "shopping": mappedCategory = .shopping
+        case "attraction", "street_walk": mappedCategory = .attraction
+        default: mappedCategory = .food
+        }
+        let address = record.address ?? [record.city.capitalized, record.district].compactMap { $0 }.joined(separator: " · ")
+        let provider: PlaceMatchProvider? = record.externalRefs.googlePlaceId != nil ? .googlePlaces : (record.externalRefs.amapId != nil ? .amap : nil)
+        let providerID = record.externalRefs.googlePlaceId ?? record.externalRefs.amapId ?? record.savvyPlaceId
+        let payload = venuePayload(
+            id: id, source: .mapCandidate, sourceID: providerID,
+            name: record.canonicalName, address: address,
+            latitude: record.canonicalWgs84.lat, longitude: record.canonicalWgs84.lng,
+            category: mappedCategory, coordinateSystem: .wgs84,
+            provider: provider, googleID: record.externalRefs.googlePlaceId,
+            addedAt: unknownCreationDate
+        )
+        var place = candidatePlace(payload, markerID: id)
+        place.providerPlaceId = providerID
+        place.providerMapUrl = record.inboundChinaKit?.amapMapUrl
+        var pin = candidate(id: id, place: place, origin: .publicPost, label: "無業配共識", payload: payload)
+        pin?.publicSourceURL = resolved.verifiedSources.first?.canonicalUrl
+        pin?.publicSourcePlatform = resolved.verifiedSources.first.flatMap { SourcePlatform(rawValue: $0.platform) }
+        pin?.publicSourcePlatforms = Set(resolved.verifiedSources.map { $0.platform.lowercased() })
+        pin?.canonicalConsensus = resolved
         return pin
     }
 

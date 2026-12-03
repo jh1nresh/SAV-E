@@ -27,6 +27,7 @@ struct LivePlanningMapRoot: View {
     @StateObject private var outing: LiveOutingModel
     @StateObject private var plan: LiveRoutePlan
     @StateObject private var discovery: LivePublicDiscoveryModel
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @State private var destination = DemoDestination.saved
     @State private var previousRootDestination = DemoDestination.saved
     @State private var savedCategory: PlaceCategory? = nil
@@ -125,10 +126,41 @@ struct LivePlanningMapRoot: View {
     private var isActiveListIsolated: Bool {
         exploreState.isActiveListIsolated(hasSelectedList: outing.selectedListID != nil)
     }
+    private var discoveryAndConsensusPins: [LiveMapPlace] {
+        var values = discovery.page?.venues.compactMap(LiveMapPlace.discovery) ?? []
+        let centerLat = searchRegion.center.latitude
+        let centerLng = searchRegion.center.longitude
+        let nearbyConsensus = consensusStore.allResolved()
+            .sorted { lhs, rhs in
+                let d1 = CanonicalSocialConsensusStore.metersDistance(
+                    lat1: centerLat, lng1: centerLng,
+                    lat2: lhs.place.canonicalWgs84.lat, lng2: lhs.place.canonicalWgs84.lng
+                )
+                let d2 = CanonicalSocialConsensusStore.metersDistance(
+                    lat1: centerLat, lng1: centerLng,
+                    lat2: rhs.place.canonicalWgs84.lat, lng2: rhs.place.canonicalWgs84.lng
+                )
+                return d1 < d2
+            }
+            .prefix(60)
+            .compactMap(LiveMapPlace.consensus)
+        for pin in nearbyConsensus {
+            let alreadyPresent = values.contains { existing in
+                existing.id == pin.id || existing.place.matches(pin.place)
+            } || saved.contains { existing in
+                existing.place.matches(pin.place)
+            }
+            if !alreadyPresent {
+                values.append(pin)
+            }
+        }
+        return values
+    }
+
     private var pins: [LiveMapPlace] {
         LiveMapPinScope.resolve(
             saved: saved,
-            discovery: discovery.page?.venues.compactMap(LiveMapPlace.discovery) ?? [],
+            discovery: discoveryAndConsensusPins,
             friendEntries: [],
             groupPlaces: [],
             savedPlaces: mapVM.places,
@@ -302,6 +334,7 @@ struct LivePlanningMapRoot: View {
                         || args.contains("--uitest-reviewed-venue-posts") {
                 exploreState.select(.all)
             }
+            Task { await consensusStore.refreshFromBackendIfNeeded() }
         }
         .task {
             if ProcessInfo.processInfo.arguments.contains("--preview-account")
@@ -1328,7 +1361,7 @@ struct LivePlanningMapRoot: View {
                           Date() < page.expiresAt else { return false }
                     return page.venues.first(where: { $0.id == venue.id })?.posts.contains(post) == true
                 }, initialPlatformFilter: exploreState.sourceFilter.socialPlatformKey)
-        } else if pin.origin != .publicPost {
+        } else {
           LivePlaceDetail(
             pin: detailPin, isSaving: savingPinID != nil, saveError: saveError,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,

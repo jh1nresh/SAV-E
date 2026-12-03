@@ -13,6 +13,7 @@ struct SavedGalleryItem: Identifiable, Equatable {
     let photoSource: URL?
     var markedVisited = false
     var photoKindLabel: String? = nil
+    var consensusBadge: String? = nil
 }
 
 /// Constructed when collection inputs change, never for each flashlight position.
@@ -236,6 +237,20 @@ struct SavedGalleryWall<Photo: View>: View {
                 Text(item.title).font(.system(.subheadline, design: .rounded, weight: .semibold))
                     .foregroundStyle(palette.ink).lineLimit(singleColumn ? nil : 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if let badge = item.consensusBadge, !badge.isEmpty {
+                    HStack(spacing: 3) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text(badge)
+                            .font(.system(size: 9, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Color(red: 0.72, green: 0.96, blue: 0.80))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color(red: 0.10, green: 0.28, blue: 0.20).opacity(0.92), in: Capsule())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Label(
                     item.markedVisited
                         ? (chinese ? "標記去過" : "Marked visited")

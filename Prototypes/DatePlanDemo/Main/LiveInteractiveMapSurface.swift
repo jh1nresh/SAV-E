@@ -492,6 +492,49 @@ private struct LiveInteractivePinButton: View {
                 Text(pin.place.name).font(.system(size: 11, weight: .semibold))
                     .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 4)
                     .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else if let consensus = pin.canonicalConsensus {
+                if showsDetails {
+                    VStack(spacing: 3) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(systemName: "checkmark.shield.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
+                                .frame(width: 40, height: 40)
+                                .background(Color(red: 0.87, green: 0.96, blue: 0.91), in: Circle())
+                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                                .overlay(alignment: .topTrailing) {
+                                    if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+                                }
+                            if consensus.effectiveSourceCount > 0 {
+                                Text(consensus.effectiveSourceCount, format: .number)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(4)
+                                    .background(Color(red: 0.09, green: 0.44, blue: 0.27), in: Circle())
+                            }
+                        }
+                        .scaleEffect(isActive ? 1.18 : 1, anchor: .bottom)
+                        .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
+                        Text(pin.place.name)
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                    }
+                } else {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
+                        .frame(width: 30, height: 30)
+                        .background(Color(red: 0.87, green: 0.96, blue: 0.91), in: Circle())
+                        .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        .overlay(alignment: .topTrailing) {
+                            if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+                        }
+                        .scaleEffect(isActive ? Self.selectedPhotoDiameter / 30 : 1, anchor: .bottom)
+                        .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
+                }
             } else if showsDetails {
                 photoPinCircle(diameter: Self.detailedPhotoDiameter)
                 Text(pin.place.name)

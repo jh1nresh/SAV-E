@@ -77,6 +77,7 @@ struct LivePublicDiscoveryDetail: View {
     @State private var guidePresented = false
     @State private var showAllPosts = false
     @State private var activePlatformFilter: String?
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @Environment(\.appLanguageSettings) private var language
 
     init(venue: LivePublicDiscoveryVenue, ownerSubject: String, sessionGeneration: Int,
@@ -166,6 +167,15 @@ struct LivePublicDiscoveryDetail: View {
                     }
                     if isSaving { ProgressView(copy("Saving…", "正在收藏…")) }
                     if let saveError { Text(saveError).font(.caption).foregroundStyle(DateTheme.ink) }
+                    if let resolvedConsensus = consensusStore.resolve(
+                        name: venue.place.name,
+                        address: venue.place.address,
+                        latitude: venue.place.latitude,
+                        longitude: venue.place.longitude,
+                        googlePlaceId: venue.place.provider == "google_places" ? venue.place.providerPlaceID : nil
+                    ) {
+                        UnbiasedConsensusSection(resolved: resolvedConsensus, style: .liveCard)
+                    }
                     if availablePlatforms.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
