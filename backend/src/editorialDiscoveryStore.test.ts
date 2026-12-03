@@ -16,10 +16,12 @@ import {
 } from "./editorialDiscoveryStore.js";
 import {
   gcj02ToWgs84,
+  PublicDiscoveryError,
   servePublicDiscoveryIndex,
   validatePublicDiscoveryManifest,
   validatePublicDiscoveryPlace,
 } from "./publicDiscovery.js";
+import { evaluatePublicDiscoveryRequest } from "./publicDiscoveryEndpoint.js";
 
 test("validatePublicDiscoveryPlace accepts amap GCJ02/GCJ-02 and rejects GCJ02 on non-amap providers", () => {
   const amapPlace = validatePublicDiscoveryPlace({
@@ -524,6 +526,119 @@ test("listDatabasePublicDiscoveryPosts pushes bbox (with GCJ02 margin) and exact
   assert.ok(Math.abs(Number(values?.[4]) - 121.57) < 1e-9);
   assert.equal(values?.[5], "amap");
   assert.equal(values?.[6], "B00155LY3Z");
+});
+
+test("listDatabasePublicDiscoveryPosts returns valid 200 empty response on empty rows, filtered-out rows, or unmigrated 42P01 table, while keeping 400 for invalid cursor and 503 for real DB outages", async () => {
+  const now = new Date("2026-12-03T12:00:00.000Z");
+  const baseUrl = new URL("https://api.example/v0/discovery/posts?bbox=121.40,31.18,121.55,31.28&limit=20");
+
+  const assertValidEmptyPage = (page: Awaited<ReturnType<typeof listDatabasePublicDiscoveryPosts>>) => {
+    assert.equal(page.schemaVersion, 1);
+    assert.match(page.indexRevision, /^[a-f0-9]{64}$/);
+    assert.equal(page.generatedAt, now.toISOString());
+    const expiresDeltaMs = Date.parse(page.expiresAt) - now.getTime();
+    assert.ok(expiresDeltaMs > 0 && expiresDeltaMs <= 5 * 60 * 1_000, `expiresAt must be within 5m: ${expiresDeltaMs}`);
+    assert.deepEqual(page.posts, []);
+    assert.equal(page.nextCursor, null);
+    assert.deepEqual(page.coverage, [
+      { platform: "instagram", status: "not_connected", indexedPostCount: 0 },
+      { platform: "threads", status: "not_connected", indexedPostCount: 0 },
+      { platform: "xiaohongshu", status: "not_connected", indexedPostCount: 0 },
+    ]);
+  };
+
+  // 1. Empty table -> 200 empty valid page
+  const emptyPage = await listDatabasePublicDiscoveryPosts(
+    { async query() { return { rows: [] }; } },
+    baseUrl,
+    { googleVenues: true, multiVenue: true, now },
+  );
+  assertValidEmptyPage(emptyPage);
+
+  // 2. Unmigrated DB (Postgres 42P01 undefined_table) -> 200 empty valid page with identical deterministic indexRevision
+  const unmigratedPage = await listDatabasePublicDiscoveryPosts(
+    {
+      async query() {
+        const err = new Error('relation "place_social_links" does not exist') as Error & { code: string };
+        err.code = "42P01";
+        throw err;
+      },
+    },
+    baseUrl,
+    { googleVenues: true, multiVenue: true, now },
+  );
+  assertValidEmptyPage(unmigratedPage);
+  assert.equal(unmigratedPage.indexRevision, emptyPage.indexRevision);
+
+  // 3. Only stale/invalid rows -> 200 empty valid page
+  const filteredEmptyPage = await listDatabasePublicDiscoveryPosts(
+    {
+      async query() {
+        return {
+          rows: [
+            {
+              platform: "threads",
+              external_post_id: "StaleOnly",
+              source_url: "https://www.threads.com/@savvysave_/post/StaleOnly",
+              author_name: "Savvy",
+              author_handle: "savvysave_",
+              title: "Stale row",
+              published_at: null,
+              published_on: null,
+              verified_at: "2026-12-01T11:00:00.000Z",
+              location_evidence: "reviewed_match",
+              highlight_rank: null,
+              provider: "amap",
+              provider_place_id: "B00155LY3Z",
+              name: "大壺春",
+              address: "上海市",
+              latitude: 31.2359,
+              longitude: 121.4867,
+              coordinate_system: "GCJ02",
+              category: "food",
+            },
+          ],
+        };
+      },
+    },
+    baseUrl,
+    { googleVenues: true, multiVenue: true, now },
+  );
+  assertValidEmptyPage(filteredEmptyPage);
+
+  // 4. Cursor passed against empty feed -> 400 PublicDiscoveryError
+  const bogusCursor = "A".repeat(43);
+  await assert.rejects(
+    () =>
+      listDatabasePublicDiscoveryPosts(
+        { async query() { return { rows: [] }; } },
+        new URL(`https://api.example/v0/discovery/posts?bbox=121.40,31.18,121.55,31.28&cursor=${bogusCursor}`),
+        { googleVenues: true, multiVenue: true, now },
+      ),
+    (err: unknown) => err instanceof PublicDiscoveryError && err.statusCode === 400,
+  );
+
+  // 5. Genuine DB outage error -> still propagates and maps to 503 via evaluatePublicDiscoveryRequest
+  const outageResponse = await evaluatePublicDiscoveryRequest({
+    method: "GET",
+    authorization: "Bearer test-token",
+    url: baseUrl,
+    verifySubject: async () => "user-123",
+    readPosts: (requestUrl, caps) =>
+      listDatabasePublicDiscoveryPosts(
+        {
+          async query() {
+            const err = new Error("connect ECONNREFUSED 127.0.0.1:5432") as Error & { code: string };
+            err.code = "ECONNREFUSED";
+            throw err;
+          },
+        },
+        requestUrl,
+        { ...caps, now },
+      ),
+  });
+  assert.equal(outageResponse.statusCode, 503);
+  assert.deepEqual(outageResponse.body, { error: "public_discovery_unavailable" });
 });
 
 const testDbUrl = process.env.SAVE_TEST_DATABASE_URL?.trim();
