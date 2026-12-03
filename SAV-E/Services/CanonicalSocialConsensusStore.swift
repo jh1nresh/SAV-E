@@ -17,6 +17,10 @@ final class CanonicalSocialConsensusStore: ObservableObject {
     @Published private(set) var places: [CanonicalPlaceRecord] = []
     @Published private(set) var isRefreshing = false
     @Published private(set) var lastUpdatedVersion: String?
+    @Published private(set) var submittedFeedbackKeys: Set<String> = []
+
+    private let feedbackDefaults: UserDefaults
+    private static let feedbackStorageKey = "savvy.consensus.feedback.submitted.v1"
 
     private var linksByPlaceID: [String: [PlaceSocialSource]] = [:]
     private var placesBySavvyID: [String: CanonicalPlaceRecord] = [:]
@@ -36,10 +40,13 @@ final class CanonicalSocialConsensusStore: ObservableObject {
     init(
         bundle: Bundle = .main,
         apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        feedbackDefaults: UserDefaults = .standard
     ) {
         self.apiBaseURL = apiBaseURL
         self.session = session
+        self.feedbackDefaults = feedbackDefaults
+        self.submittedFeedbackKeys = Set(feedbackDefaults.stringArray(forKey: Self.feedbackStorageKey) ?? [])
         loadBundledSnapshot(from: bundle)
     }
 
@@ -431,5 +438,140 @@ final class CanonicalSocialConsensusStore: ObservableObject {
         let loc1 = CLLocation(latitude: lat1, longitude: lng1)
         let loc2 = CLLocation(latitude: lat2, longitude: lng2)
         return loc1.distance(from: loc2)
+    }
+
+    // MARK: - Anonymized Trust Feedback (Zero PII)
+
+    private static func feedbackKey(savvyPlaceId: String, signal: PlaceTrustFeedbackSignal) -> String {
+        "\(savvyPlaceId)|\(signal.rawValue)"
+    }
+
+    func hasSubmittedFeedback(savvyPlaceId: String, signal: PlaceTrustFeedbackSignal) -> Bool {
+        submittedFeedbackKeys.contains(Self.feedbackKey(savvyPlaceId: savvyPlaceId, signal: signal))
+    }
+
+    /// Records a 1-tap trust/reality signal locally (preventing duplicate taps & ensuring offline safety)
+    /// and posts it anonymously to `POST /public/v0/places/:savvy_place_id/feedback` when backend is configured.
+    @discardableResult
+    func submitFeedback(
+        savvyPlaceId: String,
+        signal: PlaceTrustFeedbackSignal,
+        surface: PlaceTrustFeedbackSurface,
+        socialLinkId: String? = nil,
+        reasonText: String? = nil
+    ) async -> Bool {
+        let key = Self.feedbackKey(savvyPlaceId: savvyPlaceId, signal: signal)
+        guard !submittedFeedbackKeys.contains(key) else {
+            return true
+        }
+
+        submittedFeedbackKeys.insert(key)
+        // Bound persisted history cleanly so UserDefaults never grows unbounded.
+        let capped = Array(submittedFeedbackKeys.prefix(500))
+        feedbackDefaults.set(capped, forKey: Self.feedbackStorageKey)
+
+        guard let rawBase = apiBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawBase.isEmpty,
+              let encodedPlaceID = savvyPlaceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              var components = URLComponents(string: rawBase) else {
+            return true
+        }
+
+        let basePath = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
+        components.path = "\(basePath)/public/v0/places/\(encodedPlaceID)/feedback"
+        guard let url = components.url else { return true }
+
+        let trimmedReason = reasonText?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(160)
+        let payload = PlaceTrustFeedbackPayload(
+            signalType: signal.rawValue,
+            socialLinkId: socialLinkId,
+            clientSurface: surface.rawValue,
+            reasonText: trimmedReason.flatMap { $0.isEmpty ? nil : String($0) }
+        )
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 6
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let body = try? JSONEncoder().encode(payload) else { return true }
+        request.httpBody = body
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            if let http = response as? HTTPURLResponse,
+               (200..<300).contains(http.statusCode),
+               let decoded = try? JSONDecoder().decode(PlaceTrustFeedbackResponse.self, from: data) {
+                return decoded.ok
+            }
+        } catch {
+            // Gracefully keep local confirmation when offline or backend unreachable.
+        }
+        return true
+    }
+}
+
+// MARK: - Trust Feedback Wire Contract (Zero PII, Zero notes key)
+
+enum PlaceTrustFeedbackSignal: String, CaseIterable, Codable, Equatable, Identifiable {
+    case helpfulConsensus = "helpful_consensus"
+    case suspectedAdShill = "suspected_ad_shill"
+    case placeClosed = "place_closed"
+    case coordWrong = "coord_wrong"
+    case foreignCardOk = "foreign_card_ok"
+    case foreignCardFailed = "foreign_card_failed"
+    case englishMenuOk = "english_menu_ok"
+
+    var id: String { rawValue }
+
+    func chipTitle(chinese: Bool) -> String {
+        switch self {
+        case .helpfulConsensus: return chinese ? "👍 有幫助" : "👍 Helpful"
+        case .suspectedAdShill: return chinese ? "⚠️ 疑似業配" : "⚠️ Suspected ad"
+        case .placeClosed: return chinese ? "❌ 已歇業" : "❌ Closed"
+        case .coordWrong: return chinese ? "📍 定位有誤" : "📍 Wrong pin"
+        case .foreignCardOk: return chinese ? "✅ 可刷外卡" : "✅ Foreign card OK"
+        case .foreignCardFailed: return chinese ? "⚠️ 刷不了外卡" : "⚠️ Foreign card failed"
+        case .englishMenuOk: return chinese ? "🌐 有英文菜單" : "🌐 English menu"
+        }
+    }
+}
+
+enum PlaceTrustFeedbackSurface: String, Codable, Equatable {
+    case iosMap = "ios_map"
+    case iosSaved = "ios_saved"
+}
+
+struct PlaceTrustFeedbackPayload: Encodable, Equatable {
+    let signalType: String
+    let socialLinkId: String?
+    let clientSurface: String
+    let reasonText: String?
+
+    enum CodingKeys: String, CodingKey {
+        case signalType = "signal_type"
+        case socialLinkId = "social_link_id"
+        case clientSurface = "client_surface"
+        case reasonText = "reason_text"
+    }
+}
+
+struct PlaceTrustFeedbackResponse: Decodable, Equatable {
+    let ok: Bool
+    let accepted: Bool
+    let deduplicated: Bool
+    let feedbackId: String
+    let savvyPlaceId: String
+    let signalType: String
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case accepted
+        case deduplicated
+        case feedbackId = "feedback_id"
+        case savvyPlaceId = "savvy_place_id"
+        case signalType = "signal_type"
     }
 }

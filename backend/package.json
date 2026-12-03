@@ -18,6 +18,7 @@
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "import:canonical-pack": "tsx scripts/importCanonicalPack.ts",
+    "export:training-feedback": "tsx scripts/exportTrainingFeedback.ts",
     "test:link-analysis": "npm run build && node --test dist/analysisReadiness.test.js dist/socialSemanticRecovery.test.js dist/socialSemanticExtraction.test.js dist/sourceSearchWorker.test.js dist/videoVenueAnalysis.test.js dist/sourceRecoveryConfig.test.js"
   },
   "dependencies": {

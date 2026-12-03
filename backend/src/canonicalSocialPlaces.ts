@@ -1,5 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import type { Pool, PoolClient } from "pg";
 
 export const CANONICAL_SCHEMA_VERSION = "1.0" as const;
@@ -2306,4 +2307,458 @@ function normalizeLimit(raw: number | undefined): number {
     throw new CanonicalSocialPlacesInputError("limit must be an integer from 1-500");
   }
   return raw;
+}
+
+export const TRUST_FEEDBACK_SIGNAL_TYPES = [
+  "suspected_ad_shill",
+  "place_closed",
+  "coord_wrong",
+  "foreign_card_ok",
+  "foreign_card_failed",
+  "english_menu_ok",
+  "helpful_consensus",
+] as const;
+export type TrustFeedbackSignalType = (typeof TRUST_FEEDBACK_SIGNAL_TYPES)[number];
+
+export const TRUST_FEEDBACK_SURFACES = [
+  "ios_map",
+  "ios_saved",
+  "web_explore",
+] as const;
+export type TrustFeedbackSurface = (typeof TRUST_FEEDBACK_SURFACES)[number];
+
+export type PlaceTrustFeedbackRequest = {
+  savvy_place_id: string;
+  signal_type: TrustFeedbackSignalType;
+  social_link_id: string | null;
+  client_surface: TrustFeedbackSurface;
+  reason_text: string | null;
+};
+
+export type PlaceTrustFeedbackRecord = {
+  feedback_id: string;
+  savvy_place_id: string;
+  social_link_id: string | null;
+  signal_type: TrustFeedbackSignalType;
+  client_surface: TrustFeedbackSurface;
+  reason_text: string | null;
+  reporter_hash: string;
+  feedback_day: string;
+  created_at: string;
+};
+
+export type PlaceTrustFeedbackResponse = {
+  ok: true;
+  accepted: boolean;
+  deduplicated: boolean;
+  feedback_id: string;
+  savvy_place_id: string;
+  signal_type: TrustFeedbackSignalType;
+};
+
+export interface PlaceTrustFeedbackStore {
+  recordFeedback(input: {
+    request: PlaceTrustFeedbackRequest;
+    reporterHash: string;
+    now?: Date;
+  }): Promise<PlaceTrustFeedbackResponse>;
+}
+
+const trustFeedbackSignalSet = new Set<string>(TRUST_FEEDBACK_SIGNAL_TYPES);
+const trustFeedbackSurfaceSet = new Set<string>(TRUST_FEEDBACK_SURFACES);
+const feedbackIdPattern = /^ptf_[a-z0-9]{12,32}$/;
+const sha256HexPattern = /^[a-f0-9]{64}$/;
+
+const piiEmailPattern = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const piiPhonePattern = /(?<!\d)(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)\d{3,4}[\s.-]?\d{3,4}(?!\d)/g;
+const piiLongDigitsPattern = /\b\d{9,}\b/g;
+const piiIpv4Pattern = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
+const piiUrlTokenPattern = /(https?:\/\/[^\s?#]+)\?[^\s#]+/gi;
+
+export function scrubFeedbackReasonText(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string") {
+    throw new CanonicalSocialPlacesInputError("reason_text must be a string or null");
+  }
+  const normalized = raw
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return null;
+  if (Array.from(normalized).length > 160) {
+    throw new CanonicalSocialPlacesInputError("reason_text must be at most 160 characters");
+  }
+  const scrubbed = normalized
+    .replace(piiEmailPattern, "[redacted]")
+    .replace(piiIpv4Pattern, "[redacted]")
+    .replace(piiUrlTokenPattern, "$1")
+    .replace(piiPhonePattern, "[redacted]")
+    .replace(piiLongDigitsPattern, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!scrubbed) return null;
+  return Array.from(scrubbed).slice(0, 160).join("");
+}
+
+export function computeReporterHash(
+  rawIdentity: string,
+  salt = process.env.SAVE_FEEDBACK_HASH_SALT ?? "savvy-trust-feedback-v1",
+): string {
+  const cleanSalt = salt.trim() || "savvy-trust-feedback-v1";
+  const cleanIdentity = rawIdentity.trim() || "anonymous";
+  return createHash("sha256")
+    .update(`${cleanSalt}\0${cleanIdentity}`)
+    .digest("hex");
+}
+
+export function parsePlaceTrustFeedbackRequest(
+  savvyPlaceId: string,
+  raw: unknown,
+): PlaceTrustFeedbackRequest {
+  const placeId = expectNonEmptyString(savvyPlaceId, "savvy_place_id", 160);
+  if (!savvyPlaceIdPattern.test(placeId)) {
+    throw new CanonicalSocialPlacesInputError("Invalid savvy_place_id");
+  }
+  const obj = expectRecord(raw, "feedback");
+  if (Object.hasOwn(obj, "notes")) {
+    throw new CanonicalSocialPlacesInputError("Unsupported field: notes; use reason_text");
+  }
+  const allowedKeys = new Set([
+    "signal_type",
+    "social_link_id",
+    "client_surface",
+    "reason_text",
+  ]);
+  for (const key of Object.keys(obj)) {
+    if (!allowedKeys.has(key)) {
+      throw new CanonicalSocialPlacesInputError(`Unsupported feedback field: ${key}`);
+    }
+  }
+  const signalType = expectEnum(
+    obj.signal_type,
+    trustFeedbackSignalSet,
+    "signal_type",
+  ) as TrustFeedbackSignalType;
+  const clientSurface = expectEnum(
+    obj.client_surface,
+    trustFeedbackSurfaceSet,
+    "client_surface",
+  ) as TrustFeedbackSurface;
+
+  let socialLinkId: string | null = null;
+  if (obj.social_link_id !== undefined && obj.social_link_id !== null && obj.social_link_id !== "") {
+    if (typeof obj.social_link_id !== "string") {
+      throw new CanonicalSocialPlacesInputError("social_link_id must be a string or null");
+    }
+    const trimmed = obj.social_link_id.trim();
+    if (!linkIdPattern.test(trimmed)) {
+      throw new CanonicalSocialPlacesInputError("Invalid social_link_id");
+    }
+    socialLinkId = trimmed;
+  }
+
+  const reasonText = scrubFeedbackReasonText(obj.reason_text);
+
+  return {
+    savvy_place_id: placeId,
+    signal_type: signalType,
+    social_link_id: socialLinkId,
+    client_surface: clientSurface,
+    reason_text: reasonText,
+  };
+}
+
+function feedbackDayUtc(now: Date): string {
+  return now.toISOString().slice(0, 10);
+}
+
+function generateFeedbackId(): string {
+  return `ptf_${randomBytes(10).toString("hex")}`;
+}
+
+export class PgPlaceTrustFeedbackStore implements PlaceTrustFeedbackStore {
+  constructor(private readonly db: Queryable) {}
+
+  async recordFeedback(input: {
+    request: PlaceTrustFeedbackRequest;
+    reporterHash: string;
+    now?: Date;
+  }): Promise<PlaceTrustFeedbackResponse> {
+    if (!sha256HexPattern.test(input.reporterHash)) {
+      throw new CanonicalSocialPlacesInputError("Invalid reporter_hash");
+    }
+    const now = input.now ?? new Date();
+    const day = feedbackDayUtc(now);
+    const candidateId = generateFeedbackId();
+
+    const inserted = await this.db.query(
+      `insert into place_trust_feedback (
+         feedback_id,
+         savvy_place_id,
+         social_link_id,
+         signal_type,
+         client_surface,
+         reason_text,
+         reporter_hash,
+         feedback_day,
+         created_at
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9::timestamptz)
+       on conflict (savvy_place_id, signal_type, reporter_hash, feedback_day) do nothing
+       returning feedback_id`,
+      [
+        candidateId,
+        input.request.savvy_place_id,
+        input.request.social_link_id,
+        input.request.signal_type,
+        input.request.client_surface,
+        input.request.reason_text,
+        input.reporterHash,
+        day,
+        now.toISOString(),
+      ],
+    );
+
+    const insertedRow = inserted.rows[0] as { feedback_id?: unknown } | undefined;
+    if (insertedRow && typeof insertedRow.feedback_id === "string") {
+      return {
+        ok: true,
+        accepted: true,
+        deduplicated: false,
+        feedback_id: insertedRow.feedback_id,
+        savvy_place_id: input.request.savvy_place_id,
+        signal_type: input.request.signal_type,
+      };
+    }
+
+    const existing = await this.db.query(
+      `select feedback_id
+       from place_trust_feedback
+       where savvy_place_id = $1
+         and signal_type = $2
+         and reporter_hash = $3
+         and feedback_day = $4::date
+       limit 1`,
+      [
+        input.request.savvy_place_id,
+        input.request.signal_type,
+        input.reporterHash,
+        day,
+      ],
+    );
+    const existingId =
+      typeof (existing.rows[0] as { feedback_id?: unknown } | undefined)?.feedback_id === "string"
+        ? String((existing.rows[0] as { feedback_id: string }).feedback_id)
+        : candidateId;
+
+    return {
+      ok: true,
+      accepted: true,
+      deduplicated: true,
+      feedback_id: existingId,
+      savvy_place_id: input.request.savvy_place_id,
+      signal_type: input.request.signal_type,
+    };
+  }
+}
+
+export class JsonlPlaceTrustFeedbackStore implements PlaceTrustFeedbackStore {
+  constructor(private readonly filePath: string) {}
+
+  private async readExistingRecords(): Promise<PlaceTrustFeedbackRecord[]> {
+    let raw: string;
+    try {
+      raw = await readFile(this.filePath, "utf8");
+    } catch {
+      return [];
+    }
+    const records: PlaceTrustFeedbackRecord[] = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed) as Partial<PlaceTrustFeedbackRecord>;
+        if (
+          typeof parsed.feedback_id === "string" &&
+          feedbackIdPattern.test(parsed.feedback_id) &&
+          typeof parsed.savvy_place_id === "string" &&
+          typeof parsed.signal_type === "string" &&
+          typeof parsed.reporter_hash === "string" &&
+          typeof parsed.feedback_day === "string"
+        ) {
+          records.push(parsed as PlaceTrustFeedbackRecord);
+        }
+      } catch {
+        // Ignore corrupt partial lines when scanning for dedup
+      }
+    }
+    return records;
+  }
+
+  async recordFeedback(input: {
+    request: PlaceTrustFeedbackRequest;
+    reporterHash: string;
+    now?: Date;
+  }): Promise<PlaceTrustFeedbackResponse> {
+    if (!sha256HexPattern.test(input.reporterHash)) {
+      throw new CanonicalSocialPlacesInputError("Invalid reporter_hash");
+    }
+    const now = input.now ?? new Date();
+    const day = feedbackDayUtc(now);
+    const existing = await this.readExistingRecords();
+    const dup = existing.find(
+      (row) =>
+        row.savvy_place_id === input.request.savvy_place_id &&
+        row.signal_type === input.request.signal_type &&
+        row.reporter_hash === input.reporterHash &&
+        row.feedback_day === day,
+    );
+    if (dup) {
+      return {
+        ok: true,
+        accepted: true,
+        deduplicated: true,
+        feedback_id: dup.feedback_id,
+        savvy_place_id: input.request.savvy_place_id,
+        signal_type: input.request.signal_type,
+      };
+    }
+
+    const record: PlaceTrustFeedbackRecord = {
+      feedback_id: generateFeedbackId(),
+      savvy_place_id: input.request.savvy_place_id,
+      social_link_id: input.request.social_link_id,
+      signal_type: input.request.signal_type,
+      client_surface: input.request.client_surface,
+      reason_text: input.request.reason_text,
+      reporter_hash: input.reporterHash,
+      feedback_day: day,
+      created_at: now.toISOString(),
+    };
+    await mkdir(dirname(this.filePath), { recursive: true });
+    await appendFile(this.filePath, `${JSON.stringify(record)}\n`, "utf8");
+
+    return {
+      ok: true,
+      accepted: true,
+      deduplicated: false,
+      feedback_id: record.feedback_id,
+      savvy_place_id: record.savvy_place_id,
+      signal_type: record.signal_type,
+    };
+  }
+}
+
+export class MemoryPlaceTrustFeedbackStore implements PlaceTrustFeedbackStore {
+  private readonly dedup = new Map<string, string>();
+
+  async recordFeedback(input: {
+    request: PlaceTrustFeedbackRequest;
+    reporterHash: string;
+    now?: Date;
+  }): Promise<PlaceTrustFeedbackResponse> {
+    if (!sha256HexPattern.test(input.reporterHash)) {
+      throw new CanonicalSocialPlacesInputError("Invalid reporter_hash");
+    }
+    const now = input.now ?? new Date();
+    const day = feedbackDayUtc(now);
+    const key = `${input.request.savvy_place_id}\0${input.request.signal_type}\0${input.reporterHash}\0${day}`;
+    const existingId = this.dedup.get(key);
+    if (existingId) {
+      return {
+        ok: true,
+        accepted: true,
+        deduplicated: true,
+        feedback_id: existingId,
+        savvy_place_id: input.request.savvy_place_id,
+        signal_type: input.request.signal_type,
+      };
+    }
+    const id = generateFeedbackId();
+    this.dedup.set(key, id);
+    return {
+      ok: true,
+      accepted: true,
+      deduplicated: false,
+      feedback_id: id,
+      savvy_place_id: input.request.savvy_place_id,
+      signal_type: input.request.signal_type,
+    };
+  }
+}
+
+export class HybridPlaceTrustFeedbackStore implements PlaceTrustFeedbackStore {
+  constructor(
+    private readonly pgStore: PgPlaceTrustFeedbackStore | undefined,
+    private readonly fallbackStore: PlaceTrustFeedbackStore,
+  ) {}
+
+  async recordFeedback(input: {
+    request: PlaceTrustFeedbackRequest;
+    reporterHash: string;
+    now?: Date;
+  }): Promise<PlaceTrustFeedbackResponse> {
+    if (this.pgStore) {
+      try {
+        return await this.pgStore.recordFeedback(input);
+      } catch (error) {
+        if (!isRecoverablePgFallbackError(error)) {
+          throw error;
+        }
+      }
+    }
+    return await this.fallbackStore.recordFeedback(input);
+  }
+}
+
+export function resolveFeedbackLogPath(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const configured = env.SAVE_FEEDBACK_LOG_FILE?.trim();
+  return configured ? resolve(configured) : undefined;
+}
+
+export function createPlaceTrustFeedbackStore(options: {
+  pool?: Queryable;
+  logFilePath?: string;
+}): HybridPlaceTrustFeedbackStore {
+  const pgStore = options.pool ? new PgPlaceTrustFeedbackStore(options.pool) : undefined;
+  const fallbackStore = options.logFilePath
+    ? new JsonlPlaceTrustFeedbackStore(options.logFilePath)
+    : new MemoryPlaceTrustFeedbackStore();
+  return new HybridPlaceTrustFeedbackStore(pgStore, fallbackStore);
+}
+
+export async function evaluatePublicPlaceFeedbackRequest(input: {
+  method: string | undefined;
+  savvyPlaceId: string;
+  body: unknown;
+  reporterIdentity: string;
+  feedbackStore: PlaceTrustFeedbackStore;
+  hashSalt?: string;
+  now?: Date;
+}): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  if (input.method !== "POST") {
+    return { statusCode: 405, body: { error: "Method not allowed" } };
+  }
+  try {
+    const parsed = parsePlaceTrustFeedbackRequest(input.savvyPlaceId, input.body);
+    const reporterHash = computeReporterHash(input.reporterIdentity, input.hashSalt);
+    const result = await input.feedbackStore.recordFeedback({
+      request: parsed,
+      reporterHash,
+      now: input.now,
+    });
+    return {
+      statusCode: result.deduplicated ? 200 : 201,
+      body: result as unknown as Record<string, unknown>,
+    };
+  } catch (error) {
+    if (error instanceof CanonicalSocialPlacesInputError) {
+      return { statusCode: 400, body: { error: error.message } };
+    }
+    if (error instanceof CanonicalSocialPlacesUnavailableError) {
+      return { statusCode: 503, body: { error: "place_feedback_unavailable" } };
+    }
+    throw error;
+  }
 }

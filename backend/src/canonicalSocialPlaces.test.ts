@@ -9,14 +9,22 @@ import {
   CanonicalSocialPlacesInputError,
   FileCanonicalSocialPlacesStore,
   HybridCanonicalSocialPlacesStore,
+  HybridPlaceTrustFeedbackStore,
+  JsonlPlaceTrustFeedbackStore,
   PgCanonicalSocialPlacesStore,
+  PgPlaceTrustFeedbackStore,
+  TRUST_FEEDBACK_SIGNAL_TYPES,
+  computeReporterHash,
   creatorMatchesFilter,
   evaluatePublicCanonicalPlacesRequest,
+  evaluatePublicPlaceFeedbackRequest,
   filterPublicSocialLinks,
   normalizeCreatorFilter,
   parseCanonicalPlace,
   parseCanonicalSocialPlacePack,
   parsePlaceSocialLink,
+  parsePlaceTrustFeedbackRequest,
+  scrubFeedbackReasonText,
   type CanonicalSocialPlacePack,
 } from "./canonicalSocialPlaces.js";
 
@@ -678,11 +686,17 @@ test("canonical-social-places.sql follows additive privacy conventions and impor
   assert.match(sql, /^begin;/m);
   assert.match(sql, /^commit;/m);
   assert.doesNotMatch(sql, /^\s*drop\b/im);
-  for (const table of ["canonical_social_places", "canonical_place_aliases", "place_social_links"]) {
+  for (const table of [
+    "canonical_social_places",
+    "canonical_place_aliases",
+    "place_social_links",
+    "place_trust_feedback",
+  ]) {
     assert.match(sql, new RegExp(`create table if not exists ${table}\\b`, "i"));
     assert.match(sql, new RegExp(`alter table ${table} enable row level security;`, "i"));
     assert.match(sql, new RegExp(`revoke all privileges on table ${table} from public;`, "i"));
   }
+  assert.match(sql, /idx_place_trust_feedback_daily_dedup/);
   assert.match(sql, /canonical_social_places_jurisdiction_coords_kit_check/);
   assert.match(sql, /place_social_links_anti_shill_quarantine_check/);
   assert.match(sql, /place_social_links_external_copyright_check/);
@@ -720,6 +734,190 @@ test("canonical-social-places.sql follows additive privacy conventions and impor
     assert.equal(parsed.places_validated, 3);
     assert.equal(parsed.verified_links, 4);
     assert.equal(parsed.quarantined_links, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("trust feedback validation enforces signal enum, <=160 reason_text, zero notes key, and PII scrubbing", () => {
+  for (const signal of TRUST_FEEDBACK_SIGNAL_TYPES) {
+    const parsed = parsePlaceTrustFeedbackRequest(
+      "svp_shanghai_lanxin_restaurant_a1b2c3d4",
+      {
+        signal_type: signal,
+        social_link_id: "psl_shanghai000001",
+        client_surface: "ios_map",
+        reason_text: "外卡可刷 Alipay 實測沒問題",
+      },
+    );
+    assert.equal(parsed.signal_type, signal);
+    assert.equal(parsed.client_surface, "ios_map");
+  }
+
+  // PII scrubbing strips email, phone, IPv4, URL query tokens, and long digit runs
+  const scrubbed = scrubFeedbackReasonText(
+    "Contact me at user@example.com or +886-912-345-678 from 192.168.1.42 https://example.com/p?token=secret",
+  );
+  assert.ok(scrubbed);
+  assert.doesNotMatch(scrubbed, /user@example\.com|912-345-678|192\.168\.1\.42|token=secret/);
+  assert.match(scrubbed, /\[redacted\]/);
+
+  // Boundary rejections
+  assert.throws(
+    () =>
+      parsePlaceTrustFeedbackRequest("svp_shanghai_lanxin_restaurant_a1b2c3d4", {
+        signal_type: "invalid_signal",
+        client_surface: "web_explore",
+      }),
+    CanonicalSocialPlacesInputError,
+  );
+  assert.throws(
+    () =>
+      parsePlaceTrustFeedbackRequest("svp_shanghai_lanxin_restaurant_a1b2c3d4", {
+        signal_type: "helpful_consensus",
+        client_surface: "unknown_surface",
+      }),
+    CanonicalSocialPlacesInputError,
+  );
+  assert.throws(
+    () =>
+      parsePlaceTrustFeedbackRequest("svp_shanghai_lanxin_restaurant_a1b2c3d4", {
+        signal_type: "helpful_consensus",
+        client_surface: "ios_saved",
+        notes: "forbidden key",
+      }),
+    CanonicalSocialPlacesInputError,
+  );
+  assert.throws(
+    () =>
+      parsePlaceTrustFeedbackRequest("svp_shanghai_lanxin_restaurant_a1b2c3d4", {
+        signal_type: "helpful_consensus",
+        client_surface: "ios_saved",
+        reason_text: "x".repeat(161),
+      }),
+    CanonicalSocialPlacesInputError,
+  );
+
+  // Salted reporter hash is deterministic 64-hex and never leaks raw identity
+  const hash = computeReporterHash("203.0.113.42|SavvyiOS/1.0", "test-salt");
+  assert.match(hash, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(hash, /203\.0\.113\.42/);
+});
+
+test("POST /public/v0/places/:id/feedback deduplicates daily, falls back to JSONL, and exports anonymized training JSONL", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "savvy-feedback-test-"));
+  const logPath = join(dir, "feedback.jsonl");
+  const outPath = join(dir, "exported.jsonl");
+  const backendRoot = fileURLToPath(new URL("..", import.meta.url));
+  try {
+    const failingPg = new PgPlaceTrustFeedbackStore({
+      query: async () => {
+        const err = new Error("relation place_trust_feedback does not exist") as Error & { code: string };
+        err.code = "42P01";
+        throw err;
+      },
+    } as never);
+    const feedbackStore = new HybridPlaceTrustFeedbackStore(
+      failingPg,
+      new JsonlPlaceTrustFeedbackStore(logPath),
+    );
+
+    const dayOne = new Date("2026-12-04T02:00:00.000Z");
+    const first = await evaluatePublicPlaceFeedbackRequest({
+      method: "POST",
+      savvyPlaceId: "svp_shanghai_lanxin_restaurant_a1b2c3d4",
+      body: {
+        signal_type: "foreign_card_ok",
+        social_link_id: "psl_shanghai000001",
+        client_surface: "ios_map",
+        reason_text: "Alipay 外卡 OK，聯絡 test@example.com",
+      },
+      reporterIdentity: "203.0.113.99|TestAgent",
+      feedbackStore,
+      hashSalt: "unit-salt",
+      now: dayOne,
+    });
+    assert.equal(first.statusCode, 201);
+    assert.equal(first.body.ok, true);
+    assert.equal(first.body.accepted, true);
+    assert.equal(first.body.deduplicated, false);
+    assert.match(String(first.body.feedback_id), /^ptf_[a-z0-9]{12,32}$/);
+
+    // Duplicate same place + signal + reporter + UTC day -> deduplicated: true with same feedback_id
+    const duplicate = await evaluatePublicPlaceFeedbackRequest({
+      method: "POST",
+      savvyPlaceId: "svp_shanghai_lanxin_restaurant_a1b2c3d4",
+      body: {
+        signal_type: "foreign_card_ok",
+        client_surface: "ios_saved",
+      },
+      reporterIdentity: "203.0.113.99|TestAgent",
+      feedbackStore,
+      hashSalt: "unit-salt",
+      now: new Date("2026-12-04T15:30:00.000Z"),
+    });
+    assert.equal(duplicate.statusCode, 200);
+    assert.equal(duplicate.body.ok, true);
+    assert.equal(duplicate.body.accepted, true);
+    assert.equal(duplicate.body.deduplicated, true);
+    assert.equal(duplicate.body.feedback_id, first.body.feedback_id);
+
+    // Next UTC day creates a fresh record
+    const dayTwo = await evaluatePublicPlaceFeedbackRequest({
+      method: "POST",
+      savvyPlaceId: "svp_shanghai_lanxin_restaurant_a1b2c3d4",
+      body: {
+        signal_type: "suspected_ad_shill",
+        client_surface: "web_explore",
+        reason_text: "疑似業配開箱",
+      },
+      reporterIdentity: "203.0.113.99|TestAgent",
+      feedbackStore,
+      hashSalt: "unit-salt",
+      now: new Date("2026-12-05T01:00:00.000Z"),
+    });
+    assert.equal(dayTwo.statusCode, 201);
+    assert.equal(dayTwo.body.deduplicated, false);
+    assert.notEqual(dayTwo.body.feedback_id, first.body.feedback_id);
+
+    // Stored JSONL has zero raw IP, zero raw email, zero "notes" key
+    const rawJsonl = await readFile(logPath, "utf8");
+    assert.doesNotMatch(rawJsonl, /203\.0\.113\.99|test@example\.com|"notes"\s*:/);
+
+    // Run exportTrainingFeedback.ts CLI against the JSONL log
+    const { code, stdout, stderr } = await new Promise<{
+      code: number;
+      stdout: string;
+      stderr: string;
+    }>((resolvePromise, rejectPromise) => {
+      const child = spawn(
+        "npx",
+        ["tsx", "scripts/exportTrainingFeedback.ts", "--input-jsonl", logPath, "--output", outPath],
+        { cwd: backendRoot, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      child.on("error", rejectPromise);
+      child.on("close", (exitCode) => resolvePromise({ code: exitCode ?? 1, stdout, stderr }));
+    });
+    assert.equal(code, 0, stderr);
+    const summary = JSON.parse(stdout) as Record<string, unknown>;
+    assert.equal(summary.mode, "written");
+    assert.equal(summary.exported_count, 2);
+
+    const exportedText = await readFile(outPath, "utf8");
+    assert.doesNotMatch(exportedText, /203\.0\.113\.99|test@example\.com|"notes"\s*:/);
+    const exportedLines = exportedText.trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(exportedLines.length, 2);
+    assert.ok(exportedLines.every((row) => row.pii_redacted === true));
+    assert.ok(exportedLines.some((row) => row.task_type === "inbound_fact_verification"));
+    assert.ok(exportedLines.some((row) => row.task_type === "anti_shill_classifier"));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

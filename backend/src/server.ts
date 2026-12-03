@@ -58,9 +58,12 @@ import {
   CanonicalSocialPlacesInputError,
   CanonicalSocialPlacesUnavailableError,
   createCanonicalSocialPlacesStore,
+  createPlaceTrustFeedbackStore,
   evaluatePublicCanonicalPlacesRequest,
+  evaluatePublicPlaceFeedbackRequest,
   PUBLIC_PACK_POLICY,
   resolveDefaultCanonicalPackPath,
+  resolveFeedbackLogPath,
 } from "./canonicalSocialPlaces.js";
 import {
   createPlacePhotoProxyRateLimiter,
@@ -320,6 +323,10 @@ const relatedPlaceSourcesStore = new PgRelatedPlaceSourcesStore(
 const canonicalSocialPlacesStore = createCanonicalSocialPlacesStore({
   pool,
   packFilePath: resolveDefaultCanonicalPackPath(process.env),
+});
+const placeTrustFeedbackStore = createPlaceTrustFeedbackStore({
+  pool,
+  logFilePath: resolveFeedbackLogPath(process.env),
 });
 
 let verificationKeyPromise: Promise<KeyLike> | undefined;
@@ -1718,7 +1725,31 @@ async function handlePublicV0(
   segments: string[],
   url: URL,
 ): Promise<void> {
-  const [resource, id] = segments;
+  const [resource, id, subResource] = segments;
+
+  if (resource === "places" && id && subResource === "feedback" && segments.length === 3) {
+    response.setHeader("Cache-Control", "no-store");
+    if (request.method !== "POST") {
+      return sendJson(response, { error: "Method not allowed" }, 405);
+    }
+    const body = await readJson(request, 2_048);
+    const forwardedFor = typeof request.headers["x-forwarded-for"] === "string"
+      ? request.headers["x-forwarded-for"].split(",")[0]?.trim() ?? ""
+      : "";
+    const remoteAddress = request.socket.remoteAddress ?? "";
+    const userAgent = typeof request.headers["user-agent"] === "string"
+      ? request.headers["user-agent"].slice(0, 120)
+      : "";
+    const reporterIdentity = `${forwardedFor || remoteAddress}|${userAgent}`;
+    const result = await evaluatePublicPlaceFeedbackRequest({
+      method: request.method,
+      savvyPlaceId: decodeURIComponent(id),
+      body,
+      reporterIdentity,
+      feedbackStore: placeTrustFeedbackStore,
+    });
+    return sendJson(response, result.body, result.statusCode);
+  }
 
   if (resource === "places" || resource === "creators") {
     response.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");

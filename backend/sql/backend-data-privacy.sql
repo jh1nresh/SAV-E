@@ -74,6 +74,7 @@ declare
         'place_signal_state',
         'place_social_links',
         'place_social_signals',
+        'place_trust_feedback',
         'place_visibility',
         'places',
         'profiles',

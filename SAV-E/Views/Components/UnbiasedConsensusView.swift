@@ -57,11 +57,26 @@ struct ConsensusIndicatorPill: View {
 struct UnbiasedConsensusSection: View {
     let resolved: ResolvedPlaceConsensus
     var style: ConsensusCardStyle = .liveCard
+    var clientSurface: PlaceTrustFeedbackSurface? = nil
 
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.openURL) private var openURL
     @State private var showAllSources = false
     @State private var showTaxiCard = false
+    @State private var recentlyRecordedFeedback = false
+
+    private var effectiveSurface: PlaceTrustFeedbackSurface {
+        clientSurface ?? (style == .inkNotebook ? .iosSaved : .iosMap)
+    }
+
+    private var feedbackChips: [PlaceTrustFeedbackSignal] {
+        var chips: [PlaceTrustFeedbackSignal] = [.helpfulConsensus, .suspectedAdShill, .placeClosed]
+        if resolved.place.isMainlandChina {
+            chips.append(contentsOf: [.foreignCardOk, .foreignCardFailed])
+        }
+        return chips
+    }
 
     private var isChinese: Bool { language.language == .traditionalChinese }
     private var consensus: CanonicalSocialConsensus { resolved.consensus }
@@ -110,6 +125,8 @@ struct UnbiasedConsensusSection: View {
             if !verifiedSources.isEmpty {
                 sourcesBlock
             }
+
+            feedbackStrip
 
             transparencyFooter
         }
@@ -369,6 +386,82 @@ struct UnbiasedConsensusSection: View {
                 .foregroundStyle(Color.accentColor)
             }
         }
+    }
+
+    private var feedbackStrip: some View {
+        let placeID = resolved.place.savvyPlaceId
+        let anySubmitted = recentlyRecordedFeedback
+            || feedbackChips.contains { consensusStore.hasSubmittedFeedback(savvyPlaceId: placeID, signal: $0) }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(copy("Report reality", "回報實況"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(secondaryInk)
+                if anySubmitted {
+                    Spacer(minLength: 4)
+                    Text(copy("Recorded, thank you ✓", "已記錄，感謝回饋 ✓"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
+                        .accessibilityIdentifier("savvy.consensus.feedbackConfirmation")
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(feedbackChips) { signal in
+                        let submitted = consensusStore.hasSubmittedFeedback(savvyPlaceId: placeID, signal: signal)
+                        Button {
+                            guard !submitted else { return }
+                            recentlyRecordedFeedback = true
+                            Task {
+                                await consensusStore.submitFeedback(
+                                    savvyPlaceId: placeID,
+                                    signal: signal,
+                                    surface: effectiveSurface,
+                                    socialLinkId: verifiedSources.first?.linkId
+                                )
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(signal.chipTitle(chinese: isChinese))
+                                    .font(.caption2.weight(.semibold))
+                                if submitted {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                }
+                            }
+                            .foregroundStyle(
+                                submitted
+                                    ? Color(red: 0.09, green: 0.44, blue: 0.27)
+                                    : primaryInk
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule().fill(
+                                    submitted
+                                        ? Color(red: 0.87, green: 0.96, blue: 0.91)
+                                        : Color.primary.opacity(0.055)
+                                )
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    submitted
+                                        ? Color(red: 0.14, green: 0.50, blue: 0.32).opacity(0.35)
+                                        : Color.primary.opacity(0.11),
+                                    lineWidth: 0.8
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(submitted)
+                        .accessibilityIdentifier("savvy.consensus.feedback.\(signal.rawValue)")
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("savvy.consensus.feedbackStrip")
     }
 
     private var transparencyFooter: some View {

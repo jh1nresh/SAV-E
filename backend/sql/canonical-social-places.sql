@@ -174,4 +174,44 @@ create index if not exists idx_places_savvy_place_id
   on places(savvy_place_id)
   where savvy_place_id is not null;
 
+-- Zero-PII structured trust & field-verification feedback flywheel for future
+-- anti-shill, inbound-fact, and ranking training datasets. Stores salted
+-- reporter_hash only (never raw IP, email, or user credentials).
+create table if not exists place_trust_feedback (
+  feedback_id text primary key
+    check (feedback_id ~ '^ptf_[a-z0-9]{12,32}$'),
+  savvy_place_id text not null
+    check (savvy_place_id ~ '^svp_[a-z0-9]+(?:_[a-z0-9]+)+$'),
+  social_link_id text
+    check (social_link_id is null or social_link_id ~ '^psl_[a-z0-9]{12,32}$'),
+  signal_type text not null
+    check (signal_type in (
+      'suspected_ad_shill',
+      'place_closed',
+      'coord_wrong',
+      'foreign_card_ok',
+      'foreign_card_failed',
+      'english_menu_ok',
+      'helpful_consensus'
+    )),
+  client_surface text not null
+    check (client_surface in ('ios_map', 'ios_saved', 'web_explore')),
+  reason_text text
+    check (reason_text is null or char_length(reason_text) <= 160),
+  reporter_hash text not null
+    check (reporter_hash ~ '^[a-f0-9]{64}$'),
+  feedback_day date not null default ((now() at time zone 'utc')::date),
+  created_at timestamptz not null default now()
+);
+
+alter table place_trust_feedback enable row level security;
+revoke all privileges on table place_trust_feedback from public;
+
+create unique index if not exists idx_place_trust_feedback_daily_dedup
+  on place_trust_feedback(savvy_place_id, signal_type, reporter_hash, feedback_day);
+create index if not exists idx_place_trust_feedback_place_created
+  on place_trust_feedback(savvy_place_id, created_at desc);
+create index if not exists idx_place_trust_feedback_signal_created
+  on place_trust_feedback(signal_type, created_at desc);
+
 commit;
