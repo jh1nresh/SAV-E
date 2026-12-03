@@ -54,6 +54,15 @@ import {
   resolveChinaPlace,
 } from "./chinaPlaceResolver.js";
 import {
+  createPlacePhotoProxyRateLimiter,
+  createPlacePhotoResolveRateLimiter,
+  executePlacePhotoProxy,
+  executePlacePhotoResolve,
+  PLACE_PHOTO_RESOLVE_MAX_BODY_BYTES,
+  PlacePhotoResolveCache,
+  resolvePublicApiOrigin,
+} from "./placePhotoProxy.js";
+import {
   executeRelatedPlaceSourcesEndpoint,
   hasAccountBearerAuthorization,
   RelatedPlaceSourcesOwnerRateLimiter,
@@ -936,6 +945,12 @@ createServer(async (request, response) => {
     if (isV0 && resource === "places" && id === "recommend-by-claims") {
       return await handleRecommendByClaims(request, response, userId);
     }
+    if (isV0 && resource === "places" && id === "photos" && segments[2] === "resolve" && segments.length === 3) {
+      return await handlePlacePhotoResolve(request, response, userId);
+    }
+    if (isV0 && resource === "places" && id === "photo" && segments.length === 2) {
+      return await handlePlacePhotoProxy(request, response, url, userId);
+    }
     if (isV0 && resource === "recommendation-analysis-receipts") {
       return await handleRecommendationAnalysisReceipts(request, response, userId);
     }
@@ -1152,6 +1167,60 @@ async function handlePlaceResolve(request: IncomingMessage, response: ServerResp
     }
     throw error;
   }
+}
+
+const placePhotoResolveRateLimiter = createPlacePhotoResolveRateLimiter();
+const placePhotoProxyRateLimiter = createPlacePhotoProxyRateLimiter();
+const placePhotoResolveCache = new PlacePhotoResolveCache();
+
+async function handlePlacePhotoResolve(
+  request: IncomingMessage,
+  response: ServerResponse,
+  userId: string,
+): Promise<void> {
+  if (request.method !== "POST") {
+    return sendJson(response, { error: "Method not allowed" }, 405);
+  }
+  response.setHeader("Cache-Control", "private, no-store");
+  const body = await readJson(request, PLACE_PHOTO_RESOLVE_MAX_BODY_BYTES);
+  const result = await executePlacePhotoResolve(body, {
+    publicOrigin: resolvePublicApiOrigin(request.headers),
+    cache: placePhotoResolveCache,
+    consumeQuota: () => placePhotoResolveRateLimiter.consume(userId),
+  });
+  if (result.statusCode === 429) {
+    response.setHeader("Retry-After", String(result.retryAfterSeconds));
+  }
+  return sendJson(response, result.body, result.statusCode);
+}
+
+async function handlePlacePhotoProxy(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  userId: string,
+): Promise<void> {
+  if (request.method !== "GET") {
+    return sendJson(response, { error: "Method not allowed" }, 405);
+  }
+  const result = await executePlacePhotoProxy(url, {
+    consumeQuota: () => placePhotoProxyRateLimiter.consume(userId),
+  });
+  if (result.statusCode === 200) {
+    response.writeHead(200, {
+      "Content-Type": result.contentType,
+      "Cache-Control": "private, max-age=3600",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Length": String(result.bytes.byteLength),
+    });
+    response.end(result.bytes);
+    return;
+  }
+  if (result.statusCode === 429) {
+    response.setHeader("Retry-After", String(result.retryAfterSeconds));
+  }
+  response.setHeader("Cache-Control", "private, no-store");
+  return sendJson(response, result.body, result.statusCode);
 }
 
 async function handlePlaces(
