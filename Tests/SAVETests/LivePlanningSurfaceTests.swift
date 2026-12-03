@@ -347,6 +347,26 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testMapDeclutterLabelThresholdsAndClusteringSpan() {
+        // City / district zoom hides floating name pills unless the pin is active.
+        let citySpan = MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
+        let districtSpan = MKCoordinateSpan(latitudeDelta: 0.025, longitudeDelta: 0.025)
+        let streetSpan = MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowPinLabel(visibleSpan: citySpan, isActive: false))
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowPinLabel(visibleSpan: districtSpan, isActive: false))
+        XCTAssertTrue(LiveInteractiveMapSurface.shouldShowPinLabel(visibleSpan: citySpan, isActive: true))
+        XCTAssertTrue(LiveInteractiveMapSurface.shouldShowPinLabel(visibleSpan: streetSpan, isActive: false))
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowPinLabel(visibleSpan: MKCoordinateSpan(latitudeDelta: .nan, longitudeDelta: 0.01), isActive: false))
+
+        // Wider clustering span stays finite, clamped, and strictly broader than visibleSpan.
+        let widened = LiveInteractiveMapSurface.clusteringSpan(for: citySpan)
+        XCTAssertGreaterThan(widened.latitudeDelta, citySpan.latitudeDelta)
+        XCTAssertGreaterThan(widened.longitudeDelta, citySpan.longitudeDelta)
+        let extreme = LiveInteractiveMapSurface.clusteringSpan(for: MKCoordinateSpan(latitudeDelta: 170, longitudeDelta: 340))
+        XCTAssertLessThanOrEqual(extreme.latitudeDelta, 180.0)
+        XCTAssertLessThanOrEqual(extreme.longitudeDelta, 360.0)
+    }
+
     func testFriendsMapComponentLightAndDark() async throws {
         let json = #"""
         [{"id":"11111111-1111-4111-8111-111111111111","name":"測試咖啡店","address":"測試街1號","latitude":25.03,"longitude":121.54,"coordinate_system":"WGS84","location_provider":"apple_maps","category":"cafe","status":"visited","stars":null,"caption":null,"shared_at":"2026-11-14T10:00:00Z","author_id":"fixture-a","author_name":"名字非常長的測試朋友小安","author_handle":null,"author_avatar_url":null,"visible_to_followers":true},

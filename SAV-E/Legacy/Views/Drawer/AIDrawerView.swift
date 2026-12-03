@@ -1628,18 +1628,22 @@ struct MapDetailDrawerView: View {
                 VStack(spacing: 0) {
                     expandedHeader
                     Divider()
-                        .overlay(SaveAtlasPalette.line.opacity(0.28))
+                        .overlay((usesBrandSearchResultStyle || usesBrandCaptureStyle)
+                                 ? Color.black.opacity(0.06)
+                                 : SaveAtlasPalette.line.opacity(0.28))
                         .padding(.horizontal, 18)
                     expandedContent
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background {
                     if usesBrandSearchResultStyle || usesBrandCaptureStyle {
-                        SaveBrandUI.canvas
+                        Color.white.ignoresSafeArea()
                     } else {
                         AtlasPostcardDrawerBackground(colorScheme: colorScheme)
                     }
                 }
+                .preferredColorScheme((usesBrandSearchResultStyle || usesBrandCaptureStyle) ? .light : nil)
+                .environment(\.colorScheme, (usesBrandSearchResultStyle || usesBrandCaptureStyle) ? .light : colorScheme)
             }
         }
         .accessibilityElement(children: .contain)
@@ -1843,13 +1847,17 @@ struct MapDetailDrawerView: View {
     private var brandCaptureHeader: some View {
         HStack {
             Text(languageSettings.localized(english: "Not saved", traditionalChinese: "尚未收藏"))
-                .font(.subheadline).foregroundStyle(SaveBrandUI.muted)
+                .font(.subheadline.weight(.medium)).foregroundStyle(Color(hex: "66666B"))
             Spacer()
             Button(action: onClose) {
-                Image(systemName: "xmark").frame(width: 44, height: 44)
-                    .background(SaveBrandUI.surface, in: Circle())
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 36, height: 36)
+                    .background(Color(hex: "F2F2F5"), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain).foregroundStyle(SaveBrandUI.ink)
+            .buttonStyle(.plain).foregroundStyle(Color(hex: "111111"))
             .accessibilityLabel(languageSettings.localized(english: "Close place detail", traditionalChinese: "關閉地點詳情"))
             .accessibilityIdentifier("drawer.place.close")
         }
@@ -1871,7 +1879,7 @@ struct MapDetailDrawerView: View {
     private var brandSearchResultState: some View {
         Label(languageSettings.localized(english: "Map search result · Not saved", traditionalChinese: "地圖搜尋結果・尚未收藏"), systemImage: "mappin.circle")
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(SaveBrandUI.accent)
+            .foregroundStyle(Color(hex: "66666B"))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("drawer.unsaved.state")
     }
@@ -1879,7 +1887,7 @@ struct MapDetailDrawerView: View {
     private var brandSearchResultTitle: some View {
         Text(item.presentation.title)
             .font(.system(.title2, design: .rounded, weight: .bold))
-            .foregroundStyle(SaveBrandUI.ink)
+            .foregroundStyle(Color(hex: "111111"))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("drawer.unsaved.title")
     }
@@ -1891,25 +1899,31 @@ struct MapDetailDrawerView: View {
                 Spacer(minLength: 0)
                 SavePlaceShareButton(content: item.shareContent) {
                     Image(systemName: "square.and.arrow.up")
-                        .frame(width: 44, height: 44).background(SaveBrandUI.surface, in: Circle())
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 36, height: 36).background(Color(hex: "F2F2F5"), in: Circle())
+                        .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }.accessibilityLabel(languageSettings.localized(english: "Share \(item.presentation.title)", traditionalChinese: "分享 \(item.presentation.title)"))
                 if let onOpenInbox {
                     Button(action: onOpenInbox) {
-                        Image(systemName: "tray.full.fill").frame(width: 44, height: 44)
-                            .background(SaveBrandUI.surface, in: Circle()).contentShape(Circle())
+                        Image(systemName: "tray.full.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(width: 36, height: 36).background(Color(hex: "F2F2F5"), in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Circle())
                     }.accessibilityLabel(languageSettings.localized(english: "Open Review", traditionalChinese: "打開待確認"))
                         .accessibilityIdentifier("drawer.openReview")
                 }
                 Button(action: onClose) {
-                    Image(systemName: "xmark").frame(width: 44, height: 44)
-                        .background(SaveBrandUI.surface, in: Circle()).contentShape(Circle())
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 36, height: 36).background(Color(hex: "F2F2F5"), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Circle())
                 }.accessibilityLabel(languageSettings.localized(english: "Close place detail", traditionalChinese: "關閉地點詳情"))
                     .accessibilityIdentifier("drawer.place.close")
             }
             if !scrollsBrandSearchIdentity { brandSearchResultTitle }
         }
-        .buttonStyle(.plain).foregroundStyle(SaveBrandUI.ink)
+        .buttonStyle(.plain).foregroundStyle(Color(hex: "111111"))
         .padding(.horizontal, 20).padding(.vertical, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("drawer.unsaved.header")
@@ -3517,50 +3531,63 @@ private struct ReviewCandidateDetailCard: View {
     private var capturePlaceCard: some View {
         VStack(alignment: .leading, spacing: 18) {
             Image(systemName: candidate.category?.iconName ?? "mappin.and.ellipse")
-                .font(.largeTitle).foregroundStyle(SaveBrandUI.accent)
-                .frame(width: 72, height: 72).background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 22))
+                .font(.system(size: 28, weight: .semibold)).foregroundStyle(Color(hex: "111111"))
+                .frame(width: 72, height: 72)
+                .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .accessibilityHidden(true)
             Text(candidate.name).font(.system(.title, design: .rounded, weight: .bold))
+                .foregroundStyle(Color(hex: "111111"))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("capture.place.title")
-            Text(presentationContextLine).font(.body).foregroundStyle(SaveBrandUI.muted)
+            Text(presentationContextLine).font(.body).foregroundStyle(Color(hex: "66666B"))
                 .fixedSize(horizontal: false, vertical: true)
             if let summary = ReviewSourceReceiptPresentation(candidate: candidate).summary {
-                Text(summary).font(.subheadline).foregroundStyle(SaveBrandUI.muted)
+                Text(summary).font(.subheadline).foregroundStyle(Color(hex: "66666B"))
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let source = ReviewSourceReceiptPresentation(candidate: candidate).sourceURL,
                source.user == nil, source.password == nil, source.host != nil {
                 Link(languageSettings.localized(english: "View source", traditionalChinese: "查看來源"), destination: source)
-                    .font(.subheadline).frame(minHeight: 44)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color(hex: "111111"))
+                    .tint(Color(hex: "111111"))
+                    .frame(minHeight: 44)
             }
             if !primaryAction.confirmsMapStamp {
                 Text(languageSettings.localized(english: "Which place did you mean? Choose its exact location before saving.",
                                                 traditionalChinese: "你指的是哪個地點？選好確切位置就能收藏。"))
-                    .font(.body).foregroundStyle(SaveBrandUI.muted)
+                    .font(.body).foregroundStyle(Color(hex: "66666B"))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button(action: primaryAction.confirmsMapStamp ? performPrimaryAction : onFindExactPlace) {
-                HStack {
-                    if isWorking { ProgressView() }
+                HStack(spacing: 8) {
+                    if isWorking { ProgressView().tint(.white) }
                     Text(primaryAction.confirmsMapStamp
                          ? languageSettings.localized(english: "Save", traditionalChinese: "收藏")
                          : languageSettings.localized(english: "Find this place", traditionalChinese: "選擇地點"))
                 }
                 .font(.body.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .foregroundStyle(SaveBrandUI.actionInk)
-                .background(SaveBrandUI.action, in: Capsule())
+                .foregroundStyle(Color.white)
+                .background(Color(hex: "111111"), in: Capsule())
             }
             .buttonStyle(.plain).disabled(isWorking)
             .accessibilityIdentifier("capture.place.save")
             if primaryAction.confirmsMapStamp {
-                Button(languageSettings.localized(english: "Choose another place", traditionalChinese: "改選其他地點"), action: onFindExactPlace)
-                    .font(.subheadline).frame(minHeight: 44)
-                    .disabled(isWorking).accessibilityIdentifier("capture.place.change")
+                Button(action: onFindExactPlace) {
+                    Text(languageSettings.localized(english: "Choose another place", traditionalChinese: "改選其他地點"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(hex: "111111"))
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Color(hex: "F2F2F5"), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+                .accessibilityIdentifier("capture.place.change")
             }
         }
-        .foregroundStyle(SaveBrandUI.ink)
+        .foregroundStyle(Color(hex: "111111"))
+        .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("capture.place.card")
     }
@@ -4299,37 +4326,38 @@ private struct UnsavedMapCandidateCard: View {
                 brandInfo("map", languageSettings.localized(english: "Source", traditionalChinese: "來源"), sourceSummary)
             }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-            .background(SaveBrandUI.surface, in: RoundedRectangle(cornerRadius: 24))
+            .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             Button { onSave(displayCandidate) } label: {
                 HStack {
-                    if isWorking { ProgressView().tint(SaveBrandUI.actionInk) }
+                    if isWorking { ProgressView().tint(.white) }
                     Text(isWorking ? languageSettings.localized(english: "Saving…", traditionalChinese: "收藏中…")
                         : SaveSearchPrimaryAction.savePlace.displayName(language: languageSettings.language))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.headline).foregroundStyle(SaveBrandUI.actionInk)
+                .font(.headline).foregroundStyle(Color.white)
                 .padding(16).frame(maxWidth: .infinity, minHeight: 54)
-                .background(SaveBrandUI.action, in: Capsule()).contentShape(Capsule())
+                .background(Color(hex: "111111"), in: Capsule()).contentShape(Capsule())
             }.savvyPressFeedback(prominent: true).disabled(isWorking).accessibilityIdentifier("drawer.unsaved.primaryAction")
             if let sourceURL = candidate.sourceURL, let url = URL(string: sourceURL) {
                 Link(destination: url) {
                     Label(languageSettings.localized(english: "Open map source", traditionalChinese: "開啟地圖來源"), systemImage: "arrow.up.right.square")
                         .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
-                }.foregroundStyle(SaveBrandUI.accent)
+                }.foregroundStyle(Color(hex: "111111")).tint(Color(hex: "111111"))
             }
         }
-        .foregroundStyle(SaveBrandUI.ink)
+        .foregroundStyle(Color(hex: "111111"))
+        .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("drawer.unsaved.brandBody")
     }
 
     private func brandInfo(_ icon: String, _ title: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).frame(width: 24).foregroundStyle(SaveBrandUI.accent).accessibilityHidden(true)
+            Image(systemName: icon).frame(width: 24).foregroundStyle(Color(hex: "111111")).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.caption).foregroundStyle(SaveBrandUI.muted)
-                Text(value).font(.body).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.caption).foregroundStyle(Color(hex: "66666B"))
+                Text(value).font(.body).foregroundStyle(Color(hex: "111111")).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }.accessibilityElement(children: .combine)
