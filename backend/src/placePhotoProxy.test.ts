@@ -1161,3 +1161,87 @@ test("executePlacePhotoResolve never drops address for name-only retry when coor
   assert.equal(amapNoCoordRes.statusCode, 404, "AMap without coords must not drop address on retry");
   assert.deepEqual(seenAmapQueries, ["大壺春 上海市黄浦区四川中路136号"]);
 });
+
+test("executePlacePhotoResolve rejects distant AMap branches (>300m) on name-only retry while accepting local Shanghai matches in GCJ-02 or WGS-84", async () => {
+  // 1. Shanghai Apple Maps place (WGS-84 ~(31.237863, 121.482205)) whose AMap name-only retry returns a Beijing branch -> must REJECT (>300m) and return 404.
+  const remoteReject = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      address: "136 Sichuan Middle Rd, Huangpu, Shanghai",
+      latitude: 31.237863,
+      longitude: 121.482205,
+      coordinateSystem: "WGS84",
+      locationProvider: "apple_maps",
+      providerPlaceId: "I_APPLE_SHANGHAI_01",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl: async (input) => {
+        const keywords = new URL(String(input)).searchParams.get("keywords") ?? "";
+        if (keywords.includes("Sichuan")) {
+          return Response.json({ status: "1", info: "OK", pois: [] });
+        }
+        return Response.json({
+          status: "1",
+          info: "OK",
+          pois: [
+            {
+              id: "B_BEIJING_BRANCH",
+              name: "大壺春（北京店）",
+              location: "116.4074,39.9042",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/beijing-wrong-city.jpg" }],
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.equal(remoteReject.statusCode, 404, "must reject Beijing AMap branch >300m from Shanghai coordinates");
+
+  // 2. Local Shanghai Domestic AMap match (GCJ-02 31.2359, 121.4867 -> WGS-84 ~31.237863, 121.482205) within 300m of Shanghai Apple Maps WGS-84 succeeds, picking nearest over a distant branch.
+  const localMatch = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      address: "136 Sichuan Middle Rd, Huangpu, Shanghai",
+      latitude: 31.237863,
+      longitude: 121.482205,
+      coordinateSystem: "WGS84",
+      locationProvider: "apple_maps",
+      providerPlaceId: "I_APPLE_SHANGHAI_01",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl: async (input) => {
+        const keywords = new URL(String(input)).searchParams.get("keywords") ?? "";
+        if (keywords.includes("Sichuan")) {
+          return Response.json({ status: "1", info: "OK", pois: [] });
+        }
+        return Response.json({
+          status: "1",
+          info: "OK",
+          pois: [
+            {
+              id: "B_BEIJING_BRANCH",
+              name: "大壺春（北京店）",
+              location: "116.4074,39.9042",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/beijing-wrong-city.jpg" }],
+            },
+            {
+              id: "B00155LY3Z",
+              name: "大壺春（四川中路店）",
+              location: "121.4867,31.2359",
+              photos: [{ url: "http://store.is.autonavi.com/showpic/shanghai-local.jpg" }],
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.equal(localMatch.statusCode, 200);
+  if (localMatch.statusCode === 200) {
+    assert.equal(localMatch.body.provider, "amap");
+    assert.equal(localMatch.body.url, "https://store.is.autonavi.com/showpic/shanghai-local.jpg");
+  }
+});

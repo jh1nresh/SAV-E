@@ -977,11 +977,31 @@ export async function executePlacePhotoResolve(
     const pickAmapPhotos = (
       matches: Awaited<ReturnType<typeof resolveChinaPlace>>["matches"],
     ): string[] => {
-      const candidate = enforceExactBranchId
+      if (enforceExactBranchId) {
         // Never substitute another branch/business's photo when an exact AMap providerPlaceId was requested.
-        ? matches.find((m) => m.id === request.providerPlaceId && m.photoUrls.length > 0)
-        : matches.find((m) => m.photoUrls.length > 0);
-      return candidate ? candidate.photoUrls.slice(0, PLACE_PHOTO_MAX_GALLERY_COUNT) : [];
+        const exact = matches.find((m) => m.id === request.providerPlaceId && m.photoUrls.length > 0);
+        return exact ? exact.photoUrls.slice(0, PLACE_PHOTO_MAX_GALLERY_COUNT) : [];
+      }
+      const withPhotos = matches.filter((m) => m.photoUrls.length > 0);
+      if (withPhotos.length === 0) return [];
+      if (request.latitude === undefined || request.longitude === undefined) {
+        return withPhotos[0]!.photoUrls.slice(0, PLACE_PHOTO_MAX_GALLERY_COUNT);
+      }
+      let best: { photoUrls: string[]; distance: number } | null = null;
+      for (const match of withPhotos) {
+        const matchWgs = match.coordinateSystem === "GCJ-02"
+          ? gcj02ToWgs84(match.latitude, match.longitude)
+          : { latitude: match.latitude, longitude: match.longitude };
+        const distance = googleCandidateDistanceMeters(
+          request,
+          matchWgs.latitude,
+          matchWgs.longitude,
+        );
+        if (distance <= PLACE_PHOTO_CANDIDATE_MAX_DISTANCE_METERS && (!best || distance < best.distance)) {
+          best = { photoUrls: match.photoUrls, distance };
+        }
+      }
+      return best ? best.photoUrls.slice(0, PLACE_PHOTO_MAX_GALLERY_COUNT) : [];
     };
 
     const runAmapPass = async (queryText: string): Promise<string[]> => {
