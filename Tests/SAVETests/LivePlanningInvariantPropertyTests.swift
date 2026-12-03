@@ -243,5 +243,32 @@ final class LivePlanningInvariantPropertyTests: XCTestCase {
 
     }
 
+    func testOpeningSplashUsesAuthenticSavvyWordmarkAndPreservesOriginalOpening() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let saveAppURL = repoRoot.appendingPathComponent("SAV-E/App/SaveApp.swift")
+        let source = try String(contentsOf: saveAppURL, encoding: .utf8)
+
+        XCTAssertTrue(source.contains("SavvyOriginalOpening(startedAt: openingStartedAt)"),
+                      "Opening splash must preserve the SavvyOriginalOpening animation")
+        let brandMarker = "private struct SaveInkEntryBrand: View"
+        let brandStart = try XCTUnwrap(source.range(of: brandMarker)?.lowerBound)
+        let signInStart = try XCTUnwrap(source.range(of: "// MARK: - Sign In View")?.lowerBound)
+        let brandBlock = String(source[brandStart..<signInStart])
+        XCTAssertTrue(brandBlock.contains("Image(\"SavvyWordmark\")"),
+                      "SaveInkEntryBrand must render the authentic SavvyWordmark asset")
+        XCTAssertTrue(brandBlock.contains(".renderingMode(usesBrandTint ? .template : .original)"))
+        XCTAssertFalse(brandBlock.contains("Text(\"S\")"),
+                       "SaveInkEntryBrand must not render an extraneous S circle icon")
+        XCTAssertFalse(brandBlock.contains("Text(\"Savvy\")"),
+                       "SaveInkEntryBrand must not fall back to system-font Savvy text")
+
+        let assetURL = repoRoot.appendingPathComponent("SAV-E/Resources/Assets.xcassets/SavvyWordmark.imageset/savvy-wordmark.png")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: assetURL.path),
+                      "SavvyWordmark image asset must exist in Assets.xcassets")
+    }
+
 }
 #endif
