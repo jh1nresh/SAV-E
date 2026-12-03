@@ -206,13 +206,40 @@ struct LiveExploreSourceState: Equatable {
 /// (`.saved`, `.shared`, `.search`, `.publicPost`) so confirmed personal saves and unconfirmed
 /// candidates never merge into one ambiguous marker.
 struct LiveExplorePinGroup: Identifiable {
+    let id: String
     let pins: [LiveMapPlace]
     let center: CLLocationCoordinate2D
-    var id: String { pins[0].id }
     var origin: LiveMapOrigin { pins[0].origin }
     var isPublicOnly: Bool { origin == .publicPost }
     var hasSavedPlace: Bool { origin == .saved }
     var hasVisitedPlace: Bool { origin == .saved && pins.contains { $0.place.status == .visited } }
+
+    init(pins: [LiveMapPlace], center: CLLocationCoordinate2D) {
+        self.pins = pins
+        self.center = center
+        self.id = Self.structuralID(for: pins)
+    }
+
+    private static func originKey(_ origin: LiveMapOrigin) -> String {
+        switch origin {
+        case .saved: "saved"
+        case .search: "search"
+        case .shared: "shared"
+        case .publicPost: "publicPost"
+        }
+    }
+
+    /// Deterministic structural identity encoding origin, cardinality, and sorted members so
+    /// Cluster <-> Single collapses and `N -> 0 -> N` category switches never collide in SwiftUI `Map` `ForEach`.
+    static func structuralID(for pins: [LiveMapPlace]) -> String {
+        guard let first = pins.first else { return "empty" }
+        let key = originKey(first.origin)
+        if pins.count == 1 {
+            return "single:\(key):\(first.id)"
+        }
+        let members = pins.map(\.id).sorted().joined(separator: ",")
+        return "cluster:\(key):\(pins.count):\(members)"
+    }
 
     func zoomRegion(currentSpan: MKCoordinateSpan) -> MKCoordinateRegion? {
         guard pins.count > 1,
