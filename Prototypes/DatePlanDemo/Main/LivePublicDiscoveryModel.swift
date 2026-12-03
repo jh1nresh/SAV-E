@@ -50,8 +50,22 @@ final class BundledTaipeiPublicDiscoveryBackend: LivePublicDiscoveryBackend {
         try Task.checkCancellation()
         if cursor == nil {
             if let snapshot, let page = try? snapshot.page(viewport: viewport, cursor: nil, venue: venue, at: now()) {
-                source = .bundled
-                return page
+                if !page.posts.isEmpty {
+                    source = .bundled
+                    return page
+                }
+                // Snapshot is fresh (e.g. Taipei) but has zero posts in this viewport (e.g. Shanghai/Beijing):
+                // try the live backend first, falling back gracefully to the valid empty snapshot if offline.
+                do {
+                    let livePage = try await fallback.fetchPublicDiscovery(viewport: viewport, cursor: nil, venue: venue)
+                    source = .live
+                    return livePage
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    source = .bundled
+                    return page
+                }
             }
             source = .live
         }

@@ -277,9 +277,17 @@ struct LivePublicDiscoveryCover: Codable, Equatable, Sendable {
               !LivePublicDiscoveryPolicy.hasToken(components) else { return nil }
         let meta = ["cdninstagram.com", "fbcdn.net"].contains { host == $0 || host.hasSuffix("." + $0) }
         let xhs = host == "xhscdn.com" || host.hasSuffix(".xhscdn.com") || isXiaohongshuImageHost(host)
-        guard (platform == nil && (meta || xhs))
+        let youtube = ["ytimg.com", "img.youtube.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+        let tiktok = ["tiktokcdn.com", "tiktokcdn-us.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+        let douyin = ["douyinpic.com", "byteimg.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+        let x = host == "pbs.twimg.com"
+        guard (platform == nil && (meta || xhs || youtube || tiktok || douyin || x))
             || (["instagram", "threads"].contains(platform ?? "") && meta)
-            || (platform == "xiaohongshu" && xhs) else { return nil }
+            || (platform == "xiaohongshu" && xhs)
+            || (platform == "youtube" && youtube)
+            || (platform == "tiktok" && tiktok)
+            || (platform == "douyin" && douyin)
+            || (platform == "x" && x) else { return nil }
         return components.url
     }
 
@@ -309,6 +317,7 @@ struct LivePublicDiscoveryPage: Codable, Sendable {
 
     func validated(at now: Date, viewport: LivePublicDiscoveryViewport? = nil,
                    venue: LivePublicDiscoveryVenueKey? = nil, limit: Int = 50) throws -> LivePublicDiscoveryValidatedPage {
+        let coveragePlatforms = Set(coverage.map(\.platform))
         guard now.timeIntervalSince1970.isFinite, schemaVersion == 1,
               indexRevision.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
               let generated = LivePublicDiscoveryPolicy.date(generatedAt),
@@ -318,7 +327,9 @@ struct LivePublicDiscoveryPage: Codable, Sendable {
               expiry.timeIntervalSince(generated) <= 86_400,
               (1...50).contains(limit), posts.count <= limit,
               nextCursor == nil || nextCursor!.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
-              coverage.count == 3, Set(coverage.map(\.platform)) == LivePublicDiscoveryPolicy.platforms,
+              coverage.count == coveragePlatforms.count,
+              LivePublicDiscoveryPolicy.corePlatforms.isSubset(of: coveragePlatforms),
+              coveragePlatforms.isSubset(of: LivePublicDiscoveryPolicy.platforms),
               coverage.allSatisfy({ row in
                   ["connected", "not_connected"].contains(row.status) && row.indexedPostCount >= 0
                     && (row.status == "connected" || row.indexedPostCount == 0)
@@ -557,7 +568,8 @@ struct LivePublicDiscoveryValidatedPage: Sendable {
 }
 
 private enum LivePublicDiscoveryPolicy {
-    static let platforms: Set<String> = ["instagram", "threads", "xiaohongshu"]
+    static let corePlatforms: Set<String> = ["instagram", "threads", "xiaohongshu"]
+    static let platforms: Set<String> = ["instagram", "threads", "xiaohongshu", "youtube", "tiktok", "douyin", "x"]
 
     static func recentTopicHandle(for post: LivePublicDiscoveryPost) -> String? {
         guard let handle = post.authorHandle?.lowercased(),
@@ -667,6 +679,7 @@ private enum LivePublicDiscoveryPolicy {
               let host = value.host?.lowercased(), !value.percentEncodedPath.contains("%"), !value.path.contains("//") else { return nil }
         let parts = value.path.split(separator: "/").map(String.init)
         let postID: String
+        var canonicalQueryItems: [URLQueryItem]? = nil
         switch platform {
         case "instagram":
             guard ["instagram.com", "www.instagram.com"].contains(host), parts.count == 2,
@@ -679,16 +692,76 @@ private enum LivePublicDiscoveryPolicy {
                   parts[1] == "post" else { return nil }
             postID = parts[2]; value.host = "www.threads.com"
             value.path = "/" + parts.joined(separator: "/")
-        default:
+        case "xiaohongshu":
             guard ["xiaohongshu.com", "www.xiaohongshu.com"].contains(host),
                   (parts.count == 2 && parts[0] == "explore")
                     || (parts.count == 3 && parts[0] == "discovery" && parts[1] == "item") else { return nil }
             guard parts.last!.range(of: "^[A-Fa-f0-9]{24}$", options: .regularExpression) != nil else { return nil }
             postID = parts.last!.lowercased(); value.host = "www.xiaohongshu.com"
             value.path = "/explore/\(postID)"
+        case "youtube":
+            if host == "youtu.be" {
+                guard parts.count == 1,
+                      parts[0].range(of: "^[A-Za-z0-9_-]{6,32}$", options: .regularExpression) != nil else { return nil }
+                postID = parts[0]
+                value.host = "www.youtube.com"
+                value.path = "/watch"
+                canonicalQueryItems = [URLQueryItem(name: "v", value: postID)]
+            } else if ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) {
+                if parts.count == 2, parts[0] == "shorts",
+                   parts[1].range(of: "^[A-Za-z0-9_-]{6,32}$", options: .regularExpression) != nil {
+                    postID = parts[1]
+                    value.host = "www.youtube.com"
+                    value.path = "/shorts/\(postID)"
+                } else if parts == ["watch"],
+                          let videoID = value.queryItems?.first(where: { $0.name == "v" })?.value,
+                          videoID.range(of: "^[A-Za-z0-9_-]{6,32}$", options: .regularExpression) != nil {
+                    postID = videoID
+                    value.host = "www.youtube.com"
+                    value.path = "/watch"
+                    canonicalQueryItems = [URLQueryItem(name: "v", value: postID)]
+                } else {
+                    return nil
+                }
+            } else {
+                return nil
+            }
+        case "tiktok":
+            guard ["tiktok.com", "www.tiktok.com", "m.tiktok.com"].contains(host),
+                  parts.count == 3,
+                  parts[0].range(of: "^@[A-Za-z0-9_.]{1,100}$", options: .regularExpression) != nil,
+                  ["video", "photo"].contains(parts[1]),
+                  parts[2].range(of: "^[0-9]{1,32}$", options: .regularExpression) != nil else { return nil }
+            postID = parts[2]
+            value.host = "www.tiktok.com"
+            value.path = "/\(parts[0])/\(parts[1])/\(postID)"
+        case "douyin":
+            guard ["douyin.com", "www.douyin.com", "iesdouyin.com", "www.iesdouyin.com"].contains(host) else { return nil }
+            let kind: String
+            if parts.count == 2, ["video", "note"].contains(parts[0]) {
+                kind = parts[0]; postID = parts[1]
+            } else if parts.count == 3, parts[0] == "share", ["video", "note"].contains(parts[1]) {
+                kind = parts[1]; postID = parts[2]
+            } else {
+                return nil
+            }
+            guard postID.range(of: "^[0-9]{1,32}$", options: .regularExpression) != nil else { return nil }
+            value.host = "www.douyin.com"
+            value.path = "/\(kind)/\(postID)"
+        case "x":
+            guard ["x.com", "www.x.com", "twitter.com", "www.twitter.com"].contains(host),
+                  parts.count == 3,
+                  parts[0].range(of: "^[A-Za-z0-9_]{1,50}$", options: .regularExpression) != nil,
+                  parts[1] == "status",
+                  parts[2].range(of: "^[0-9]{1,32}$", options: .regularExpression) != nil else { return nil }
+            postID = parts[2]
+            value.host = "x.com"
+            value.path = "/\(parts[0])/status/\(postID)"
+        default:
+            return nil
         }
         guard postID.range(of: "^[A-Za-z0-9_-]{1,100}$", options: .regularExpression) != nil else { return nil }
-        value.scheme = "https"; value.port = nil; value.query = nil; value.fragment = nil
+        value.scheme = "https"; value.port = nil; value.queryItems = canonicalQueryItems; value.fragment = nil
         guard let url = value.url else { return nil }
         return (url, postID)
     }

@@ -413,6 +413,7 @@ struct LivePlanningMapRoot: View {
         .sheet(isPresented: $assistantPresented, onDismiss: finishAssistantDismissal) {
             LiveGroundedAssistantSheet(
                 places: mapVM.places,
+                activeCity: cityFilter,
                 onOpenPlace: { place in
                     pendingAssistantPlaceID = place.id
                     assistantPresented = false

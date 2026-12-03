@@ -9,7 +9,7 @@ enum LiveMapOrigin: Equatable, Hashable {
 /// Cross-platform source filter for Tab 3 (Explore / Map).
 /// Keeps confirmed `.saved` pins and unconfirmed `.publicPost` pins in separate origin lanes.
 enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
-    case saved, all, friends, threads, instagram, xiaohongshu
+    case saved, all, friends, threads, instagram, xiaohongshu, youtube, tiktok, douyin, x
     var id: String { rawValue }
     var isSocialPlatform: Bool { socialPlatformKey != nil }
 
@@ -18,6 +18,10 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
         case .threads: "threads"
         case .instagram: "instagram"
         case .xiaohongshu: "xiaohongshu"
+        case .youtube: "youtube"
+        case .tiktok: "tiktok"
+        case .douyin: "douyin"
+        case .x: "x"
         case .saved, .all, .friends: nil
         }
     }
@@ -27,13 +31,14 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
     }
 
     var symbol: String {
+        if let key = socialPlatformKey {
+            return Self.symbol(for: key)
+        }
         switch self {
-        case .saved: "bookmark.fill"
-        case .all: "globe.asia.australia"
-        case .friends: "person.2.fill"
-        case .threads: "at"
-        case .instagram: "camera"
-        case .xiaohongshu: "book.pages"
+        case .saved: return "bookmark.fill"
+        case .all: return "globe.asia.australia"
+        case .friends: return "person.2.fill"
+        default: return "link"
         }
     }
 
@@ -49,6 +54,11 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
         case (.instagram, _): "Instagram"
         case (.xiaohongshu, .english): "Xiaohongshu"
         case (.xiaohongshu, .traditionalChinese): "小紅書"
+        case (.youtube, _): "YouTube"
+        case (.tiktok, _): "TikTok"
+        case (.douyin, .english): "Douyin"
+        case (.douyin, .traditionalChinese): "抖音"
+        case (.x, _): "X"
         }
     }
 
@@ -57,6 +67,10 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
         case "threads": "Threads"
         case "instagram": "IG"
         case "xiaohongshu": language == .english ? "XHS" : "小紅書"
+        case "youtube": "YouTube"
+        case "tiktok": "TikTok"
+        case "douyin": language == .english ? "Douyin" : "抖音"
+        case "x", "twitter": "X"
         default: platformRaw
         }
     }
@@ -66,7 +80,30 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
         case "threads": "at"
         case "instagram": "camera"
         case "xiaohongshu": "book.pages"
+        case "youtube": "play.rectangle"
+        case "tiktok", "douyin": "music.note"
+        case "x", "twitter": "bubble.left"
         default: "link"
+        }
+    }
+
+    private static func hostMatches(_ host: String, domains: [String]) -> Bool {
+        domains.contains { host == $0 || host.hasSuffix(".\($0)") }
+    }
+
+    private static func savedSourceURLMatches(_ rawURL: String?, platformKey: String) -> Bool {
+        guard let rawURL,
+              let host = URLComponents(string: rawURL)?.host?.lowercased(),
+              !host.isEmpty else { return false }
+        switch platformKey {
+        case "threads": return hostMatches(host, domains: ["threads.com", "threads.net"])
+        case "instagram": return hostMatches(host, domains: ["instagram.com"])
+        case "xiaohongshu": return hostMatches(host, domains: ["xiaohongshu.com", "xhslink.com"])
+        case "youtube": return hostMatches(host, domains: ["youtube.com", "youtu.be"])
+        case "tiktok": return hostMatches(host, domains: ["tiktok.com"])
+        case "douyin": return hostMatches(host, domains: ["douyin.com", "iesdouyin.com"])
+        case "x": return hostMatches(host, domains: ["x.com", "twitter.com"])
+        default: return false
         }
     }
 
@@ -75,14 +112,19 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
         case .all: return true
         case .saved: return pin.origin == .saved || pin.origin == .search
         case .friends: return pin.origin == .shared || pin.origin == .search
-        case .threads, .instagram, .xiaohongshu:
-            guard let key = socialPlatformKey, let platform = sourcePlatform else { return true }
+        case .threads, .instagram, .xiaohongshu, .youtube, .tiktok, .douyin, .x:
+            guard let key = socialPlatformKey else { return true }
             switch pin.origin {
             case .publicPost:
-                return pin.publicSourcePlatforms.isEmpty
-                    ? pin.publicSourcePlatform == platform
-                    : pin.publicSourcePlatforms.contains(key)
-            case .saved: return pin.place.sourcePlatform == platform
+                if !pin.publicSourcePlatforms.isEmpty {
+                    return pin.publicSourcePlatforms.contains(key)
+                }
+                return sourcePlatform.map { pin.publicSourcePlatform == $0 } ?? false
+            case .saved:
+                if let platform = sourcePlatform, pin.place.sourcePlatform == platform {
+                    return true
+                }
+                return Self.savedSourceURLMatches(pin.place.sourceUrl, platformKey: key)
             case .shared: return false
             case .search: return true
             }
@@ -117,7 +159,7 @@ struct LiveExploreSourceState: Equatable {
             savedOnly = false; showsFriends = false; broadenActiveList = false
         case .friends:
             showsFriends = true; broadenActiveList = false
-        case .threads, .instagram, .xiaohongshu:
+        case .threads, .instagram, .xiaohongshu, .youtube, .tiktok, .douyin, .x:
             savedOnly = false; showsFriends = false; broadenActiveList = false
         }
     }

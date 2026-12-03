@@ -1,6 +1,9 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
 import MapKit
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum LiveCityFilter: String, CaseIterable, Identifiable, Equatable {
     case all
@@ -1385,14 +1388,206 @@ struct LiveGroundedPlaceAssistant {
     }
 }
 
-/// Detached far-right AI assistant sheet: strictly grounded in the user's real saved places.
+/// Grounded driver/taxi card strictly bound to a real saved `Place`.
+struct LiveGroundedTaxiCard: Equatable {
+    let place: Place
+    let localName: String
+    let localAddress: String
+}
+
+/// Sanitized, strictly grounded reply rendered by `LiveGroundedAssistantSheet`.
+struct LiveGroundedAssistantReply: Equatable {
+    enum Source: Equatable {
+        case gemini
+        case backendFallback
+        case localFallback
+    }
+
+    let query: String
+    let answer: String
+    let matches: [Place]
+    let detectedURL: String?
+    let taxiCard: LiveGroundedTaxiCard?
+    let source: Source
+}
+
+/// Pure request builder, defense-in-depth sanitizer, and resilient resolver for `POST /v0/assistant/query`.
+enum LiveGroundedAssistantClient {
+    static let maxQueryLength = 600
+    static let maxPlaces = 200
+    static let maxReturnedMatches = 12
+
+    static func buildRequest(
+        query: String,
+        places: [Place],
+        language: AppLanguage,
+        activeCity: LiveCityFilter
+    ) -> SaveAssistantQueryRequest? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let boundedQuery = String(trimmed.prefix(maxQueryLength))
+        let locale = language == .english ? "en" : "zh-Hant"
+        let cityName: String? = activeCity == .all ? nil : activeCity.displayName(language: .english)
+
+        let prioritized = places.sorted { lhs, rhs in
+            if activeCity != .all {
+                let lMatch = activeCity.matches(place: lhs)
+                let rMatch = activeCity.matches(place: rhs)
+                if lMatch != rMatch { return lMatch }
+            }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+
+        let inputs: [SaveAssistantPlaceInput] = prioritized.lazy.compactMap { place -> SaveAssistantPlaceInput? in
+            let cleanName = String(place.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+            guard !cleanName.isEmpty else { return nil }
+            let trimmedAddress = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanAddress = trimmedAddress.isEmpty ? nil : String(trimmedAddress.prefix(240))
+            let coord = place.hasValidCoordinate ? place.coordinate : nil
+            let detectedCity = LiveCityFilter.detect(address: place.address, coordinate: coord)?.displayName(language: .english)
+            let trimmedNote = place.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let cleanNote = trimmedNote.isEmpty ? nil : String(trimmedNote.prefix(240))
+            return SaveAssistantPlaceInput(
+                id: place.id.uuidString,
+                name: cleanName,
+                address: cleanAddress,
+                city: detectedCity,
+                category: place.category.rawValue,
+                status: place.status == .visited ? "visited" : "want_to_go",
+                note: cleanNote
+            )
+        }.prefix(maxPlaces).map { $0 }
+
+        return SaveAssistantQueryRequest(
+            query: boundedQuery,
+            locale: locale,
+            city: cityName,
+            places: inputs
+        )
+    }
+
+    static func validatedURL(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 2_048,
+              let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              components.user == nil, components.password == nil,
+              let host = components.host, !host.isEmpty,
+              let url = components.url else { return nil }
+        return url.absoluteString
+    }
+
+    /// Defense-in-depth grounding: drops any `matchedPlaceId` or `taxiCard.placeId`
+    /// not present in the user's real `places` array, deduplicates, and bounds output.
+    static func sanitize(
+        response: SaveAssistantQueryResponse,
+        against places: [Place],
+        language: AppLanguage,
+        fallback: LiveGroundedPlaceAssistant.Result
+    ) -> LiveGroundedAssistantReply {
+        let placesByID = Dictionary(
+            places.map { ($0.id.uuidString.lowercased(), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var seen = Set<UUID>()
+        var groundedMatches: [Place] = []
+        groundedMatches.reserveCapacity(min(response.matchedPlaceIds.count, maxReturnedMatches))
+        for rawID in response.matchedPlaceIds {
+            let key = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard let place = placesByID[key], seen.insert(place.id).inserted else { continue }
+            groundedMatches.append(place)
+            if groundedMatches.count >= maxReturnedMatches { break }
+        }
+
+        let groundedTaxiCard: LiveGroundedTaxiCard?
+        if let card = response.taxiCard,
+           let place = placesByID[card.placeId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] {
+            let localName = String(card.localName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+            let localAddress = String(card.localAddress.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+            groundedTaxiCard = (!localName.isEmpty && !localAddress.isEmpty)
+                ? LiveGroundedTaxiCard(place: place, localName: localName, localAddress: localAddress)
+                : nil
+        } else {
+            groundedTaxiCard = nil
+        }
+
+        let cleanURL = validatedURL(response.detectedUrl)
+        let trimmedAnswer = String(response.answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxQueryLength))
+        let cleanAnswer = trimmedAnswer.isEmpty ? fallback.summary(language: language) : trimmedAnswer
+        let source: LiveGroundedAssistantReply.Source = response.mode == "gemini" ? .gemini : .backendFallback
+
+        return LiveGroundedAssistantReply(
+            query: fallback.query,
+            answer: cleanAnswer,
+            matches: groundedMatches,
+            detectedURL: cleanURL,
+            taxiCard: groundedTaxiCard,
+            source: source
+        )
+    }
+
+    static func fallbackReply(
+        from local: LiveGroundedPlaceAssistant.Result,
+        language: AppLanguage
+    ) -> LiveGroundedAssistantReply {
+        LiveGroundedAssistantReply(
+            query: local.query,
+            answer: local.summary(language: language),
+            matches: Array(local.matches.prefix(maxReturnedMatches)),
+            detectedURL: local.isLinkHandoff ? local.query : nil,
+            taxiCard: nil,
+            source: .localFallback
+        )
+    }
+
+    static func resolve(
+        query: String,
+        places: [Place],
+        language: AppLanguage,
+        activeCity: LiveCityFilter,
+        remote: (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse
+    ) async throws -> LiveGroundedAssistantReply {
+        let local = LiveGroundedPlaceAssistant.evaluate(query: query, in: places)
+        guard let request = buildRequest(query: query, places: places, language: language, activeCity: activeCity) else {
+            return fallbackReply(from: local, language: language)
+        }
+        do {
+            let response = try await remote(request)
+            try Task.checkCancellation()
+            return sanitize(response: response, against: places, language: language, fallback: local)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return fallbackReply(from: local, language: language)
+        }
+    }
+}
+
+/// Detached far-right AI assistant sheet: calls live `POST /v0/assistant/query` (Gemini)
+/// with instant local preview and seamless offline/timeout fallback, strictly grounded in real saved places.
 @MainActor
 struct LiveGroundedAssistantSheet: View {
     let places: [Place]
+    var activeCity: LiveCityFilter = .all
     let onOpenPlace: (Place) -> Void
     let onCapture: (String?) -> Void
     let onClose: () -> Void
+    var remoteQuery: @Sendable (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse = { request in
+        try await SupabaseService.shared.queryAssistant(request)
+    }
+
     @State private var prompt = ""
+    @State private var activeQueryText: String?
+    @State private var remoteReply: LiveGroundedAssistantReply?
+    @State private var isQuerying = false
+    @State private var queryRevision: UInt64 = 0
+    @State private var inFlightTask: Task<Void, Never>?
+    @State private var copiedTaxiAddress = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
     @FocusState private var inputFocused: Bool
     @Environment(\.appLanguageSettings) private var language
 
@@ -1400,12 +1595,13 @@ struct LiveGroundedAssistantSheet: View {
         ("Taipei want to go", "台北想去"),
         ("Shanghai food", "上海美食"),
         ("Unvisited cafes", "還沒去過的咖啡"),
-        ("Visited favorites", "去過的地點")
+        ("Taxi card for my next stop", "司機地址卡")
     ]
 
     var body: some View {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let evaluation = trimmed.isEmpty ? nil : LiveGroundedPlaceAssistant.evaluate(query: trimmed, in: places)
+        let activeReply = (remoteReply?.query == trimmed) ? remoteReply : nil
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
@@ -1423,7 +1619,7 @@ struct LiveGroundedAssistantSheet: View {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 8)], alignment: .leading, spacing: 8) {
                                 ForEach(Self.starterPrompts, id: \.en) { chip in
                                     let label = copy(chip.en, chip.zh)
-                                    Button { prompt = label } label: {
+                                    Button { submitQuery(label) } label: {
                                         Text(label).font(.subheadline.weight(.medium))
                                             .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                                             .foregroundStyle(EditsPalette.ink)
@@ -1437,16 +1633,42 @@ struct LiveGroundedAssistantSheet: View {
                                               icon: "link.badge.plus", action: { onCapture(nil) })
                                 .accessibilityIdentifier("live.ai.capture")
                         } else if let evaluation {
-                            Text(evaluation.summary(language: language.language))
-                                .font(.subheadline.weight(.semibold)).accessibilityIdentifier("live.ai.summary")
-                            if evaluation.isLinkHandoff {
-                                Button(action: { onCapture(evaluation.query) }) {
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(activeReply?.answer ?? evaluation.summary(language: language.language))
+                                    .font(.subheadline.weight(.semibold))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("live.ai.summary")
+                                Spacer(minLength: 4)
+                                if isQuerying {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .accessibilityIdentifier("live.ai.loading")
+                                } else if let source = activeReply?.source {
+                                    Text(sourceBadge(for: source))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.muted)
+                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(EditsPalette.card, in: Capsule())
+                                        .accessibilityIdentifier("live.ai.sourceBadge")
+                                }
+                            }
+
+                            if let taxiCard = activeReply?.taxiCard {
+                                driverTaxiCard(taxiCard)
+                            }
+
+                            let handoffURL = activeReply?.detectedURL ?? (evaluation.isLinkHandoff ? evaluation.query : nil)
+                            if let handoffURL {
+                                Button(action: { onCapture(handoffURL) }) {
                                     Label(copy("Open Add Clue to review link", "前往新增線索並確認連結"), systemImage: "plus.circle.fill")
                                         .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 46)
                                         .foregroundStyle(.white).background(EditsPalette.ink, in: Capsule())
                                 }.buttonStyle(.plain).savvyPressFeedback(prominent: true).accessibilityIdentifier("live.ai.handoffCapture")
-                            } else {
-                                ForEach(evaluation.matches) { place in
+                            }
+
+                            let displayedMatches = activeReply?.matches ?? evaluation.matches
+                            if !displayedMatches.isEmpty {
+                                ForEach(displayedMatches) { place in
                                     LiveActionRowCard(title: place.name, subtitle: place.address,
                                                       badge: place.status == .visited ? copy("Visited", "去過") : copy("Want to go", "想去"),
                                                       icon: place.category.iconName) { onOpenPlace(place) }
@@ -1457,15 +1679,32 @@ struct LiveGroundedAssistantSheet: View {
                     }.padding(20)
                 }.scrollDismissesKeyboard(.interactively)
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Image(systemName: "sparkles").font(.system(size: 15, weight: .medium)).foregroundStyle(EditsPalette.ink).accessibilityHidden(true)
                     TextField(copy("Ask about your saved places or paste a link…", "問你的收藏地點，或貼上連結…"), text: $prompt)
                         .font(.subheadline).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .focused($inputFocused).submitLabel(.search).accessibilityIdentifier("live.ai.input").savvyInputFeedback()
+                        .focused($inputFocused).submitLabel(.search)
+                        .onSubmit { submitQuery() }
+                        .accessibilityIdentifier("live.ai.input").savvyInputFeedback()
                     if !prompt.isEmpty {
-                        Button { prompt = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(EditsPalette.muted).frame(width: 34, height: 34)
+                        Button {
+                            cancelPendingQuery()
+                            prompt = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(EditsPalette.muted).frame(width: 30, height: 30)
                         }.buttonStyle(.plain).accessibilityLabel(copy("Clear", "清除"))
+
+                        Button { submitQuery() } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(EditsPalette.ink, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isQuerying)
+                        .accessibilityLabel(copy("Ask Savvy AI", "詢問 Savvy AI"))
+                        .accessibilityIdentifier("live.ai.submit")
                     }
                 }
                 .padding(.horizontal, 14).frame(minHeight: 44)
@@ -1482,7 +1721,161 @@ struct LiveGroundedAssistantSheet: View {
             }
         }
         .tint(EditsPalette.ink).foregroundStyle(EditsPalette.ink)
+        .onChange(of: prompt) { _, newValue in
+            let nextTrimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if nextTrimmed != activeQueryText {
+                cancelPendingQuery()
+            }
+        }
+        .onDisappear {
+            cancelPendingQuery()
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
+        }
         .accessibilityElement(children: .contain).accessibilityIdentifier("live.ai.sheet")
+    }
+
+    private func driverTaxiCard(_ card: LiveGroundedTaxiCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "car.fill")
+                    .font(.caption.weight(.semibold))
+                Text(copy("TAXI / DRIVER CARD", "司機地址卡"))
+                    .font(.caption.weight(.semibold))
+                    .tracking(0.6)
+                Spacer()
+            }
+            .foregroundStyle(EditsPalette.muted)
+
+            Text(card.localName)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(EditsPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(card.localAddress)
+                .font(.body.weight(.medium))
+                .foregroundStyle(EditsPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    copyTaxiAddress(card.localAddress)
+                } label: {
+                    Label(
+                        copiedTaxiAddress
+                            ? copy("Copied address", "已複製地址")
+                            : copy("Copy address", "複製地址"),
+                        systemImage: copiedTaxiAddress ? "checkmark" : "doc.on.doc"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .foregroundStyle(.white)
+                    .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityIdentifier("live.ai.taxiCard.copy")
+
+                Button {
+                    onOpenPlace(card.place)
+                } label: {
+                    Text(copy("Open", "查看"))
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 42)
+                        .foregroundStyle(EditsPalette.ink)
+                        .background(EditsPalette.card, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityIdentifier("live.ai.taxiCard.open")
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(EditsPalette.ink, lineWidth: 1.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.ai.taxiCard")
+    }
+
+    private func submitQuery(_ overrideText: String? = nil) {
+        if let overrideText {
+            prompt = overrideText
+        }
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        inputFocused = false
+        inFlightTask?.cancel()
+        queryRevision &+= 1
+        let ticket = queryRevision
+        activeQueryText = trimmed
+        isQuerying = true
+        copiedTaxiAddress = false
+        remoteReply = nil
+
+        let snapshotPlaces = places
+        let snapshotCity = activeCity
+        let snapshotLanguage = language.language
+        let remote = remoteQuery
+
+        inFlightTask = Task { @MainActor in
+            do {
+                let resolved = try await LiveGroundedAssistantClient.resolve(
+                    query: trimmed,
+                    places: snapshotPlaces,
+                    language: snapshotLanguage,
+                    activeCity: snapshotCity,
+                    remote: remote
+                )
+                guard !Task.isCancelled, queryRevision == ticket else { return }
+                remoteReply = resolved
+                isQuerying = false
+            } catch is CancellationError {
+                if queryRevision == ticket { isQuerying = false }
+            } catch {
+                guard queryRevision == ticket else { return }
+                let local = LiveGroundedPlaceAssistant.evaluate(query: trimmed, in: snapshotPlaces)
+                remoteReply = LiveGroundedAssistantClient.fallbackReply(from: local, language: snapshotLanguage)
+                isQuerying = false
+            }
+        }
+    }
+
+    private func cancelPendingQuery() {
+        inFlightTask?.cancel()
+        inFlightTask = nil
+        queryRevision &+= 1
+        activeQueryText = nil
+        isQuerying = false
+        remoteReply = nil
+        copiedTaxiAddress = false
+    }
+
+    private func copyTaxiAddress(_ address: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = address
+        #endif
+        copiedTaxiAddress = true
+        copyFeedbackTask?.cancel()
+        copyFeedbackTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            copiedTaxiAddress = false
+        }
+    }
+
+    private func sourceBadge(for source: LiveGroundedAssistantReply.Source) -> String {
+        switch source {
+        case .gemini:
+            return "Gemini"
+        case .backendFallback, .localFallback:
+            return copy("On-device", "本機")
+        }
     }
 
     private func copy(_ english: String, _ chinese: String) -> String {

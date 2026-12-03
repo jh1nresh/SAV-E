@@ -45,7 +45,16 @@ struct LivePublicDiscoverySummary: View {
     }
 
     static func platformName(_ platform: String) -> String {
-        switch platform { case "instagram": "Instagram"; case "threads": "Threads"; case "xiaohongshu": "小紅書"; default: platform }
+        switch platform.lowercased() {
+        case "instagram": "Instagram"
+        case "threads": "Threads"
+        case "xiaohongshu": "小紅書"
+        case "youtube": "YouTube"
+        case "tiktok": "TikTok"
+        case "douyin": "抖音"
+        case "x", "twitter": "X"
+        default: platform
+        }
     }
     private func copy(_ english: String, _ chinese: String) -> String { language.localized(english: english, traditionalChinese: chinese) }
 }

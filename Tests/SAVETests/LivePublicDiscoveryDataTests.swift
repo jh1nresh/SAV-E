@@ -509,8 +509,57 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         XCTAssertEqual(validated.posts.map(\.id), ["threads:ShanghaiEdge"])
 
         let snapshot = try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: rawPage))
-        let snapshotPage = try snapshot.page(viewport: tightWGSViewport, venue: nil, cursor: nil, limit: 20, at: now)
+        let snapshotPage = try snapshot.page(viewport: tightWGSViewport, cursor: nil, venue: nil, at: now)
         XCTAssertEqual(snapshotPage.posts.map(\.id), ["threads:ShanghaiEdge"])
+    }
+
+    func testAllSevenPlatformsCanonicalSourcesAndCoverageValidation() throws {
+        let sevenCoverage: [[String: Any]] = [
+            "instagram", "threads", "xiaohongshu", "youtube", "tiktok", "douyin", "x"
+        ].map { ["platform": $0, "status": "connected", "indexedPostCount": 5] as [String: Any] }
+
+        let cases: [(platform: String, id: String, rawURL: String, expectedURL: String)] = [
+            ("youtube", "dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?si=tracking", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            ("youtube", "AbCdEf12345", "https://m.youtube.com/watch?v=AbCdEf12345&feature=share", "https://www.youtube.com/watch?v=AbCdEf12345"),
+            ("youtube", "ShortVid99", "https://www.youtube.com/shorts/ShortVid99?feature=share", "https://www.youtube.com/shorts/ShortVid99"),
+            ("tiktok", "7321000000000000001", "https://m.tiktok.com/@taipei_eats/video/7321000000000000001?is_from_webapp=1", "https://www.tiktok.com/@taipei_eats/video/7321000000000000001"),
+            ("douyin", "7321000000000000002", "https://www.iesdouyin.com/share/video/7321000000000000002?region=CN", "https://www.douyin.com/video/7321000000000000002"),
+            ("x", "1850000000000000001", "https://twitter.com/foodie_tw/status/1850000000000000001?s=20", "https://x.com/foodie_tw/status/1850000000000000001")
+        ]
+
+        for entry in cases {
+            let row = post(overrides: [
+                "id": "\(entry.platform):\(entry.id)",
+                "platform": entry.platform,
+                "sourceURL": entry.rawURL
+            ])
+            let validated = try decode(page(posts: [row], overrides: ["coverage": sevenCoverage])).validated(at: now)
+            XCTAssertEqual(validated.posts.first?.sourceURL, entry.expectedURL)
+            XCTAssertEqual(validated.posts.first?.sourceLink?.absoluteString, entry.expectedURL)
+        }
+
+        // Secret query tokens, spoofed hosts, and unrecognized platforms must fail closed.
+        for bad: (String, String, String) in [
+            ("youtube", "dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?api_key=secret"),
+            ("youtube", "dQw4w9WgXcQ", "https://youtube.com.evil.invalid/watch?v=dQw4w9WgXcQ"),
+            ("tiktok", "7321000000000000001", "https://www.tiktok.com/@taipei_eats"),
+            ("douyin", "7321000000000000002", "https://v.douyin.com/shortlink"),
+            ("x", "1850000000000000001", "https://x.com/foodie_tw/status/1850000000000000001?token=leak")
+        ] {
+            let row = post(overrides: ["id": "\(bad.0):\(bad.1)", "platform": bad.0, "sourceURL": bad.2])
+            XCTAssertThrowsError(try decode(page(posts: [row], overrides: ["coverage": sevenCoverage])).validated(at: now), bad.2)
+        }
+
+        var unknownCoverage = sevenCoverage
+        unknownCoverage.append(["platform": "facebook", "status": "connected", "indexedPostCount": 0])
+        XCTAssertThrowsError(try decode(page(posts: [], overrides: ["coverage": unknownCoverage])).validated(at: now))
+
+        // Official cover CDNs for the new platforms are allowed only for their matching platform.
+        XCTAssertNotNil(LivePublicDiscoveryCover.validatedURL("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", platform: "youtube"))
+        XCTAssertNil(LivePublicDiscoveryCover.validatedURL("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", platform: "threads"))
+        XCTAssertNotNil(LivePublicDiscoveryCover.validatedURL("https://p16-sign-va.tiktokcdn.com/thumb.jpeg", platform: "tiktok"))
+        XCTAssertNotNil(LivePublicDiscoveryCover.validatedURL("https://p3-sign.douyinpic.com/thumb.jpeg", platform: "douyin"))
+        XCTAssertNotNil(LivePublicDiscoveryCover.validatedURL("https://pbs.twimg.com/media/FixturePhoto.jpg", platform: "x"))
     }
 
     private func page(posts: [[String: Any]]? = nil, overrides: [String: Any] = [:]) -> [String: Any] {
