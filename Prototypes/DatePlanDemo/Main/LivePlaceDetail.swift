@@ -27,6 +27,7 @@ struct LivePlaceDetail: View {
     @State private var nativeCardPresented = false
     @State private var reloadGeneration = 0
     @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
+    @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
     @State private var isHydratingCover = false
     @State private var galleryWidth: CGFloat = GooglePlacesPhotoSourceMarkMetrics.typicalContainerWidth
 
@@ -393,7 +394,13 @@ struct LivePlaceDetail: View {
     }
 
     private var galleryItems: [LivePlaceDetailGallery.PhotoItem] {
-        LivePlaceDetailGallery.resolveItems(for: pin.place, hydrated: hydratedCover)
+        let cachedSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
+        let cachedExtras = LivePlaceDetailGallery.extraPhotoInputs(from: cachedSet.urls)
+        return LivePlaceDetailGallery.resolveItems(
+            for: pin.place,
+            hydrated: hydratedCover,
+            extraPhotoURLs: hydratedExtraPhotos + cachedExtras
+        )
     }
 
     @ViewBuilder private var businessPhotos: some View {
@@ -514,21 +521,27 @@ struct LivePlaceDetail: View {
         }
         .readingGooglePhotoContainerWidth($galleryWidth)
         .task(id: pin.place.id) {
-            guard displayedPhoto == .missing else {
-                hydratedCover = nil
+            let initialSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
+            hydratedExtraPhotos = LivePlaceDetailGallery.extraPhotoInputs(from: initialSet.urls)
+            hydratedCover = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id)
+
+            let existingCount = LivePlaceDetailGallery.resolveItems(
+                for: pin.place,
+                hydrated: hydratedCover,
+                extraPhotoURLs: hydratedExtraPhotos
+            ).count
+            if existingCount >= 2 {
                 isHydratingCover = false
                 return
             }
-            if let cached = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id) {
-                hydratedCover = cached
-                isHydratingCover = false
-                return
-            }
-            isHydratingCover = true
-            let result = await LiveSavedPlacePhotoHydrator.shared.hydrate(pin.place)
+
+            isHydratingCover = existingCount == 0
+            _ = await LiveSavedPlacePhotoHydrator.shared.resolveIfNeeded(for: pin.place)
             guard !Task.isCancelled else { return }
+            let updatedSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
+            hydratedExtraPhotos = LivePlaceDetailGallery.extraPhotoInputs(from: updatedSet.urls)
+            hydratedCover = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id)
             isHydratingCover = false
-            hydratedCover = result
         }
     }
 
@@ -549,7 +562,11 @@ struct LivePlaceDetail: View {
                         image.resizable().scaledToFill()
                     case .failure:
                         if let proxied = LivePlaceDetailGallery.proxyFallbackURL(for: item) {
-                            LivePlaceDetailProxiedTile(url: proxied, category: pin.place.category)
+                            LiveAuthenticatedPhotoView(
+                                url: proxied,
+                                fallbackCategory: pin.place.category,
+                                accessibilityLabelText: copy("Place photo", "地點照片")
+                            )
                         } else {
                             galleryPlaceholder
                         }
@@ -558,7 +575,11 @@ struct LivePlaceDetail: View {
                     }
                 }
             case .proxied(let url):
-                LivePlaceDetailProxiedTile(url: url, category: pin.place.category)
+                LiveAuthenticatedPhotoView(
+                    url: url,
+                    fallbackCategory: pin.place.category,
+                    accessibilityLabelText: copy("Place photo", "地點照片")
+                )
             }
         }
         .frame(width: width, height: height)
@@ -885,6 +906,17 @@ enum LivePlaceDetailGallery {
 
     static let maxGalleryPhotos = 6
 
+    static func extraPhotoInputs(
+        from urls: [URL],
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> [(url: URL, requiresGoogleAttribution: Bool)] {
+        urls.map { url in
+            let isGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url)
+                || LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL)
+            return (url: url, requiresGoogleAttribution: isGoogle)
+        }
+    }
+
     static func proxyFallbackURL(
         for item: PhotoItem,
         apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
@@ -938,10 +970,23 @@ enum LivePlaceDetailGallery {
         }
 
         for extra in extraPhotoURLs {
+            let trimmed = extra.url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != sourceImage,
+                  extra.url.scheme?.lowercased() == "https",
+                  let host = extra.url.host, !host.isEmpty,
+                  extra.url.user == nil, extra.url.password == nil else { continue }
             let isProxy = LiveRailwayPlacePhotoClient.isProxyPhotoURL(extra.url, apiBaseURL: apiBaseURL)
-            let needsGoogle = extra.requiresGoogleAttribution || isProxy || GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(extra.url)
+            let isDirectGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(extra.url)
+            let needsGoogle = extra.requiresGoogleAttribution || isProxy || isDirectGoogle
             if needsGoogle {
                 guard allowsGooglePhotos else { continue }
+                if isDirectGoogle {
+                    let canDirect = hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: extra.url) != nil)
+                    if !canDirect, let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: extra.url, apiBaseURL: apiBaseURL) {
+                        append(PhotoItem(id: proxied.absoluteString, kind: .proxied(proxied), requiresGoogleAttribution: true))
+                        continue
+                    }
+                }
                 append(PhotoItem(id: extra.url.absoluteString,
                                  kind: isProxy ? .proxied(extra.url) : .remote(extra.url),
                                  requiresGoogleAttribution: true))
@@ -975,39 +1020,6 @@ enum LivePlaceDetailGallery {
         }
 
         return items
-    }
-}
-
-@MainActor
-private struct LivePlaceDetailProxiedTile: View {
-    let url: URL
-    let category: PlaceCategory
-    @State private var image: UIImage?
-    @State private var loadedURL: URL?
-
-    var body: some View {
-        Group {
-            if let image, loadedURL == url {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Image(systemName: category.iconName)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(EditsPalette.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(EditsPalette.searchField)
-            }
-        }
-        .task(id: url) {
-            if let cached = LiveRailwayPlacePhotoClient.cachedProxiedImage(for: url) {
-                image = cached
-                loadedURL = url
-                return
-            }
-            let fetched = await LiveRailwayPlacePhotoClient.loadImage(from: url)
-            guard !Task.isCancelled else { return }
-            image = fetched
-            loadedURL = url
-        }
     }
 }
 #endif

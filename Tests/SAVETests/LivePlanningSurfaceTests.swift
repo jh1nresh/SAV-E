@@ -295,6 +295,33 @@ final class LivePlanningSurfaceTests: XCTestCase {
             "Hydrated .socialImage must remain outside verified business gallery"
         )
 
+        // Hydrated resolvedPhotoSet URLs passed via extraPhotoInputs strip sourceImageUrl & file:// URLs
+        // while keeping up to 6 verified AMap + Railway-proxied Google photos with accurate per-URL attribution.
+        let hydratedURLs: [URL] = [
+            sourcePreviewURL,
+            URL(fileURLWithPath: "/tmp/bundled-duplicate.jpg"),
+            try XCTUnwrap(URL(string: "https://store.is.autonavi.com/showpic/hydrated1.jpg")),
+            try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/H1&maxWidthPx=800")),
+            try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/H2&maxWidthPx=800")),
+            try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/H3&maxWidthPx=800")),
+            try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/H4&maxWidthPx=800")),
+            try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/H5&maxWidthPx=800")),
+            try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/H6&maxWidthPx=800"))
+        ]
+        let hydratedExtras = LivePlaceDetailGallery.extraPhotoInputs(from: hydratedURLs, apiBaseURL: apiBase)
+        let hydratedGallery = LivePlaceDetailGallery.resolveItems(
+            for: sourceOnlyPlace,
+            hydrated: nil,
+            extraPhotoURLs: hydratedExtras,
+            allowsGooglePhotos: true,
+            hasDirectGoogleKey: false,
+            apiBaseURL: apiBase
+        )
+        XCTAssertEqual(hydratedGallery.count, LivePlaceDetailGallery.maxGalleryPhotos)
+        XCTAssertFalse(hydratedGallery[0].requiresGoogleAttribution, "AMap photo must not force Google attribution")
+        XCTAssertTrue(hydratedGallery.dropFirst().allSatisfy(\.requiresGoogleAttribution))
+        XCTAssertFalse(hydratedGallery.contains(where: { $0.id == sourcePreviewURL.absoluteString }))
+
         // 100-trial seeded property test verifying max-6 cap, deduplication, HTTPS/credential safety, and attribution.
         for trial in 0..<100 {
             var p = fixtures[0]
