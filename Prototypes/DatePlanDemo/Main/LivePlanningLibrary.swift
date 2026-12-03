@@ -113,6 +113,18 @@ enum LiveCityFilter: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
+/// Crisp monochrome Edits-inspired design tokens for the active Phone Preview shell.
+enum EditsPalette {
+    static let canvas = Color.white
+    static let card = Color(hex: "F5F5F7")
+    static let tile = Color(hex: "F3F3F6")
+    static let searchField = Color(hex: "F2F2F5")
+    static let activePill = Color(hex: "EBEBEF")
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "66666B")
+    static let hairline = Color.black.opacity(0.06)
+}
+
 @MainActor
 struct LivePlanningLibraryView: View {
     let places: [Place]
@@ -127,18 +139,29 @@ struct LivePlanningLibraryView: View {
     let category: PlaceCategory?
     let city: LiveCityFilter
     let status: PlaceStatus?
+    let onSelectCategory: ((PlaceCategory?) -> Void)?
+    let onSelectStatus: ((PlaceStatus?) -> Void)?
+    let onClearCity: (() -> Void)?
     let onClearFilters: (() -> Void)?
     let reviewOnly: Bool
+    let isActive: Bool
+    let isSearchBarVisible: Bool
+    let onDismissSearch: (() -> Void)?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
          onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil,
-         reviewOnly: Bool = false, category: PlaceCategory? = nil,
+         reviewOnly: Bool = false, isActive: Bool = true, isSearchBarVisible: Bool = true,
+         onDismissSearch: (() -> Void)? = nil, category: PlaceCategory? = nil,
          city: LiveCityFilter = .all, status: PlaceStatus? = nil,
+         onSelectCategory: ((PlaceCategory?) -> Void)? = nil,
+         onSelectStatus: ((PlaceStatus?) -> Void)? = nil,
+         onClearCity: (() -> Void)? = nil,
          onClearFilters: (() -> Void)? = nil) {
         self.places = places
         self.isLoading = isLoading
@@ -152,16 +175,25 @@ struct LivePlanningLibraryView: View {
         self.category = category
         self.city = city
         self.status = status
+        self.onSelectCategory = onSelectCategory
+        self.onSelectStatus = onSelectStatus
+        self.onClearCity = onClearCity
         self.onClearFilters = onClearFilters
         self.reviewOnly = reviewOnly
+        self.isActive = isActive
+        self.isSearchBarVisible = isSearchBarVisible
+        self.onDismissSearch = onDismissSearch
     }
 
-    private var searchText: String { sharedQuery?.wrappedValue ?? query }
+    private var activeQueryBinding: Binding<String> { sharedQuery ?? $query }
+    private var searchText: String { activeQueryBinding.wrappedValue }
     private var hasActiveFilters: Bool { city != .all || category != nil || status != nil }
+    private var showsSearchField: Bool { reviewOnly || isSearchBarVisible || !searchText.isEmpty }
 
     private func clearSearch() {
-        if let sharedQuery { sharedQuery.wrappedValue = "" }
-        else { query = "" }
+        activeQueryBinding.wrappedValue = ""
+        searchFocused = false
+        onDismissSearch?()
     }
 
     private var review: LiveLibraryReviewProjection {
@@ -173,105 +205,197 @@ struct LivePlanningLibraryView: View {
                                                category: category, city: city, status: status)
         let pending = review
         VStack(spacing: 12) {
-            if sharedQuery == nil {
+            if showsSearchField {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(DateTheme.muted)
-                    TextField(copy("Search name or address", "搜尋名稱或地址"), text: $query,
-                              prompt: Text(copy("Search name or address", "搜尋名稱或地址"))
-                        .foregroundColor(DateTheme.muted))
-                        .font(.system(.body, design: .rounded))
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .submitLabel(.search).accessibilityIdentifier("live.library.search")
-                        .savvyInputFeedback()
-                    if !query.isEmpty {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(EditsPalette.muted)
+                        .accessibilityHidden(true)
+                    TextField(
+                        reviewOnly
+                            ? copy("Search name or address", "搜尋名稱或地址")
+                            : copy("Search saved places, city, or food…", "搜尋已收藏地點、城市或食物…"),
+                        text: activeQueryBinding,
+                        prompt: Text(reviewOnly
+                                     ? copy("Search name or address", "搜尋名稱或地址")
+                                     : copy("Search saved places, city, or food…", "搜尋已收藏地點、城市或食物…"))
+                            .foregroundColor(EditsPalette.muted)
+                    )
+                    .font(.system(size: 14))
+                    .foregroundStyle(EditsPalette.ink)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                    .accessibilityIdentifier("live.library.search")
+                    .savvyInputFeedback()
+                    if !searchText.isEmpty || onDismissSearch != nil {
                         Button(action: clearSearch) {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(DateTheme.muted)
-                                .frame(minWidth: 44, minHeight: 44)
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(EditsPalette.muted)
+                                .frame(minWidth: 34, minHeight: 34)
                         }
-                        .savvyPressFeedback().accessibilityLabel(copy("Clear search", "清除搜尋"))
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(copy("Close search", "關閉搜尋"))
                     }
                 }
-                .padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 52)
-                .modifier(LiveLibraryCard())
+                .padding(.leading, 14).padding(.trailing, 6).frame(height: 38)
+                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, reviewOnly ? 0 : 16)
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                if reviewOnly {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if reviewBatchIDs == nil {
-                                Text(copy("To review", "待確認"))
-                                    .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                                Text(copy("Check these clues before adding them to Saved.", "確認這些線索後，才會加入收藏。"))
-                                    .font(.subheadline).foregroundStyle(DateTheme.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            reviewSection(pending)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                } else {
+            if !reviewOnly, (onSelectCategory != nil || onSelectStatus != nil) {
+                savedCategoryTileRow
+            }
+
+            if reviewOnly {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if reviewBatchIDs == nil {
+                            Text(copy("To review", "待確認"))
+                                .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                            Text(copy("Check these clues before adding them to Saved.", "確認這些線索後，才會加入收藏。"))
+                                .font(.subheadline).foregroundStyle(EditsPalette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        reviewSection(pending)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
                 if isLoading {
                     ProgressView(copy("Loading saved places…", "載入收藏…"))
-                        .font(.system(.subheadline, design: .rounded)).padding(.vertical, 16)
+                        .font(.subheadline).padding(.vertical, 16)
                         .frame(maxWidth: .infinity)
                 }
                 if collection.matches.isEmpty && !isLoading {
-                    emptyState
+                    emptyState.padding(.horizontal, 16)
+                    Spacer(minLength: 0)
                 } else {
-                    gallery(collection)
+                    editsPhotoGrid(collection)
                 }
-                }
-            }.padding(.bottom, 8)
+            }
 
             if sharedQuery == nil {
                 Button(action: onCapture) {
                     Label(dynamicTypeSize.isAccessibilitySize ? copy("Add", "新增") : copy("Add from a post or screenshot", "從貼文或截圖新增"),
                           systemImage: "plus")
-                        .font(.system(.body, design: .rounded, weight: .semibold))
-                        .multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 52)
-                        .padding(.horizontal, 16).padding(.vertical, 4)
-                        .foregroundStyle(DateTheme.actionInk).background(DateTheme.action, in: Capsule())
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 48)
+                        .padding(.horizontal, 16)
+                        .foregroundStyle(.white).background(EditsPalette.ink, in: Capsule())
                 }
                 .savvyPressFeedback(prominent: true)
                 .accessibilityLabel(copy("Add from a post or screenshot", "從貼文或截圖新增"))
                 .accessibilityIdentifier("live.library.add")
             }
         }
-        .foregroundStyle(DateTheme.ink)
+        .foregroundStyle(EditsPalette.ink)
+        .onChange(of: isActive) { _, active in
+            if !active { searchFocused = false }
+        }
+        .onChange(of: isSearchBarVisible) { _, visible in
+            if visible && isActive { searchFocused = true }
+            else if !visible { searchFocused = false }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.library")
     }
 
-    private func gallery(_ collection: LiveLibraryCollection) -> some View {
-        let entries = Dictionary(collection.matches.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let items = collection.matches.map { entry -> SavedGalleryItem in
-            let source = LiveSavedPlaceCoverSource.resolve(entry.place)
-            let bundled: LiveBundledBusinessPhoto?
-            if case .business(.bundled(let local)) = source { bundled = local }
-            else { bundled = nil }
-            return SavedGalleryItem(
-                id: entry.id,
-                title: entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name,
-                regionName: entry.region?.name,
-                location: entry.location,
-                symbol: entry.place.category.iconName, photoURL: source.url,
-                aspectRatio: bundled?.aspectRatio ?? 1.08,
-                photoCredit: bundled?.credit, photoSource: bundled?.original,
-                markedVisited: entry.place.status == .visited,
-                photoKindLabel: source.isSavedSource ? copy("Saved source image", "收藏來源圖片")
-                    : source.isPostPreview ? copy("Original post preview image", "原文預覽圖片") : nil)
+    private func editsPhotoGrid(_ collection: LiveLibraryCollection) -> some View {
+        let columns = dynamicTypeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return ScrollView {
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(collection.matches) { entry in
+                    editsPhotoCard(entry)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 120)
         }
-        return SavedGalleryWall(items: items,
-            palette: SavedGalleryPalette(canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
-                                         ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
-                                         accent: SaveBrandUI.accent, pink: SaveBrandUI.soft),
-            drawsBackdrop: false, chinese: copy("en", "zh") == "zh",
-            onOpen: { id in
-                // Resolve against the current account's collection before opening.
-                if let entry = entries[id] { onOpen(entry.place) }
-            }, photo: { item in
-                if let entry = entries[item.id] { LiveSavedPlaceCover(place: entry.place) }
-            })
+        .scrollIndicators(.hidden)
+    }
+
+    private func editsPhotoCard(_ entry: LiveLibraryCollection.Entry) -> some View {
+        let title = entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name
+        let isVisited = entry.place.status == .visited
+        let coverSource = LiveSavedPlaceCoverSource.resolve(entry.place)
+        let sourceImageLabel: String? = if coverSource.isPostPreview {
+            copy("Original post preview", "原文預覽圖片")
+        } else if coverSource.isSavedSource {
+            copy("Saved source image", "收藏來源圖片")
+        } else {
+            nil
+        }
+        let accessibilitySummary = [
+            title,
+            entry.location.isEmpty ? nil : entry.location,
+            sourceImageLabel,
+            isVisited ? copy("Visited", "去過") : copy("Want to go", "想去"),
+        ].compactMap { $0 }.joined(separator: language.language == .traditionalChinese ? "，" : ", ")
+        return Button { onOpen(entry.place) } label: {
+            Color.clear
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                .overlay {
+                    LiveSavedPlaceCover(place: entry.place)
+                }
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [.clear, .black.opacity(0.18), .black.opacity(0.68)],
+                        startPoint: .center, endPoint: .bottom
+                    )
+                }
+                .overlay(alignment: .topLeading) {
+                    if let sourceImageLabel {
+                        Label(sourceImageLabel, systemImage: "link")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.56), in: Capsule())
+                            .padding(.leading, 8)
+                            .padding(.top, 8)
+                            .padding(.trailing, 40)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: isVisited ? "checkmark.circle.fill" : "bookmark.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(.black.opacity(0.42), in: Circle())
+                        .padding(8)
+                        .accessibilityHidden(true)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                            .multilineTextAlignment(.leading)
+                        if !entry.location.isEmpty {
+                            Text(entry.location)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.84))
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel(accessibilitySummary)
+        .accessibilityIdentifier("live.library.place.\(entry.id.uuidString)")
     }
 
     private func reviewSection(_ projection: LiveLibraryReviewProjection) -> some View {
@@ -282,12 +406,12 @@ struct LivePlanningLibraryView: View {
                     .accessibilityIdentifier("live.library.review.heading")
                 VStack(alignment: .leading, spacing: 4) {
                     Label(copy("This capture · review before saving", "本次線索 · 確認後才會收藏"), systemImage: "magnifyingglass")
-                        .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                        .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
                     Button(copy("Show all to review", "顯示全部待確認")) {
                         onClearReviewBatch()
                     }
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                        .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                         .accessibilityIdentifier("live.library.review.showAll")
                 }
                 .accessibilityElement(children: .contain)
@@ -295,13 +419,13 @@ struct LivePlanningLibraryView: View {
             }
             if projection.matches.isEmpty {
                 Text(isLoading ? copy("Loading clues…", "載入線索…") : reviewEmptyCopy(projection.emptyState))
-                    .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                    .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("live.library.review.empty")
                 if projection.emptyState == .noSearchMatches {
                     Button(copy("Clear search", "清除搜尋"), action: clearSearch)
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                        .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                         .accessibilityIdentifier("live.library.review.clearSearch")
                 }
             } else {
@@ -331,31 +455,98 @@ struct LivePlanningLibraryView: View {
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
             Image(systemName: places.isEmpty ? "tray" : "magnifyingglass")
-                .font(.system(.title2, design: .rounded)).foregroundStyle(DateTheme.muted)
+                .font(.system(.title2, design: .rounded)).foregroundStyle(EditsPalette.muted)
                 .accessibilityHidden(true)
             Text(places.isEmpty
                  ? copy("Your collection starts here", "從第一個收藏開始")
                  : copy("No matching saved places", "沒有符合的收藏"))
-                .font(.system(.headline, design: .rounded))
+                .font(.system(.headline, design: .rounded)).foregroundStyle(EditsPalette.ink)
             Text(places.isEmpty
                  ? copy("Add a clue from a post or screenshot, then confirm the place.", "從貼文或截圖加入線索，再確認地點。")
-                 : copy("Try another search, or tap Saved to choose a category.", "試試其他搜尋，或點下方收藏切換分類。"))
-                .font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                 : copy("Try another keyword or clear the filters above.", "試試其他關鍵字，或清除上方的篩選條件。"))
+                .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
             if !searchText.isEmpty {
                 Button(copy("Clear search", "清除搜尋"), action: clearSearch)
                     .font(.system(.body, design: .rounded, weight: .semibold))
-                    .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                    .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
             }
             if hasActiveFilters, let onClearFilters {
                 Button(copy("Clear filters", "清除篩選"), action: onClearFilters)
                     .font(.system(.body, design: .rounded, weight: .semibold))
-                    .frame(minHeight: 44).foregroundStyle(DateTheme.blue)
+                    .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                     .accessibilityIdentifier("live.library.clearFilters")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
     }
 
+
+    @ViewBuilder
+    private var savedCategoryTileRow: some View {
+        let isAllSelected = category == nil && status == nil
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                editsFilterTile(title: copy("All", "全部"),
+                                symbol: isAllSelected ? "bookmark.fill" : "bookmark",
+                                isSelected: isAllSelected,
+                                id: "live.filter.status.all") {
+                    onSelectCategory?(nil); onSelectStatus?(nil)
+                }
+                editsFilterTile(title: copy("Want", "想去"),
+                                symbol: status == .wantToGo && category == nil ? "heart.fill" : "heart",
+                                isSelected: status == .wantToGo && category == nil,
+                                id: "live.filter.status.wantToGo") {
+                    onSelectCategory?(nil); onSelectStatus?(.wantToGo)
+                }
+                editsFilterTile(title: copy("Visited", "去過"),
+                                symbol: status == .visited && category == nil ? "checkmark.circle.fill" : "checkmark.circle",
+                                isSelected: status == .visited && category == nil,
+                                id: "live.filter.status.visited") {
+                    onSelectCategory?(nil); onSelectStatus?(.visited)
+                }
+                ForEach([PlaceCategory.food, .cafe, .bar, .attraction, .shopping], id: \.self) { option in
+                    editsFilterTile(title: option.displayName(language: language.language),
+                                    symbol: option.iconName,
+                                    isSelected: category == option,
+                                    id: "live.filter.category.\(option.rawValue)") {
+                        onSelectStatus?(nil); onSelectCategory?(option)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.filter.category")
+    }
+
+    private func editsFilterTile(title: String, symbol: String, isSelected: Bool, id: String,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 76, height: 52)
+                    .background(EditsPalette.tile, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .stroke(EditsPalette.ink, lineWidth: 1.5)
+                        }
+                    }
+                Text(title)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? EditsPalette.ink : EditsPalette.muted)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier(id)
+    }
 
     private func copy(_ english: String, _ chinese: String) -> String {
         language.localized(english: english, traditionalChinese: chinese)
@@ -453,22 +644,22 @@ private struct LiveLibraryReviewRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: state.symbol).font(.system(.title3, design: .rounded))
-                .foregroundStyle(DateTheme.blue).frame(width: 44, height: 44)
-                .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
+                .foregroundStyle(EditsPalette.ink).frame(width: 44, height: 44)
+                .background(EditsPalette.activePill, in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(candidate.name.isEmpty ? language.localized(english: "Untitled clue", traditionalChinese: "未命名線索") : candidate.name)
-                    .font(.system(.headline, design: .rounded))
+                    .font(.system(.headline, design: .rounded)).foregroundStyle(EditsPalette.ink)
                 Text(state.title(language)).font(.system(.caption, design: .rounded, weight: .medium))
-                    .foregroundStyle(DateTheme.blue)
+                    .foregroundStyle(EditsPalette.muted)
                 if !candidate.address.isEmpty {
-                    Text(candidate.address).font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                    Text(candidate.address).font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
                 }
                 if let handle = SaveSourceHandle.resolved(candidate.sourceHandle) {
-                    Text(handle).font(.system(.caption, design: .rounded)).foregroundStyle(DateTheme.muted)
+                    Text(handle).font(.system(.caption, design: .rounded)).foregroundStyle(EditsPalette.muted)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
             Image(systemName: "chevron.right").font(.system(.caption, weight: .semibold))
-                .foregroundStyle(DateTheme.muted).padding(.top, 4).accessibilityHidden(true)
+                .foregroundStyle(EditsPalette.muted).padding(.top, 4).accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
         .padding(16).modifier(LiveLibraryCard()).contentShape(Rectangle())
@@ -476,99 +667,249 @@ private struct LiveLibraryReviewRow: View {
     }
 }
 
+/// Privacy-safe shareable profile summary derived strictly from real confirmed saved places.
+/// Never exports private notes, exact coordinates, source URLs, account subjects, or auth tokens.
+enum LiveProfileShareSummary {
+    static func sanitizedName(_ raw: String) -> String {
+        let collapsed = raw
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return String(collapsed.prefix(60))
+    }
+
+    static func text(places: [Place], language: AppLanguage) -> String {
+        let sorted = places.sorted {
+            $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id.uuidString < $1.id.uuidString
+        }
+        guard !sorted.isEmpty else {
+            return language == .english
+                ? "Exploring places on Savvy — come share your favorite spots with me!"
+                : "我正在 Savvy 整理我的城市地圖與收藏地點，歡迎跟我分享你的口袋名單！"
+        }
+        let cities = LiveTripCitySummary.build(from: sorted).map { $0.city.displayName(language: language) }
+        let visited = sorted.filter { $0.status == .visited }.count
+        let highlights = sorted.prefix(5).map { sanitizedName($0.name) }.filter { !$0.isEmpty }
+        var lines = [language == .english
+            ? "My Savvy Map · \(sorted.count) saved places (\(visited) visited)"
+            : "我的 Savvy 地圖 · \(sorted.count) 個已收藏地點（去過 \(visited) 間）"]
+        if !cities.isEmpty {
+            lines.append((language == .english ? "Cities: " : "城市：") + cities.joined(separator: " · "))
+        }
+        if !highlights.isEmpty {
+            lines.append(language == .english
+                ? "Highlights: \(highlights.joined(separator: ", "))"
+                : "精選地點：\(highlights.joined(separator: "、"))")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+@MainActor
+struct LiveCategoryMenuOptions: View {
+    let selected: PlaceCategory?
+    let onSelect: (PlaceCategory?) -> Void
+    @Environment(\.appLanguageSettings) private var language
+
+    var body: some View {
+        let allTitle = language.localized(english: "All categories", traditionalChinese: "全部分類")
+        Button { onSelect(nil) } label: {
+            if selected == nil { Label(allTitle, systemImage: "checkmark") } else { Text(allTitle) }
+        }
+        ForEach(PlaceCategory.allCases, id: \.self) { option in
+            let name = option.displayName(language: language.language)
+            Button { onSelect(option) } label: {
+                Label(name, systemImage: selected == option ? "checkmark" : option.iconName)
+            }
+        }
+    }
+}
+
+@MainActor
+struct LiveStatusMenuOptions: View {
+    let selected: PlaceStatus?
+    let onSelect: (PlaceStatus?) -> Void
+    @Environment(\.appLanguageSettings) private var language
+
+    var body: some View {
+        let options: [(PlaceStatus?, String, String, String)] = [
+            (nil, "All", "全部", ""),
+            (.wantToGo, "Want to go", "想去", "bookmark"),
+            (.visited, "Visited", "去過", "checkmark.circle"),
+        ]
+        ForEach(options, id: \.1) { value, en, zh, symbol in
+            let title = language.localized(english: en, traditionalChinese: zh)
+            Button { onSelect(value) } label: {
+                if selected == value { Label(title, systemImage: "checkmark") }
+                else if !symbol.isEmpty { Label(title, systemImage: symbol) }
+                else { Text(title) }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct LiveActionRowCard: View {
+    let title: String
+    let subtitle: String?
+    let badge: String?
+    let icon: String
+    let iconTint: Color
+    let iconFill: Color
+    let action: () -> Void
+
+    init(title: String, subtitle: String? = nil, badge: String? = nil,
+         icon: String, iconTint: Color = EditsPalette.ink, iconFill: Color = EditsPalette.activePill,
+         action: @escaping () -> Void) {
+        self.title = title; self.subtitle = subtitle; self.badge = badge
+        self.icon = icon; self.iconTint = iconTint; self.iconFill = iconFill; self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(iconTint)
+                    .frame(width: 40, height: 40)
+                    .background(iconFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(EditsPalette.ink).lineLimit(1)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle).font(.caption).foregroundStyle(EditsPalette.muted).lineLimit(1)
+                    }
+                    if let badge, !badge.isEmpty {
+                        Text(badge).font(.caption2.weight(.medium)).foregroundStyle(EditsPalette.ink)
+                    }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold)).foregroundStyle(EditsPalette.muted).accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(14).modifier(LiveLibraryCard()).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+    }
+}
+
 @MainActor
 struct LivePlanningPassportView: View {
     let places: [Place]
     let pendingReviewCount: Int
+    let activeTripTitle: String?
+    let activeTripShareURL: URL?
     let onOpenReviewInbox: (() -> Void)?
+    let onManageTrips: (() -> Void)?
     let onOpenLibrary: () -> Void
     let onOpenAccount: () -> Void
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(places: [Place], pendingReviewCount: Int = 0, onOpenReviewInbox: (() -> Void)? = nil,
+    init(places: [Place], pendingReviewCount: Int = 0,
+         activeTripTitle: String? = nil, activeTripShareURL: URL? = nil,
+         onOpenReviewInbox: (() -> Void)? = nil, onManageTrips: (() -> Void)? = nil,
          onOpenLibrary: @escaping () -> Void, onOpenAccount: @escaping () -> Void) {
-        self.places = places
-        self.pendingReviewCount = pendingReviewCount
-        self.onOpenReviewInbox = onOpenReviewInbox
-        self.onOpenLibrary = onOpenLibrary
-        self.onOpenAccount = onOpenAccount
+        self.places = places; self.pendingReviewCount = pendingReviewCount
+        self.activeTripTitle = activeTripTitle; self.activeTripShareURL = activeTripShareURL
+        self.onOpenReviewInbox = onOpenReviewInbox; self.onManageTrips = onManageTrips
+        self.onOpenLibrary = onOpenLibrary; self.onOpenAccount = onOpenAccount
     }
 
-    private var visitedCount: Int { places.filter { $0.status == .visited }.count }
-
     var body: some View {
+        let visitedCount = places.filter { $0.status == .visited }.count
+        let shareSummary = LiveProfileShareSummary.text(places: places, language: language.language)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Image(systemName: "book.closed")
-                        .font(.system(.largeTitle, design: .rounded)).foregroundStyle(DateTheme.blue)
+                    HStack(spacing: 14) {
+                        ZStack {
+                            Circle().fill(SaveBrandUI.soft)
+                            Image(systemName: "person.fill").font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(SaveBrandUI.accent)
+                        }
+                        .frame(width: 52, height: 52)
+                        .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.14), lineWidth: 1))
                         .accessibilityHidden(true)
-                    Text(copy("Your place archive", "你的地點檔案"))
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                    Text(copy("Saved places, including the ones still on your list.", "已收藏的地方，包含還沒出發的那些。"))
-                        .font(.system(.body, design: .rounded)).foregroundStyle(DateTheme.muted)
-                    if dynamicTypeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 16) { counts }
-                    } else {
-                        HStack(alignment: .top, spacing: 16) { counts }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(copy("Your place archive", "你的地點檔案")).font(.system(.title3, design: .rounded, weight: .bold))
+                                .foregroundStyle(EditsPalette.ink)
+                            Text(copy("Saved places, including the ones still on your list.", "已收藏的地方，包含還沒出發的那些。"))
+                                .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                        }
                     }
-                    Text(copy("Visited counts reflect your saved status. Location is not verified here.",
-                              "去過數量依收藏中的標記計算，未在此驗證到訪位置。"))
-                        .font(.system(.caption, design: .rounded)).foregroundStyle(DateTheme.muted)
+                    let countLayout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                        : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                    countLayout {
+                        archiveCount(places.count, title: copy("Saved places", "已收藏"))
+                        archiveCount(visitedCount, title: copy("Marked visited", "標記去過"))
+                    }
+                    HStack(spacing: 10) {
+                        ShareLink(item: shareSummary, subject: Text(copy("My Savvy Map", "我的 Savvy 地圖"))) {
+                            shareButtonLabel(copy("Share profile", "分享個人檔案"), icon: "square.and.arrow.up", prominent: true)
+                        }.buttonStyle(.plain).accessibilityIdentifier("live.passport.shareProfile")
+                        if let activeTripShareURL {
+                            ShareLink(item: activeTripShareURL, subject: Text(activeTripTitle ?? copy("Savvy List", "Savvy 共同清單"))) {
+                                shareButtonLabel(copy("Share list", "分享清單"), icon: "link", prominent: false)
+                            }.buttonStyle(.plain).accessibilityIdentifier("live.passport.shareTrip")
+                        } else if let onManageTrips {
+                            Button(action: onManageTrips) {
+                                shareButtonLabel(copy("Share list", "分享清單"), icon: "person.2", prominent: false)
+                            }.buttonStyle(.plain).savvyPressFeedback().accessibilityIdentifier("live.passport.shareTrip")
+                        }
+                    }
+                    Text(copy("Visited counts reflect your saved status. Private notes are never included when sharing.",
+                              "去過數量依收藏標記計算；分享時不會包含你的私人筆記。"))
+                        .font(.system(.caption, design: .rounded)).foregroundStyle(EditsPalette.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
 
                 if pendingReviewCount > 0, let onOpenReviewInbox {
-                    archiveLink(title: copy("To review (\(pendingReviewCount))", "待確認 (\(pendingReviewCount))"),
-                                detail: copy("Check imported clues before adding them to Saved", "確認匯入的線索後，才會加入收藏"),
-                                icon: "tray.full", action: onOpenReviewInbox)
+                    LiveActionRowCard(title: copy("To review (\(pendingReviewCount))", "待確認 (\(pendingReviewCount))"),
+                                      subtitle: copy("Check imported clues before adding them to Saved", "確認匯入的線索後，才會加入收藏"),
+                                      icon: "tray.full", iconTint: SaveBrandUI.accent, iconFill: SaveBrandUI.soft,
+                                      action: onOpenReviewInbox)
                         .accessibilityIdentifier("live.passport.review")
                 }
-                archiveLink(title: copy("Open saved places", "查看收藏"),
-                            detail: copy("Browse every place in your collection", "查看你存下的每個地方"),
-                            icon: "tray", action: onOpenLibrary)
+                if let onManageTrips {
+                    LiveActionRowCard(title: copy("Shared lists & invites", "共同清單與邀請連結"),
+                                      subtitle: activeTripTitle.map { copy("Active: \($0)", "目前清單：\($0)") }
+                                        ?? copy("Create a shared list or share an invite link", "建立共同清單或產生邀請連結"),
+                                      icon: "suitcase.fill", action: onManageTrips)
+                        .accessibilityIdentifier("live.passport.trips")
+                }
+                LiveActionRowCard(title: copy("Open saved places", "查看收藏"),
+                                  subtitle: copy("Browse every place in your collection", "查看你存下的每個地方"),
+                                  icon: "bookmark.fill", action: onOpenLibrary)
                     .accessibilityIdentifier("live.passport.library")
-                archiveLink(title: copy("Account settings", "帳號設定"),
-                            detail: copy("Profile, sign out and account controls", "個人資料、登出與帳號管理"),
-                            icon: "person.crop.circle", action: onOpenAccount)
+                LiveActionRowCard(title: copy("Account settings", "帳號設定"),
+                                  subtitle: copy("Profile, sign out and account controls", "個人資料、登出與帳號管理"),
+                                  icon: "person.crop.circle", action: onOpenAccount)
                     .accessibilityIdentifier("live.passport.account")
             }.padding(.vertical, 8)
         }
-        .scrollIndicators(.hidden).foregroundStyle(DateTheme.ink)
+        .scrollIndicators(.hidden).foregroundStyle(EditsPalette.ink)
         .accessibilityIdentifier("live.passport")
     }
 
-    @ViewBuilder private var counts: some View {
-        archiveCount(places.count, title: copy("Saved places", "已收藏"))
-        archiveCount(visitedCount, title: copy("Marked visited", "標記去過"))
+    private func shareButtonLabel(_ title: String, icon: String, prominent: Bool) -> some View {
+        Label(title, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .foregroundStyle(prominent ? Color.white : EditsPalette.ink)
+            .background(prominent ? EditsPalette.ink : EditsPalette.activePill, in: Capsule())
     }
 
     private func archiveCount(_ count: Int, title: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(count, format: .number).font(.system(.title, design: .rounded, weight: .bold)).monospacedDigit()
-            Text(title).font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
+                .foregroundStyle(EditsPalette.ink)
+            Text(title).font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
-    }
-
-    private func archiveLink(title: String, detail: String, icon: String,
-                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: icon).font(.system(.title3, design: .rounded))
-                    .foregroundStyle(DateTheme.blue).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(.headline, design: .rounded))
-                    Text(detail).font(.system(.subheadline, design: .rounded)).foregroundStyle(DateTheme.muted)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.system(.caption, weight: .semibold))
-                    .foregroundStyle(DateTheme.muted).accessibilityHidden(true)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(16).modifier(LiveLibraryCard()).contentShape(Rectangle())
-        }.savvyPressFeedback()
     }
 
     private func copy(_ english: String, _ chinese: String) -> String {
@@ -674,8 +1015,478 @@ struct LiveLibraryCollection {
 
 private struct LiveLibraryCard: ViewModifier {
     func body(content: Content) -> some View {
-        content.background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(DateTheme.ink.opacity(0.06)))
+        content.background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
+    }
+}
+
+/// Deterministic city grouping derived purely from the account's real confirmed saved places.
+struct LiveTripCitySummary: Identifiable, Equatable {
+    let city: LiveCityFilter
+    let totalCount: Int
+    let visitedCount: Int
+    var wantToGoCount: Int { max(0, totalCount - visitedCount) }
+    var id: String { city.rawValue }
+
+    static func build(from places: [Place]) -> [Self] {
+        var totals: [LiveCityFilter: (total: Int, visited: Int)] = [:]
+        for place in places {
+            guard let city = LiveCityFilter.detect(address: place.address,
+                                                   coordinate: place.hasValidCoordinate ? place.coordinate : nil) else { continue }
+            var current = totals[city] ?? (0, 0)
+            current.total += 1
+            if place.status == .visited { current.visited += 1 }
+            totals[city] = current
+        }
+        return totals.map { Self(city: $0.key, totalCount: $0.value.total, visitedCount: $0.value.visited) }
+            .sorted { $0.totalCount != $1.totalCount ? $0.totalCount > $1.totalCount : $0.city.rawValue < $1.city.rawValue }
+    }
+}
+
+/// Tab 1 (`旅程` / Lists): organizes real confirmed saves by city alongside existing shared lists.
+@MainActor
+struct LiveTripsHomeView: View {
+    let places: [Place]
+    let isLoadingPlaces: Bool
+    @ObservedObject var outing: LiveOutingModel
+    let pendingReviewCount: Int
+    let onOpenListOnMap: (UUID) -> Void
+    let onOpenCityOnMap: (LiveCityFilter) -> Void
+    let onOpenCityInSaved: (LiveCityFilter) -> Void
+    let onManageTrips: () -> Void
+    let onOpenReviewInbox: () -> Void
+    let onCapture: () -> Void
+    @Environment(\.appLanguageSettings) private var language
+
+    var body: some View {
+        let citySummaries = LiveTripCitySummary.build(from: places)
+        let isEmpty = outing.lists.isEmpty && citySummaries.isEmpty && !outing.isLoading && !isLoadingPlaces
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if pendingReviewCount > 0 {
+                    LiveActionRowCard(title: copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"),
+                                      subtitle: copy("Check imported clues before adding to Saved", "確認匯入的線索後才會加入收藏"),
+                                      icon: "tray.full.fill",
+                                      action: onOpenReviewInbox)
+                        .accessibilityIdentifier("live.trips.reviewBanner")
+                }
+                if isEmpty {
+                    emptyState
+                } else {
+                    if !citySummaries.isEmpty { cityCollectionsSection(citySummaries) }
+                    sharedListsSection
+                }
+            }
+            .padding(.top, 8).padding(.bottom, 92)
+        }
+        .scrollIndicators(.hidden).foregroundStyle(EditsPalette.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.trips")
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                Circle().fill(SaveBrandUI.soft)
+                Image(systemName: "bookmark.circle.fill").font(.system(size: 26, weight: .medium)).foregroundStyle(SaveBrandUI.accent)
+            }.frame(width: 68, height: 68).accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Text(copy("Organize your place lists", "整理你的地點清單")).font(.system(.title3, design: .rounded, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Text(copy("Saved places group automatically by city, or you can create or join a shared list.",
+                          "確認收藏地點後會自動依城市整理，也可以建立或加入共同清單。"))
+                    .font(.subheadline).foregroundStyle(EditsPalette.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
+            }
+            HStack(spacing: 10) {
+                Button(action: onCapture) {
+                    Label(copy("Add clue", "新增線索"), systemImage: "plus")
+                        .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 44)
+                        .foregroundStyle(Color.white).background(EditsPalette.ink, in: Capsule())
+                }.buttonStyle(.plain).savvyPressFeedback(prominent: true)
+                Button(action: onManageTrips) {
+                    Label(copy("Shared lists", "共同清單"), systemImage: "person.2")
+                        .font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
+                        .foregroundStyle(EditsPalette.ink).background(EditsPalette.activePill, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
+                }.buttonStyle(.plain).savvyPressFeedback().accessibilityIdentifier("live.trips.new")
+            }
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 52).padding(.horizontal, 20)
+    }
+
+    private var sharedListsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(copy("Shared lists", "共同清單")).font(.system(.headline, design: .rounded)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(action: onManageTrips) {
+                    Label(copy("New / Join", "新增・加入"), systemImage: "plus")
+                        .font(.caption.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 34)
+                        .foregroundStyle(EditsPalette.ink).background(EditsPalette.activePill, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
+                }.buttonStyle(.plain).savvyPressFeedback().accessibilityIdentifier("live.trips.manage")
+            }
+            if outing.isLoading {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(copy("Loading shared lists…", "讀取共同清單…")).font(.subheadline).foregroundStyle(EditsPalette.muted)
+                }.padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(LiveLibraryCard())
+            } else if outing.lists.isEmpty {
+                LiveActionRowCard(title: copy("Share a place list", "建立或加入共同清單"),
+                                  subtitle: copy("Collect places with friends or join with an invite code", "和朋友整理同份地點清單，或輸入邀請碼"),
+                                  icon: "person.2.fill",
+                                  action: onManageTrips)
+                    .accessibilityIdentifier("live.trips.createCard")
+            } else {
+                ForEach(outing.lists) { list in
+                    let isSelected = outing.selectedListID == list.id
+                    collectionRow(
+                        title: list.title,
+                        subtitle: copy("\(list.itemCount) places", "\(list.itemCount) 個地點"),
+                        icon: "map.fill",
+                        iconTint: isSelected ? .white : EditsPalette.ink,
+                        iconFill: isSelected ? EditsPalette.ink : EditsPalette.activePill,
+                        onPrimary: { onOpenListOnMap(list.id) }
+                    ) {
+                        if isSelected, let shareURL = outing.shareURL {
+                            ShareLink(item: shareURL, subject: Text(list.title)) {
+                                trailingCircleIcon("square.and.arrow.up", tint: EditsPalette.ink)
+                            }.buttonStyle(.plain).accessibilityLabel(copy("Share \(list.title)", "分享 \(list.title)"))
+                        } else {
+                            Button(action: onManageTrips) {
+                                trailingCircleIcon("square.and.arrow.up", tint: EditsPalette.muted)
+                            }.buttonStyle(.plain).accessibilityLabel(copy("Share or manage \(list.title)", "分享或管理 \(list.title)"))
+                        }
+                    }
+                    .accessibilityIdentifier("live.trips.list.\(list.id.uuidString)")
+                }
+            }
+        }
+    }
+
+    private func cityCollectionsSection(_ summaries: [LiveTripCitySummary]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(copy("By city", "城市收藏")).font(.system(.headline, design: .rounded)).accessibilityAddTraits(.isHeader)
+            ForEach(summaries) { summary in
+                let cityName = summary.city.displayName(language: language.language)
+                collectionRow(
+                    title: cityName,
+                    subtitle: copy("\(summary.totalCount) saved · \(summary.wantToGoCount) want to go · \(summary.visitedCount) visited",
+                                   "\(summary.totalCount) 間收藏 · 想去 \(summary.wantToGoCount) · 去過 \(summary.visitedCount)"),
+                    icon: "building.2.fill", iconTint: EditsPalette.ink, iconFill: EditsPalette.activePill,
+                    onPrimary: { onOpenCityOnMap(summary.city) }
+                ) {
+                    Button { onOpenCityInSaved(summary.city) } label: {
+                        trailingCircleIcon("bookmark", tint: EditsPalette.ink)
+                    }.buttonStyle(.plain).accessibilityLabel(copy("View \(cityName) in Saved", "在收藏查看 \(cityName)"))
+                }
+                .accessibilityIdentifier("live.trips.city.\(summary.city.rawValue)")
+            }
+        }
+    }
+
+    private func collectionRow<Trailing: View>(
+        title: String, subtitle: String, icon: String, iconTint: Color, iconFill: Color,
+        onPrimary: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 12) {
+            Button(action: onPrimary) {
+                HStack(spacing: 12) {
+                    Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(iconTint)
+                        .frame(width: 40, height: 40).background(iconFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(EditsPalette.ink).lineLimit(1)
+                        Text(subtitle).font(.caption).foregroundStyle(EditsPalette.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).savvyPressFeedback()
+            trailing()
+        }.padding(14).modifier(LiveLibraryCard())
+    }
+
+    private func trailingCircleIcon(_ symbol: String, tint: Color) -> some View {
+        Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
+            .frame(width: 36, height: 36).background(EditsPalette.activePill, in: Circle())
+    }
+
+    private func copy(_ english: String, _ chinese: String) -> String {
+        language.localized(english: english, traditionalChinese: chinese)
+    }
+}
+
+/// Deterministic, strictly grounded Savvy AI query helper (O(n), zero-regex).
+/// Answers ONLY from the user's real confirmed `places` array and never fabricates venues.
+struct LiveGroundedPlaceAssistant {
+    struct Result: Equatable {
+        let query: String
+        let detectedCity: LiveCityFilter?
+        let detectedCategory: PlaceCategory?
+        let detectedStatus: PlaceStatus?
+        let keywords: [String]
+        let matches: [Place]
+        let isLinkHandoff: Bool
+        let totalSavedCount: Int
+
+        func summary(language: AppLanguage) -> String {
+            if isLinkHandoff {
+                return language == .english
+                    ? "Detected a link. Open Add Clue to extract and review places before saving."
+                    : "偵測到貼文或地圖連結，請透過「新增線索」解析並確認後再加入收藏。"
+            }
+            if totalSavedCount == 0 {
+                return language == .english
+                    ? "You don’t have any saved places yet. Add a link or screenshot to start."
+                    : "你目前還沒有已收藏的地點。先貼上連結或截圖新增第一個線索吧。"
+            }
+            if matches.isEmpty {
+                return language == .english
+                    ? "No matches across your \(totalSavedCount) saved places. Try another city, category, or name."
+                    : "在你的 \(totalSavedCount) 個已收藏地點中找不到符合項目，試試換個城市、分類或關鍵字。"
+            }
+            return language == .english
+                ? "Found \(matches.count) of your \(totalSavedCount) saved places."
+                : "從你的 \(totalSavedCount) 個已收藏地點中找到 \(matches.count) 間符合項目。"
+        }
+    }
+
+    private struct TokenEntry {
+        let text: String
+        let isASCII: Bool
+        init(_ text: String) {
+            self.text = text
+            self.isASCII = text.unicodeScalars.allSatisfy(\.isASCII)
+        }
+    }
+
+    private static func sortedEntries(_ raw: [String]) -> [TokenEntry] {
+        raw.sorted { $0.count > $1.count }.map(TokenEntry.init)
+    }
+
+    private static let linkIndicators = [
+        "http://", "https://", "instagram.com", "threads.net", "threads.com",
+        "xiaohongshu.com", "xhslink.com", "maps.app.goo.gl", "maps.apple.com", "tiktok.com"
+    ]
+
+    private static let cityTokens: [(LiveCityFilter, [TokenEntry])] = [
+        (.taipei, sortedEntries(["台北市", "新北市", "基隆市", "台北", "新北", "基隆", "taipei", "keelung"])),
+        (.shanghai, sortedEntries(["上海市", "上海", "shanghai"])),
+        (.beijing, sortedEntries(["北京市", "北京", "beijing", "peking"]))
+    ]
+
+    private static let categoryTokens: [(PlaceCategory, [TokenEntry])] = [
+        (.cafe, sortedEntries(["咖啡廳", "咖啡店", "咖啡館", "下午茶", "甜點店", "烘焙坊", "麵包店", "咖啡", "甜點", "烘焙", "麵包",
+                               "coffee shops", "coffee shop", "bakeries", "desserts", "coffees", "cafes", "bakery", "dessert", "coffee", "cafe"])),
+        (.food, sortedEntries(["早午餐", "美食", "餐廳", "晚餐", "午餐", "早餐", "拉麵", "火鍋", "小吃", "吃",
+                               "restaurants", "restaurant", "dinners", "lunches", "brunch", "dinner", "lunch", "ramen", "foods", "food"])),
+        (.bar, sortedEntries(["調酒吧", "酒吧", "微醺", "調酒", "夜生活", "cocktails", "cocktail", "bars", "pubs", "bar", "pub", "wine"])),
+        (.attraction, sortedEntries(["美術館", "博物館", "景點", "散步", "展覽", "公園",
+                                     "attractions", "attraction", "museums", "museum", "sights", "sight", "parks", "park"])),
+        (.shopping, sortedEntries(["選物店", "逛街", "選物", "書店", "購物", "市集",
+                                   "bookstores", "bookstore", "shopping", "markets", "market", "shops", "shop"])),
+        (.stay, sortedEntries(["住宿", "飯店", "旅館", "民宿", "酒店", "hotels", "hotel", "stays", "stay"]))
+    ]
+
+    private static let wantTokens = sortedEntries([
+        "還沒去過", "沒有去過", "未去過", "想去", "還沒去", "未去", "口袋名單",
+        "want to go", "unvisited", "wishlist", "want"
+    ])
+    private static let visitedTokens = sortedEntries([
+        "已經去過", "已造訪", "去過", "已去", "回訪", "visited", "been"
+    ])
+    private static let cjkFillers = ["幫我找", "幫我看", "有哪些", "有什麼", "地點", "地方", "推薦", "的"]
+    private static let stopWords: Set<String> = [
+        "的", "有", "嗎", "推薦", "找", "查", "幫我", "看看", "哪些", "地方", "地點", "店",
+        "in", "at", "for", "my", "the", "a", "an", "find", "show", "me",
+        "places", "place", "spots", "spot", "favorites", "favorite", "saved", "to", "go"
+    ]
+
+    private static func isASCIIWord(_ scalar: UnicodeScalar) -> Bool {
+        (scalar.value >= 48 && scalar.value <= 57) || (scalar.value >= 97 && scalar.value <= 122)
+    }
+
+    /// Consumes all matching occurrences in `tokens` (longest-first, ASCII word-boundary safe)
+    /// so repeated synonyms (e.g. "台北 台北 咖啡 coffee") never leave stray fragments.
+    private static func consumeAllMatches(from text: inout String, tokens: [TokenEntry]) -> Bool {
+        var matched = false
+        for entry in tokens {
+            guard !entry.text.isEmpty else { continue }
+            var output = ""
+            var cursor = text.startIndex
+            var entryMatched = false
+            while cursor < text.endIndex,
+                  let range = text.range(of: entry.text, options: .literal, range: cursor..<text.endIndex) {
+                if entry.isASCII {
+                    let beforeOK = range.lowerBound == text.startIndex
+                        || !isASCIIWord(text.unicodeScalars[text.unicodeScalars.index(before: range.lowerBound)])
+                    let afterOK = range.upperBound == text.endIndex
+                        || !isASCIIWord(text.unicodeScalars[range.upperBound])
+                    if !(beforeOK && afterOK) {
+                        output.append(contentsOf: text[cursor..<range.upperBound])
+                        cursor = range.upperBound
+                        continue
+                    }
+                }
+                output.append(contentsOf: text[cursor..<range.lowerBound])
+                output.append(" ")
+                cursor = range.upperBound
+                entryMatched = true
+            }
+            if entryMatched {
+                output.append(contentsOf: text[cursor..<text.endIndex])
+                text = output
+                matched = true
+            }
+        }
+        return matched
+    }
+
+    static func evaluate(query: String, in places: [Place]) -> Result {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.replacingOccurrences(of: "臺", with: "台").lowercased()
+        if linkIndicators.contains(where: { lower.contains($0) }) {
+            return Result(query: trimmed, detectedCity: nil, detectedCategory: nil, detectedStatus: nil,
+                          keywords: [], matches: [], isLinkHandoff: true, totalSavedCount: places.count)
+        }
+
+        var working = lower
+        var detectedCity: LiveCityFilter?
+        for (city, tokens) in cityTokens where consumeAllMatches(from: &working, tokens: tokens) {
+            detectedCity = city; break
+        }
+        var detectedCategory: PlaceCategory?
+        for (category, tokens) in categoryTokens where consumeAllMatches(from: &working, tokens: tokens) {
+            detectedCategory = category; break
+        }
+        let detectedStatus: PlaceStatus? = consumeAllMatches(from: &working, tokens: wantTokens) ? .wantToGo
+            : (consumeAllMatches(from: &working, tokens: visitedTokens) ? .visited : nil)
+
+        for filler in cjkFillers { working = working.replacingOccurrences(of: filler, with: " ") }
+        let keywords = working
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && !stopWords.contains($0) }
+
+        let matched = places
+            .filter { place in
+                if let city = detectedCity, !city.matches(place: place) { return false }
+                if let category = detectedCategory, place.category != category { return false }
+                if let status = detectedStatus, place.status != status { return false }
+                return keywords.allSatisfy { token in
+                    place.name.localizedStandardContains(token)
+                        || place.address.localizedStandardContains(token)
+                        || (place.note?.localizedStandardContains(token) ?? false)
+                }
+            }
+            .sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id.uuidString < $1.id.uuidString }
+
+        return Result(query: trimmed, detectedCity: detectedCity, detectedCategory: detectedCategory,
+                      detectedStatus: detectedStatus, keywords: keywords, matches: matched,
+                      isLinkHandoff: false, totalSavedCount: places.count)
+    }
+}
+
+/// Detached far-right AI assistant sheet: strictly grounded in the user's real saved places.
+@MainActor
+struct LiveGroundedAssistantSheet: View {
+    let places: [Place]
+    let onOpenPlace: (Place) -> Void
+    let onCapture: (String?) -> Void
+    let onClose: () -> Void
+    @State private var prompt = ""
+    @FocusState private var inputFocused: Bool
+    @Environment(\.appLanguageSettings) private var language
+
+    private static let starterPrompts: [(en: String, zh: String)] = [
+        ("Taipei want to go", "台北想去"),
+        ("Shanghai food", "上海美食"),
+        ("Unvisited cafes", "還沒去過的咖啡"),
+        ("Visited favorites", "去過的地點")
+    ]
+
+    var body: some View {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let evaluation = trimmed.isEmpty ? nil : LiveGroundedPlaceAssistant.evaluate(query: trimmed, in: places)
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "sparkles").font(.system(size: 15, weight: .semibold)).foregroundStyle(EditsPalette.ink)
+                                .frame(width: 34, height: 34).background(EditsPalette.activePill, in: Circle())
+                            Text(copy("Grounded in your \(places.count) saved places. Never invents venues or saves automatically.",
+                                      "僅依據你的 \(places.count) 個已收藏地點回答，不會虛構不存在的店家或自動寫入收藏。"))
+                                .font(.caption).foregroundStyle(EditsPalette.muted).fixedSize(horizontal: false, vertical: true)
+                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).modifier(LiveLibraryCard())
+
+                        if trimmed.isEmpty {
+                            Text(copy("Quick questions", "快速提問")).font(.caption.weight(.semibold)).foregroundStyle(EditsPalette.muted)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 8)], alignment: .leading, spacing: 8) {
+                                ForEach(Self.starterPrompts, id: \.en) { chip in
+                                    let label = copy(chip.en, chip.zh)
+                                    Button { prompt = label } label: {
+                                        Text(label).font(.subheadline.weight(.medium))
+                                            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                                            .foregroundStyle(EditsPalette.ink)
+                                            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
+                                    }.buttonStyle(.plain).savvyPressFeedback()
+                                }
+                            }
+                            LiveActionRowCard(title: copy("Import a post or screenshot", "匯入貼文連結或截圖"),
+                                              subtitle: copy("Extract clues to review before adding to Saved", "解析成待確認線索，確認後才加入收藏"),
+                                              icon: "link.badge.plus", action: { onCapture(nil) })
+                                .accessibilityIdentifier("live.ai.capture")
+                        } else if let evaluation {
+                            Text(evaluation.summary(language: language.language))
+                                .font(.subheadline.weight(.semibold)).accessibilityIdentifier("live.ai.summary")
+                            if evaluation.isLinkHandoff {
+                                Button(action: { onCapture(evaluation.query) }) {
+                                    Label(copy("Open Add Clue to review link", "前往新增線索並確認連結"), systemImage: "plus.circle.fill")
+                                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 46)
+                                        .foregroundStyle(.white).background(EditsPalette.ink, in: Capsule())
+                                }.buttonStyle(.plain).savvyPressFeedback(prominent: true).accessibilityIdentifier("live.ai.handoffCapture")
+                            } else {
+                                ForEach(evaluation.matches) { place in
+                                    LiveActionRowCard(title: place.name, subtitle: place.address,
+                                                      badge: place.status == .visited ? copy("Visited", "去過") : copy("Want to go", "想去"),
+                                                      icon: place.category.iconName) { onOpenPlace(place) }
+                                        .accessibilityIdentifier("live.ai.result.\(place.id.uuidString)")
+                                }
+                            }
+                        }
+                    }.padding(20)
+                }.scrollDismissesKeyboard(.interactively)
+
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles").font(.system(size: 15, weight: .medium)).foregroundStyle(EditsPalette.ink).accessibilityHidden(true)
+                    TextField(copy("Ask about your saved places or paste a link…", "問你的收藏地點，或貼上連結…"), text: $prompt)
+                        .font(.subheadline).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($inputFocused).submitLabel(.search).accessibilityIdentifier("live.ai.input").savvyInputFeedback()
+                    if !prompt.isEmpty {
+                        Button { prompt = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(EditsPalette.muted).frame(width: 34, height: 34)
+                        }.buttonStyle(.plain).accessibilityLabel(copy("Clear", "清除"))
+                    }
+                }
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .background(EditsPalette.searchField, in: Capsule())
+                .padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            .background(EditsPalette.canvas)
+            .navigationTitle(copy("Savvy AI", "Savvy AI 助理")).navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(copy("Done", "完成"), action: onClose).accessibilityIdentifier("live.ai.close")
+                }
+            }
+        }
+        .tint(EditsPalette.ink).foregroundStyle(EditsPalette.ink)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("live.ai.sheet")
+    }
+
+    private func copy(_ english: String, _ chinese: String) -> String {
+        language.localized(english: english, traditionalChinese: chinese)
     }
 }
 #endif

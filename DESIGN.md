@@ -77,6 +77,46 @@ clusters strictly by pin origin (`.saved`, `.shared`, `.search`, `.publicPost`)
 so confirmed personal saves and unconfirmed candidates never merge into one
 marker.
 
+### Edits-inspired home layout & cross-platform Explore — 2026-12-03
+
+Superseding the multi-pill header bar and the hidden double-tap Saved category
+popover in the phone preview, the active Phone Home follows a calm single-row
+top bar and floating Edits-style dock:
+
+- **Top bar**: Crisp pure-white `#FFFFFF` monochrome header with bold `24pt`
+  `#111111` left title (`Trips ⌄` / `Saved ⌄` / `Explore ⌄` / `Memory ⌄`; on
+  Explore rendered in an opaque frosted-white capsule for high legibility over
+  MapKit) owning City, Category, Visit Status, and active Shared List switching;
+  generous center whitespace; compact bare top-right controls (`magnifyingglass`
+  search toggle + `arrow.up.arrow.down` filter/review/share menu on Saved,
+  `LiveMapWeatherCard` on Explore, compact `To review` badge whenever pending
+  clues exist, and a `28pt` circular Savvy blush-pink Profile Avatar opening the
+  Personal Page with explicit **Share Profile** and **Share List** controls).
+- **Bottom floating dock**: Slim `52pt` icon-only frosted-white 4-tab capsule
+  (`Trips` / `Saved` / `Explore` / `Memory` with `#EBEBEF` inner active pill),
+  defaulting to `Saved` on launch so the primary home stays centered on
+  confirming, saving, and revisiting places per `AGENTS.md`. A detached `52pt`
+  far-right circular **Savvy AI** button (`live.ai.open`) opens a strictly
+  grounded local query assistant over the user's real saved places (with link
+  capture handoff and zero hallucinated venues), and a compact `48×48pt`
+  `#111111` rounded-square `+` FAB (`live.library.add`) sits `10pt` above the AI
+  circle inside the root safe-area bounds.
+- **Saved icon-tile row & portrait photo grid**: Pure `#FFFFFF` canvas with a
+  collapsible inline `38pt` `#F2F2F5` search bar (`live.library.search`), a
+  horizontal row of `76×52pt` `#F3F3F6` rounded icon tiles (`All / Want /
+  Visited / Food / Cafe / Bar / Sights / Shop`, crisp `1.5pt` `#111111` stroke
+  when selected), and a 2-column full-bleed `3:4` full-color portrait photo grid
+  (`cornerRadius: 16`) with subtle bottom legibility gradient and compact
+  top-right visited/want-to-go badge — retiring the dark-purple museum frame wall.
+- **Cross-platform Explore (`探索`)**: Single-row `32pt` frosted-white/black
+  floating source filter (`Saved / All / Friends / Threads / Instagram /
+  Xiaohongshu`) with compact `40×40pt` map controls keeps List-First (`Saved`)
+  as the launch default while making cross-platform social shares one tap away.
+  Unconfirmed public-share pins display subtle platform micro-badges in a
+  separate cluster lane from confirmed `.saved` pins, and the place detail sheet
+  surfaces per-platform source receipts, original post links, and explicit
+  Confirm & Save actions.
+
 ## Visual authority
 
 - Main Ink palette, Iansui type and rough shape geometry are owned by `SaveInkPalette`, `SaveInkType` and the primitives in `SAV-E/Views/InkNotebook/SaveInkNotebookChrome.swift`. Use those existing values; do not approximate them with legacy theme names or copy a second palette into a new view.
