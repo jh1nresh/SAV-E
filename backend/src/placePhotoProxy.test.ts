@@ -1079,3 +1079,85 @@ test("executePlacePhotoResolve bounds optional Legacy Details hydration by clien
     assert.match(skippedRes.body.url, /AZose0TightBudgetPhoto1/);
   }
 });
+
+test("executePlacePhotoResolve never drops address for name-only retry when coordinates are omitted (Google v1, Google Legacy, and AMap)", async () => {
+  // 1. Google v1 + Legacy without coordinates: address-qualified query misses -> must NOT issue name-only query
+  const seenGoogleQueries: string[] = [];
+  const googleNoCoordRes = await executePlacePhotoResolve(
+    {
+      name: "Blue Bottle Coffee",
+      address: "No. 108 Zhongxiao E Rd, Taipei",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.includes("places:searchText")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { textQuery?: string };
+          const q = body.textQuery ?? "";
+          seenGoogleQueries.push(`v1:${q}`);
+          // Simulate an unrelated namesake in another city that WOULD match if address were dropped
+          if (!q.includes("Taipei")) {
+            return Response.json({
+              places: [{ id: "ChIJ_london", photos: [{ name: "places/ChIJ_london/photos/wrong_city" }] }],
+            });
+          }
+          return Response.json({ places: [] });
+        }
+        if (url.includes("textsearch/json")) {
+          const q = new URL(url).searchParams.get("query") ?? "";
+          seenGoogleQueries.push(`legacy:${q}`);
+          if (!q.includes("Taipei")) {
+            return Response.json({
+              status: "OK",
+              results: [{ place_id: "ChIJ_london", photos: [{ photo_reference: "AZose0WrongCityPhoto123" }] }],
+            });
+          }
+          return Response.json({ status: "ZERO_RESULTS", results: [] });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(googleNoCoordRes.statusCode, 404, "must return 404 instead of matching unrelated city when coords are omitted");
+  assert.deepEqual(seenGoogleQueries, [
+    "v1:Blue Bottle Coffee No. 108 Zhongxiao E Rd, Taipei",
+    "legacy:Blue Bottle Coffee No. 108 Zhongxiao E Rd, Taipei",
+  ]);
+
+  // 2. AMap without coordinates: address-qualified query misses -> must NOT issue name-only query
+  const seenAmapQueries: string[] = [];
+  const amapNoCoordRes = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      address: "上海市黄浦区四川中路136号",
+      locationProvider: "amap",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl: async (input) => {
+        const q = new URL(String(input)).searchParams.get("keywords") ?? "";
+        seenAmapQueries.push(q);
+        if (!q.includes("四川中路")) {
+          return Response.json({
+            status: "1",
+            info: "OK",
+            pois: [
+              {
+                id: "B_WRONG_CITY",
+                name: "大壺春",
+                location: "116.40,39.90",
+                photos: [{ url: "http://store.is.autonavi.com/showpic/wrong-city.jpg" }],
+              },
+            ],
+          });
+        }
+        return Response.json({ status: "1", info: "OK", pois: [] });
+      },
+    },
+  );
+  assert.equal(amapNoCoordRes.statusCode, 404, "AMap without coords must not drop address on retry");
+  assert.deepEqual(seenAmapQueries, ["大壺春 上海市黄浦区四川中路136号"]);
+});

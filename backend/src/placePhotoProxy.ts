@@ -745,6 +745,7 @@ async function lookupGooglePlacePhotos(
 
   const queryWithAddress = [request.name, request.address].filter(Boolean).join(" ").slice(0, 240);
   const nameOnlyQuery = request.name.slice(0, 240);
+  const hasCoords = request.latitude !== undefined && request.longitude !== undefined;
 
   if (!v1AuthBlocked) {
     const firstBudgetMs = remainingTimeoutMs();
@@ -765,7 +766,7 @@ async function lookupGooglePlacePhotos(
     if (firstV1.hadUpstreamError) hadUpstreamError = true;
     if (firstV1.authBlocked) v1AuthBlocked = true;
 
-    if (!v1AuthBlocked && !firstV1.hadUpstreamError && request.address && nameOnlyQuery !== queryWithAddress) {
+    if (!v1AuthBlocked && !firstV1.hadUpstreamError && hasCoords && request.address && nameOnlyQuery !== queryWithAddress) {
       const retryBudgetMs = remainingTimeoutMs();
       if (retryBudgetMs >= 100) {
         const retryV1 = await searchGoogleV1Text(
@@ -852,7 +853,7 @@ async function lookupGooglePlacePhotos(
     if (firstLegacy.hadUpstreamError) hadUpstreamError = true;
     if (firstLegacy.authBlocked) legacyAuthBlocked = true;
 
-    if (!legacyAuthBlocked && !firstLegacy.hadUpstreamError && request.address && nameOnlyQuery !== queryWithAddress) {
+    if (!legacyAuthBlocked && !firstLegacy.hadUpstreamError && hasCoords && request.address && nameOnlyQuery !== queryWithAddress) {
       const retryBudgetMs = remainingTimeoutMs();
       if (retryBudgetMs >= 100) {
         const retryLegacy = await searchGoogleLegacyText(
@@ -1023,8 +1024,9 @@ export async function executePlacePhotoResolve(
     try {
       const queryWithAddress = [request.name, request.address].filter(Boolean).join(" ").slice(0, 80);
       const nameOnlyQuery = request.name.slice(0, 80);
+      const hasCoords = request.latitude !== undefined && request.longitude !== undefined;
       let photoUrls = await runAmapPass(queryWithAddress);
-      if (photoUrls.length === 0 && request.address && nameOnlyQuery !== queryWithAddress) {
+      if (photoUrls.length === 0 && hasCoords && request.address && nameOnlyQuery !== queryWithAddress) {
         photoUrls = await runAmapPass(nameOnlyQuery);
       }
 
