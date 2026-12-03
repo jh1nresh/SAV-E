@@ -33,6 +33,7 @@ struct LivePlanningMapRoot: View {
     @State private var statusFilter: PlaceStatus? = nil
     @State private var exploreState = LiveExploreSourceState()
     @State private var savedQuery = ""
+    @State private var savedSearchVisible = false
     @AccessibilityFocusState private var focusedDestination: DemoDestination?
     @State private var hasOpenedMap = false
     @State private var appliedWeatherArea: PocketCityForecast.Area?
@@ -70,7 +71,6 @@ struct LivePlanningMapRoot: View {
     @State private var teamPresented = false
     @State private var newListTitle = ""
     @State private var joinCode = ""
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.scenePhase) private var scenePhase
@@ -209,27 +209,20 @@ struct LivePlanningMapRoot: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                DateTheme.canvas.ignoresSafeArea()
+                EditsPalette.canvas.ignoresSafeArea()
                 tripsPage
-                    .padding(.horizontal, 20).padding(.top, 58).padding(.bottom, 10)
+                    .padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 10)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                    .background(DateTheme.canvas.ignoresSafeArea())
+                    .background(EditsPalette.canvas.ignoresSafeArea())
                     .offset(x: pageOffset(for: .trips, width: geometry.size.width))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .trips)
                     .accessibilityHidden(destination != .trips)
                 savedPage
                     .id([ownerSubject, String(sessionGeneration)])
-                    .padding(.horizontal, 20).padding(.top, 58).padding(.bottom, 10)
+                    .padding(.top, 52)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                    .background {
-                        SavedGalleryBackdrop(palette: SavedGalleryPalette(
-                            canvas: SaveBrandUI.canvas, surface: SaveBrandUI.surface,
-                            ink: SaveBrandUI.ink, muted: SaveBrandUI.muted,
-                            accent: SaveBrandUI.accent, pink: SaveBrandUI.soft))
-                            .ignoresSafeArea()
-                    }
-                    .environment(\.colorScheme, .dark)
+                    .background(EditsPalette.canvas.ignoresSafeArea())
                     .offset(x: pageOffset(for: .saved, width: geometry.size.width))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .saved)
@@ -246,25 +239,24 @@ struct LivePlanningMapRoot: View {
                     if let pin = LiveMapPlace.saved(place) { selected = pin }
                     else { onOpenSaved(place) }
                 }, onCapture: onCapture)
-                    .padding(.horizontal, 20).padding(.top, 58).padding(.bottom, 10)
+                    .padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 10)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                    .background(DateTheme.canvas.ignoresSafeArea())
+                    .background(EditsPalette.canvas.ignoresSafeArea())
                     .offset(x: pageOffset(for: .mosey, width: geometry.size.width))
                     .opacity(destination == .passport ? 0 : 1)
                     .allowsHitTesting(destination == .mosey)
                     .accessibilityHidden(destination != .mosey)
                 if destination == .passport {
                     passport
-                        .padding(.horizontal, 20).padding(.top, 58)
+                        .padding(.horizontal, 16).padding(.top, 52)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(DateTheme.canvas.ignoresSafeArea())
+                        .background(EditsPalette.canvas.ignoresSafeArea())
                 }
                 VStack(spacing: 0) {
                     rootHeader.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 20).padding(.vertical, 6)
-                .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
+                .padding(.horizontal, 16).padding(.vertical, 4)
 
                 if destination != .passport {
                     VStack(spacing: 0) {
@@ -274,21 +266,19 @@ struct LivePlanningMapRoot: View {
                             floatingAddButton
                         }
                     }
-                    .padding(.trailing, 21)
+                    .padding(.trailing, 18)
                     .padding(.bottom, 10)
-                    .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
-            .foregroundStyle(DateTheme.ink)
+            .foregroundStyle(EditsPalette.ink)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if destination != .passport {
                 dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .simultaneousGesture(pageSwipe)
                     .transaction(value: destination) { $0.animation = nil }
-                    .padding(.horizontal, 20).padding(.vertical, 8)
-                    .environment(\.colorScheme, destination == .saved ? .dark : colorScheme)
+                    .padding(.horizontal, 16).padding(.vertical, 6)
             }
         }
         .onAppear {
@@ -321,10 +311,10 @@ struct LivePlanningMapRoot: View {
                 onOpenAccount()
             }
         }
-        .preferredColorScheme(destination == .saved ? .dark : nil)
         .onChange(of: destination) { old, next in
             if next == .map { hasOpenedMap = true }
             if next == .passport, old != .passport { previousRootDestination = old }
+            if next != .saved { savedSearchVisible = false }
         }
         .onChange(of: exploreState.showsFriends) { _, enabled in
             if !enabled {
@@ -443,6 +433,7 @@ struct LivePlanningMapRoot: View {
     private func resetSessionScopedFilters() {
         clearMapSearch()
         clearFilters()
+        savedSearchVisible = false
         exploreState.reset()
         reviewInboxPresented = false
         pendingReviewCandidateID = nil
@@ -557,7 +548,7 @@ struct LivePlanningMapRoot: View {
                         Spacer()
                         mapControls
                     }
-                    .padding(.bottom, exploreState.showsFriends ? 0 : 72)
+                    .padding(.bottom, exploreState.showsFriends ? 0 : 66)
                 }
                 if exploreState.showsFriends {
                     outingPanel.frame(maxHeight: (groupPlaces.isEmpty && !canShowPlan)
@@ -566,47 +557,46 @@ struct LivePlanningMapRoot: View {
                                                      : height * 0.51))
                         .padding(18)
                         .background { LiveMapPanelGlass() }
-                        .padding(.bottom, 72)
+                        .padding(.bottom, 66)
                 }
             }
             // The root safeAreaInset already reserves the dock height.
-            .padding(.horizontal, 20).padding(.top, 58).padding(.bottom, 8)
+            .padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 6)
         }
     }
 
     private var exploreSourceStrip: some View {
-        LiveFloatingGlassGroup {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(LiveExploreSourceFilter.allCases) { option in
-                        let isSelected = exploreState.sourceFilter == option
-                        Button {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                                exploreState.select(option)
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: option.symbol)
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text(option.title(language: language.language))
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 11)
-                            .frame(minHeight: 34)
-                            .foregroundStyle(isSelected ? DateTheme.actionInk : DateTheme.ink)
-                            .background(isSelected ? DateTheme.action : Color.clear, in: Capsule())
-                            .contentShape(Capsule())
-                            .liveFloatingGlass(in: Capsule())
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(LiveExploreSourceFilter.allCases) { option in
+                    let isSelected = exploreState.sourceFilter == option
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                            exploreState.select(option)
                         }
-                        .buttonStyle(.plain)
-                        .savvyPressFeedback()
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityIdentifier("live.explore.source.\(option.rawValue)")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: option.symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(option.title(language: language.language))
+                                .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 11)
+                        .frame(height: 32)
+                        .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                        .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.94), in: Capsule())
+                        .overlay(Capsule().stroke(Color.black.opacity(isSelected ? 0 : 0.06), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                        .contentShape(Capsule())
                     }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("live.explore.source.\(option.rawValue)")
                 }
-                .padding(.vertical, 2)
             }
+            .padding(.vertical, 2)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.explore.sources")
@@ -717,38 +707,116 @@ struct LivePlanningMapRoot: View {
     }
 
     private var rootHeader: some View {
-        LiveFloatingGlassGroup {
-            HStack(alignment: .center, spacing: 10) {
-                if destination == .passport {
-                    Button { navigate(to: previousRootDestination) } label: {
-                        Image(systemName: "chevron.left").frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                            .liveFloatingGlass(in: Circle())
-                    }.savvyPressFeedback().accessibilityLabel(copy("Back", "返回"))
-                        .accessibilityIdentifier("live.passport.back")
-                    Spacer(minLength: 8)
-                    Text(copy("Profile", "個人檔案")).font(.headline)
-                    Spacer(minLength: 8)
-                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
-                } else {
-                    sectionTitleMenu
-                    Spacer(minLength: 12).contentShape(Rectangle()).simultaneousGesture(pageSwipe)
-                    if destination == .map {
-                        LiveMapWeatherCard(area: weatherArea,
-                                           forecast: appliedWeatherArea == weatherArea ? mapForecast : nil)
-                            .id(weatherArea)
-                    }
-                    if pendingReviewCount > 0 {
-                        reviewInboxBadgeButton
-                    }
-                    if destination != .map {
-                        headerShareMenu
-                    }
-                    profileAvatarButton
+        HStack(alignment: .center, spacing: 8) {
+            if destination == .passport {
+                Button { navigate(to: previousRootDestination) } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
                 }
-            }.frame(height: 44)
-                .padding(.vertical, 2)
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Back", "返回"))
+                .accessibilityIdentifier("live.passport.back")
+                Spacer(minLength: 8)
+                Text(copy("Profile", "個人檔案")).font(.system(size: 17, weight: .semibold)).foregroundStyle(EditsPalette.ink)
+                Spacer(minLength: 8)
+                Color.clear.frame(width: 36, height: 36).accessibilityHidden(true)
+            } else {
+                sectionTitleMenu
+                Spacer(minLength: 8).contentShape(Rectangle()).simultaneousGesture(pageSwipe)
+                if destination == .saved {
+                    savedSearchToggleButton
+                    savedUtilityMenu
+                } else if destination == .map {
+                    LiveMapWeatherCard(area: weatherArea,
+                                       forecast: appliedWeatherArea == weatherArea ? mapForecast : nil)
+                        .id(weatherArea)
+                    if pendingReviewCount > 0 {
+                        reviewInboxBadgeButton(floating: true)
+                    }
+                } else {
+                    if pendingReviewCount > 0 {
+                        reviewInboxBadgeButton(floating: false)
+                    }
+                    headerShareMenu
+                }
+                profileAvatarButton
+            }
         }
+        .frame(height: 44)
+    }
+
+    private var savedSearchToggleButton: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                savedSearchVisible.toggle()
+                if !savedSearchVisible { savedQuery = "" }
+            }
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(EditsPalette.ink)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel(copy("Search Saved", "搜尋收藏"))
+        .accessibilityIdentifier("live.library.search.toggle")
+    }
+
+    private var savedUtilityMenu: some View {
+        let profileSummary = LiveProfileShareSummary.text(places: mapVM.places, language: language.language)
+        return Menu {
+            if pendingReviewCount > 0 {
+                Button { reviewInboxPresented = true } label: {
+                    Label(copy("To review (\(pendingReviewCount))", "待確認 (\(pendingReviewCount))"), systemImage: "tray.full")
+                }
+            }
+            Section(copy("City", "城市")) {
+                ForEach(LiveCityFilter.allCases) { option in
+                    Button { selectCityFilter(option) } label: {
+                        if cityFilter == option {
+                            Label(option.displayName(language: language.language), systemImage: "checkmark")
+                        } else {
+                            Text(option.displayName(language: language.language))
+                        }
+                    }
+                }
+            }
+            Section(copy("Share", "分享")) {
+                ShareLink(item: profileSummary, subject: Text(copy("My Savvy Map", "我的 Savvy 地圖"))) {
+                    Label(copy("Share profile", "分享個人檔案"), systemImage: "person.crop.circle")
+                }
+                Button { teamPresented = true } label: {
+                    Label(copy("Manage & share lists", "管理與分享共同清單"), systemImage: "person.2")
+                }
+            }
+            if hasActiveScopeFilters {
+                Button(role: .destructive) { clearFilters() } label: {
+                    Label(copy("Clear filters", "清除全部篩選"), systemImage: "xmark.circle")
+                }
+            }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 36, height: 36)
+                if pendingReviewCount > 0 {
+                    Circle()
+                        .fill(EditsPalette.ink)
+                        .frame(width: 7, height: 7)
+                        .offset(x: -5, y: 6)
+                }
+            }
+            .contentShape(Circle())
+        }
+        .accessibilityLabel(copy("Sort, city and review", "篩選、城市與待確認"))
+        .accessibilityIdentifier("live.review.inbox.open")
     }
 
     private var sectionTitleMenu: some View {
@@ -803,49 +871,58 @@ struct LivePlanningMapRoot: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(sectionHeaderTitle)
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .font(.system(size: destination == .map ? 17 : 24, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(DateTheme.muted)
+                    .font(.system(size: destination == .map ? 10 : 11, weight: .bold))
+                    .foregroundStyle(EditsPalette.muted)
             }
-            .foregroundStyle(DateTheme.ink)
-            .padding(.horizontal, destination == .map ? 12 : 4)
-            .frame(minHeight: 44)
-            .contentShape(Capsule())
+            .foregroundStyle(EditsPalette.ink)
+            .padding(.horizontal, destination == .map ? 12 : 0)
+            .frame(height: destination == .map ? 36 : 44)
             .background {
                 if destination == .map {
-                    Color.clear.liveFloatingGlass(in: Capsule())
+                    Capsule()
+                        .fill(Color.white.opacity(0.94))
+                        .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
                 }
             }
+            .contentShape(Capsule())
         }
         .accessibilityLabel(sectionHeaderTitle)
         .accessibilityIdentifier("live.filter.city")
     }
 
-    private var reviewInboxBadgeButton: some View {
+    private func reviewInboxBadgeButton(floating: Bool) -> some View {
         Button {
             reviewInboxPresented = true
         } label: {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: "tray.full")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(DateTheme.ink)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Circle())
-                    .liveFloatingGlass(in: Circle())
+                    .font(.system(size: floating ? 15 : 17, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: floating ? 34 : 36, height: floating ? 34 : 36)
+                    .background {
+                        if floating {
+                            Circle()
+                                .fill(Color.white.opacity(0.94))
+                                .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                        }
+                    }
                 Text(min(pendingReviewCount, 99), format: .number)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9, weight: .bold))
                     .monospacedDigit()
-                    .foregroundStyle(DateTheme.actionInk)
-                    .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
-                    .background(DateTheme.action, in: Capsule())
-                    .offset(x: 4, y: -3)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                    .background(EditsPalette.ink, in: Capsule())
+                    .offset(x: 2, y: 1)
             }
-            .frame(width: 44, height: 44)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .savvyPressFeedback()
@@ -862,22 +939,20 @@ struct LivePlanningMapRoot: View {
             }
             if let shareURL = outing.shareURL {
                 ShareLink(item: shareURL, subject: Text(outing.selectedTitle)) {
-                    Label(copy("Share active trip link", "分享目前旅程連結"), systemImage: "link")
+                    Label(copy("Share active list link", "分享目前清單連結"), systemImage: "link")
                 }
             }
             Button { teamPresented = true } label: {
-                Label(copy("Manage & share trips", "管理與分享共同旅程"), systemImage: "person.2")
+                Label(copy("Manage & share lists", "管理與分享共同清單"), systemImage: "person.2")
             }
         } label: {
             Image(systemName: "square.and.arrow.up")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(DateTheme.ink)
-                .frame(width: 40, height: 40)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(EditsPalette.ink)
+                .frame(width: 36, height: 36)
                 .contentShape(Circle())
-                .liveFloatingGlass(in: Circle())
-                .frame(width: 44, height: 44)
         }
-        .accessibilityLabel(copy("Share profile or trip", "分享個人檔案或旅程"))
+        .accessibilityLabel(copy("Share profile or list", "分享個人檔案或清單"))
         .accessibilityIdentifier("live.header.share")
     }
 
@@ -887,13 +962,13 @@ struct LivePlanningMapRoot: View {
         } label: {
             ZStack {
                 Circle().fill(SaveBrandUI.soft)
-                Image(systemName: "person.fill")
-                    .font(.system(size: 16, weight: .semibold))
+                Text("Savvy")
+                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
                     .foregroundStyle(SaveBrandUI.accent)
             }
-            .frame(width: 38, height: 38)
-            .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.18), lineWidth: 1))
-            .frame(width: 44, height: 44)
+            .frame(width: 28, height: 28)
+            .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.22), lineWidth: 0.75))
+            .frame(width: 36, height: 36)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -921,15 +996,13 @@ struct LivePlanningMapRoot: View {
         navigate(to: .saved)
     }
 
-    // Edits-inspired unified 4-tab floating glass capsule: Trips / Saved / Explore / Memory.
+    // Refined icon-only Edits floating frosted-white 4-tab capsule: Trips / Saved / Explore / Memory.
     private var bottomTabPill: some View {
-        let isDark = colorScheme == .dark || destination == .saved
-        let activeFill = isDark ? SaveBrandUI.darkTabFill : DateTheme.ink.opacity(0.08)
         let tabs: [(DemoDestination, String, String, String)] = [
-            (.trips, copy("Trips", "旅程"), "suitcase", "suitcase.fill"),
+            (.trips, copy("Trips", "旅程"), "square.grid.2x2", "square.grid.2x2.fill"),
             (.saved, copy("Saved", "收藏"), "bookmark", "bookmark.fill"),
             (.map, copy("Explore", "探索"), "map", "map.fill"),
-            (.mosey, copy("Memory", "紀錄"), "figure.walk", "figure.walk"),
+            (.mosey, copy("Memory", "紀錄"), "chart.bar", "chart.bar.fill"),
         ]
         return HStack(spacing: 2) {
             ForEach(tabs, id: \.0) { tab, title, icon, selectedIcon in
@@ -937,18 +1010,13 @@ struct LivePlanningMapRoot: View {
                 Button {
                     navigate(to: tab)
                 } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: isSelected ? selectedIcon : icon)
-                            .font(.system(size: 17, weight: isSelected ? .semibold : .medium))
-                        Text(title)
-                            .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .foregroundStyle(isSelected ? DateTheme.ink : DateTheme.muted)
-                    .background(isSelected ? activeFill : Color.clear, in: Capsule())
-                    .contentShape(Capsule())
+                    Image(systemName: isSelected ? selectedIcon : icon)
+                        .font(.system(size: 19, weight: isSelected ? .semibold : .regular))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .foregroundStyle(isSelected ? EditsPalette.ink : EditsPalette.ink.opacity(0.76))
+                        .background(isSelected ? EditsPalette.activePill : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(title)
@@ -957,9 +1025,12 @@ struct LivePlanningMapRoot: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(4)
-        .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
-        .liveFloatingGlass(in: Capsule())
+        .padding(.horizontal, 5)
+        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
+        .background(.ultraThinMaterial, in: Capsule())
+        .background(Color.white.opacity(0.92), in: Capsule())
+        .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
     }
 
     private func navigate(to value: DemoDestination) {
@@ -1003,11 +1074,13 @@ struct LivePlanningMapRoot: View {
             }
         } label: {
             Image(systemName: "square.3.layers.3d")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(DateTheme.ink)
-                .frame(width: 46, height: 46)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(EditsPalette.ink)
+                .frame(width: 40, height: 40)
+                .background(Color.white.opacity(0.94), in: Circle())
+                .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
                 .contentShape(Circle())
-                .liveFloatingGlass(in: Circle())
         }
         .accessibilityLabel(copy("Map layers", "地圖圖層"))
         .accessibilityValue([isActiveListIsolated ? copy("List only", "只看共同清單")
@@ -1019,28 +1092,28 @@ struct LivePlanningMapRoot: View {
     }
 
     private var mapControls: some View {
-        LiveFloatingGlassGroup {
-            VStack(spacing: 8) {
-                Button {
-                    searchDetent = .medium
-                    searchPresented = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(DateTheme.ink)
-                        .frame(width: 46, height: 46)
-                        .contentShape(Circle())
-                        .liveFloatingGlass(in: Circle())
-                }
-                .buttonStyle(.plain)
-                .savvyPressFeedback()
-                .accessibilityLabel(copy("Search map", "搜尋地圖"))
-                .accessibilityIdentifier("live.search")
-
-                layerControl
-                LiveMapLocationControl(position: $camera, ownerSubject: ownerSubject,
-                                       sessionGeneration: sessionGeneration)
+        VStack(spacing: 8) {
+            Button {
+                searchDetent = .medium
+                searchPresented = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 40, height: 40)
+                    .background(Color.white.opacity(0.94), in: Circle())
+                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .savvyPressFeedback()
+            .accessibilityLabel(copy("Search map", "搜尋地圖"))
+            .accessibilityIdentifier("live.search")
+
+            layerControl
+            LiveMapLocationControl(position: $camera, ownerSubject: ownerSubject,
+                                   sessionGeneration: sessionGeneration)
         }
     }
 
@@ -1070,6 +1143,8 @@ struct LivePlanningMapRoot: View {
             onCapture: onCapture,
             sharedQuery: $savedQuery,
             isActive: destination == .saved && !reviewInboxPresented && !assistantPresented && !teamPresented && selected == nil,
+            isSearchBarVisible: savedSearchVisible,
+            onDismissSearch: { savedSearchVisible = false },
             category: savedCategory,
             city: cityFilter,
             status: statusFilter,
@@ -1197,17 +1272,16 @@ struct LivePlanningMapRoot: View {
     }
 
     private var floatingAddButton: some View {
-        let isDark = colorScheme == .dark || destination == .saved
-        return Button {
+        Button {
             onCapture()
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(DateTheme.canvas)
-                .frame(width: 56, height: 56)
-                .background(DateTheme.ink, in: Circle())
-                .shadow(color: .black.opacity(isDark ? 0.32 : 0.18), radius: 12, y: 5)
-                .contentShape(Circle())
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .savvyPressFeedback(prominent: true)
@@ -1216,24 +1290,25 @@ struct LivePlanningMapRoot: View {
     }
 
     private var dock: some View {
-        LiveFloatingGlassGroup {
-            HStack(spacing: 12) {
-                bottomTabPill
-                Button {
-                    assistantPresented = true
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(DateTheme.ink)
-                        .frame(width: 58, height: 58)
-                        .contentShape(Circle())
-                        .liveFloatingGlass(in: Circle())
-                }
-                .buttonStyle(.plain)
-                .savvyPressFeedback()
-                .accessibilityLabel(copy("Savvy AI assistant", "Savvy AI 助理"))
-                .accessibilityIdentifier("live.ai.open")
+        HStack(spacing: 10) {
+            bottomTabPill
+            Button {
+                assistantPresented = true
+            } label: {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 52, height: 52)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .background(Color.white.opacity(0.92), in: Circle())
+                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .savvyPressFeedback()
+            .accessibilityLabel(copy("Savvy AI assistant", "Savvy AI 助理"))
+            .accessibilityIdentifier("live.ai.open")
         }
     }
 
@@ -1801,18 +1876,21 @@ private struct LiveMapWeatherCard: View {
         TimelineView(.everyMinute) { context in
             let reading = forecast?.current(at: context.date)
             Button { showsForecast = true } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Image(systemName: reading.map(symbol) ?? "cloud")
                     Text(reading?.celsius.map(degrees) ?? "—")
                         .monospacedDigit()
                 }
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(EditsPalette.ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(0.75)
                 .padding(.horizontal, 10)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 34, minHeight: 34)
+                .background(Color.white.opacity(0.94), in: Capsule())
+                .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
                 .contentShape(Capsule())
-                .liveFloatingGlass(in: Capsule())
             }
             .savvyPressFeedback()
             .disabled(reading?.celsius == nil)

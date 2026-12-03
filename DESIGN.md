@@ -83,33 +83,39 @@ Superseding the multi-pill header bar and the hidden double-tap Saved category
 popover in the phone preview, the active Phone Home follows a calm single-row
 top bar and floating Edits-style dock:
 
-- **Top bar**: Bold left section title with downward chevron menu (`Trips ⌄` /
-  `Saved ⌄` / `Explore ⌄` / `Memory ⌄`) owning City, Category, Visit Status,
-  and active Trip List switching; generous open center whitespace; top-right
-  compact circular actions (`LiveMapWeatherCard` on Explore, compact
-  `To review (N)` badge whenever pending clues exist, Share profile/trip menu
-  on non-map tabs, and a circular Savvy blush-pink Profile Avatar opening the
-  Personal Page with explicit **Share Profile** and **Share Trip** controls).
-- **Bottom floating dock**: Unified 4-tab floating glass capsule (`Trips` /
-  `Saved` / `Explore` / `Memory`), defaulting to `Saved` on launch so the
-  primary home stays centered on confirming, saving, and revisiting places per
-  `AGENTS.md`, while Tab 1 organizes confirmed saves by city alongside existing
-  shared lists. A detached far-right circular **Savvy AI** button
-  (`live.ai.open`) opens a strictly grounded local query assistant over the
-  user's real saved places (with link capture handoff and zero hallucinated
-  venues), and a floating dark circular `+` FAB (`live.library.add`) sits
-  directly above the far-right AI circle inside the root safe-area bounds.
-- **Saved top search & filters**: Prominent top search bar directly on the
-  Saved page (`live.library.search`) paired with one calm horizontal row for
-  Category, Visit Status, and active City chips — removing hidden bottom search
-  and double-tap category popovers.
-- **Cross-platform Explore (`探索`)**: Single-row lightweight floating source
-  filter (`Saved / All / Friends / Threads / Instagram / Xiaohongshu`) keeps
-  List-First (`Saved`) as the launch default while making cross-platform social
-  shares one tap away. Unconfirmed public-share pins display subtle platform
-  micro-badges in a separate cluster lane from confirmed `.saved` pins, and the
-  place detail sheet surfaces per-platform source receipts, original post links,
-  and explicit Confirm & Save actions.
+- **Top bar**: Crisp pure-white `#FFFFFF` monochrome header with bold `24pt`
+  `#111111` left title (`Trips ⌄` / `Saved ⌄` / `Explore ⌄` / `Memory ⌄`; on
+  Explore rendered in an opaque frosted-white capsule for high legibility over
+  MapKit) owning City, Category, Visit Status, and active Shared List switching;
+  generous center whitespace; compact bare top-right controls (`magnifyingglass`
+  search toggle + `arrow.up.arrow.down` filter/review/share menu on Saved,
+  `LiveMapWeatherCard` on Explore, compact `To review` badge whenever pending
+  clues exist, and a `28pt` circular Savvy blush-pink Profile Avatar opening the
+  Personal Page with explicit **Share Profile** and **Share List** controls).
+- **Bottom floating dock**: Slim `52pt` icon-only frosted-white 4-tab capsule
+  (`Trips` / `Saved` / `Explore` / `Memory` with `#EBEBEF` inner active pill),
+  defaulting to `Saved` on launch so the primary home stays centered on
+  confirming, saving, and revisiting places per `AGENTS.md`. A detached `52pt`
+  far-right circular **Savvy AI** button (`live.ai.open`) opens a strictly
+  grounded local query assistant over the user's real saved places (with link
+  capture handoff and zero hallucinated venues), and a compact `48×48pt`
+  `#111111` rounded-square `+` FAB (`live.library.add`) sits `10pt` above the AI
+  circle inside the root safe-area bounds.
+- **Saved icon-tile row & portrait photo grid**: Pure `#FFFFFF` canvas with a
+  collapsible inline `38pt` `#F2F2F5` search bar (`live.library.search`), a
+  horizontal row of `76×52pt` `#F3F3F6` rounded icon tiles (`All / Want /
+  Visited / Food / Cafe / Bar / Sights / Shop`, crisp `1.5pt` `#111111` stroke
+  when selected), and a 2-column full-bleed `3:4` full-color portrait photo grid
+  (`cornerRadius: 16`) with subtle bottom legibility gradient and compact
+  top-right visited/want-to-go badge — retiring the dark-purple museum frame wall.
+- **Cross-platform Explore (`探索`)**: Single-row `32pt` frosted-white/black
+  floating source filter (`Saved / All / Friends / Threads / Instagram /
+  Xiaohongshu`) with compact `40×40pt` map controls keeps List-First (`Saved`)
+  as the launch default while making cross-platform social shares one tap away.
+  Unconfirmed public-share pins display subtle platform micro-badges in a
+  separate cluster lane from confirmed `.saved` pins, and the place detail sheet
+  surfaces per-platform source receipts, original post links, and explicit
+  Confirm & Save actions.
 
 ## Visual authority
 
