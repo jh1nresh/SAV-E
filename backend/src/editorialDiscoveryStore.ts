@@ -297,8 +297,8 @@ export async function listDatabasePublicDiscoveryPosts(
   // Always validate query params first so malformed bbox/cursor returns 400.
   parsePublicDiscoveryQuery(url, options.catalogVenues === true);
   const now = options.now ?? new Date();
-  const generatedAt = now.toISOString();
-  const expiresAt = new Date(now.getTime() + 5 * 60 * 1_000).toISOString();
+  const nowMs = now.getTime();
+  const dayMs = 24 * 60 * 60 * 1_000;
 
   const { rows } = await db.query(
     `select
@@ -327,8 +327,11 @@ export async function listDatabasePublicDiscoveryPosts(
        and l.platform in ('instagram', 'threads', 'xiaohongshu')
        and p.latitude is not null
        and p.longitude is not null
+       and l.verified_at <= $1::timestamptz
+       and l.verified_at > ($1::timestamptz - interval '24 hours')
      order by l.verified_at desc, l.platform asc, l.external_post_id asc, p.provider asc, p.provider_place_id asc
      limit 5000`,
+    [now.toISOString()],
   );
 
   if (rows.length === 0) {
@@ -336,11 +339,18 @@ export async function listDatabasePublicDiscoveryPosts(
   }
 
   const rawPosts: PublicDiscoveryPost[] = [];
-  const dayMs = 24 * 60 * 60 * 1_000;
 
   for (const row of rows) {
     const platform = row.platform as PublicDiscoveryPlatform;
     if (!wireDiscoveryPlatforms.has(platform)) continue;
+
+    // Never refresh stale or missing verified_at on reads: enforce the exact 24h source boundary.
+    const verifiedAt = toIsoTimestamp(row.verified_at);
+    const verifiedMs = verifiedAt ? Date.parse(verifiedAt) : NaN;
+    if (!verifiedAt || !Number.isFinite(verifiedMs) || verifiedMs > nowMs || nowMs - verifiedMs >= dayMs) {
+      continue;
+    }
+
     let source: { url: string; postID: string };
     let place: PublicDiscoveryPlace;
     try {
@@ -360,15 +370,9 @@ export async function listDatabasePublicDiscoveryPosts(
     }
 
     const id = `${platform}:${source.postID}`;
-    const rawVerified = toIsoTimestamp(row.verified_at);
-    const verifiedMs = rawVerified ? Date.parse(rawVerified) : NaN;
-    const verifiedAt =
-      Number.isFinite(verifiedMs) && verifiedMs <= now.getTime() && now.getTime() - verifiedMs < dayMs
-        ? rawVerified!
-        : generatedAt;
     const publishedAtRaw = toIsoTimestamp(row.published_at);
     const publishedAt =
-      publishedAtRaw && Date.parse(publishedAtRaw) <= Date.parse(verifiedAt)
+      publishedAtRaw && Date.parse(publishedAtRaw) <= verifiedMs
         ? publishedAtRaw
         : null;
     const publishedOn = publishedAt === null ? toCalendarDay(row.published_on) : undefined;
@@ -470,6 +474,17 @@ export async function listDatabasePublicDiscoveryPosts(
   if (posts.length === 0) {
     throw new PublicDiscoveryError(503);
   }
+
+  // Derive data-driven manifest timestamps from max(verifiedAt) so indexRevision
+  // stays invariant across paginated requests while DB rows are unchanged.
+  // servePublicDiscoveryIndex still bounds the HTTP response expiresAt to 5 minutes.
+  let maxVerifiedMs = 0;
+  for (const post of posts) {
+    const ms = Date.parse(post.verifiedAt);
+    if (ms > maxVerifiedMs) maxVerifiedMs = ms;
+  }
+  const generatedAt = new Date(maxVerifiedMs).toISOString();
+  const expiresAt = new Date(maxVerifiedMs + dayMs).toISOString();
 
   const coverage = (["instagram", "threads", "xiaohongshu"] as const).map((platform) => ({
     platform,

@@ -150,6 +150,129 @@ test("listDatabasePublicDiscoveryPosts degrades safely when duplicate post.id ha
   assert.equal(page.posts[0]?.multiVenue, undefined);
 });
 
+test("listDatabasePublicDiscoveryPosts keeps indexRevision stable across paginated requests and excludes stale >24h rows", async () => {
+  const verifiedRecent1 = "2026-12-03T11:30:00.000Z";
+  const verifiedRecent2 = "2026-12-03T11:00:00.000Z";
+  const verifiedStale48h = "2026-12-01T11:00:00.000Z";
+  const verifiedFuture = "2026-12-03T13:00:00.000Z";
+  const mockDb = {
+    async query() {
+      return {
+        rows: [
+          {
+            platform: "threads",
+            external_post_id: "FreshOne",
+            source_url: "https://www.threads.com/@savvysave_/post/FreshOne",
+            author_name: "Savvy",
+            author_handle: "savvysave_",
+            title: "Fresh Shanghai spot",
+            published_at: null,
+            published_on: null,
+            verified_at: verifiedRecent1,
+            location_evidence: "reviewed_match",
+            highlight_rank: null,
+            provider: "amap",
+            provider_place_id: "B00155LY3Z",
+            name: "大壺春",
+            address: "上海市黄浦区四川中路136号",
+            latitude: 31.2359,
+            longitude: 121.4867,
+            coordinate_system: "GCJ02",
+            category: "food",
+          },
+          {
+            platform: "threads",
+            external_post_id: "FreshTwo",
+            source_url: "https://www.threads.com/@savvysave_/post/FreshTwo",
+            author_name: "Savvy",
+            author_handle: "savvysave_",
+            title: "Fresh Taipei spot",
+            published_at: null,
+            published_on: null,
+            verified_at: verifiedRecent2,
+            location_evidence: "reviewed_match",
+            highlight_rank: null,
+            provider: "google_places",
+            provider_place_id: "ChIJ_taipei_fresh_002",
+            name: "阜杭豆漿",
+            address: "台北市中正區忠孝東路一段108號",
+            latitude: 25.0442,
+            longitude: 121.5248,
+            coordinate_system: "WGS84",
+            category: "food",
+          },
+          {
+            platform: "threads",
+            external_post_id: "Stale48h",
+            source_url: "https://www.threads.com/@savvysave_/post/Stale48h",
+            author_name: "Savvy",
+            author_handle: "savvysave_",
+            title: "Expired 48h row must not be refreshed",
+            published_at: null,
+            published_on: null,
+            verified_at: verifiedStale48h,
+            location_evidence: "reviewed_match",
+            highlight_rank: null,
+            provider: "google_places",
+            provider_place_id: "ChIJ_taipei_stale_003",
+            name: "過期店家",
+            address: "台北市",
+            latitude: 25.04,
+            longitude: 121.53,
+            coordinate_system: "WGS84",
+            category: "food",
+          },
+          {
+            platform: "threads",
+            external_post_id: "FutureRow",
+            source_url: "https://www.threads.com/@savvysave_/post/FutureRow",
+            author_name: "Savvy",
+            author_handle: "savvysave_",
+            title: "Future verified_at must be excluded",
+            published_at: null,
+            published_on: null,
+            verified_at: verifiedFuture,
+            location_evidence: "reviewed_match",
+            highlight_rank: null,
+            provider: "google_places",
+            provider_place_id: "ChIJ_taipei_future_004",
+            name: "未來店家",
+            address: "台北市",
+            latitude: 25.04,
+            longitude: 121.53,
+            coordinate_system: "WGS84",
+            category: "food",
+          },
+        ],
+      };
+    },
+  };
+
+  const t1 = new Date("2026-12-03T12:00:00.000Z");
+  const t2 = new Date("2026-12-03T12:00:05.000Z"); // +5s later
+  const page1 = await listDatabasePublicDiscoveryPosts(
+    mockDb,
+    new URL("https://api.example/v0/discovery/posts?bbox=121.0,24.5,122.0,32.0&limit=1"),
+    { googleVenues: true, multiVenue: true, now: t1 },
+  );
+  assert.equal(page1.posts.length, 1);
+  assert.equal(page1.posts[0]?.id, "threads:FreshOne");
+  assert.equal(page1.posts[0]?.verifiedAt, verifiedRecent1);
+  assert.equal(page1.generatedAt, verifiedRecent1);
+  assert.ok(page1.nextCursor, "page 1 must emit a pagination cursor");
+
+  const page2 = await listDatabasePublicDiscoveryPosts(
+    mockDb,
+    new URL(`https://api.example/v0/discovery/posts?bbox=121.0,24.5,122.0,32.0&limit=1&cursor=${page1.nextCursor}`),
+    { googleVenues: true, multiVenue: true, now: t2 },
+  );
+  assert.equal(page2.indexRevision, page1.indexRevision, "indexRevision must remain invariant across page requests");
+  assert.equal(page2.posts.length, 1);
+  assert.equal(page2.posts[0]?.id, "threads:FreshTwo");
+  assert.equal(page2.posts[0]?.verifiedAt, verifiedRecent2);
+  assert.equal(page2.nextCursor, null, "stale 48h and future rows must be excluded");
+});
+
 test("servePublicDiscoveryIndex serves both Shanghai amap GCJ02 and Taipei google_places WGS84 venues", () => {
   const now = new Date("2026-12-03T12:00:00.000Z");
   const expiresAt = new Date(now.getTime() + 6 * 3_600_000).toISOString();
