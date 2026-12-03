@@ -72,9 +72,11 @@ test("property: gcj02ToWgs84 shifts Mainland China coordinates and preserves Tai
   assert.ok(deltaLat > 0.0005 && deltaLat < 0.01, `expected Shanghai lat offset, got ${deltaLat}`);
   assert.ok(deltaLng > 0.001 && deltaLng < 0.01, `expected Shanghai lng offset, got ${deltaLng}`);
 
-  // Taipei & Tokyo (outside Mainland China) -> exact passthrough
+  // Taipei, Hong Kong, Macau, Tokyo & SF (outside Mainland China GCJ-02 domain) -> exact passthrough
   for (const point of [
     { lat: 25.033964, lng: 121.564468 },
+    { lat: 22.28, lng: 114.16 },
+    { lat: 22.2, lng: 113.54 },
     { lat: 35.6762, lng: 139.6503 },
     { lat: 37.7749, lng: -122.4194 },
   ]) {
@@ -82,6 +84,70 @@ test("property: gcj02ToWgs84 shifts Mainland China coordinates and preserves Tai
     assert.equal(out.latitude, point.lat);
     assert.equal(out.longitude, point.lng);
   }
+});
+
+test("listDatabasePublicDiscoveryPosts degrades safely when duplicate post.id has explicit_geotag", async () => {
+  const now = new Date("2026-12-03T12:00:00.000Z");
+  const mockDb = {
+    async query() {
+      return {
+        rows: [
+          {
+            platform: "instagram",
+            external_post_id: "DupGeo1",
+            source_url: "https://www.instagram.com/p/DupGeo1/",
+            author_name: "Author",
+            author_handle: "author",
+            title: "First geotagged venue",
+            published_at: null,
+            published_on: null,
+            verified_at: now.toISOString(),
+            location_evidence: "explicit_geotag",
+            highlight_rank: 1,
+            provider: "amap",
+            provider_place_id: "B00155LY3Z",
+            name: "大壺春",
+            address: "上海市黄浦区四川中路136号",
+            latitude: 31.2359,
+            longitude: 121.4867,
+            coordinate_system: "GCJ02",
+            category: "food",
+          },
+          {
+            platform: "instagram",
+            external_post_id: "DupGeo1",
+            source_url: "https://www.instagram.com/p/DupGeo1/",
+            author_name: "Author",
+            author_handle: "author",
+            title: "Conflicting duplicate geotag",
+            published_at: null,
+            published_on: null,
+            verified_at: now.toISOString(),
+            location_evidence: "explicit_geotag",
+            highlight_rank: 1,
+            provider: "google_places",
+            provider_place_id: "ChIJ_taipei_dup_001",
+            name: "阜杭豆漿",
+            address: "台北市中正區忠孝東路一段108號",
+            latitude: 25.0442,
+            longitude: 121.5248,
+            coordinate_system: "WGS84",
+            category: "food",
+          },
+        ],
+      };
+    },
+  };
+
+  const page = await listDatabasePublicDiscoveryPosts(
+    mockDb,
+    new URL("https://api.example/v0/discovery/posts?bbox=121.0,24.5,122.0,32.0&limit=20"),
+    { googleVenues: true, multiVenue: true, now },
+  );
+  assert.equal(page.posts.length, 1);
+  assert.equal(page.posts[0]?.id, "instagram:DupGeo1");
+  assert.equal(page.posts[0]?.place.provider, "amap");
+  assert.equal(page.posts[0]?.multiVenue, undefined);
 });
 
 test("servePublicDiscoveryIndex serves both Shanghai amap GCJ02 and Taipei google_places WGS84 venues", () => {

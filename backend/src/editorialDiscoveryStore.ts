@@ -1,5 +1,6 @@
 import {
   canonicalSource,
+  isPublicDiscoveryVenueID,
   parsePublicDiscoveryQuery,
   PublicDiscoveryError,
   servePublicDiscoveryIndex,
@@ -335,7 +336,6 @@ export async function listDatabasePublicDiscoveryPosts(
   }
 
   const rawPosts: PublicDiscoveryPost[] = [];
-  const connectedPlatforms = new Set<PublicDiscoveryPlatform>();
   const dayMs = 24 * 60 * 60 * 1_000;
 
   for (const row of rows) {
@@ -395,26 +395,85 @@ export async function listDatabasePublicDiscoveryPosts(
       ...(publishedOn ? { publishedOn } : {}),
       ...(highlightRank ? { highlightRank } : {}),
     });
-    connectedPlatforms.add(platform);
   }
 
   if (rawPosts.length === 0) {
     throw new PublicDiscoveryError(503);
   }
 
-  const survivingCounts = new Map<string, number>();
+  // Group by post.id so a single non-reviewed_match duplicate or mismatched
+  // original metadata row cannot cause validatePublicDiscoveryManifest to 503
+  // the entire DB discovery feed.
+  const postsById = new Map<string, PublicDiscoveryPost[]>();
   for (const post of rawPosts) {
-    survivingCounts.set(post.id, (survivingCounts.get(post.id) ?? 0) + 1);
+    const group = postsById.get(post.id);
+    if (group) group.push(post);
+    else postsById.set(post.id, [post]);
   }
-  const posts = rawPosts.map((post) =>
-    (survivingCounts.get(post.id) ?? 0) > 1 && post.locationEvidence === "reviewed_match"
-      ? { ...post, multiVenue: true as const }
-      : post,
-  );
+
+  const posts: PublicDiscoveryPost[] = [];
+  const seenAssociations = new Set<string>();
+  const seenHighlightSlots = new Set<string>();
+  const survivingPlatforms = new Set<PublicDiscoveryPlatform>();
+
+  for (const group of postsById.values()) {
+    const first = group[0]!;
+    const firstSignature = JSON.stringify([
+      first.sourceURL,
+      first.authorName,
+      first.authorHandle,
+      first.publishedAt,
+      first.publishedOn,
+    ]);
+    const canBeMultiVenue =
+      group.length > 1
+      && group.every(
+        (item) =>
+          item.locationEvidence === "reviewed_match"
+          && isPublicDiscoveryVenueID(item.place.providerPlaceID)
+          && JSON.stringify([
+            item.sourceURL,
+            item.authorName,
+            item.authorHandle,
+            item.publishedAt,
+            item.publishedOn,
+          ]) === firstSignature,
+      );
+
+    const candidates = canBeMultiVenue ? group : [first];
+    for (const candidate of candidates) {
+      const venueKey = `${candidate.place.provider}:${candidate.place.providerPlaceID}`;
+      const assocKey = `${candidate.id}|${venueKey}`;
+      if (seenAssociations.has(assocKey)) continue;
+      seenAssociations.add(assocKey);
+
+      let highlightRank = candidate.highlightRank;
+      if (highlightRank !== undefined) {
+        const slotKey = `${venueKey}|${highlightRank}`;
+        if (seenHighlightSlots.has(slotKey)) {
+          highlightRank = undefined;
+        } else {
+          seenHighlightSlots.add(slotKey);
+        }
+      }
+
+      const { highlightRank: _oldRank, ...base } = candidate;
+      posts.push({
+        ...base,
+        ...(canBeMultiVenue ? { multiVenue: true as const } : {}),
+        ...(highlightRank !== undefined ? { highlightRank } : {}),
+      });
+      survivingPlatforms.add(candidate.platform);
+    }
+  }
+
+  if (posts.length === 0) {
+    throw new PublicDiscoveryError(503);
+  }
 
   const coverage = (["instagram", "threads", "xiaohongshu"] as const).map((platform) => ({
     platform,
-    status: connectedPlatforms.has(platform) ? ("connected" as const) : ("not_connected" as const),
+    status: survivingPlatforms.has(platform) ? ("connected" as const) : ("not_connected" as const),
   }));
 
   const validatedIndex = validatePublicDiscoveryManifest(

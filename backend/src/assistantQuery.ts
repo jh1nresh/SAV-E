@@ -278,8 +278,8 @@ export function buildFallbackAssistantResponse(
 ): AssistantQueryResponse {
   const detectedUrl = extractDetectedUrl(request.query);
   const taxiRequested = wantsTaxiCard(request.query);
-  const visitedOnly = wantsVisitedOnly(request.query);
-  const unvisitedOnly = !visitedOnly && wantsUnvisitedOnly(request.query);
+  const unvisitedOnly = wantsUnvisitedOnly(request.query);
+  const visitedOnly = !unvisitedOnly && wantsVisitedOnly(request.query);
 
   if (request.places.length === 0) {
     const answer = request.locale === "en"

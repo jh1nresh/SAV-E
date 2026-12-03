@@ -289,6 +289,31 @@ test("executeAssistantQuery enforces per-user rate limit with 429 and Retry-Afte
   assert.equal((await executeAssistantQuery(body, { env: {}, consumeQuota: () => limiter.consume("u1") })).statusCode, 200);
 });
 
+test("buildFallbackAssistantResponse prioritizes unvisited negation over visited substring matches", () => {
+  const places: AssistantPlaceInput[] = [
+    { id: "v1", name: "已去過咖啡", city: "上海", category: "cafe", status: "visited" },
+    { id: "w1", name: "還沒去的上海精品咖啡", city: "上海", category: "cafe", status: "want_to_go" },
+  ];
+
+  for (const query of ["還沒去過的咖啡", "沒去過的上海店", "not visited cafes"]) {
+    const res = buildFallbackAssistantResponse({
+      query,
+      locale: query.includes("cafes") ? "en" : "zh-Hant",
+      city: "上海",
+      places,
+    });
+    assert.deepEqual(res.matchedPlaceIds, ["w1"], `query "${query}" must match want_to_go only`);
+  }
+
+  const visitedRes = buildFallbackAssistantResponse({
+    query: "我去過的咖啡",
+    locale: "zh-Hant",
+    city: "上海",
+    places,
+  });
+  assert.deepEqual(visitedRes.matchedPlaceIds, ["v1"]);
+});
+
 test("extractDetectedUrl strips trailing CJK/ASCII punctuation and rejects non-HTTP schemes", () => {
   assert.equal(
     extractDetectedUrl("看看這家 https://www.instagram.com/reel/C8x123/！"),
