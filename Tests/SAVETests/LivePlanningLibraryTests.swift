@@ -255,6 +255,129 @@ final class LivePlanningLibraryTests: XCTestCase {
         XCTAssertEqual(separated.map(\.origin), [.saved, .shared, .search, .publicPost])
     }
 
+    func testGroundedAssistantMatchesRealSavedPlacesAndNeverFabricates() {
+        let taipeiCafeWant = savedPlace(name: "永康咖啡", address: "台北市大安區永康街10號",
+                                        lat: 25.032, lon: 121.529, category: .cafe, status: .wantToGo)
+        let shanghaiFoodVisited = savedPlace(name: "萊萊小籠", address: "上海市黄浦区天津路506号",
+                                             lat: 31.235, lon: 121.478, category: .food, status: .visited)
+        let places = [taipeiCafeWant, shanghaiFoodVisited]
+
+        let taipeiWant = LiveGroundedPlaceAssistant.evaluate(query: "台北想去的咖啡", in: places)
+        XCTAssertFalse(taipeiWant.isLinkHandoff)
+        XCTAssertEqual(taipeiWant.detectedCity, .taipei)
+        XCTAssertEqual(taipeiWant.detectedCategory, .cafe)
+        XCTAssertEqual(taipeiWant.detectedStatus, .wantToGo)
+        XCTAssertEqual(taipeiWant.matches.map(\.id), [taipeiCafeWant.id])
+
+        let noMatch = LiveGroundedPlaceAssistant.evaluate(query: "北京酒吧", in: places)
+        XCTAssertTrue(noMatch.matches.isEmpty)
+        XCTAssertEqual(noMatch.totalSavedCount, 2)
+
+        let linkQuery = LiveGroundedPlaceAssistant.evaluate(query: "https://www.threads.net/@demo/post/123", in: places)
+        XCTAssertTrue(linkQuery.isLinkHandoff)
+        XCTAssertTrue(linkQuery.matches.isEmpty)
+    }
+
+    func testTripCitySummaryGroupsOnlyRealSavedCities() {
+        let t1 = savedPlace(name: "永康咖啡", address: "台北市大安區永康街10號",
+                            lat: 25.032, lon: 121.529, category: .cafe, status: .wantToGo)
+        let t2 = savedPlace(name: "阜杭豆漿", address: "台北市中正區忠孝東路一段108號",
+                            lat: 25.044, lon: 121.525, category: .food, status: .visited)
+        let s1 = savedPlace(name: "武康咖啡", address: "上海市徐汇区武康路100号",
+                            lat: 31.204, lon: 121.437, category: .cafe, status: .wantToGo)
+
+        let summaries = LiveTripCitySummary.build(from: [t1, t2, s1])
+        XCTAssertEqual(summaries.map(\.city), [.taipei, .shanghai])
+        XCTAssertEqual(summaries[0].totalCount, 2)
+        XCTAssertEqual(summaries[0].visitedCount, 1)
+        XCTAssertEqual(summaries[0].wantToGoCount, 1)
+        XCTAssertEqual(summaries[1].totalCount, 1)
+        XCTAssertTrue(LiveTripCitySummary.build(from: []).isEmpty)
+    }
+
+    func testExploreSourceFilterSeparatesCrossPlatformSharesAndSavedLanes() throws {
+        var savedFromThreads = savedPlace(name: "已收藏 Threads 店", address: "台北市大安區永康街1號",
+                                          lat: 25.0330, lon: 121.5290, category: .cafe, status: .wantToGo)
+        savedFromThreads.sourcePlatform = .threads
+        let savedPin = try XCTUnwrap(LiveMapPlace.saved(savedFromThreads))
+
+        let threadsVenue = LivePublicDiscoveryVenue(
+            id: "apple_maps:threads-1",
+            place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "threads-1",
+                                            name: "Threads 分享咖啡", address: "台北市大安區永康街1號",
+                                            latitude: 25.0330, longitude: 121.5290,
+                                            coordinateSystem: "WGS84", category: "cafe"),
+            posts: [
+                LivePublicDiscoveryPost(
+                    id: "post-t-1", platform: "threads", sourceURL: "https://www.threads.net/@a/post/1",
+                    authorName: "Alice", authorHandle: "@a", title: "永康街好喝咖啡",
+                    publishedAt: nil, verifiedAt: "2026-12-01T00:00:00Z",
+                    visibility: "public", locationEvidence: "exact", cover: nil,
+                    place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "threads-1",
+                                                    name: "Threads 分享咖啡", address: "台北市大安區永康街1號",
+                                                    latitude: 25.0330, longitude: 121.5290,
+                                                    coordinateSystem: "WGS84", category: "cafe")
+                )
+            ]
+        )
+        let xhsVenue = LivePublicDiscoveryVenue(
+            id: "apple_maps:xhs-1",
+            place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "xhs-1",
+                                            name: "小紅書探店", address: "上海市静安区富民路100号",
+                                            latitude: 31.219, longitude: 121.452,
+                                            coordinateSystem: "WGS84", category: "food"),
+            posts: [
+                LivePublicDiscoveryPost(
+                    id: "post-x-1", platform: "xiaohongshu", sourceURL: "https://www.xiaohongshu.com/explore/1",
+                    authorName: "Bob", authorHandle: "@b", title: "上海必吃",
+                    publishedAt: nil, verifiedAt: "2026-12-01T00:00:00Z",
+                    visibility: "public", locationEvidence: "exact", cover: nil,
+                    place: LivePublicDiscoveryPlace(provider: "apple_maps", providerPlaceID: "xhs-1",
+                                                    name: "小紅書探店", address: "上海市静安区富民路100号",
+                                                    latitude: 31.219, longitude: 121.452,
+                                                    coordinateSystem: "WGS84", category: "food")
+                )
+            ]
+        )
+        let threadsPin = try XCTUnwrap(LiveMapPlace.discovery(threadsVenue))
+        let xhsPin = try XCTUnwrap(LiveMapPlace.discovery(xhsVenue))
+
+        let threadsFiltered = LiveMapPinScope.resolve(
+            saved: [savedPin], discovery: [threadsPin, xhsPin], friendEntries: [], groupPlaces: [],
+            savedPlaces: [savedFromThreads], searchPin: nil, savedOnly: false,
+            sourceFilter: .threads
+        )
+        XCTAssertEqual(Set(threadsFiltered.map(\.id)), Set([savedPin.id, threadsPin.id]))
+
+        // Confirmed saved pin and unconfirmed public Threads pin at the exact same spot remain separate lanes.
+        let grouped = LiveExplorePinGroup.group(threadsFiltered, span: .init(latitudeDelta: 0.05, longitudeDelta: 0.05))
+        XCTAssertEqual(grouped.count, 2)
+        XCTAssertEqual(Set(grouped.map(\.origin)), Set([.saved, .publicPost]))
+
+        let xhsFiltered = LiveMapPinScope.resolve(
+            saved: [savedPin], discovery: [threadsPin, xhsPin], friendEntries: [], groupPlaces: [],
+            savedPlaces: [savedFromThreads], searchPin: nil, savedOnly: false,
+            sourceFilter: .xiaohongshu
+        )
+        XCTAssertEqual(xhsFiltered.map(\.id), [xhsPin.id])
+    }
+
+    func testProfileShareSummaryExcludesPrivateNotes() {
+        var place = savedPlace(name: "永康咖啡", address: "台北市大安區永康街10號",
+                               lat: 25.032, lon: 121.529, category: .cafe, status: .visited)
+        place.note = "PRIVATE_SECRET_DOOR_CODE_9981"
+
+        let zh = LiveProfileShareSummary.text(places: [place], language: .traditionalChinese)
+        XCTAssertTrue(zh.contains("永康咖啡"))
+        XCTAssertTrue(zh.contains("台北"))
+        XCTAssertFalse(zh.contains("PRIVATE_SECRET_DOOR_CODE_9981"))
+
+        let en = LiveProfileShareSummary.text(places: [place], language: .english)
+        XCTAssertTrue(en.contains("永康咖啡"))
+        XCTAssertTrue(en.contains("Taipei"))
+        XCTAssertFalse(en.contains("PRIVATE_SECRET_DOOR_CODE_9981"))
+    }
+
     private func savedPlace(name: String, address: String, lat: Double, lon: Double,
                             category: PlaceCategory, status: PlaceStatus) -> Place {
         Place(id: UUID(), name: name, address: address, latitude: lat, longitude: lon,

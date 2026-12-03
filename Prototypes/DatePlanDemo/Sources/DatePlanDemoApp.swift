@@ -12,9 +12,10 @@ struct SavvyDateDemoApp: App {
 #endif
 
 enum DemoDestination: String, CaseIterable {
-    case mosey = "漫步", saved = "收藏", map = "地圖", passport = "Passport"
+    case trips = "旅程", mosey = "漫步", saved = "收藏", map = "地圖", passport = "Passport"
     var symbol: String {
         switch self {
+        case .trips: "suitcase.fill"
         case .mosey: "figure.walk"
         case .saved: "tray.fill"
         case .map: "globe.asia.australia.fill"
@@ -23,6 +24,7 @@ enum DemoDestination: String, CaseIterable {
     }
     var key: String {
         switch self {
+        case .trips: "trips"
         case .mosey: "mosey"
         case .saved: "saved"
         case .map: "map"
@@ -200,9 +202,10 @@ struct DemoDock: View {
     private func label(for tab: DemoDestination) -> String {
 #if SAVVY_MAIN_APP
         switch tab {
-        case .mosey: language.localized(english: "Mosey", traditionalChinese: "漫步")
+        case .trips: language.localized(english: "Trips", traditionalChinese: "旅程")
+        case .mosey: language.localized(english: "Memory", traditionalChinese: "紀錄")
         case .saved: language.localized(english: "Saved", traditionalChinese: "收藏")
-        case .map: language.localized(english: "Map", traditionalChinese: "地圖")
+        case .map: language.localized(english: "Explore", traditionalChinese: "探索")
         case .passport: language.localized(english: "Passport", traditionalChinese: "Passport")
         }
 #else

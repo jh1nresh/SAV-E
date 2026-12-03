@@ -6,6 +6,111 @@ enum LiveMapOrigin: Equatable {
     case saved, search, shared, publicPost
 }
 
+/// Lightweight cross-platform source filter for Tab 3 (Explore / Map).
+/// Filtering by a social platform surfaces public discovery posts and saved places
+/// from that platform while keeping confirmed `.saved` pins and unconfirmed `.publicPost`
+/// pins in separate origin lanes.
+enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
+    case saved
+    case all
+    case friends
+    case threads
+    case instagram
+    case xiaohongshu
+
+    var id: String { rawValue }
+
+    var isSocialPlatform: Bool { socialPlatformKey != nil }
+
+    var socialPlatformKey: String? {
+        switch self {
+        case .threads: "threads"
+        case .instagram: "instagram"
+        case .xiaohongshu: "xiaohongshu"
+        case .saved, .all, .friends: nil
+        }
+    }
+
+    var sourcePlatform: SourcePlatform? {
+        switch self {
+        case .threads: .threads
+        case .instagram: .instagram
+        case .xiaohongshu: .xiaohongshu
+        case .saved, .all, .friends: nil
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .saved: "bookmark.fill"
+        case .all: "globe.asia.australia"
+        case .friends: "person.2.fill"
+        case .threads: "at"
+        case .instagram: "camera"
+        case .xiaohongshu: "book.pages"
+        }
+    }
+
+    func title(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.saved, .english): "Saved"
+        case (.saved, .traditionalChinese): "收藏"
+        case (.all, .english): "All"
+        case (.all, .traditionalChinese): "全部"
+        case (.friends, .english): "Friends"
+        case (.friends, .traditionalChinese): "朋友"
+        case (.threads, _): "Threads"
+        case (.instagram, _): "Instagram"
+        case (.xiaohongshu, .english): "Xiaohongshu"
+        case (.xiaohongshu, .traditionalChinese): "小紅書"
+        }
+    }
+
+    static func shortBadge(for platformRaw: String, language: AppLanguage) -> String {
+        switch platformRaw.lowercased() {
+        case "threads": "Threads"
+        case "instagram": "IG"
+        case "xiaohongshu": language == .english ? "XHS" : "小紅書"
+        default: platformRaw
+        }
+    }
+
+    static func symbol(for platformRaw: String) -> String {
+        switch platformRaw.lowercased() {
+        case "threads": "at"
+        case "instagram": "camera"
+        case "xiaohongshu": "book.pages"
+        default: "link"
+        }
+    }
+
+    func matches(pin: LiveMapPlace) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .saved:
+            return pin.origin == .saved || pin.origin == .search
+        case .friends:
+            return pin.origin == .shared || pin.origin == .search
+        case .threads, .instagram, .xiaohongshu:
+            guard let key = socialPlatformKey, let platform = sourcePlatform else { return true }
+            switch pin.origin {
+            case .publicPost:
+                if !pin.publicSourcePlatforms.isEmpty {
+                    return pin.publicSourcePlatforms.contains(key)
+                }
+                return pin.publicSourcePlatform == platform
+            case .saved:
+                return pin.place.sourcePlatform == platform
+            case .shared:
+                return false
+            case .search:
+                return true
+            }
+        }
+    }
+}
+
 /// Spatial and same-coordinate pin clustering, strictly partitioned by confirmation origin
 /// (`.saved`, `.shared`, `.search`, `.publicPost`) so confirmed personal saves and unconfirmed
 /// candidates never merge into one ambiguous marker.
@@ -103,7 +208,8 @@ enum LiveMapPinScope {
         broadenActiveList: Bool = false,
         city: LiveCityFilter = .all,
         category: PlaceCategory? = nil,
-        status: PlaceStatus? = nil
+        status: PlaceStatus? = nil,
+        sourceFilter: LiveExploreSourceFilter = .all
     ) -> [LiveMapPlace] {
         let savedStatusByKey: [LivePublicDiscoveryVenueKey: PlaceStatus] = Dictionary(
             savedPlaces.compactMap { place in
@@ -113,6 +219,7 @@ enum LiveMapPinScope {
         )
 
         func matches(_ pin: LiveMapPlace, friendVisited: Bool? = nil) -> Bool {
+            guard sourceFilter.matches(pin: pin) else { return false }
             guard city.matches(address: pin.place.address, coordinate: pin.coordinate) else { return false }
             guard category == nil || pin.place.category == category else { return false }
             if let status {
@@ -138,14 +245,16 @@ enum LiveMapPinScope {
         }
 
         var values: [LiveMapPlace] = []
-        if showsFriends && hasActiveCollaborativeList && !broadenActiveList {
+        if showsFriends && hasActiveCollaborativeList && !broadenActiveList && !sourceFilter.isSocialPlatform && sourceFilter != .saved {
             values = groupPlaces.filter { matches($0) }
         } else {
-            values = saved.filter { matches($0) }
-            if !savedOnly {
+            if sourceFilter != .friends {
+                values = saved.filter { matches($0) }
+            }
+            if !savedOnly || sourceFilter.isSocialPlatform {
                 values += discovery.filter { matches($0) }
             }
-            if showsFriends {
+            if (showsFriends || sourceFilter == .friends) && !sourceFilter.isSocialPlatform && sourceFilter != .saved {
                 let groupedFriends = LiveFriendMapPlace.groupedByVenue(friendEntries)
                 let friends: [LiveMapPlace] = groupedFriends.compactMap { group in
                     guard let pin = group.first?.pin else { return nil }
@@ -175,6 +284,7 @@ struct LiveMapPlace: Identifiable {
     var nativeMapItem: MKMapItem? = nil
     var publicSourceURL: String? = nil
     var publicSourcePlatform: SourcePlatform? = nil
+    var publicSourcePlatforms: Set<String> = []
     private let payload: SaveListItem
 
     var mapKitCoordinate: CLLocationCoordinate2D { place.mapKitCoordinate }
@@ -309,6 +419,7 @@ struct LiveMapPlace: Identifiable {
         var pin = candidate(id: id, place: place, origin: .publicPost, label: "公開貼文 · 尚未收藏", payload: payload)
         pin?.publicSourceURL = venue.posts.first?.sourceURL
         pin?.publicSourcePlatform = venue.posts.first.flatMap { SourcePlatform(rawValue: $0.platform) }
+        pin?.publicSourcePlatforms = Set(venue.posts.map { $0.platform.lowercased() })
         return pin
     }
 

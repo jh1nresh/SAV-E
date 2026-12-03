@@ -398,19 +398,40 @@ private struct LiveInteractivePinButton: View {
                     .overlay(alignment: .topTrailing) {
                         if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 4, y: -4) }
                     }
-                    Text(pin.place.name).font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(DateTheme.surface, in: Capsule())
-                } else {
-                    Image(systemName: isRecentTopic ? "flame.fill" : "text.bubble.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(isRecentTopic ? DateTheme.actionInk : DateTheme.ink)
-                        .frame(width: 28, height: 28)
-                        .background(isRecentTopic ? DateTheme.action : DateTheme.surface, in: Circle())
-                        .overlay(Circle().stroke(DateTheme.blue, lineWidth: 1.5))
-                        .overlay(alignment: .topTrailing) {
-                            if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 5, y: -5) }
+                    VStack(spacing: 2) {
+                        Text(pin.place.name).font(.system(size: 11, weight: .semibold))
+                        if let platformSummary = publicPlatformSummary(for: publicVenue) {
+                            Text(isSaved
+                                 ? "\(platformSummary) · \(language.localized(english: "Saved", traditionalChinese: "已收藏"))"
+                                 : "\(platformSummary) · \(language.localized(english: "Public", traditionalChinese: "公開分享"))")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(DateTheme.muted)
                         }
+                    }
+                    .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                } else {
+                    ZStack(alignment: .bottom) {
+                        Image(systemName: isRecentTopic ? "flame.fill" : "text.bubble.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(isRecentTopic ? DateTheme.actionInk : DateTheme.ink)
+                            .frame(width: 28, height: 28)
+                            .background(isRecentTopic ? DateTheme.action : DateTheme.surface, in: Circle())
+                            .overlay(Circle().stroke(DateTheme.blue, lineWidth: 1.5))
+                            .overlay(alignment: .topTrailing) {
+                                if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 5, y: -5) }
+                            }
+                        if let primaryPlatform = primaryPublicPlatformBadge(for: publicVenue) {
+                            Text(primaryPlatform)
+                                .font(.system(size: 8, weight: .semibold))
+                                .lineLimit(1)
+                                .foregroundStyle(DateTheme.ink)
+                                .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                .background(DateTheme.surface, in: Capsule())
+                                .overlay(Capsule().stroke(DateTheme.ink.opacity(0.10), lineWidth: 0.75))
+                                .offset(y: 9)
+                        }
+                    }
                 }
             } else if !friends.isEmpty {
                 LiveBusinessPhoto(place: pin.place)
@@ -479,6 +500,26 @@ private struct LiveInteractivePinButton: View {
                 ? language.localized(english: "Public post · Saved", traditionalChinese: "公開貼文 · 已收藏")
                 : language.localized(english: "Public post · not saved", traditionalChinese: "公開貼文 · 尚未收藏")
         }
+    }
+
+    private func orderedPublicPlatforms(for venue: LivePublicDiscoveryVenue) -> [String] {
+        var seen = Set<String>()
+        return venue.posts.map { $0.platform.lowercased() }.filter { seen.insert($0).inserted }
+    }
+
+    private func primaryPublicPlatformBadge(for venue: LivePublicDiscoveryVenue) -> String? {
+        guard let first = orderedPublicPlatforms(for: venue).first else { return nil }
+        return LiveExploreSourceFilter.shortBadge(for: first, language: language.language)
+    }
+
+    private func publicPlatformSummary(for venue: LivePublicDiscoveryVenue) -> String? {
+        let platforms = orderedPublicPlatforms(for: venue)
+        guard !platforms.isEmpty else { return nil }
+        let labels = platforms.prefix(2).map { LiveExploreSourceFilter.shortBadge(for: $0, language: language.language) }
+        if platforms.count > 2 {
+            return labels.joined(separator: " · ") + " +\(platforms.count - 2)"
+        }
+        return labels.joined(separator: " · ")
     }
 }
 #endif

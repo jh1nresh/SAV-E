@@ -77,6 +77,37 @@ clusters strictly by pin origin (`.saved`, `.shared`, `.search`, `.publicPost`)
 so confirmed personal saves and unconfirmed candidates never merge into one
 marker.
 
+### Edits-inspired home layout & cross-platform Explore — 2026-12-03
+
+Superseding the multi-pill header bar and the hidden double-tap Saved category
+popover in the phone preview, the active Phone Home follows a calm single-row
+top bar and floating Edits-style dock:
+
+- **Top bar**: Bold left section title with downward chevron menu (`Trips ⌄` /
+  `Saved ⌄` / `Explore ⌄` / `Memory ⌄`) owning City, Category, Visit Status,
+  and active Trip List switching; generous open center whitespace; top-right
+  compact circular actions (`LiveMapWeatherCard` on Explore, compact
+  `To review (N)` badge whenever pending clues exist, Share profile/trip menu
+  on non-map tabs, and a circular Savvy blush-pink Profile Avatar opening the
+  Personal Page with explicit **Share Profile** and **Share Trip** controls).
+- **Bottom floating dock**: Unified 4-tab floating glass capsule (`Trips` /
+  `Saved` / `Explore` / `Memory`), a detached far-right circular **Savvy AI**
+  button (`live.ai.open`) backed by a strictly grounded local query assistant
+  over the user's real saved places (with link capture handoff and zero
+  hallucinated venues), and a floating dark circular `+` FAB (`live.library.add`)
+  anchored directly above the far-right AI circle.
+- **Saved top search & filters**: Prominent top search bar directly on the
+  Saved page (`live.library.search`) paired with one calm horizontal row for
+  Category, Visit Status, and active City chips — removing hidden bottom search
+  and double-tap category popovers.
+- **Cross-platform Explore (`探索`)**: Single-row lightweight floating source
+  filter (`Saved / All / Friends / Threads / Instagram / Xiaohongshu`) keeps
+  List-First (`Saved`) as the launch default while making cross-platform social
+  shares one tap away. Unconfirmed public-share pins display subtle platform
+  micro-badges in a separate cluster lane from confirmed `.saved` pins, and the
+  place detail sheet surfaces per-platform source receipts, original post links,
+  and explicit Confirm & Save actions.
+
 ## Visual authority
 
 - Main Ink palette, Iansui type and rough shape geometry are owned by `SaveInkPalette`, `SaveInkType` and the primitives in `SAV-E/Views/InkNotebook/SaveInkNotebookChrome.swift`. Use those existing values; do not approximate them with legacy theme names or copy a second palette into a new view.
