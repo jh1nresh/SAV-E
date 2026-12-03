@@ -22,6 +22,7 @@ declare
         'analysis_sessions',
         'analysis_usage_events',
         'candidate_extraction_inputs',
+        'canonical_places',
         'captures',
         'claim_usage_receipts',
         'clearing_block_items',
@@ -46,6 +47,7 @@ declare
         'place_claims',
         'place_identity_feedback',
         'place_signal_state',
+        'place_social_links',
         'place_social_signals',
         'place_visibility',
         'places',
@@ -2043,6 +2045,119 @@ create table if not exists share_extension_analyses (
 create index if not exists share_extension_analyses_session_created
     on share_extension_analyses(session_id, created_at desc);
 
+-- Multi-provider canonical venues for curated Explore & cross-platform attribution.
+-- Supports both global Google/Apple WGS84 venues and Mainland China AMap GCJ02 venues.
+-- Coordinates may remain NULL until verified by an authoritative provider; never store (0, 0).
+create table if not exists canonical_places (
+    id uuid primary key default gen_random_uuid(),
+    provider text not null,
+    provider_place_id text not null,
+    google_place_id text,
+    amap_id text,
+    name text not null,
+    name_en text,
+    local_name text,
+    address text not null default '',
+    local_address text,
+    city text not null default '',
+    category text not null default 'food',
+    latitude double precision,
+    longitude double precision,
+    coordinate_system text not null default 'WGS84',
+    map_href text,
+    curation text,
+    curation_en text,
+    metro text,
+    metro_en text,
+    verified_at timestamptz,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    constraint canonical_places_provider_check check (
+        provider in ('google_places', 'amap', 'apple_maps', 'taipei_catalog')
+    ),
+    constraint canonical_places_provider_place_id_check check (
+        length(btrim(provider_place_id)) between 1 and 200
+    ),
+    constraint canonical_places_coordinate_system_check check (
+        (provider = 'amap' and coordinate_system in ('GCJ02', 'WGS84'))
+        or (provider <> 'amap' and coordinate_system = 'WGS84')
+    ),
+    constraint canonical_places_coordinates_check check (
+        (latitude is null and longitude is null)
+        or (
+            latitude is not null
+            and longitude is not null
+            and latitude between -90 and 90
+            and longitude between -180 and 180
+            and not (latitude = 0 and longitude = 0)
+        )
+    )
+);
+
+create unique index if not exists idx_canonical_places_provider_identity
+    on canonical_places(provider, provider_place_id);
+create unique index if not exists idx_canonical_places_google_place_id
+    on canonical_places(google_place_id) where google_place_id is not null;
+create unique index if not exists idx_canonical_places_amap_id
+    on canonical_places(amap_id) where amap_id is not null;
+create index if not exists idx_canonical_places_city_provider
+    on canonical_places(city, provider);
+
+drop trigger if exists update_canonical_places_updated_at on canonical_places;
+create trigger update_canonical_places_updated_at before update on canonical_places
+    for each row execute procedure update_updated_at();
+
+-- Many-to-many links between canonical venues and public multi-platform social posts.
+-- One post may reference multiple venues, and one venue may be covered across all 7 platforms.
+create table if not exists place_social_links (
+    id uuid primary key default gen_random_uuid(),
+    canonical_place_id uuid not null references canonical_places(id) on delete cascade,
+    platform text not null,
+    external_post_id text not null,
+    source_url text not null,
+    author_name text,
+    author_handle text,
+    title text not null default '',
+    published_at timestamptz,
+    published_on date,
+    verified_at timestamptz,
+    location_evidence text not null default 'reviewed_match',
+    visibility text not null default 'public',
+    highlight_rank smallint,
+    source_slug text,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    constraint place_social_links_platform_check check (
+        platform in ('threads', 'instagram', 'xiaohongshu', 'youtube', 'tiktok', 'douyin', 'x')
+    ),
+    constraint place_social_links_external_post_id_check check (
+        length(btrim(external_post_id)) between 1 and 120
+    ),
+    constraint place_social_links_source_url_check check (
+        source_url ~ '^https://'
+    ),
+    constraint place_social_links_evidence_check check (
+        location_evidence in ('explicit_geotag', 'reviewed_match')
+    ),
+    constraint place_social_links_visibility_check check (
+        visibility in ('public', 'hidden')
+    ),
+    constraint place_social_links_highlight_rank_check check (
+        highlight_rank is null or highlight_rank between 1 and 3
+    )
+);
+
+create unique index if not exists idx_place_social_links_dedup
+    on place_social_links(canonical_place_id, platform, external_post_id);
+create index if not exists idx_place_social_links_platform_verified
+    on place_social_links(platform, verified_at desc) where visibility = 'public';
+create index if not exists idx_place_social_links_place
+    on place_social_links(canonical_place_id, verified_at desc);
+
+drop trigger if exists update_place_social_links_updated_at on place_social_links;
+create trigger update_place_social_links_updated_at before update on place_social_links
+    for each row execute procedure update_updated_at();
+
 -- Backend-owned table privacy boundary
 -- Explicit source-owned allowlist: never blanket-revoke existing public tables.
 -- Apply in the intended schema as its backend table creator/owner. Browser
@@ -2082,6 +2197,7 @@ declare
         'analysis_sessions',
         'analysis_usage_events',
         'candidate_extraction_inputs',
+        'canonical_places',
         'captures',
         'claim_usage_receipts',
         'clearing_block_items',
@@ -2106,6 +2222,7 @@ declare
         'place_claims',
         'place_identity_feedback',
         'place_signal_state',
+        'place_social_links',
         'place_social_signals',
         'place_visibility',
         'places',

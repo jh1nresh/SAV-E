@@ -239,6 +239,13 @@ import {
 import { sharedPostBodyMaxBytes } from "./sharedPostPhotos.js";
 import { listSharedPosts, getSharedPostPhoto, getSharedPost, putSharedPost, withdrawSharedPost, saveSharedPost, savedPostAttributions, getPassport, getSocialProfile } from "./sharedPosts.js";
 import { evaluatePublicDiscoveryRequest } from "./publicDiscoveryEndpoint.js";
+import { listPublicDiscoveryPosts } from "./publicDiscovery.js";
+import { listDatabasePublicDiscoveryPosts } from "./editorialDiscoveryStore.js";
+import {
+  ASSISTANT_QUERY_MAX_BODY_BYTES,
+  createAssistantQueryRateLimiter,
+  executeAssistantQuery,
+} from "./assistantQuery.js";
 import { loadPublicDiscoverySaveIntake } from "./publicDiscoverySaveIntake.js";
 import {
   normalizeShareAnalyzeInput,
@@ -263,6 +270,7 @@ const defaultJsonBodyMaxBytes = 256 * 1024;
 const geminiProxyRequestMaxBytes = 64 * 1024;
 const geminiProxyResponseMaxBytes = 512 * 1024;
 const relatedPlaceSourcesRateLimiter = new RelatedPlaceSourcesOwnerRateLimiter();
+const assistantQueryRateLimiter = createAssistantQueryRateLimiter();
 const verifyRelatedSourcesPublicVenue = createCachedGooglePublicVenueVerifier({
   apiKey: process.env.GOOGLE_PLACES_API_KEY,
 });
@@ -878,13 +886,20 @@ createServer(async (request, response) => {
     if (isV0 && resource === "discovery") {
       response.setHeader("Cache-Control", "private, no-store");
       response.setHeader("Vary", "Authorization, X-Savvy-Discovery-Associations, X-Savvy-Discovery-Google-Venues, X-Savvy-Discovery-Catalog-Venues, X-Savvy-Discovery-Large-Index");
-      const result = await evaluatePublicDiscoveryRequest({ method: request.method,
-        authorization: request.headers.authorization, url, verifySubject: verifiedPrivyAccessSubject,
+      const hasStaticIndex = Boolean(process.env.SAVE_PUBLIC_DISCOVERY_INDEX_FILE?.trim());
+      const result = await evaluatePublicDiscoveryRequest({
+        method: request.method,
+        authorization: request.headers.authorization,
+        url,
+        verifySubject: verifiedPrivyAccessSubject,
         multiVenue: request.headers["x-savvy-discovery-associations"] === "1",
         googleVenues: request.headers["x-savvy-discovery-google-venues"] === "1",
         catalogVenues: request.headers["x-savvy-discovery-catalog-venues"] === "1",
-
-        largeIndex: request.headers["x-savvy-discovery-large-index"] === "1" });
+        largeIndex: request.headers["x-savvy-discovery-large-index"] === "1",
+        readPosts: hasStaticIndex
+          ? (requestUrl, caps) => listPublicDiscoveryPosts(requestUrl, caps)
+          : (requestUrl, caps) => listDatabasePublicDiscoveryPosts(pool, requestUrl, caps),
+      });
       return sendJson(response, result.body, result.statusCode);
     }
 
@@ -958,6 +973,9 @@ createServer(async (request, response) => {
     }
     if (isV0 && resource === "llm") {
       return await handleLLMProxy(request, response, segments.slice(1), userId);
+    }
+    if (isV0 && resource === "assistant" && id === "query" && segments.length === 2) {
+      return await handleAssistantQuery(request, response, userId);
     }
     if (isV0 && resource === "places" && id && segments[2] === "verified-claims") {
       return await handlePlaceVerifiedClaims(request, response, id, segments[3], url, userId);
@@ -2361,6 +2379,33 @@ async function handleAnalysis(request:IncomingMessage,response:ServerResponse,se
     throw error;
   }
 }
+async function handleAssistantQuery(
+  request: IncomingMessage,
+  response: ServerResponse,
+  userId: string,
+): Promise<void> {
+  if (request.method !== "POST") {
+    return sendJson(response, { error: "Method not allowed" }, 405);
+  }
+  response.setHeader("Cache-Control", "private, no-store");
+  const body = await readJson(request, ASSISTANT_QUERY_MAX_BODY_BYTES);
+  const result = await executeAssistantQuery(body, {
+    consumeQuota: () => assistantQueryRateLimiter.consume(userId),
+    onTelemetry: async (event) => {
+      await recordAIUsageEvent(userId, buildGeminiUsageEvent({
+        model: event.model,
+        outcome: event.outcome,
+        upstreamStatus: event.upstreamStatus,
+        latencyMs: event.latencyMs,
+      }));
+    },
+  });
+  if (result.statusCode === 429) {
+    response.setHeader("Retry-After", String(result.retryAfterSeconds));
+  }
+  return sendJson(response, result.body, result.statusCode);
+}
+
 async function handleLLMProxy(request:IncomingMessage,response:ServerResponse,segments:string[],userId:string):Promise<void> {
   if(segments[0] !== "gemini-generate-content") return sendJson(response,{error:"Unsupported LLM route"},404);
   if(request.method !== "POST") return sendJson(response,{error:"Unsupported LLM route"},405);
