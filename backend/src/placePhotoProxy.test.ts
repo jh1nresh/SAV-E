@@ -977,3 +977,105 @@ test("executePlacePhotoResolve normalizes Mainland China GCJ-02 coordinates to W
   );
   assert.equal(distantReject.statusCode, 404, "distant wrong branch >300m from both GCJ-02 and WGS-84 must be rejected");
 });
+
+test("executePlacePhotoResolve bounds optional Legacy Details hydration by client deadline and returns the 1 textsearch photo promptly on stall or tight remaining budget", async () => {
+  // 1. Stalled Details call with 950ms total timeout -> hydration gets ~450ms (<= remaining - 500ms),
+  // aborts promptly inside deadline, and returns the 1 already-matched textsearch photo.
+  let detailsCalled = 0;
+  const start = Date.now();
+  const stalledRes = await executePlacePhotoResolve(
+    {
+      name: "Stalled Details Cafe",
+      latitude: 25.0442,
+      longitude: 121.5248,
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      timeoutMs: 950,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.startsWith("https://places.googleapis.com/v1/")) {
+          return new Response("forbidden", { status: 403 });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/textsearch/json")) {
+          return Response.json({
+            status: "OK",
+            results: [
+              {
+                place_id: "ChIJ_stalled_details_1",
+                geometry: { location: { lat: 25.0442, lng: 121.5248 } },
+                photos: [{ photo_reference: "AZose0MatchedTextSearch1" }],
+              },
+            ],
+          });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/details/json")) {
+          detailsCalled += 1;
+          return await new Promise<Response>((resolve, reject) => {
+            // Keep a ref'd timer simulating a 5s-stalled upstream socket; AbortSignal.timeout must fire first.
+            const stallTimer = setTimeout(() => {
+              resolve(Response.json({ status: "OK", result: { photos: [] } }));
+            }, 5_000);
+            init?.signal?.addEventListener("abort", () => {
+              clearTimeout(stallTimer);
+              reject(new Error("aborted"));
+            }, { once: true });
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  const elapsedMs = Date.now() - start;
+  assert.equal(detailsCalled, 1, "should attempt bounded optional hydration when >=400ms budget remains");
+  assert.equal(stalledRes.statusCode, 200);
+  if (stalledRes.statusCode === 200) {
+    assert.equal(stalledRes.body.photoUrls.length, 1);
+    assert.match(stalledRes.body.url, /AZose0MatchedTextSearch1/);
+  }
+  assert.ok(elapsedMs < 850, `stalled optional hydration must abort well inside 950ms deadline (took ${elapsedMs}ms)`);
+
+  // 2. Tight remaining budget (<400ms after 500ms reserve, e.g., timeoutMs: 700) -> skips Details completely
+  let skippedDetailsCalls = 0;
+  const skippedRes = await executePlacePhotoResolve(
+    {
+      name: "Tight Budget Cafe",
+      latitude: 25.0442,
+      longitude: 121.5248,
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      timeoutMs: 700,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://places.googleapis.com/v1/")) {
+          return new Response("forbidden", { status: 403 });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/textsearch/json")) {
+          return Response.json({
+            status: "OK",
+            results: [
+              {
+                place_id: "ChIJ_tight_budget_1",
+                geometry: { location: { lat: 25.0442, lng: 121.5248 } },
+                photos: [{ photo_reference: "AZose0TightBudgetPhoto1" }],
+              },
+            ],
+          });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/details/json")) {
+          skippedDetailsCalls += 1;
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(skippedDetailsCalls, 0, "optional hydration must be skipped when <400ms remains after 500ms reserve");
+  assert.equal(skippedRes.statusCode, 200);
+  if (skippedRes.statusCode === 200) {
+    assert.equal(skippedRes.body.photoUrls.length, 1);
+    assert.match(skippedRes.body.url, /AZose0TightBudgetPhoto1/);
+  }
+});

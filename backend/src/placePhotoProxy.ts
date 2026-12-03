@@ -698,15 +698,21 @@ async function lookupGooglePlacePhotos(
   apiKey: string,
   fetchImpl: typeof fetch,
   timeoutMs: number,
+  deadlineMs: number = Date.now() + timeoutMs,
 ): Promise<GooglePhotoLookupOutcome> {
   let hadUpstreamError = false;
   let v1AuthBlocked = false;
+  const remainingTimeoutMs = (): number => Math.max(0, Math.min(timeoutMs, deadlineMs - Date.now()));
   const hasValidGooglePlaceId = Boolean(
     request.googlePlaceId && GOOGLE_PLACE_ID_PATTERN.test(request.googlePlaceId),
   );
 
   // Stage 1: Google Places API (New) v1
   if (hasValidGooglePlaceId) {
+    const budgetMs = remainingTimeoutMs();
+    if (budgetMs < 100) {
+      return { photos: [], hadUpstreamError: true };
+    }
     try {
       const detailRes = await fetchImpl(
         `https://places.googleapis.com/v1/places/${encodeURIComponent(request.googlePlaceId!)}`,
@@ -718,7 +724,7 @@ async function lookupGooglePlacePhotos(
             Accept: "application/json",
           },
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(budgetMs),
         },
       );
       if (detailRes.ok) {
@@ -741,13 +747,17 @@ async function lookupGooglePlacePhotos(
   const nameOnlyQuery = request.name.slice(0, 240);
 
   if (!v1AuthBlocked) {
+    const firstBudgetMs = remainingTimeoutMs();
+    if (firstBudgetMs < 100) {
+      return { photos: [], hadUpstreamError: true };
+    }
     const firstV1 = await searchGoogleV1Text(
       queryWithAddress,
       1_500,
       request,
       apiKey,
       fetchImpl,
-      timeoutMs,
+      firstBudgetMs,
     );
     if (firstV1.photos.length > 0) {
       return { photos: firstV1.photos, hadUpstreamError: false };
@@ -756,29 +766,36 @@ async function lookupGooglePlacePhotos(
     if (firstV1.authBlocked) v1AuthBlocked = true;
 
     if (!v1AuthBlocked && !firstV1.hadUpstreamError && request.address && nameOnlyQuery !== queryWithAddress) {
-      const retryV1 = await searchGoogleV1Text(
-        nameOnlyQuery,
-        googleRetryRadiusMeters(request),
-        request,
-        apiKey,
-        fetchImpl,
-        timeoutMs,
-      );
-      if (retryV1.photos.length > 0) {
-        return { photos: retryV1.photos, hadUpstreamError: false };
+      const retryBudgetMs = remainingTimeoutMs();
+      if (retryBudgetMs >= 100) {
+        const retryV1 = await searchGoogleV1Text(
+          nameOnlyQuery,
+          googleRetryRadiusMeters(request),
+          request,
+          apiKey,
+          fetchImpl,
+          retryBudgetMs,
+        );
+        if (retryV1.photos.length > 0) {
+          return { photos: retryV1.photos, hadUpstreamError: false };
+        }
+        if (retryV1.hadUpstreamError) hadUpstreamError = true;
       }
-      if (retryV1.hadUpstreamError) hadUpstreamError = true;
     }
   }
 
   // Stage 2: Legacy Google Places API fallback (handles projects where Places API (New) is disabled or returned no photos)
   let legacyAuthBlocked = false;
   if (hasValidGooglePlaceId) {
+    const detailBudgetMs = remainingTimeoutMs();
+    if (detailBudgetMs < 100) {
+      return { photos: [], hadUpstreamError: true };
+    }
     const legacyDetail = await lookupGoogleLegacyPlaceDetails(
       request.googlePlaceId!,
       apiKey,
       fetchImpl,
-      timeoutMs,
+      detailBudgetMs,
     );
     if (legacyDetail.photos.length > 0) {
       return { photos: legacyDetail.photos, hadUpstreamError: false };
@@ -788,7 +805,8 @@ async function lookupGooglePlacePhotos(
   }
 
   // Legacy textsearch/json returns at most 1 photo per result; when it matches a valid place_id,
-  // hydrate up to 6 business photos via a single Details call (gracefully falling back to the 1 photo on error).
+  // hydrate up to 6 business photos via a single Details call bounded strictly inside the client deadline
+  // (skipping if < 400ms remains after a 500ms reserve, and gracefully falling back to the 1 photo on error).
   const hydrateLegacyGallery = async (
     matched: { photos: ExtractedGooglePhoto[]; placeId?: string },
   ): Promise<ExtractedGooglePhoto[]> => {
@@ -797,11 +815,16 @@ async function lookupGooglePlacePhotos(
       && matched.placeId
       && matched.placeId !== request.googlePlaceId
     ) {
+      const remainingMs = deadlineMs - Date.now();
+      const hydrationTimeoutMs = Math.min(2_500, remainingMs - 500);
+      if (hydrationTimeoutMs < 400) {
+        return matched.photos;
+      }
       const details = await lookupGoogleLegacyPlaceDetails(
         matched.placeId,
         apiKey,
         fetchImpl,
-        timeoutMs,
+        hydrationTimeoutMs,
       );
       if (details.photos.length > matched.photos.length) {
         return details.photos;
@@ -811,13 +834,17 @@ async function lookupGooglePlacePhotos(
   };
 
   if (!legacyAuthBlocked) {
+    const firstBudgetMs = remainingTimeoutMs();
+    if (firstBudgetMs < 100) {
+      return { photos: [], hadUpstreamError: true };
+    }
     const firstLegacy = await searchGoogleLegacyText(
       queryWithAddress,
       1_500,
       request,
       apiKey,
       fetchImpl,
-      timeoutMs,
+      firstBudgetMs,
     );
     if (firstLegacy.photos.length > 0) {
       return { photos: await hydrateLegacyGallery(firstLegacy), hadUpstreamError: false };
@@ -826,18 +853,21 @@ async function lookupGooglePlacePhotos(
     if (firstLegacy.authBlocked) legacyAuthBlocked = true;
 
     if (!legacyAuthBlocked && !firstLegacy.hadUpstreamError && request.address && nameOnlyQuery !== queryWithAddress) {
-      const retryLegacy = await searchGoogleLegacyText(
-        nameOnlyQuery,
-        googleRetryRadiusMeters(request),
-        request,
-        apiKey,
-        fetchImpl,
-        timeoutMs,
-      );
-      if (retryLegacy.photos.length > 0) {
-        return { photos: await hydrateLegacyGallery(retryLegacy), hadUpstreamError: false };
+      const retryBudgetMs = remainingTimeoutMs();
+      if (retryBudgetMs >= 100) {
+        const retryLegacy = await searchGoogleLegacyText(
+          nameOnlyQuery,
+          googleRetryRadiusMeters(request),
+          request,
+          apiKey,
+          fetchImpl,
+          retryBudgetMs,
+        );
+        if (retryLegacy.photos.length > 0) {
+          return { photos: await hydrateLegacyGallery(retryLegacy), hadUpstreamError: false };
+        }
+        if (retryLegacy.hadUpstreamError) hadUpstreamError = true;
       }
-      if (retryLegacy.hadUpstreamError) hadUpstreamError = true;
     }
   }
 
@@ -932,6 +962,7 @@ export async function executePlacePhotoResolve(
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? PLACE_PHOTO_TIMEOUT_MS;
+  const deadlineMs = Date.now() + timeoutMs;
   const amapDomesticKey = env.AMAP_WEB_SERVICE_KEY?.trim();
   const amapIntlKey = env.AMAP_INTERNATIONAL_WEB_SERVICE_KEY?.trim();
   const amapAuthorized = env.AMAP_USAGE_AUTHORIZED === "true";
@@ -1015,7 +1046,13 @@ export async function executePlacePhotoResolve(
   }
 
   if (!resolved && googleApiKey) {
-    const googleOutcome = await lookupGooglePlacePhotos(request, googleApiKey, fetchImpl, timeoutMs);
+    const googleOutcome = await lookupGooglePlacePhotos(
+      request,
+      googleApiKey,
+      fetchImpl,
+      timeoutMs,
+      deadlineMs,
+    );
     if (googleOutcome.hadUpstreamError) {
       hadUpstreamError = true;
     }
