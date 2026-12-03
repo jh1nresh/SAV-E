@@ -911,6 +911,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private func openCityOnMap(_ city: LiveCityFilter) {
+        exploreState.select(.saved)
         selectCityFilter(city)
         navigate(to: .map)
     }
