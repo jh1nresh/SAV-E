@@ -1069,6 +1069,7 @@ struct LivePlanningMapRoot: View {
             },
             onCapture: onCapture,
             sharedQuery: $savedQuery,
+            isActive: destination == .saved && !reviewInboxPresented && !assistantPresented && !teamPresented && selected == nil,
             category: savedCategory,
             city: cityFilter,
             status: statusFilter,

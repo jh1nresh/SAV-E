@@ -132,15 +132,17 @@ struct LivePlanningLibraryView: View {
     let onClearCity: (() -> Void)?
     let onClearFilters: (() -> Void)?
     let reviewOnly: Bool
+    let isActive: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     init(places: [Place], isLoading: Bool, onOpen: @escaping (Place) -> Void,
          onCapture: @escaping () -> Void, reviewCandidates: [PlaceReviewCandidate] = [],
          reviewBatchIDs: [UUID]? = nil, onOpenReview: @escaping (UUID) -> Void = { _ in },
          onClearReviewBatch: @escaping () -> Void = {}, sharedQuery: Binding<String>? = nil,
-         reviewOnly: Bool = false, category: PlaceCategory? = nil,
+         reviewOnly: Bool = false, isActive: Bool = true, category: PlaceCategory? = nil,
          city: LiveCityFilter = .all, status: PlaceStatus? = nil,
          onSelectCategory: ((PlaceCategory?) -> Void)? = nil,
          onSelectStatus: ((PlaceStatus?) -> Void)? = nil,
@@ -163,6 +165,7 @@ struct LivePlanningLibraryView: View {
         self.onClearCity = onClearCity
         self.onClearFilters = onClearFilters
         self.reviewOnly = reviewOnly
+        self.isActive = isActive
     }
 
     private var activeQueryBinding: Binding<String> {
@@ -202,6 +205,7 @@ struct LivePlanningLibraryView: View {
                 )
                 .font(.system(.subheadline, design: .rounded))
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($searchFocused)
                 .submitLabel(.search)
                 .accessibilityIdentifier("live.library.search")
                 .savvyInputFeedback()
@@ -267,6 +271,9 @@ struct LivePlanningLibraryView: View {
             }
         }
         .foregroundStyle(DateTheme.ink)
+        .onChange(of: isActive) { _, active in
+            if !active { searchFocused = false }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.library")
     }
