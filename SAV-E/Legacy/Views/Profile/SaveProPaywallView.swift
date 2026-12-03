@@ -14,6 +14,17 @@ import SwiftUI
 ///
 /// App Store review requirements that must stay on this screen: Restore
 /// Purchases, EULA link, privacy policy link, renewal period, cancellation path.
+private enum PaywallEditsPalette {
+    static let canvas = Color.white
+    static let card = Color(hex: "F2F2F5")
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "66666B")
+    static let hairline = Color.black.opacity(0.08)
+    static let subtleLine = Color(hex: "E3E3E8")
+    static let blushFill = Color(hex: "FCDDEA")
+    static let blushInk = Color(hex: "5E2340")
+}
+
 struct SaveProPaywallView: View {
     enum Trigger: Equatable {
         /// Settings Pro row. Neutral copy, no save count.
@@ -39,7 +50,7 @@ struct SaveProPaywallView: View {
 
     var body: some View {
         ZStack {
-            SaveAtlasPalette.canvas
+            PaywallEditsPalette.canvas
                 .ignoresSafeArea()
 
             // Contain-on-ScrollView still dropped paywall.scroll on
@@ -81,7 +92,9 @@ struct SaveProPaywallView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("paywall.scroll")
         }
-        .presentationBackground(SaveAtlasPalette.canvas)
+        .preferredColorScheme(.light)
+        .environment(\.colorScheme, .light)
+        .presentationBackground(PaywallEditsPalette.canvas)
         .interactiveDismissDisabled(isPurchasing)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("paywall.root")
@@ -93,21 +106,32 @@ struct SaveProPaywallView: View {
 
     private var topBar: some View {
         ZStack {
-            HStack(spacing: SaveSpace.xs) {
-                SaveDisplayTitle(text: "Savvy", pointSize: 34, relativeTo: .largeTitle)
-                SavvyBrandMark(size: 28, framed: false)
+            HStack(spacing: 8) {
+                Text("Savvy")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(PaywallEditsPalette.blushInk)
+                    .frame(width: 34, height: 34)
+                    .background(PaywallEditsPalette.blushFill, in: Circle())
+                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                Text("Savvy")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(PaywallEditsPalette.ink)
             }
+            .accessibilityElement(children: .combine)
             HStack {
                 Button {
                     SaveHaptics.tap()
                     dismiss()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(SaveAtlasPalette.ink)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(PaywallEditsPalette.ink)
+                        .frame(width: 36, height: 36)
+                        .background(PaywallEditsPalette.card, in: Circle())
                         .frame(width: SaveLayout.minTap, height: SaveLayout.minTap)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("paywall.close")
                 Spacer(minLength: 0)
             }
@@ -119,10 +143,10 @@ struct SaveProPaywallView: View {
         SaveDoodlePaywallHero()
             .frame(maxWidth: .infinity)
             .frame(height: 200)
-            .clipShape(RoundedRectangle(cornerRadius: SaveAtlasPalette.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: SaveAtlasPalette.cardRadius, style: .continuous)
-                    .stroke(SaveAtlasPalette.line, lineWidth: SaveAtlasPalette.strokeWidth)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(PaywallEditsPalette.hairline, lineWidth: 0.75)
             }
             .accessibilityHidden(true)
     }
@@ -136,20 +160,25 @@ struct SaveProPaywallView: View {
             pointSize: 34,
             relativeTo: .title
         )
+        .padding(.trailing, 4)
+        .overlay {
+            PaywallEditsPalette.ink.blendMode(.sourceAtop)
+        }
+        .compositingGroup()
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("paywall.header")
     }
 
-    /// One free-tier sentence on every entry. The 51st-save `savedNote`
+    /// One free-tier sentence on every entry. The cap-reached `savedNote`
     /// is separate and must not repeat this line.
     private var freeTierLine: some View {
         Text(languageSettings.localized(
-            english: "Free: 50 places",
-            traditionalChinese: "免費：50 個地點"
+            english: "Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
+            traditionalChinese: "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點"
         ))
         .font(SaveAtlasType.body(15))
-        .foregroundStyle(SaveAtlasPalette.muted)
+        .foregroundStyle(PaywallEditsPalette.muted)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -159,17 +188,18 @@ struct SaveProPaywallView: View {
             traditionalChinese: "無限收藏地點"
         )
         return HStack(spacing: SaveLayout.stickerToText) {
-            Image(systemName: "bookmark")
-                .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(SaveAtlasPalette.ink)
-                .frame(width: 24, height: 24)
+            Image(systemName: "bookmark.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(PaywallEditsPalette.ink)
+                .frame(width: 32, height: 32)
+                .background(PaywallEditsPalette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityHidden(true)
             Text(title)
                 .font(SaveAtlasType.strong(17))
-                .foregroundStyle(SaveAtlasPalette.ink)
+                .foregroundStyle(PaywallEditsPalette.ink)
             Spacer(minLength: 0)
         }
-        .frame(height: 36)
+        .frame(height: 40)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("paywall.benefit.unlimited")
         .accessibilityLabel(title)
@@ -184,11 +214,11 @@ struct SaveProPaywallView: View {
     private var savedNote: some View {
         if trigger == .savedPlaceLimit {
             Text(languageSettings.localized(
-                english: "You've saved 50 places. Keep going.",
-                traditionalChinese: "已存 50 個地點，繼續存下去"
+                english: "You've saved \(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going.",
+                traditionalChinese: "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去"
             ))
             .font(SaveAtlasType.body(15))
-            .foregroundStyle(SaveAtlasPalette.muted)
+            .foregroundStyle(PaywallEditsPalette.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("paywall.savedNote")
         } else if trigger == .savedPlacesCap {
@@ -197,7 +227,7 @@ struct SaveProPaywallView: View {
                 traditionalChinese: SaveProPaywallCopy.savedNote(for: trigger, english: false)
             ))
             .font(SaveAtlasType.body(15))
-            .foregroundStyle(SaveAtlasPalette.muted)
+            .foregroundStyle(PaywallEditsPalette.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("paywall.savedNote")
         }
@@ -225,6 +255,7 @@ struct SaveProPaywallView: View {
     private var liveOffers: some View {
         if storeKit.products.isEmpty, !didFinishProductLoad {
             ProgressView()
+                .tint(PaywallEditsPalette.ink)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .accessibilityIdentifier("paywall.loading")
@@ -245,7 +276,7 @@ struct SaveProPaywallView: View {
                 traditionalChinese: "目前無法載入方案"
             ))
             .font(SaveAtlasType.body(15))
-            .foregroundStyle(SaveAtlasPalette.muted)
+            .foregroundStyle(PaywallEditsPalette.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("paywall.unavailable")
 
@@ -258,8 +289,8 @@ struct SaveProPaywallView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(
-                        SaveAtlasPalette.coral,
-                        in: RoundedRectangle(cornerRadius: SaveAtlasPalette.cardRadius, style: .continuous)
+                        PaywallEditsPalette.ink,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
             }
             .buttonStyle(.plain)
@@ -272,7 +303,7 @@ struct SaveProPaywallView: View {
         VStack(alignment: .leading, spacing: SaveSpace.sm) {
             Text(message)
                 .font(SaveAtlasType.body(15))
-                .foregroundStyle(SaveAtlasPalette.muted)
+                .foregroundStyle(PaywallEditsPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("paywall.unavailable")
 
@@ -285,8 +316,8 @@ struct SaveProPaywallView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(
-                        SaveAtlasPalette.coral,
-                        in: RoundedRectangle(cornerRadius: SaveAtlasPalette.cardRadius, style: .continuous)
+                        PaywallEditsPalette.ink,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
             }
             .buttonStyle(.plain)
@@ -354,16 +385,16 @@ struct SaveProPaywallView: View {
                     .frame(width: 40, height: 40)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(SaveAtlasType.strong(17))
-                        .foregroundStyle(SaveAtlasPalette.ink)
+                        .foregroundStyle(PaywallEditsPalette.ink)
                     Text(price)
                         .font(SaveAtlasType.strong(17))
-                        .foregroundStyle(SaveAtlasPalette.ink)
+                        .foregroundStyle(PaywallEditsPalette.ink)
                     Text(renewalDescription(for: id, products: products))
                         .font(SaveAtlasType.body(13))
-                        .foregroundStyle(SaveAtlasPalette.muted)
+                        .foregroundStyle(PaywallEditsPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("paywall.renewal.\(id)")
                 }
@@ -372,14 +403,11 @@ struct SaveProPaywallView: View {
 
                 if showsBestValue {
                     Text(languageSettings.localized(english: "Best value", traditionalChinese: "最划算"))
-                        .font(SaveAtlasType.body(13))
-                        .foregroundStyle(SaveAtlasPalette.coral)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .stroke(SaveAtlasPalette.coral, lineWidth: 1.2)
-                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(PaywallEditsPalette.ink, in: Capsule())
                 }
             }
             .padding(.horizontal, SaveSpace.md)
@@ -387,14 +415,14 @@ struct SaveProPaywallView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: SaveLayout.rowMinHeight)
             .background(
-                SaveAtlasPalette.paper,
-                in: RoundedRectangle(cornerRadius: SaveAtlasPalette.cardRadius, style: .continuous)
+                isSelected ? PaywallEditsPalette.canvas : PaywallEditsPalette.card,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: SaveAtlasPalette.cardRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(
-                        isSelected ? SaveAtlasPalette.coral : SaveAtlasPalette.line,
-                        lineWidth: isSelected ? 2 : SaveAtlasPalette.strokeWidth
+                        isSelected ? PaywallEditsPalette.ink : PaywallEditsPalette.hairline,
+                        lineWidth: isSelected ? 2 : 0.75
                     )
             }
         }
@@ -463,10 +491,11 @@ struct SaveProPaywallView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 52)
             .background(
-                SaveAtlasPalette.coral,
-                in: RoundedRectangle(cornerRadius: SaveAtlasPalette.cardRadius, style: .continuous)
+                PaywallEditsPalette.ink,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
         }
+        .buttonStyle(.plain)
         .disabled(isPurchasing)
         .padding(.top, SaveSpace.sm)
         .accessibilityIdentifier("paywall.continue")
@@ -479,7 +508,7 @@ struct SaveProPaywallView: View {
                 traditionalChinese: "款項由你的 Apple 帳戶扣款。除非在到期前至少 24 小時取消，否則訂閱會自動續訂。可在「設定」中管理或取消。"
             ))
             .font(SaveAtlasType.body(11))
-            .foregroundStyle(SaveAtlasPalette.muted)
+            .foregroundStyle(PaywallEditsPalette.muted)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
 
@@ -503,8 +532,8 @@ struct SaveProPaywallView: View {
                 }
             }
             .font(SaveAtlasType.body(12))
-            .foregroundStyle(SaveAtlasPalette.muted)
-            .tint(SaveAtlasPalette.muted)
+            .foregroundStyle(PaywallEditsPalette.muted)
+            .tint(PaywallEditsPalette.muted)
         }
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("paywall.legal")
@@ -512,7 +541,7 @@ struct SaveProPaywallView: View {
 
     private var footerDot: some View {
         Text("·")
-            .foregroundStyle(SaveAtlasPalette.muted)
+            .foregroundStyle(PaywallEditsPalette.muted)
     }
 
     private func purchaseSelected() async {
@@ -566,53 +595,35 @@ struct SaveProPaywallView: View {
     }
 }
 
-/// Illustrated city map for the paywall hero. Colored official stickers
-/// plus a pencil on the park. Tiantan-shaped sample when the user has no
-/// saved city yet.
+/// Minimalist Edits monochrome city map card for the paywall hero.
 struct SaveDoodlePaywallHero: View {
     var body: some View {
         ZStack {
-            SaveAtlasPalette.paper
+            PaywallEditsPalette.card
             SaveDoodlePaywallParkShape()
-                .fill(SaveDoodle.washGreen.opacity(0.55))
+                .fill(Color.white.opacity(0.65))
             SaveDoodlePaywallPaths()
-                .stroke(SaveAtlasPalette.line, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                .stroke(PaywallEditsPalette.subtleLine, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
             pencilMark(x: 0.18, y: 0.28)
             sticker(.noodle, x: 0.48, y: 0.30, visited: true)
             sticker(.coffee, x: 0.78, y: 0.26, visited: true)
             sticker(.duck, x: 0.16, y: 0.72, visited: true)
             sticker(.lantern, x: 0.74, y: 0.70, visited: true)
-
-            ForEach(Array(treeOffsets.enumerated()), id: \.offset) { _, point in
-                Image(systemName: "tree")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(SaveAtlasPalette.forest.opacity(0.55))
-                    .position(x: point.x, y: point.y)
-                    .accessibilityHidden(true)
-            }
         }
-        .background(SaveAtlasPalette.paper)
-    }
-
-    private var treeOffsets: [CGPoint] {
-        [
-            CGPoint(x: 36, y: 28),
-            CGPoint(x: 92, y: 22),
-            CGPoint(x: 168, y: 26),
-            CGPoint(x: 248, y: 24),
-            CGPoint(x: 310, y: 30),
-            CGPoint(x: 54, y: 168),
-            CGPoint(x: 300, y: 166),
-        ]
+        .background(PaywallEditsPalette.card)
     }
 
     private func pencilMark(x: CGFloat, y: CGFloat) -> some View {
         GeometryReader { geo in
             Image(systemName: "pencil")
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(SaveAtlasPalette.ink)
-                .rotationEffect(.degrees(-28))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(PaywallEditsPalette.ink)
+                .frame(width: 34, height: 34)
+                .background(Color.white, in: Circle())
+                .overlay(Circle().stroke(PaywallEditsPalette.hairline, lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
+                .rotationEffect(.degrees(-14))
                 .position(x: geo.size.width * x, y: geo.size.height * y)
                 .accessibilityHidden(true)
         }
@@ -626,20 +637,21 @@ struct SaveDoodlePaywallHero: View {
     ) -> some View {
         GeometryReader { geo in
             ZStack {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 46, height: 46)
+                    .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
                 Image(kind.imageName(visited: visited, pointSize: 48))
                     .resizable()
                     .interpolation(.high)
                     .renderingMode(.original)
                     .scaledToFit()
-                    .frame(width: 40, height: 40)
-                if visited {
-                    Circle()
-                        .stroke(SaveDoodle.stampRed, lineWidth: 1.5)
-                        .frame(width: 44, height: 44)
-                }
+                    .frame(width: 32, height: 32)
+                Circle()
+                    .stroke(PaywallEditsPalette.ink.opacity(visited ? 0.14 : 0.08), lineWidth: 1)
+                    .frame(width: 46, height: 46)
             }
-            .frame(width: 44, height: 44)
-            .rotationEffect(.degrees(visited ? -5 : 4))
+            .frame(width: 46, height: 46)
             .position(x: geo.size.width * x, y: geo.size.height * y)
             .accessibilityHidden(true)
         }
@@ -692,8 +704,8 @@ nonisolated enum SaveProPaywallCopy {
         switch trigger {
         case .savedPlacesCap, .savedPlaceLimit:
             return english
-                ? "You've saved 50 places. Keep going."
-                : "已存 50 個地點，繼續存下去"
+                ? "You've saved \(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going."
+                : "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去"
         case .settings, .passport:
             return ""
         }

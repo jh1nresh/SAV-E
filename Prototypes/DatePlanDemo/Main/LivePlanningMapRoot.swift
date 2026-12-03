@@ -257,9 +257,26 @@ struct LivePlanningMapRoot: View {
                 }
                 VStack(spacing: 0) {
                     rootHeader.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .padding(.horizontal, 16).padding(.vertical, 4)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 4)
+                .background(alignment: .top) {
+                    if destination == .map {
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.88), location: 0.0),
+                                .init(color: Color.white.opacity(0.45), location: 0.55),
+                                .init(color: Color.white.opacity(0.0), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 112)
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
 
                 if destination != .passport {
                     VStack(spacing: 0) {
@@ -276,6 +293,8 @@ struct LivePlanningMapRoot: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .foregroundStyle(EditsPalette.ink)
         }
+        .preferredColorScheme(.light)
+        .environment(\.colorScheme, .light)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if destination != .passport {
                 dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
