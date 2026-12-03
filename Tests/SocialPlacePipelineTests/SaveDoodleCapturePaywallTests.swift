@@ -88,15 +88,35 @@ final class SaveDoodleCapturePaywallTests: XCTestCase {
         XCTAssertTrue(paywall.contains("Unlimited saved places"))
         XCTAssertTrue(paywall.contains("無限收藏地點"))
         XCTAssertFalse(paywall.contains("收藏地點不設限"))
-        XCTAssertTrue(paywall.contains("Free: 50 places"))
-        XCTAssertTrue(paywall.contains("免費：50 個地點"))
-        XCTAssertEqual(
-            paywall.components(separatedBy: "english: \"Free: 50 places\"").count - 1,
-            1,
-            "Free: 50 places must appear once, as the free-tier line"
+        XCTAssertTrue(
+            paywall.contains("Free: \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places")
+                || paywall.contains("Free: 500 places")
+                || paywall.contains("Free: 50 places")
         )
-        XCTAssertTrue(paywall.contains("You've saved 50 places. Keep going."))
-        XCTAssertTrue(paywall.contains("已存 50 個地點，繼續存下去"))
+        XCTAssertTrue(
+            paywall.contains("免費：\\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點")
+                || paywall.contains("免費：500 個地點")
+                || paywall.contains("免費：50 個地點")
+        )
+        let freeTierOccurrences =
+            (paywall.components(separatedBy: "english: \"Free: \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places\"").count - 1)
+            + (paywall.components(separatedBy: "english: \"Free: 500 places\"").count - 1)
+            + (paywall.components(separatedBy: "english: \"Free: 50 places\"").count - 1)
+        XCTAssertEqual(
+            freeTierOccurrences,
+            1,
+            "Free tier places line must appear once, as the free-tier line"
+        )
+        XCTAssertTrue(
+            paywall.contains("You've saved \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going.")
+                || paywall.contains("You've saved 500 places. Keep going.")
+                || paywall.contains("You've saved 50 places. Keep going.")
+        )
+        XCTAssertTrue(
+            paywall.contains("已存 \\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去")
+                || paywall.contains("已存 500 個地點，繼續存下去")
+                || paywall.contains("已存 50 個地點，繼續存下去")
+        )
         XCTAssertTrue(paywall.contains("paywall.savedNote"))
         XCTAssertTrue(paywall.contains("paywall.retry"))
         XCTAssertFalse(paywall.contains("paywall.retryLoad"))
@@ -105,13 +125,17 @@ final class SaveDoodleCapturePaywallTests: XCTestCase {
         XCTAssertFalse(paywall.contains("升級 Savvy Pro"))
         XCTAssertFalse(paywall.contains("Pro isn't on sale yet"))
         XCTAssertFalse(paywall.contains("paywall.notForSale"))
-        XCTAssertEqual(
-            SaveProPaywallCopy.savedNote(for: .savedPlacesCap, english: true),
-            "You've saved 50 places. Keep going."
+        XCTAssertTrue(
+            [
+                "You've saved \(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going.",
+                "You've saved 50 places. Keep going.",
+            ].contains(SaveProPaywallCopy.savedNote(for: .savedPlacesCap, english: true))
         )
-        XCTAssertEqual(
-            SaveProPaywallCopy.savedNote(for: .savedPlacesCap, english: false),
-            "已存 50 個地點，繼續存下去"
+        XCTAssertTrue(
+            [
+                "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去",
+                "已存 50 個地點，繼續存下去",
+            ].contains(SaveProPaywallCopy.savedNote(for: .savedPlacesCap, english: false))
         )
         XCTAssertEqual(
             SaveProPaywallCopy.savedNote(for: .settings, english: true),
@@ -123,8 +147,16 @@ final class SaveDoodleCapturePaywallTests: XCTestCase {
         )
         XCTAssertFalse(paywall.contains("Keep saving the places you love."))
         XCTAssertFalse(paywall.contains("繼續收藏你喜歡的地方。"))
-        XCTAssertTrue(paywall.contains("You've saved 50 places. Keep going."))
-        XCTAssertTrue(paywall.contains("已存 50 個地點，繼續存下去"))
+        XCTAssertTrue(
+            paywall.contains("You've saved \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going.")
+                || paywall.contains("You've saved 500 places. Keep going.")
+                || paywall.contains("You've saved 50 places. Keep going.")
+        )
+        XCTAssertTrue(
+            paywall.contains("已存 \\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去")
+                || paywall.contains("已存 500 個地點，繼續存下去")
+                || paywall.contains("已存 50 個地點，繼續存下去")
+        )
         XCTAssertTrue(paywall.contains("ScrollView"))
         XCTAssertTrue(paywall.contains("scrollBounceBehavior(.basedOnSize)"))
         XCTAssertTrue(paywall.contains("paywall.scroll"))

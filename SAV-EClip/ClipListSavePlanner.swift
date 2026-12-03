@@ -58,7 +58,7 @@ struct ClipListSaveCounts: Equatable, Sendable {
     var remaining: Int
     var limit: Int
 
-    static let freeLimit = 50
+    nonisolated static let freeLimit = 500
 
     var addedAnything: Bool { newlySaved > 0 }
 }

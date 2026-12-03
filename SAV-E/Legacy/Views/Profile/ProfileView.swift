@@ -302,7 +302,10 @@ struct ProfileView: View {
                     if !passportPlaces.isEmpty {
                         Divider().overlay(DateTheme.ink.opacity(0.06))
                         compactButton(icon: "sparkles", title: "Savvy Pro",
-                                      detail: languageSettings.localized(english: "Free: 50 places", traditionalChinese: "免費：50 個地點"),
+                                      detail: languageSettings.localized(
+                                        english: "Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
+                                        traditionalChinese: "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點"
+                                      ),
                                       identifier: "profile.pro") {
                             SaveHaptics.tap()
                             showProPaywall = true
@@ -502,8 +505,8 @@ struct ProfileView: View {
                                 traditionalChinese: "Savvy Pro"
                             ),
                             detail: languageSettings.localized(
-                                english: "Free: 50 places",
-                                traditionalChinese: "免費：50 個地點"
+                                english: "Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
+                                traditionalChinese: "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點"
                             ),
                             color: SaveAtlasPalette.lavender,
                             accessibilityIdentifier: "profile.pro"

@@ -375,6 +375,12 @@ struct ContentView: View {
     private var currentMapScaffold: some View {
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
         if usesLivePlanningPreview, let owner = rootOwner {
+            let capturedOwner = owner
+            let capturedGeneration = rootAuthGeneration
+            let capturedMapVM = mapVM
+#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+            let isFixture = usesLiveReviewFixture
+#endif
             LivePlanningMapRoot(
                 mapVM: mapVM, ownerSubject: owner, sessionGeneration: rootAuthGeneration,
                 onOpenSaved: { openMapDetail(.savedPlace($0)) },
@@ -394,6 +400,22 @@ struct ContentView: View {
                 },
                 dependencies: livePlanningDependencies
             )
+            .environment(\.liveReviewBulkActions, LiveReviewBulkActions(
+                saveCandidate: { candidate in
+                    try await capturedMapVM.saveReviewCandidateAsPlace(candidate)
+                },
+                rejectCandidate: { candidate in
+                    try await capturedMapVM.rejectReviewCandidate(candidate)
+                },
+                sessionIsCurrent: {
+#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+                    if isFixture { return LivePlanningReviewFixture.shared.isCurrent }
+#endif
+                    let auth = PrivyAuthService.shared
+                    guard case .authenticated = auth.authState else { return false }
+                    return auth.currentUserId == capturedOwner && auth.sessionGeneration == capturedGeneration
+                }
+            ))
             .onChange(of: rootOwner) { _, _ in
                 liveCaptureSession = nil
                 assistantCaptureLink = nil

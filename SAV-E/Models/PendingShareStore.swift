@@ -314,7 +314,7 @@ final class ClipListHandoffAttempt {
 }
 
 enum ClipListHandoff {
-    static let freeLimit = 50
+    nonisolated static let freeLimit = SAVEProAccessPolicy.freeSavedPlaceLimit
 
     static func shouldConfirmList(pending: PendingSharePayload?, incomingURL: URL) -> Bool {
         pending?.matchesIncomingList(url: incomingURL) == true
