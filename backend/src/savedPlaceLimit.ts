@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { entitlementTier, isEntitlementSchemaUnavailable } from "./entitlementPersistence.js";
 
-export const freeSavedPlaceLimit = 50;
+export const freeSavedPlaceLimit = 500;
 
 export type SavedPlaceLimitDecision = "allowed" | "over_free_limit";
 
@@ -11,8 +11,8 @@ export type SavedPlaceLimitBody = {
   limit: number;
 };
 
-/// Free: 50 confirmed places. Pro is unlimited. Existing accounts already
-/// over 50 keep every row; only a *new* insert is gated. Dedup / same-id
+/// Free: 500 confirmed places. Pro is unlimited. Existing accounts already
+/// over 500 keep every row; only a *new* insert is gated. Dedup / same-id
 /// retries are not new inserts.
 export function decideSavedPlaceInsert(input: {
   tier: "free" | "pro";
@@ -256,21 +256,82 @@ export function savedPlacesMatch(left: SavedPlaceIdentity, right: SavedPlaceIden
 
 export type SavedPlaceGroup = { representative: SavedPlaceIdentity; memberIDs: string[] };
 
+function addBucketIndex(map: Map<string, number[]>, key: string | undefined, index: number): void {
+  if (!key) return;
+  const bucket = map.get(key);
+  if (bucket) {
+    if (!bucket.includes(index)) bucket.push(index);
+  } else {
+    map.set(key, [index]);
+  }
+}
+
 // Keep membership alongside the exact same ordered representative matching used
 // for collection counts. Do not transitively merge groups through a later alias.
 export function consolidatedSavedPlaceGroups(places: SavedPlaceIdentity[]): SavedPlaceGroup[] {
   const result: SavedPlaceGroup[] = [];
+  const byId = new Map<string, number[]>();
+  const byProvider = new Map<string, number[]>();
+  const byGoogle = new Map<string, number[]>();
+  const byName = new Map<string, number[]>();
   const timestamp = (value: unknown) => value instanceof Date ? value.getTime() : new Date(String(value)).getTime() || 0;
   for (const place of [...places].sort((a, b) => timestamp(a.created_at) - timestamp(b.created_at)
     || String(a.id).localeCompare(String(b.id)))) {
-    const existing = result.find(group => savedPlacesMatch(group.representative, place));
+    const idKey = nonEmpty(place.id);
+    const providerId = nonEmpty(place.provider_place_id);
+    const providerKey = place.location_provider != null && providerId
+      ? `${String(place.location_provider)}\u0000${providerId}`
+      : undefined;
+    const googleKey = nonEmpty(place.google_place_id);
+    const nameKey = normalized(place.name) || undefined;
+
+    // savedPlacesMatch can only return true when at least one of id, (provider, provider_place_id),
+    // google_place_id, or normalized name matches. Check candidate groups in earliest-group order.
+    let existingIndex: number | undefined;
+    const candidateSets = [
+      idKey ? byId.get(idKey) : undefined,
+      providerKey ? byProvider.get(providerKey) : undefined,
+      googleKey ? byGoogle.get(googleKey) : undefined,
+      nameKey ? byName.get(nameKey) : undefined,
+    ];
+    let candidateIndices: number[] | undefined;
+    for (const bucket of candidateSets) {
+      if (!bucket) continue;
+      if (!candidateIndices) candidateIndices = [...bucket];
+      else candidateIndices.push(...bucket);
+    }
+    if (candidateIndices) {
+      if (candidateIndices.length > 1) candidateIndices.sort((left, right) => left - right);
+      let lastChecked = -1;
+      for (const index of candidateIndices) {
+        if (index === lastChecked) continue;
+        lastChecked = index;
+        if (savedPlacesMatch(result[index].representative, place)) {
+          existingIndex = index;
+          break;
+        }
+      }
+    }
+
     const memberID = typeof place.id === "string" ? place.id : undefined;
-    if (existing) {
+    if (existingIndex !== undefined) {
+      const existing = result[existingIndex];
       // Place.mergingSources retains the original venue fields and fills only
       // a missing Google identity; empty strings are preserved just as in Swift.
+      const hadGoogle = existing.representative.google_place_id != null;
       existing.representative.google_place_id ??= place.google_place_id;
+      if (!hadGoogle) {
+        addBucketIndex(byGoogle, nonEmpty(existing.representative.google_place_id), existingIndex);
+      }
       if (memberID !== undefined) existing.memberIDs.push(memberID);
-    } else result.push({ representative: { ...place }, memberIDs: memberID === undefined ? [] : [memberID] });
+    } else {
+      const groupIndex = result.length;
+      result.push({ representative: { ...place }, memberIDs: memberID === undefined ? [] : [memberID] });
+      addBucketIndex(byId, idKey, groupIndex);
+      addBucketIndex(byProvider, providerKey, groupIndex);
+      addBucketIndex(byGoogle, googleKey, groupIndex);
+      addBucketIndex(byName, nameKey, groupIndex);
+    }
   }
   return result;
 }
@@ -317,7 +378,7 @@ export async function deleteSavedPlace(
       }
       await client.query("delete from places where user_id = $1 and id = any($2::uuid[])", [userId, ids]);
       // Exact-row deletion can split a nontransitive canonical group. It must
-      // not create a 51st Free venue; reject atomically, never widen deletion.
+      // not create a 501st Free venue; reject atomically, never widen deletion.
       await assertSavedPlaceGrowthAllowed(client, userId, before);
     }
     await client.query("commit");
