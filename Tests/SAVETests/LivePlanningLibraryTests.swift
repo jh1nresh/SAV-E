@@ -1091,6 +1091,134 @@ final class LivePlanningLibraryTests: XCTestCase {
         }
     }
 
+    /// Seeded property test over 200 randomized capture outcomes verifying:
+    /// 1) 1-tap quick-confirm ONLY triggers for a single exact verified place (`status == "review"`,
+    ///    non-generic name, valid non-zero finite coords, no blocking missingInfo, confidence >= 0.65).
+    /// 2) Multi-place (2+), ambiguous, unplaced, source_only, low-confidence, or coord-less clues
+    ///    ALWAYS fall back to the hidden Review inbox (`nil`).
+    /// 3) Once confirmed/saved, `LiveLibraryReviewProjection.eligible` drops to 0 (zero-visibility invariant).
+    func testSinglePlaceQuickConfirmEligibilityPropertyAcross200RandomCaptures() {
+        var rng = SeededRNG(state: 0x51C6_1E7A)
+
+        // Explicit positive exact-match case + duplicate-same-UUID dedup
+        let exact = candidate(name: "Fika Fika Cafe", address: "台北市中山區伊通街33號", status: "review")
+        XCTAssertEqual(
+            SaveCaptureQuickConfirmPolicy.eligibleCandidate(importedIDs: [exact.id], candidates: [exact])?.id,
+            exact.id
+        )
+        XCTAssertEqual(
+            SaveCaptureQuickConfirmPolicy.eligibleCandidate(importedIDs: [exact.id, exact.id], candidates: [exact])?.id,
+            exact.id
+        )
+
+        // Multi-place capture MUST route to Review inbox (nil)
+        let second = candidate(name: "Simple Kaffa", address: "台北市中正區忠孝東路二段27號", status: "review")
+        XCTAssertNil(
+            SaveCaptureQuickConfirmPolicy.eligibleCandidate(importedIDs: [exact.id, second.id], candidates: [exact, second])
+        )
+        XCTAssertNil(
+            SaveCaptureQuickConfirmPolicy.eligibleCandidate(importedIDs: [], candidates: [exact])
+        )
+
+        // Zero-visibility review projection invariant once candidates are confirmed/saved/dismissed/replaced
+        let confirmed = candidate(name: "Saved Spot", address: "台北市大安區仁愛路1號", status: "confirmed")
+        let dismissed = candidate(name: "Skipped", address: "台北市大安區仁愛路2號", status: "dismissed")
+        var replaced = candidate(name: "Old Split", address: "台北市大安區仁愛路3號", status: "review")
+        replaced.supersededByCandidateID = exact.id
+        let zeroProjection = LiveLibraryReviewProjection(
+            candidates: [confirmed, dismissed, replaced],
+            batchIDs: nil,
+            query: ""
+        )
+        XCTAssertTrue(zeroProjection.eligible.isEmpty)
+
+        // 200 randomized adversarial candidate states
+        let statuses = ["review", "source_only", "needs_more_evidence", "confirmed", "dismissed"]
+        let names = ["Fika Fika Cafe", "人和館", "", "   \n", "Source clue", "source clue"]
+        let coords: [(Double?, Double?)] = [
+            (25.033, 121.529),
+            (31.2304, 121.4737),
+            (nil, nil),
+            (25.033, nil),
+            (0.0, 0.0),
+            (95.0, 121.5),
+            (.nan, 121.5)
+        ]
+        let missingPools: [[String]] = [
+            [],
+            ["Opening hours"],
+            ["Exact place"],
+            ["Location"],
+            ["Address"],
+            ["Ambiguous venue"],
+            ["Multiple places"],
+            ["Analysis pending"],
+            [PlaceReviewCandidate.unplacedInboxMarker]
+        ]
+        let confidences: [Double?] = [nil, 0.92, 0.65, 0.64, 0.2, .nan]
+
+        for trial in 0..<200 {
+            let status = statuses[rng.int(in: 0..<statuses.count)]
+            let name = names[rng.int(in: 0..<names.count)]
+            let (lat, lon) = coords[rng.int(in: 0..<coords.count)]
+            let missing = missingPools[rng.int(in: 0..<missingPools.count)]
+            let confidence = confidences[rng.int(in: 0..<confidences.count)]
+            let hasReplacement = rng.int(in: 0..<6) == 0
+            let isMultiImport = rng.int(in: 0..<5) == 0
+
+            var item = PlaceReviewCandidate(
+                id: UUID(),
+                captureId: nil,
+                name: name,
+                address: "台北市大安區永康街\(trial)號",
+                city: "Taipei",
+                latitude: lat,
+                longitude: lon,
+                evidence: [],
+                confidence: confidence,
+                missingInfo: missing,
+                status: status,
+                createdAt: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+            if hasReplacement { item.supersededByCandidateID = UUID() }
+
+            let importedIDs = isMultiImport ? [item.id, exact.id] : [item.id]
+            let eligible = SaveCaptureQuickConfirmPolicy.eligibleCandidate(
+                importedIDs: importedIDs,
+                candidates: [item, exact]
+            )
+
+            let expectedValidName = !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Source clue") != .orderedSame
+            let expectedValidCoords: Bool = {
+                guard let lat, let lon, lat.isFinite, lon.isFinite,
+                      (-90.0...90.0).contains(lat), (-180.0...180.0).contains(lon),
+                      !(abs(lat) < 0.0001 && abs(lon) < 0.0001) else { return false }
+                return true
+            }()
+            let expectedNoBlockingMissing = !missing.contains { raw in
+                let l = raw.lowercased()
+                return l.contains("exact place") || l.contains("location") || l.contains("address")
+                    || l.contains("coordinate") || l.contains("ambiguous") || l.contains("multiple")
+                    || l.contains("analysis pending") || l == PlaceReviewCandidate.unplacedInboxMarker.lowercased()
+            }
+            let expectedConfidence = confidence.map { $0.isFinite && $0 >= 0.65 } ?? true
+            let shouldBeEligible = !isMultiImport
+                && status == "review"
+                && !hasReplacement
+                && expectedValidName
+                && expectedValidCoords
+                && expectedNoBlockingMissing
+                && expectedConfidence
+
+            if shouldBeEligible {
+                XCTAssertEqual(eligible?.id, item.id, "Expected single exact candidate eligible on trial \(trial)")
+            } else {
+                XCTAssertNil(eligible, "Expected ineligible candidate to route to Review inbox on trial \(trial)")
+            }
+        }
+    }
+
     private func savedPlace(name: String, address: String, lat: Double, lon: Double,
                             category: PlaceCategory, status: PlaceStatus) -> Place {
         Place(id: UUID(), name: name, address: address, latitude: lat, longitude: lon,
