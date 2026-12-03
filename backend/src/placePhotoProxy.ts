@@ -2,6 +2,7 @@ import {
   normalizeChinaPlaceResolveRequest,
   resolveChinaPlace,
 } from "./chinaPlaceResolver.js";
+import { gcj02ToWgs84 } from "./publicDiscovery.js";
 import {
   RelatedPlaceSourcesOwnerRateLimiter,
   type RelatedPlaceSourcesQuotaResult,
@@ -12,6 +13,7 @@ export type PlacePhotoResolveRequest = {
   address?: string;
   latitude?: number;
   longitude?: number;
+  coordinateSystem?: string;
   googlePlaceId?: string;
   providerPlaceId?: string;
   locationProvider?: string;
@@ -151,6 +153,7 @@ export function normalizePlacePhotoResolveRequest(raw: unknown): PlacePhotoResol
     throw new PlacePhotoInputError("name is required");
   }
   const address = cleanBoundedText(body.address, 300);
+  const coordinateSystem = cleanBoundedText(body.coordinateSystem, 20)?.toUpperCase();
   const googlePlaceId = cleanBoundedText(body.googlePlaceId, 180);
   const providerPlaceId = cleanBoundedText(body.providerPlaceId, 200);
   const locationProvider = cleanBoundedText(body.locationProvider, 40)?.toLowerCase();
@@ -181,6 +184,7 @@ export function normalizePlacePhotoResolveRequest(raw: unknown): PlacePhotoResol
     name,
     ...(address ? { address } : {}),
     ...(latitude !== undefined && longitude !== undefined ? { latitude, longitude } : {}),
+    ...(coordinateSystem ? { coordinateSystem } : {}),
     ...(googlePlaceId ? { googlePlaceId } : {}),
     ...(providerPlaceId ? { providerPlaceId } : {}),
     ...(locationProvider ? { locationProvider } : {}),
@@ -243,6 +247,7 @@ function cacheKeyFor(request: PlacePhotoResolveRequest, publicOrigin: string): s
   return JSON.stringify([
     publicOrigin,
     request.locationProvider ?? "",
+    request.coordinateSystem ?? "",
     request.googlePlaceId ?? "",
     request.providerPlaceId ?? "",
     request.name.toLowerCase(),
@@ -384,6 +389,51 @@ function extractLegacyGooglePhotos(
   return out;
 }
 
+function isDeclaredGcj02(request: PlacePhotoResolveRequest): boolean {
+  return (
+    request.coordinateSystem === "GCJ02"
+    || request.coordinateSystem === "GCJ-02"
+    || request.locationProvider === "amap"
+  );
+}
+
+function googleBiasCoordsFor(
+  request: PlacePhotoResolveRequest,
+): { latitude: number; longitude: number } | undefined {
+  if (request.latitude === undefined || request.longitude === undefined) return undefined;
+  if (isDeclaredGcj02(request)) {
+    return gcj02ToWgs84(request.latitude, request.longitude);
+  }
+  return { latitude: request.latitude, longitude: request.longitude };
+}
+
+function googleCandidateDistanceMeters(
+  request: PlacePhotoResolveRequest,
+  candidateLat: number,
+  candidateLng: number,
+): number {
+  const reqLat = request.latitude!;
+  const reqLng = request.longitude!;
+  if (isDeclaredGcj02(request)) {
+    const wgs = gcj02ToWgs84(reqLat, reqLng);
+    return haversineDistanceMeters(wgs.latitude, wgs.longitude, candidateLat, candidateLng);
+  }
+  const rawDistance = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
+  if (isInsideMainlandChinaCoords(reqLat, reqLng)) {
+    // Callers in Mainland China may omit coordinateSystem when sending GCJ-02 coordinates
+    // (~400-600m shifted from Google's WGS-84). Accept whichever datum aligns within 300m.
+    const wgs = gcj02ToWgs84(reqLat, reqLng);
+    const convertedDistance = haversineDistanceMeters(
+      wgs.latitude,
+      wgs.longitude,
+      candidateLat,
+      candidateLng,
+    );
+    return Math.min(rawDistance, convertedDistance);
+  }
+  return rawDistance;
+}
+
 function selectBestCandidate(
   candidates: CandidateWithLocation[],
   request: PlacePhotoResolveRequest,
@@ -405,9 +455,8 @@ function selectBestCandidate(
   }
   let best: { candidate: CandidateWithLocation; distance: number } | null = null;
   for (const candidate of withCoords) {
-    const distance = haversineDistanceMeters(
-      request.latitude,
-      request.longitude,
+    const distance = googleCandidateDistanceMeters(
+      request,
       candidate.latitude,
       candidate.longitude,
     );
@@ -437,10 +486,11 @@ async function searchGoogleV1Text(
     textQuery,
     pageSize: 3,
   };
-  if (request.latitude !== undefined && request.longitude !== undefined) {
+  const biasCoords = googleBiasCoordsFor(request);
+  if (biasCoords) {
     body.locationBias = {
       circle: {
-        center: { latitude: request.latitude, longitude: request.longitude },
+        center: { latitude: biasCoords.latitude, longitude: biasCoords.longitude },
         radius: radiusMeters,
       },
     };
@@ -558,8 +608,9 @@ async function searchGoogleLegacyText(
     query: textQuery,
     key: apiKey,
   });
-  if (request.latitude !== undefined && request.longitude !== undefined) {
-    params.set("location", `${request.latitude},${request.longitude}`);
+  const biasCoords = googleBiasCoordsFor(request);
+  if (biasCoords) {
+    params.set("location", `${biasCoords.latitude},${biasCoords.longitude}`);
     params.set("radius", String(radiusMeters));
   }
   try {

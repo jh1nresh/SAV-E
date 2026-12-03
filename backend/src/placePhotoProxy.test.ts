@@ -854,3 +854,102 @@ test("executePlacePhotoResolve hydrates multi-photo gallery via Legacy details/j
     assert.match(fallbackRes.body.url, /ref=legacy%3AAZose0FallbackSinglePhoto/);
   }
 });
+
+test("executePlacePhotoResolve normalizes Mainland China GCJ-02 coordinates to WGS-84 before 300m Google candidate cutoff and locationBias, while still rejecting distant branches", async () => {
+  // Shanghai GCJ-02 (31.2359, 121.4867) maps to WGS-84 ~(31.237863, 121.482205) (~480m raw shift).
+  let capturedBiasCenter: { latitude?: number; longitude?: number } | undefined;
+  const fetchMatch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("amap.com")) {
+      return Response.json({ status: "1", info: "OK", pois: [{ id: "B00155LY3Z", name: "大壺春", location: "121.4867,31.2359", photos: [] }] });
+    }
+    if (url.includes("places:searchText")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        locationBias?: { circle?: { center?: { latitude?: number; longitude?: number } } };
+      };
+      capturedBiasCenter = body.locationBias?.circle?.center;
+      return Response.json({
+        places: [
+          {
+            id: "ChIJ_shanghai_exact_wgs84",
+            location: { latitude: 31.237863, longitude: 121.482205 },
+            photos: [{ name: "places/ChIJ_shanghai_exact_wgs84/photos/wgs84_exact_match" }],
+          },
+        ],
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  // 1. AMap place with GCJ-02 coords falling back to Google -> must convert bias & match WGS-84 venue within 300m
+  const amapFallback = await executePlacePhotoResolve(
+    {
+      name: "大壺春（四川中路店）",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      locationProvider: "amap",
+      providerPlaceId: "B00155LY3Z",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key", GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: fetchMatch,
+    },
+  );
+  assert.equal(amapFallback.statusCode, 200);
+  if (amapFallback.statusCode === 200) {
+    assert.equal(amapFallback.body.provider, "google_places");
+    assert.match(amapFallback.body.url, /wgs84_exact_match/);
+  }
+  assert.ok(capturedBiasCenter?.latitude && capturedBiasCenter?.longitude);
+  assert.ok(
+    Math.abs(capturedBiasCenter.latitude - 31.237863) < 0.001
+    && Math.abs(capturedBiasCenter.longitude - 121.482205) < 0.001,
+    `expected WGS-84 converted locationBias for AMap GCJ-02 coords, got ${JSON.stringify(capturedBiasCenter)}`,
+  );
+
+  // 2. Unlabelled Mainland China GCJ-02 coords (no locationProvider/coordinateSystem) still match WGS-84 venue via min(raw, converted)
+  const unlabelledRes = await executePlacePhotoResolve(
+    {
+      name: "大壺春（四川中路店）",
+      latitude: 31.2359,
+      longitude: 121.4867,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: fetchMatch,
+    },
+  );
+  assert.equal(unlabelledRes.statusCode, 200);
+
+  // 3. Distant wrong branch (>300m from BOTH raw GCJ-02 and converted WGS-84) must STILL be rejected
+  const distantReject = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      latitude: 31.2359,
+      longitude: 121.4867,
+      locationProvider: "amap",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("places:searchText")) {
+          return Response.json({
+            places: [
+              {
+                id: "ChIJ_shanghai_wrong_branch",
+                location: { latitude: 31.255, longitude: 121.505 },
+                photos: [{ name: "places/ChIJ_shanghai_wrong_branch/photos/wrong_branch" }],
+              },
+            ],
+          });
+        }
+        return Response.json({ status: "ZERO_RESULTS", results: [] });
+      },
+    },
+  );
+  assert.equal(distantReject.statusCode, 404, "distant wrong branch >300m from both GCJ-02 and WGS-84 must be rejected");
+});
