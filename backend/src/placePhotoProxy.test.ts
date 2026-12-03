@@ -750,3 +750,107 @@ test("executePlacePhotoProxy proxies legacy:<token> refs via maps.googleapis.com
   );
   assert.equal(ssrf.statusCode, 502);
 });
+
+test("executePlacePhotoResolve hydrates multi-photo gallery via Legacy details/json after Legacy textsearch returns 1 photo for a map-saved place (googlePlaceId omitted), and gracefully falls back on Details failure", async () => {
+  // 1. Happy path: v1 403 -> Legacy textsearch (1 photo + place_id) -> Legacy details/json (5 photos)
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.startsWith("https://places.googleapis.com/v1/")) {
+      return Response.json({ error: { code: 403, message: "Places API (New) disabled" } }, { status: 403 });
+    }
+    if (url.startsWith("https://maps.googleapis.com/maps/api/place/textsearch/json")) {
+      return Response.json({
+        status: "OK",
+        results: [
+          {
+            place_id: "ChIJ_taipei_map_saved_1",
+            geometry: { location: { lat: 25.0443, lng: 121.5249 } },
+            photos: [{ photo_reference: "AZose0TextSearchPhoto01" }],
+          },
+        ],
+      });
+    }
+    if (url.startsWith("https://maps.googleapis.com/maps/api/place/details/json")) {
+      return Response.json({
+        status: "OK",
+        result: {
+          photos: Array.from({ length: 5 }, (_, i) => ({
+            photo_reference: `AZose0DetailsPhoto0000${i + 1}`,
+            html_attributions: [`<a href="https://maps.google.com/contrib/${i}">Reviewer ${i + 1}</a>`],
+          })),
+        },
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const hydrated = await executePlacePhotoResolve(
+    {
+      name: "興波咖啡 Simple Kaffa",
+      address: "台北市中正區忠孝東路二段27號",
+      latitude: 25.0442,
+      longitude: 121.5248,
+      locationProvider: "apple_maps",
+      providerPlaceId: "I_APPLE_TAIPEI_01",
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl,
+    },
+  );
+
+  assert.equal(hydrated.statusCode, 200);
+  if (hydrated.statusCode === 200) {
+    assert.equal(hydrated.body.provider, "google_places");
+    assert.equal(hydrated.body.photoUrls.length, 5, "must hydrate all 5 gallery photos from Legacy details/json");
+    assert.equal(hydrated.body.photos.length, 5);
+    assert.equal(hydrated.body.url, hydrated.body.photoUrls[0]);
+    assert.equal(hydrated.body.authorName, "Reviewer 1");
+    assert.match(hydrated.body.photoUrls[0] ?? "", /ref=legacy%3AAZose0DetailsPhoto00001/);
+    assert.match(hydrated.body.photoUrls[4] ?? "", /ref=legacy%3AAZose0DetailsPhoto00005/);
+  }
+  assert.equal(calls.length, 3);
+  assert.match(calls[0] ?? "", /^https:\/\/places\.googleapis\.com\/v1\/places:searchText$/);
+  assert.match(calls[1] ?? "", /^https:\/\/maps\.googleapis\.com\/maps\/api\/place\/textsearch\/json\?/);
+  assert.match(calls[2] ?? "", /^https:\/\/maps\.googleapis\.com\/maps\/api\/place\/details\/json\?place_id=ChIJ_taipei_map_saved_1&fields=photos&/);
+
+  // 2. Graceful fallback: Legacy details/json returns 500 -> still returns 200 with the 1 textsearch photo
+  const fallbackRes = await executePlacePhotoResolve(
+    {
+      name: "興波咖啡 Simple Kaffa",
+      latitude: 25.0442,
+      longitude: 121.5248,
+    },
+    {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://places.googleapis.com/v1/")) {
+          return new Response("forbidden", { status: 403 });
+        }
+        if (url.startsWith("https://maps.googleapis.com/maps/api/place/textsearch/json")) {
+          return Response.json({
+            status: "OK",
+            results: [
+              {
+                place_id: "ChIJ_taipei_map_saved_2",
+                geometry: { location: { lat: 25.04425, lng: 121.52485 } },
+                photos: [{ photo_reference: "AZose0FallbackSinglePhoto" }],
+              },
+            ],
+          });
+        }
+        return new Response("upstream error", { status: 500 });
+      },
+    },
+  );
+  assert.equal(fallbackRes.statusCode, 200);
+  if (fallbackRes.statusCode === 200) {
+    assert.equal(fallbackRes.body.photoUrls.length, 1);
+    assert.match(fallbackRes.body.url, /ref=legacy%3AAZose0FallbackSinglePhoto/);
+  }
+});
