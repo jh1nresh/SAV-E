@@ -5,6 +5,7 @@ import {
   ChinaPlaceResolverConfigurationError,
   ChinaPlaceResolverInputError,
   defaultChinaPlaceTypes,
+  normalizeAmapPhotoUrls,
   normalizeChinaPlaceResolveRequest,
   resolveChinaPlace,
 } from "./chinaPlaceResolver.js";
@@ -209,4 +210,49 @@ test("supports non-food POIs (Shanghai Disneyland, hotels, shopping), preserves 
   assert.equal(result.matches[2]?.id, "B0FFREMOTE");
   assert.equal(result.matches[2]?.pname, "北京市");
   assert.equal(result.matches[2]?.cityname, "北京市");
+});
+
+test("extracts validated https:// AMap photoUrls and drops non-AMap or private hosts", async () => {
+  assert.deepEqual(
+    normalizeAmapPhotoUrls([
+      { url: "http://store.is.autonavi.com/showpic/pic1.jpg" },
+      { url: "https://aos-comment.amap.com/img/pic2.jpg" },
+      { url: "http://store.is.autonavi.com/showpic/pic1.jpg" }, // duplicate
+      { url: "https://127.0.0.1/secret.jpg" },
+      { url: "https://evil.example/phish.jpg" },
+      { url: "http://user:pass@store.is.autonavi.com/pic3.jpg" },
+      { url: "javascript:alert(1)" },
+    ]),
+    [
+      "https://store.is.autonavi.com/showpic/pic1.jpg",
+      "https://aos-comment.amap.com/img/pic2.jpg",
+    ],
+  );
+
+  const result = await resolveChinaPlace(
+    normalizeChinaPlaceResolveRequest({ query: "大壺春" }),
+    {
+      usageAuthorized: true,
+      domesticApiKey: "domestic-test-key",
+      fetcher: async (input) => {
+        const url = new URL(String(input));
+        assert.equal(url.searchParams.get("show_fields"), "photos");
+        return Response.json({
+          status: "1",
+          pois: [
+            {
+              ...restaurant,
+              photos: [
+                { url: "http://store.is.autonavi.com/showpic/storefront.jpg" },
+                { url: "https://evil.example/skip.jpg" },
+              ],
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.deepEqual(result.matches[0]?.photoUrls, [
+    "https://store.is.autonavi.com/showpic/storefront.jpg",
+  ]);
 });

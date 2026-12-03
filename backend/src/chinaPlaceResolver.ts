@@ -27,6 +27,7 @@ export interface ChinaPlaceMatch {
   types: string[];
   coordinateSystem: ChinaPlaceCoordinateSystem;
   mapURL: string;
+  photoUrls: string[];
 }
 
 export interface ChinaPlaceResolverConfig {
@@ -61,6 +62,7 @@ type AmapPOI = {
   adname?: unknown;
   location?: unknown;
   type?: unknown;
+  photos?: unknown;
 };
 
 type AmapResponse = {
@@ -168,9 +170,11 @@ async function requestAmapMatches(
   if (coordinateSystem === "WGS84") {
     url.searchParams.set("offset", "10");
     url.searchParams.set("page", "1");
+    url.searchParams.set("extensions", "all");
   } else {
     url.searchParams.set("page_size", "10");
     url.searchParams.set("page_num", "1");
+    url.searchParams.set("show_fields", "photos");
   }
 
   const timeoutMs = boundedInteger(config.timeoutMs, defaultTimeoutMs, maximumTimeoutMs);
@@ -290,7 +294,48 @@ function parsePOI(raw: unknown, coordinateSystem: ChinaPlaceCoordinateSystem): C
     types: typeof poi.type === "string" ? poi.type.split(";").filter(Boolean).slice(0, 12) : [],
     coordinateSystem,
     mapURL: mapURL.toString(),
+    photoUrls: normalizeAmapPhotoUrls(poi.photos),
   };
+}
+
+export function normalizeAmapPhotoUrls(rawPhotos: unknown): string[] {
+  if (!Array.isArray(rawPhotos)) return [];
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawPhotos) {
+    const rawUrl =
+      typeof item === "string"
+        ? item
+        : item && typeof item === "object" && !Array.isArray(item)
+          ? (item as Record<string, unknown>).url
+          : undefined;
+    if (typeof rawUrl !== "string") continue;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > 1_024) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
+    if (parsed.username || parsed.password || parsed.port) continue;
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedAmapHost =
+      host === "store.is.autonavi.com"
+      || host === "aos-comment.amap.com"
+      || host === "aos-cdn-image.amap.com"
+      || host.endsWith(".autonavi.com")
+      || host.endsWith(".amap.com");
+    if (!isAllowedAmapHost) continue;
+    parsed.protocol = "https:";
+    const href = parsed.href;
+    if (seen.has(href)) continue;
+    seen.add(href);
+    urls.push(href);
+    if (urls.length >= 6) break;
+  }
+  return urls;
 }
 
 function parseLocation(value: unknown): { latitude: number; longitude: number } | undefined {
