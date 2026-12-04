@@ -541,6 +541,153 @@ final class LivePlanningSurfaceTests: XCTestCase {
 #endif
     }
 
+    func testAssistantGroundingPlacesDecodingSanitizationAndBackwardsCompatibility() async throws {
+        // 0. Request builder opts into Google Maps grounding attribution (supportsGroundingSources: true).
+        let builtRequest = try XCTUnwrap(
+            LiveGroundedAssistantClient.buildRequest(
+                query: "台北拉麵",
+                places: fixtures,
+                language: .traditionalChinese,
+                activeCity: .taipei
+            )
+        )
+        XCTAssertEqual(builtRequest.supportsGroundingSources, true)
+        let encodedRequestData = try JSONEncoder().encode(builtRequest)
+        let encodedRequestJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedRequestData) as? [String: Any])
+        XCTAssertEqual(encodedRequestJSON["supportsGroundingSources"] as? Bool, true)
+
+        // 1. Decoding payload WITH groundingPlaces (including valid URLs, invalid/unsafe URLs, duplicates, and >6 overflow).
+        let payloadWithGrounding = #"""
+        {
+          "answer": "推薦台北深夜拉麵與咖啡。",
+          "matchedPlaceIds": ["00000000-0000-4000-8000-000000000001"],
+          "detectedUrl": null,
+          "taxiCard": null,
+          "mode": "gemini",
+          "model": "gemini-2.5-flash",
+          "groundingPlaces": [
+            {"title": "醇一拉麵 總店", "uri": "https://maps.google.com/?cid=1001", "placeId": "ChIJ_Ramen1"},
+            {"title": "Duplicate By PlaceId", "uri": "https://maps.google.com/?cid=1001-alt", "placeId": "chij_ramen1"},
+            {"title": "Duplicate By URI", "uri": "https://maps.google.com/?cid=1001", "placeId": "ChIJ_Other"},
+            {"title": "   ", "uri": "https://maps.google.com/?cid=blank"},
+            {"title": "Insecure HTTP", "uri": "http://maps.google.com/?cid=insecure"},
+            {"title": "XSS Scheme", "uri": "javascript:alert(1)"},
+            {"title": "File Scheme", "uri": "file:///etc/passwd"},
+            {"title": "Credentialed URL", "uri": "https://user:pass@maps.google.com/?cid=secret"},
+            {"title": "Localhost", "uri": "https://localhost/maps"},
+            {"title": "Loopback IP", "uri": "https://127.0.0.1/maps"},
+            {"title": "IPv6 Literal", "uri": "https://[::1]/maps"},
+            {"title": "Private TLD", "uri": "https://maps.internal/place"},
+            {"title": "Empty Label Host", "uri": "https://maps..google.com/?cid=bad"},
+            {"title": "Onns Shisha Bar", "uri": "https://maps.app.goo.gl/onns123", "placeId": "ChIJ_Onns"},
+            {"title": "Rufous Coffee", "uri": "https://www.google.com/maps/place/?q=place_id:ChIJ_Rufous"},
+            {"title": "Fika Fika Cafe", "uri": "https://maps.google.com/?cid=1004", "placeId": "ChIJ_Fika"},
+            {"title": "Simple Kaffa", "uri": "https://maps.google.com/?cid=1005", "placeId": "ChIJ_Kaffa"},
+            {"title": "Moonshine Coffee", "uri": "https://maps.google.com/?cid=1006", "placeId": "ChIJ_Moon"},
+            {"title": "Seventh Overflow Place", "uri": "https://maps.google.com/?cid=1007", "placeId": "ChIJ_Seven"}
+          ]
+        }
+        """#
+
+        let decoded = try JSONDecoder().decode(SaveAssistantQueryResponse.self, from: Data(payloadWithGrounding.utf8))
+        XCTAssertEqual(decoded.groundingPlaces?.count, 19)
+
+        let local = LiveGroundedPlaceAssistant.evaluate(query: "台北拉麵", in: fixtures)
+        let sanitized = LiveGroundedAssistantClient.sanitize(
+            response: decoded,
+            against: fixtures,
+            language: .traditionalChinese,
+            fallback: local
+        )
+        XCTAssertEqual(sanitized.source, .gemini)
+        XCTAssertEqual(sanitized.groundingPlaces.count, LiveGroundedAssistantClient.maxGroundingPlaces)
+        XCTAssertEqual(
+            sanitized.groundingPlaces.map(\.title),
+            ["醇一拉麵 總店", "Onns Shisha Bar", "Rufous Coffee", "Fika Fika Cafe", "Simple Kaffa", "Moonshine Coffee"]
+        )
+        XCTAssertEqual(sanitized.groundingPlaces[0].placeId, "ChIJ_Ramen1")
+        XCTAssertNil(sanitized.groundingPlaces[2].placeId)
+        for place in sanitized.groundingPlaces {
+            XCTAssertNotNil(LiveGroundedAssistantClient.validatedPublicHTTPSURL(place.uri))
+        }
+
+        // 2. Backwards-compatible decoding when groundingPlaces is omitted, null, or empty [].
+        for (label, extraField) in [
+            ("omitted", ""),
+            ("null", #", "groundingPlaces": null"#),
+            ("empty", #", "groundingPlaces": []"#)
+        ] {
+            let legacyJSON = #"""
+            {
+              "answer": "找到 1 個台北地點。",
+              "matchedPlaceIds": ["00000000-0000-4000-8000-000000000001"],
+              "detectedUrl": null,
+              "taxiCard": null,
+              "mode": "gemini",
+              "model": "gemini-2.5-flash"\#(extraField)
+            }
+            """#
+            let response = try JSONDecoder().decode(SaveAssistantQueryResponse.self, from: Data(legacyJSON.utf8))
+            let reply = LiveGroundedAssistantClient.sanitize(
+                response: response,
+                against: fixtures,
+                language: .traditionalChinese,
+                fallback: local
+            )
+            XCTAssertTrue(reply.groundingPlaces.isEmpty, "Expected empty groundingPlaces for \(label) payload")
+            XCTAssertEqual(reply.matches.count, 1, "Saved matches must decode cleanly for \(label) payload")
+        }
+
+        // 3. Resilient resolve(...) preserves groundingPlaces on success and empties them on offline fallback.
+        let resolved = try await LiveGroundedAssistantClient.resolve(
+            query: "台北拉麵",
+            places: fixtures,
+            language: .traditionalChinese,
+            activeCity: .taipei,
+            remote: { _ in decoded }
+        )
+        XCTAssertEqual(resolved.groundingPlaces.count, 6)
+
+        let offline = try await LiveGroundedAssistantClient.resolve(
+            query: "台北拉麵",
+            places: fixtures,
+            language: .traditionalChinese,
+            activeCity: .taipei,
+            remote: { _ in throw URLError(.notConnectedToInternet) }
+        )
+        XCTAssertEqual(offline.source, .localFallback)
+        XCTAssertTrue(offline.groundingPlaces.isEmpty)
+    }
+
+    func testAssistantGroundingPlacesCardComponentLightAndDark() async throws {
+        let groundingPlaces = [
+            LiveAssistantGroundingPlace(
+                title: "醇一拉麵 總店",
+                uri: "https://maps.google.com/?cid=1001",
+                placeId: "ChIJ_Ramen1"
+            ),
+            LiveAssistantGroundingPlace(
+                title: "Onns Shisha Bar",
+                uri: "https://maps.app.goo.gl/onns123",
+                placeId: "ChIJ_Onns"
+            ),
+            LiveAssistantGroundingPlace(
+                title: "Blocked HTTP",
+                uri: "http://maps.google.com/?cid=bad",
+                placeId: "ChIJ_Bad"
+            )
+        ]
+        try await recordComponent("ai-grounding-places-card") {
+            VStack {
+                LiveAssistantGroundingPlacesCard(
+                    places: groundingPlaces,
+                    onCaptureURL: { _ in XCTFail("Rendering must not trigger capture") }
+                )
+                Spacer()
+            }
+        }
+    }
+
     func testMapDeclutterLabelThresholdsAndClusteringSpan() {
         // City / district zoom hides floating name pills unless the pin is active.
         let citySpan = MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
