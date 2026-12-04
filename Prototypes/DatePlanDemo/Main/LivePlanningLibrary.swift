@@ -1,4 +1,7 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if canImport(Darwin)
+import Darwin
+#endif
 import MapKit
 import SwiftUI
 #if canImport(UIKit)
@@ -1767,7 +1770,26 @@ struct LiveGroundedAssistantReply: Equatable {
     let matches: [Place]
     let detectedURL: String?
     let taxiCard: LiveGroundedTaxiCard?
+    let groundingPlaces: [LiveAssistantGroundingPlace]
     let source: Source
+
+    init(
+        query: String,
+        answer: String,
+        matches: [Place],
+        detectedURL: String?,
+        taxiCard: LiveGroundedTaxiCard?,
+        groundingPlaces: [LiveAssistantGroundingPlace] = [],
+        source: Source
+    ) {
+        self.query = query
+        self.answer = answer
+        self.matches = matches
+        self.detectedURL = detectedURL
+        self.taxiCard = taxiCard
+        self.groundingPlaces = groundingPlaces
+        self.source = source
+    }
 }
 
 /// Pure request builder, defense-in-depth sanitizer, and resilient resolver for `POST /v0/assistant/query`.
@@ -1775,6 +1797,7 @@ enum LiveGroundedAssistantClient {
     static let maxQueryLength = 600
     static let maxPlaces = 200
     static let maxReturnedMatches = 12
+    static let maxGroundingPlaces = 6
 
     static func buildRequest(
         query: String,
@@ -1822,7 +1845,8 @@ enum LiveGroundedAssistantClient {
             query: boundedQuery,
             locale: locale,
             city: cityName,
-            places: inputs
+            places: inputs,
+            supportsGroundingSources: true
         )
     }
 
@@ -1837,6 +1861,68 @@ enum LiveGroundedAssistantClient {
               let host = components.host, !host.isEmpty,
               let url = components.url else { return nil }
         return url.absoluteString
+    }
+
+    /// Strict public `https://` URL validator for external Google Maps grounding links.
+    static func validatedPublicHTTPSURL(_ raw: String?) -> URL? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 2_048,
+              let components = URLComponents(string: trimmed),
+              components.scheme?.lowercased() == "https",
+              components.user == nil, components.password == nil,
+              let rawHost = components.host?.lowercased(), !rawHost.isEmpty,
+              !rawHost.contains(":"), !rawHost.contains("[") else { return nil }
+
+        let host = rawHost.hasSuffix(".") ? String(rawHost.dropLast()) : rawHost
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }) else { return nil }
+
+        #if canImport(Darwin)
+        var ipv4 = in_addr()
+        if host.withCString({ inet_aton($0, &ipv4) }) != 0 { return nil }
+        #endif
+
+        let blockedTLDs: Set<String> = [
+            "localhost", "local", "internal", "lan", "home", "test", "invalid", "arpa", "localdomain"
+        ]
+        if let tld = labels.last.map(String.init), blockedTLDs.contains(tld) { return nil }
+        if host == "localhost" { return nil }
+
+        return components.url
+    }
+
+    static func sanitizeGroundingPlaces(
+        _ raw: [LiveAssistantGroundingPlace]?
+    ) -> [LiveAssistantGroundingPlace] {
+        guard let raw, !raw.isEmpty else { return [] }
+        var result: [LiveAssistantGroundingPlace] = []
+        result.reserveCapacity(min(raw.count, maxGroundingPlaces))
+        var seenURIs = Set<String>()
+        var seenPlaceIDs = Set<String>()
+
+        for entry in raw {
+            let cleanTitle = String(entry.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+            guard !cleanTitle.isEmpty,
+                  let validURL = validatedPublicHTTPSURL(entry.uri) else { continue }
+            let cleanURI = validURL.absoluteString
+            let uriKey = cleanURI.lowercased()
+            let trimmedPlaceID = entry.placeId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanPlaceID: String? = (trimmedPlaceID?.isEmpty == false)
+                ? String(trimmedPlaceID!.prefix(200))
+                : nil
+
+            if seenURIs.contains(uriKey) { continue }
+            if let pidKey = cleanPlaceID?.lowercased(), seenPlaceIDs.contains(pidKey) { continue }
+
+            seenURIs.insert(uriKey)
+            if let pidKey = cleanPlaceID?.lowercased() {
+                seenPlaceIDs.insert(pidKey)
+            }
+            result.append(LiveAssistantGroundingPlace(title: cleanTitle, uri: cleanURI, placeId: cleanPlaceID))
+            if result.count >= maxGroundingPlaces { break }
+        }
+        return result
     }
 
     /// Defense-in-depth grounding: drops any `matchedPlaceId` or `taxiCard.placeId`
@@ -1875,6 +1961,7 @@ enum LiveGroundedAssistantClient {
         }
 
         let cleanURL = validatedURL(response.detectedUrl)
+        let cleanGroundingPlaces = sanitizeGroundingPlaces(response.groundingPlaces)
         let trimmedAnswer = String(response.answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxQueryLength))
         let cleanAnswer = trimmedAnswer.isEmpty ? fallback.summary(language: language) : trimmedAnswer
         let source: LiveGroundedAssistantReply.Source = response.mode == "gemini" ? .gemini : .backendFallback
@@ -1885,6 +1972,7 @@ enum LiveGroundedAssistantClient {
             matches: groundedMatches,
             detectedURL: cleanURL,
             taxiCard: groundedTaxiCard,
+            groundingPlaces: cleanGroundingPlaces,
             source: source
         )
     }
@@ -1899,6 +1987,7 @@ enum LiveGroundedAssistantClient {
             matches: Array(local.matches.prefix(maxReturnedMatches)),
             detectedURL: local.isLinkHandoff ? local.query : nil,
             taxiCard: nil,
+            groundingPlaces: [],
             source: .localFallback
         )
     }
@@ -2033,6 +2122,14 @@ struct LiveGroundedAssistantSheet: View {
                                                       icon: place.category.iconName) { onOpenPlace(place) }
                                         .accessibilityIdentifier("live.ai.result.\(place.id.uuidString)")
                                 }
+                            }
+
+                            let groundingPlaces = activeReply?.groundingPlaces ?? []
+                            if !groundingPlaces.isEmpty {
+                                LiveAssistantGroundingPlacesCard(
+                                    places: groundingPlaces,
+                                    onCaptureURL: { uri in onCapture(uri) }
+                                )
                             }
                         }
                     }.padding(20)
@@ -2234,6 +2331,110 @@ struct LiveGroundedAssistantSheet: View {
             return "Gemini"
         case .backendFallback, .localFallback:
             return copy("On-device", "本機")
+        }
+    }
+
+    private func copy(_ english: String, _ chinese: String) -> String {
+        language.localized(english: english, traditionalChinese: chinese)
+    }
+}
+
+/// Edits-monochrome compact card list for live Google Maps grounding recommendations
+/// returned alongside a Savvy AI answer. Every row has >= 44pt touch targets and hands
+/// its validated HTTPS URL to Add Clue on `+` tap (never auto-saving).
+@MainActor
+struct LiveAssistantGroundingPlacesCard: View {
+    let places: [LiveAssistantGroundingPlace]
+    let onCaptureURL: (String) -> Void
+    @Environment(\.appLanguageSettings) private var language
+
+    var body: some View {
+        let validRows: [(place: LiveAssistantGroundingPlace, url: URL)] = LiveGroundedAssistantClient
+            .sanitizeGroundingPlaces(places)
+            .compactMap { place in
+                guard let url = LiveGroundedAssistantClient.validatedPublicHTTPSURL(place.uri) else { return nil }
+                return (place, url)
+            }
+        if !validRows.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "map")
+                        .font(.caption.weight(.semibold))
+                    Text(copy("Live from Google Maps", "Google 地圖即時推薦"))
+                        .font(.caption.weight(.semibold))
+                    Spacer(minLength: 4)
+                    Text("Google Maps")
+                        .font(.caption2)
+                        .foregroundStyle(EditsPalette.muted)
+                }
+                .foregroundStyle(EditsPalette.muted)
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(validRows.enumerated()), id: \.element.place.id) { index, row in
+                        HStack(spacing: 8) {
+                            Link(destination: row.url) {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "mappin.and.ellipse")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .frame(width: 28, height: 28)
+                                        .background(EditsPalette.searchField, in: Circle())
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: row.place.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(EditsPalette.ink)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Text(verbatim: row.url.host ?? "maps.google.com")
+                                            .font(.caption2)
+                                            .foregroundStyle(EditsPalette.muted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.muted)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier("live.ai.groundingPlace.link.\(row.place.id)")
+
+                            Button {
+                                onCaptureURL(row.place.uri)
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 32, height: 32)
+                                    .background(EditsPalette.ink, in: Circle())
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback(prominent: true)
+                            .accessibilityLabel(copy("Add \(row.place.title) to review", "將 \(row.place.title) 加入待確認線索"))
+                            .accessibilityIdentifier("live.ai.groundingPlace.capture.\(row.place.id)")
+                        }
+                        if index < validRows.count - 1 {
+                            Divider()
+                                .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                Text(copy("Source: Google Maps · Tap + to review before saving.", "來源：Google Maps · 點選 + 可先檢視線索再加入收藏。"))
+                    .font(.caption2)
+                    .foregroundStyle(EditsPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(LiveLibraryCard())
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("live.ai.groundingPlaces")
         }
     }
 

@@ -2888,6 +2888,21 @@ struct SaveAssistantQueryRequest: Codable, Equatable, Sendable {
     let locale: String
     let city: String?
     let places: [SaveAssistantPlaceInput]
+    let supportsGroundingSources: Bool?
+
+    init(
+        query: String,
+        locale: String,
+        city: String?,
+        places: [SaveAssistantPlaceInput],
+        supportsGroundingSources: Bool? = nil
+    ) {
+        self.query = query
+        self.locale = locale
+        self.city = city
+        self.places = places
+        self.supportsGroundingSources = supportsGroundingSources
+    }
 }
 
 struct SaveAssistantTaxiCard: Codable, Equatable, Sendable {
@@ -2896,6 +2911,27 @@ struct SaveAssistantTaxiCard: Codable, Equatable, Sendable {
     let localAddress: String
 }
 
+struct LiveAssistantGroundingPlace: Codable, Equatable, Identifiable, Sendable {
+    let title: String
+    let uri: String
+    let placeId: String?
+
+    var id: String {
+        if let placeId = placeId?.trimmingCharacters(in: .whitespacesAndNewlines), !placeId.isEmpty {
+            return placeId
+        }
+        return uri
+    }
+
+    init(title: String, uri: String, placeId: String? = nil) {
+        self.title = title
+        self.uri = uri
+        self.placeId = placeId
+    }
+}
+
+typealias SaveAssistantGroundingPlace = LiveAssistantGroundingPlace
+
 struct SaveAssistantQueryResponse: Codable, Equatable, Sendable {
     let answer: String
     let matchedPlaceIds: [String]
@@ -2903,4 +2939,23 @@ struct SaveAssistantQueryResponse: Codable, Equatable, Sendable {
     let taxiCard: SaveAssistantTaxiCard?
     let mode: String
     let model: String?
+    let groundingPlaces: [LiveAssistantGroundingPlace]?
+
+    init(
+        answer: String,
+        matchedPlaceIds: [String],
+        detectedUrl: String?,
+        taxiCard: SaveAssistantTaxiCard?,
+        mode: String,
+        model: String?,
+        groundingPlaces: [LiveAssistantGroundingPlace]? = nil
+    ) {
+        self.answer = answer
+        self.matchedPlaceIds = matchedPlaceIds
+        self.detectedUrl = detectedUrl
+        self.taxiCard = taxiCard
+        self.mode = mode
+        self.model = model
+        self.groundingPlaces = groundingPlaces
+    }
 }
