@@ -31,24 +31,47 @@ struct SaveAddressLocality: Equatable {
         let isCJK: Bool
     }
 
+    private static let resolveCacheLock = NSLock()
+    private static let resolveCacheMaxEntries = 4_096
+    private static var resolveCache: [String: SaveAddressLocality?] = [:]
+
     static func resolve(_ address: String) -> SaveAddressLocality? {
-        guard let parsed = parse(address) else { return nil }
-        let metro = SaveHomeSearch.metroAlias(for: parsed)
-        let cityID: String
-        if let metro {
-            cityID = metro
-        } else if let qualifier = parsed.region ?? (parsed.isCJK ? nil : parsed.country) {
-            cityID = "\(parsed.stableLocality),\(qualifier)"
-        } else {
-            cityID = parsed.stableLocality
+        resolveCacheLock.lock()
+        if let cached = resolveCache[address] {
+            resolveCacheLock.unlock()
+            return cached
         }
-        return SaveAddressLocality(
-            label: parsed.label,
-            cityID: cityID,
-            metroKey: metro,
-            region: parsed.region,
-            country: parsed.country
-        )
+        resolveCacheLock.unlock()
+
+        let computed: SaveAddressLocality?
+        if let parsed = parse(address) {
+            let metro = SaveHomeSearch.metroAlias(for: parsed)
+            let cityID: String
+            if let metro {
+                cityID = metro
+            } else if let qualifier = parsed.region ?? (parsed.isCJK ? nil : parsed.country) {
+                cityID = "\(parsed.stableLocality),\(qualifier)"
+            } else {
+                cityID = parsed.stableLocality
+            }
+            computed = SaveAddressLocality(
+                label: parsed.label,
+                cityID: cityID,
+                metroKey: metro,
+                region: parsed.region,
+                country: parsed.country
+            )
+        } else {
+            computed = nil
+        }
+
+        resolveCacheLock.lock()
+        if resolveCache.count >= resolveCacheMaxEntries {
+            resolveCache.removeAll(keepingCapacity: true)
+        }
+        resolveCache[address] = computed
+        resolveCacheLock.unlock()
+        return computed
     }
 
     static func parse(_ address: String) -> Parsed? {
@@ -112,20 +135,28 @@ struct SaveAddressLocality: Equatable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static let nonAlphaNumericRegex = try! NSRegularExpression(pattern: #"[^\p{L}\p{N}]+"#)
+    private static let leadingPostalRegex = try! NSRegularExpression(pattern: #"^\d{4,6}\s+"#)
+    private static let trailingPostalRegex = try! NSRegularExpression(
+        pattern: #"\s+(?:\d{4,6}|[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}|[A-Za-z]\d[A-Za-z]\s*\d[A-Za-z]\d)$"#
+    )
+
     static func normalizeToken(_ value: String) -> String {
-        normalizeIdentifier(value)
-            .replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
+        let normalized = normalizeIdentifier(value)
+        let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
+        return nonAlphaNumericRegex
+            .stringByReplacingMatches(in: normalized, range: range, withTemplate: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func strippingPostalCode(from token: String) -> String {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        var name = trimmed.replacingOccurrences(of: #"^\d{4,6}\s+"#, with: "", options: .regularExpression)
-        name = name.replacingOccurrences(
-            of: #"\s+(?:\d{4,6}|[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}|[A-Za-z]\d[A-Za-z]\s*\d[A-Za-z]\d)$"#,
-            with: "",
-            options: .regularExpression
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let leadRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        var name = leadingPostalRegex.stringByReplacingMatches(in: trimmed, range: leadRange, withTemplate: "")
+        let trailRange = NSRange(name.startIndex..<name.endIndex, in: name)
+        name = trailingPostalRegex
+            .stringByReplacingMatches(in: name, range: trailRange, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? trimmed : name
     }
 
@@ -155,13 +186,25 @@ private extension SaveAddressLocality {
             || isKnownNonQualifyingAdmin(value, country: country)
     }
 
+    private static let twoLetterRegex = try! NSRegularExpression(pattern: #"^[A-Za-z]{2}$"#)
+    private static let twoLetterPrefixRegex = try! NSRegularExpression(pattern: #"^[A-Za-z]{2}(?=\s)"#)
+    private static let australianPostcodeRegex = try! NSRegularExpression(pattern: #"^(nsw|vic|qld|tas|act|sa|wa|nt)\s+\d{4}$"#)
+    private static let standalonePostcodeRegexes: [NSRegularExpression] = [
+        try! NSRegularExpression(pattern: #"^\d{5}(?:-\d{4})?$"#),
+        try! NSRegularExpression(pattern: #"^[A-Za-z]\d[A-Za-z]\s*\d[A-Za-z]\d$"#),
+        try! NSRegularExpression(pattern: #"^[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}$"#),
+        try! NSRegularExpression(pattern: #"^\d{4}$"#),
+    ]
+
     static func qualifyingRegion(in value: String, country: String?) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.range(of: #"^[A-Za-z]{2}$"#, options: .regularExpression) != nil {
+        let fullRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        if twoLetterRegex.firstMatch(in: trimmed, range: fullRange) != nil {
             return knownAdminCode(trimmed.lowercased(with: locale), country: country)
         }
-        if let match = trimmed.range(of: #"^[A-Za-z]{2}(?=\s)"#, options: .regularExpression) {
-            return knownAdminCode(String(trimmed[match]).lowercased(with: locale), country: country)
+        if let match = twoLetterPrefixRegex.firstMatch(in: trimmed, range: fullRange),
+           let swiftRange = Range(match.range, in: trimmed) {
+            return knownAdminCode(String(trimmed[swiftRange]).lowercased(with: locale), country: country)
         }
         if let code = australianStatePostcodeCode(in: trimmed) {
             return code
@@ -204,22 +247,16 @@ private extension SaveAddressLocality {
     /// `NSW 2000` / `VIC 3000` only — not `Los Ángeles` or `New South Wales`.
     static func australianStatePostcodeCode(in value: String) -> String? {
         let folded = normalizeIdentifier(value)
-        guard let match = folded.range(
-            of: #"^(nsw|vic|qld|tas|act|sa|wa|nt)\s+\d{4}$"#,
-            options: .regularExpression
-        ) else { return nil }
-        return String(folded[match]).split(separator: " ").first.map(String.init)
+        let range = NSRange(folded.startIndex..<folded.endIndex, in: folded)
+        guard let match = australianPostcodeRegex.firstMatch(in: folded, range: range),
+              let swiftRange = Range(match.range, in: folded) else { return nil }
+        return String(folded[swiftRange]).split(separator: " ").first.map(String.init)
     }
 
     static func isStandalonePostcode(_ value: String) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let patterns = [
-            #"^\d{5}(?:-\d{4})?$"#,
-            #"^[A-Za-z]\d[A-Za-z]\s*\d[A-Za-z]\d$"#,
-            #"^[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}$"#,
-            #"^\d{4}$"#,
-        ]
-        return patterns.contains { trimmed.range(of: $0, options: .regularExpression) != nil }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        return standalonePostcodeRegexes.contains { $0.firstMatch(in: trimmed, range: range) != nil }
     }
 
     static func isKnownNonQualifyingAdmin(_ value: String, country: String?) -> Bool {

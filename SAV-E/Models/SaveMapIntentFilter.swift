@@ -39,19 +39,64 @@ enum SaveMapDrawerIntent: String, Hashable, CaseIterable, Identifiable {
 enum SaveMapIntentFilter {
     static let nearbyRadiusMeters: CLLocationDistance = 2_000
 
+    private static func validAnchorLocation(from anchor: CLLocationCoordinate2D?) -> CLLocation? {
+        guard let anchor,
+              CLLocationCoordinate2DIsValid(anchor),
+              anchor.latitude.isFinite,
+              anchor.longitude.isFinite else {
+            return nil
+        }
+        return CLLocation(latitude: anchor.latitude, longitude: anchor.longitude)
+    }
+
     static func places(
         _ places: [Place],
         categories: Set<PlaceCategory>,
         intents: Set<SaveMapDrawerIntent>,
         nearbyAnchor: CLLocationCoordinate2D?
     ) -> [Place] {
-        places.filter { place in
-            matches(
-                place,
-                categories: categories,
-                intents: intents,
-                nearbyAnchor: nearbyAnchor
-            )
+        let wantsNearby = intents.contains(.nearby)
+        let anchorLocation: CLLocation?
+        if wantsNearby {
+            guard let validAnchor = validAnchorLocation(from: nearbyAnchor) else {
+                return []
+            }
+            anchorLocation = validAnchor
+        } else {
+            anchorLocation = nil
+        }
+
+        let wantToGo = intents.contains(.wantToGo)
+        let visited = intents.contains(.visited)
+        let hasStatusIntent = wantToGo || visited
+        // 2,000m is < 0.0185 deg latitude; 0.025 deg gives generous safety margin before exact geodesic distance.
+        let maxLatDelta = 0.025
+        let anchorLat = anchorLocation?.coordinate.latitude ?? 0
+
+        return places.filter { place in
+            if !categories.isEmpty, !categories.contains(place.category) {
+                return false
+            }
+            if hasStatusIntent {
+                let matchesStatus = (wantToGo && place.status == .wantToGo)
+                    || (visited && place.status == .visited)
+                if !matchesStatus { return false }
+            }
+            if let anchorLocation {
+                guard place.isMapKitMappable else { return false }
+                let target = place.wgs84Coordinate
+                guard target.latitude.isFinite, target.longitude.isFinite,
+                      abs(target.latitude - anchorLat) <= maxLatDelta else {
+                    return false
+                }
+                let distance = anchorLocation.distance(
+                    from: CLLocation(latitude: target.latitude, longitude: target.longitude)
+                )
+                guard distance.isFinite, distance <= nearbyRadiusMeters else {
+                    return false
+                }
+            }
+            return true
         }
     }
 
@@ -65,21 +110,25 @@ enum SaveMapIntentFilter {
             return false
         }
 
-        let statusIntents = intents.intersection([.wantToGo, .visited])
-        if !statusIntents.isEmpty {
-            let matchesWantToGo = statusIntents.contains(.wantToGo) && place.status == .wantToGo
-            let matchesVisited = statusIntents.contains(.visited) && place.status == .visited
+        let wantToGo = intents.contains(.wantToGo)
+        let visited = intents.contains(.visited)
+        if wantToGo || visited {
+            let matchesWantToGo = wantToGo && place.status == .wantToGo
+            let matchesVisited = visited && place.status == .visited
             if !matchesWantToGo && !matchesVisited {
                 return false
             }
         }
 
         if intents.contains(.nearby) {
-            guard let nearbyAnchor, place.isMapKitMappable else { return false }
+            guard let anchorLocation = validAnchorLocation(from: nearbyAnchor),
+                  place.isMapKitMappable else { return false }
             let target = place.wgs84Coordinate
-            let distance = CLLocation(latitude: nearbyAnchor.latitude, longitude: nearbyAnchor.longitude)
-                .distance(from: CLLocation(latitude: target.latitude, longitude: target.longitude))
-            if distance > nearbyRadiusMeters {
+            guard target.latitude.isFinite, target.longitude.isFinite else { return false }
+            let distance = anchorLocation.distance(
+                from: CLLocation(latitude: target.latitude, longitude: target.longitude)
+            )
+            guard distance.isFinite, distance <= nearbyRadiusMeters else {
                 return false
             }
         }

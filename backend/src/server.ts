@@ -6571,10 +6571,16 @@ async function profileIdForPrivySubject(privySubject: string): Promise<string> {
 
 async function verifiedPrivySubject(token: string): Promise<string> {
   const key = await verificationKey();
-  const { payload } = await jwtVerify(token, key, {
-    issuer: "privy.io",
-    audience: privyAppId,
-  });
+  let payload: JWTPayload;
+  try {
+    ({ payload } = await jwtVerify(token, key, {
+      issuer: "privy.io",
+      audience: privyAppId,
+    }));
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(401, "Invalid bearer token");
+  }
 
   return subjectFromPayload(payload);
 }

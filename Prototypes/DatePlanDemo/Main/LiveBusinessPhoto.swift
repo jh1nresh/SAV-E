@@ -84,9 +84,10 @@ enum LiveSavedPlaceCoverSource: Equatable {
 
     static func isNonMainlandVenue(_ place: Place) -> Bool {
         guard place.hasValidCoordinate else { return false }
+        let wgs = place.wgs84Coordinate
         return !ChinaCoordinateTransform.isInsideMainlandChina(
-            latitude: place.latitude,
-            longitude: place.longitude
+            latitude: wgs.latitude,
+            longitude: wgs.longitude
         )
     }
 
@@ -236,6 +237,8 @@ enum LiveSavedPlaceCoverSource: Equatable {
                 if allowsGooglePhotos, scheme == "https" {
                     appendUnique(url, isGoogle: true)
                 }
+            } else if LiveRailwayPlacePhotoClient.isProxyPhotoPath(url) {
+                continue
             } else if scheme == "https" || scheme == "http" {
                 appendUnique(url, isGoogle: false)
             }
@@ -323,8 +326,12 @@ enum LiveRailwayPlacePhotoClient {
             || ref.range(of: legacyPhotoRefPattern, options: .regularExpression) != nil
     }
 
+    nonisolated static func isProxyPhotoPath(_ url: URL) -> Bool {
+        url.path.lowercased().split(separator: "/") == ["v0", "places", "photo"]
+    }
+
     static func isProxyPhotoURL(_ url: URL, apiBaseURL: String?) -> Bool {
-        guard isSameAPIOrigin(url, apiBaseURL: apiBaseURL), url.path == "/v0/places/photo" else { return false }
+        guard isSameAPIOrigin(url, apiBaseURL: apiBaseURL), isProxyPhotoPath(url) else { return false }
         guard let ref = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "ref" })?.value else { return false }
         return isValidProxyPhotoRef(ref)
@@ -592,17 +599,26 @@ final class LiveSavedPlacePhotoHydrator {
         let cover: HydratedCover
         let photoURLs: [URL]
         let requiresGoogleAttribution: Bool
+        let metadataFingerprint: String
         let expiry: Date
-        init(_ cover: HydratedCover, photoURLs: [URL] = [], requiresGoogleAttribution: Bool = false, now: Date, ttl: TimeInterval) {
+        init(
+            _ cover: HydratedCover,
+            photoURLs: [URL] = [],
+            requiresGoogleAttribution: Bool = false,
+            metadataFingerprint: String,
+            now: Date,
+            ttl: TimeInterval
+        ) {
             self.cover = cover
             self.photoURLs = photoURLs
             self.requiresGoogleAttribution = requiresGoogleAttribution
+            self.metadataFingerprint = metadataFingerprint
             self.expiry = now.addingTimeInterval(ttl)
         }
     }
 
     private let cache = NSCache<NSString, CacheEntry>()
-    private var inFlight: [UUID: Task<HydratedCover, Never>] = [:]
+    private var inFlight: [String: Task<HydratedCover, Never>] = [:]
     private var active = 0
     private let maxConcurrent = 6
     private let railwayResolver: @MainActor (Place) async -> LiveRailwayPlacePhotoClient.ResolveOutcome
@@ -629,9 +645,23 @@ final class LiveSavedPlacePhotoHydrator {
         cache.countLimit = 250
     }
 
-    private func cachedEntry(for placeID: UUID) -> CacheEntry? {
+    private static func metadataFingerprint(for place: Place) -> String {
+        let photos = (place.businessPhotoUrls ?? []).joined(separator: ",")
+        return [
+            photos,
+            place.sourceImageUrl ?? "",
+            place.sourceUrl ?? "",
+            place.googlePlaceId ?? "",
+            place.providerPlaceId ?? "",
+        ].joined(separator: "|")
+    }
+
+    private func cachedEntry(for placeID: UUID, expectedFingerprint: String? = nil) -> CacheEntry? {
         guard let entry = cache.object(forKey: placeID.uuidString as NSString),
               entry.expiry > nowProvider() else { return nil }
+        if let expectedFingerprint, entry.metadataFingerprint != expectedFingerprint {
+            return nil
+        }
         return entry
     }
 
@@ -643,7 +673,7 @@ final class LiveSavedPlacePhotoHydrator {
     /// (stored metadata + cached Railway/enriched gallery URLs), capped at 6.
     func resolvedPhotoSet(for place: Place) -> (urls: [URL], requiresGoogleAttribution: Bool) {
         let direct = LiveSavedPlaceCoverSource.resolveAllForSavedSurface(place)
-        let cached = cachedEntry(for: place.id)
+        let cached = cachedEntry(for: place.id, expectedFingerprint: Self.metadataFingerprint(for: place))
         let allowGoogle = LiveSavedPlaceCoverSource.allowsRailwayProxiedGooglePhotos(for: place)
         var urls: [URL] = []
         var seen = Set<String>()
@@ -693,7 +723,8 @@ final class LiveSavedPlacePhotoHydrator {
     @discardableResult
     func resolveIfNeeded(for place: Place) async -> [URL] {
         let existing = resolvedPhotos(for: place)
-        if existing.count >= 2 || cachedEntry(for: place.id) != nil {
+        let fingerprint = Self.metadataFingerprint(for: place)
+        if existing.count >= 2 || cachedEntry(for: place.id, expectedFingerprint: fingerprint) != nil {
             return existing
         }
         _ = await runHydration(for: place, allowWhenDirectCoverExists: true)
@@ -711,8 +742,10 @@ final class LiveSavedPlacePhotoHydrator {
             let direct = LiveSavedPlaceCoverSource.resolveForSavedSurface(place)
             if direct != .missing { return .source(direct) }
         }
-        if let hit = cachedEntry(for: place.id) { return hit.cover }
-        if let existing = inFlight[place.id] { return await existing.value }
+        let fingerprint = Self.metadataFingerprint(for: place)
+        if let hit = cachedEntry(for: place.id, expectedFingerprint: fingerprint) { return hit.cover }
+        let flightKey = "\(place.id.uuidString)#\(fingerprint)"
+        if let existing = inFlight[flightKey] { return await existing.value }
 
         let task = Task<HydratedCover, Never> { @MainActor in
             while active >= maxConcurrent {
@@ -730,7 +763,7 @@ final class LiveSavedPlacePhotoHydrator {
                         ? .proxiedGoogle(primary)
                         : .source(.business(.available(primary)))
                     cache.setObject(
-                        CacheEntry(cover, photoURLs: set.urls, requiresGoogleAttribution: set.requiresGoogleAttribution, now: nowProvider(), ttl: Self.positiveTTL),
+                        CacheEntry(cover, photoURLs: set.urls, requiresGoogleAttribution: set.requiresGoogleAttribution, metadataFingerprint: fingerprint, now: nowProvider(), ttl: Self.positiveTTL),
                         forKey: place.id.uuidString as NSString
                     )
                     return cover
@@ -743,7 +776,7 @@ final class LiveSavedPlacePhotoHydrator {
                 if resolved != .missing || !allEnriched.urls.isEmpty {
                     let cover = HydratedCover.source(resolved)
                     cache.setObject(
-                        CacheEntry(cover, photoURLs: allEnriched.urls, requiresGoogleAttribution: allEnriched.requiresGoogleAttribution, now: nowProvider(), ttl: Self.positiveTTL),
+                        CacheEntry(cover, photoURLs: allEnriched.urls, requiresGoogleAttribution: allEnriched.requiresGoogleAttribution, metadataFingerprint: fingerprint, now: nowProvider(), ttl: Self.positiveTTL),
                         forKey: place.id.uuidString as NSString
                     )
                     return cover
@@ -756,19 +789,19 @@ final class LiveSavedPlacePhotoHydrator {
                let parsed = LiveSourcePostURL.parse(url),
                let image = await socialPreviewLoader(parsed) {
                 let result = HydratedCover.socialImage(image)
-                cache.setObject(CacheEntry(result, now: nowProvider(), ttl: 900), forKey: place.id.uuidString as NSString)
+                cache.setObject(CacheEntry(result, metadataFingerprint: fingerprint, now: nowProvider(), ttl: 900), forKey: place.id.uuidString as NSString)
                 return result
             }
 
             if !Task.isCancelled {
                 let ttl = (outcome == .transientError) ? Self.transientErrorTTL : Self.notFoundTTL
-                cache.setObject(CacheEntry(.missing, now: nowProvider(), ttl: ttl), forKey: place.id.uuidString as NSString)
+                cache.setObject(CacheEntry(.missing, metadataFingerprint: fingerprint, now: nowProvider(), ttl: ttl), forKey: place.id.uuidString as NSString)
             }
             return .missing
         }
-        inFlight[place.id] = task
+        inFlight[flightKey] = task
         let value = await task.value
-        inFlight[place.id] = nil
+        inFlight[flightKey] = nil
         return value
     }
 }
@@ -1112,30 +1145,114 @@ struct LiveBundledBusinessPhoto: Decodable, Equatable {
             && (1...20000).contains($0.width) && (1...20000).contains($0.height)
             && !$0.credit.isEmpty && !$0.commonsFile.isEmpty }
     }
-    static func resolve(_ place: Place) -> Self? {
-        match(place, in: catalog).flatMap { $0.fileURL == nil ? nil : $0 }
+    private static let osmIDRegex = try! NSRegularExpression(pattern: #"^osm-(node|way|relation)-(\d+)$"#)
+    private static let zhTWLocale = Locale(identifier: "zh_TW")
+
+    private struct CatalogIndex {
+        let byID: [String: LiveBundledBusinessPhoto]
+        let byNormalizedName: [String: [(photo: LiveBundledBusinessPhoto, normalizedStreet: String)]]
     }
-    static func match(_ place: Place, in rows: [Self]) -> Self? {
-        guard place.hasWGS84Coordinate else { return nil }
-        let providerID = place.providerPlaceId ?? ""
-        let canonical = providerID.replacingOccurrences(of: #"^osm-(node|way|relation)-(\d+)$"#,
-                                                        with: "poi/$1/$2", options: .regularExpression)
-        let hasAtlasID = canonical.hasPrefix("poi/")
-        let matches = rows.filter { photo in
-            guard photo.point.count == 2 else { return false }
-            let location = CLLocation(latitude: place.latitude, longitude: place.longitude)
-            let distance = location.distance(from: CLLocation(latitude: photo.point[1], longitude: photo.point[0]))
-            if hasAtlasID { return photo.id == canonical && distance <= 60 }
-            return distance <= 35 && normalized(place.name) == normalized(photo.name)
-                && !photo.streetAddress.isEmpty
-                && normalized(place.address).hasSuffix(normalized(photo.streetAddress))
+
+    private static let catalogIndex: CatalogIndex = {
+        var byID: [String: LiveBundledBusinessPhoto] = [:]
+        var byName: [String: [(photo: LiveBundledBusinessPhoto, normalizedStreet: String)]] = [:]
+        for photo in catalog {
+            byID[photo.id] = photo
+            if !photo.streetAddress.isEmpty {
+                byName[normalized(photo.name), default: []].append((photo, normalized(photo.streetAddress)))
+            }
         }
-        return matches.count == 1 ? matches[0] : nil
+        return CatalogIndex(byID: byID, byNormalizedName: byName)
+    }()
+
+    static func resolve(_ place: Place) -> Self? {
+        guard place.hasWGS84Coordinate else { return nil }
+        let matched: LiveBundledBusinessPhoto?
+        let providerID = place.providerPlaceId ?? ""
+        let canonical = canonicalAtlasID(from: providerID)
+        if canonical.hasPrefix("poi/") {
+            if let photo = catalogIndex.byID[canonical], photo.point.count == 2,
+               isWithinMeters(60, lat1: place.latitude, lon1: place.longitude, lat2: photo.point[1], lon2: photo.point[0]) {
+                matched = photo
+            } else {
+                matched = nil
+            }
+        } else {
+            let normName = normalized(place.name)
+            if let candidates = catalogIndex.byNormalizedName[normName], !candidates.isEmpty {
+                let normAddress = normalized(place.address)
+                let hits = candidates.filter { item in
+                    item.photo.point.count == 2
+                        && normAddress.hasSuffix(item.normalizedStreet)
+                        && isWithinMeters(35, lat1: place.latitude, lon1: place.longitude, lat2: item.photo.point[1], lon2: item.photo.point[0])
+                }
+                matched = hits.count == 1 ? hits[0].photo : nil
+            } else {
+                matched = nil
+            }
+        }
+        return matched.flatMap { $0.fileURL == nil ? nil : $0 }
     }
+
+    static func match(_ place: Place, in rows: [Self]) -> Self? {
+        guard place.hasWGS84Coordinate, !rows.isEmpty else { return nil }
+        let providerID = place.providerPlaceId ?? ""
+        let canonical = canonicalAtlasID(from: providerID)
+        let hasAtlasID = canonical.hasPrefix("poi/")
+
+        if hasAtlasID {
+            var matched: Self?
+            for photo in rows where photo.id == canonical && photo.point.count == 2 {
+                guard isWithinMeters(60, lat1: place.latitude, lon1: place.longitude, lat2: photo.point[1], lon2: photo.point[0]) else { continue }
+                if matched != nil { return nil }
+                matched = photo
+            }
+            return matched
+        }
+
+        // Fast 35m degree pre-filter (~0.0005 deg ~= 55m) avoids all ICU Hant-Hans transforms on distant rows.
+        var placeNameNormalized: String?
+        var placeAddressNormalized: String?
+        var matched: Self?
+        for photo in rows where photo.point.count == 2 && !photo.streetAddress.isEmpty {
+            let dLat = abs(place.latitude - photo.point[1])
+            let dLon = abs(place.longitude - photo.point[0])
+            guard dLat <= 0.0006 && dLon <= 0.0012 else { continue }
+            guard isWithinMeters(35, lat1: place.latitude, lon1: place.longitude, lat2: photo.point[1], lon2: photo.point[0]) else { continue }
+            let targetName = placeNameNormalized ?? {
+                let v = normalized(place.name)
+                placeNameNormalized = v
+                return v
+            }()
+            guard targetName == normalized(photo.name) else { continue }
+            let targetAddress = placeAddressNormalized ?? {
+                let v = normalized(place.address)
+                placeAddressNormalized = v
+                return v
+            }()
+            guard targetAddress.hasSuffix(normalized(photo.streetAddress)) else { continue }
+            if matched != nil { return nil }
+            matched = photo
+        }
+        return matched
+    }
+
+    private static func canonicalAtlasID(from providerID: String) -> String {
+        guard providerID.hasPrefix("osm-") else { return providerID }
+        let range = NSRange(providerID.startIndex..<providerID.endIndex, in: providerID)
+        return osmIDRegex.stringByReplacingMatches(in: providerID, range: range, withTemplate: "poi/$1/$2")
+    }
+
+    private static func isWithinMeters(_ meters: CLLocationDistance, lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Bool {
+        guard abs(lat1 - lat2) <= 0.001 && abs(lon1 - lon2) <= 0.002 else { return false }
+        return CLLocation(latitude: lat1, longitude: lon1)
+            .distance(from: CLLocation(latitude: lat2, longitude: lon2)) <= meters
+    }
+
     private static func normalized(_ text: String) -> String {
         // Fold both spellings to the same script; Hans→Hant cannot infer 麵 from 面 reliably.
         let canonical = text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
-        return canonical.folding(options: [.widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_TW"))
+        return canonical.folding(options: [.widthInsensitive, .caseInsensitive], locale: zhTWLocale)
             .replacingOccurrences(of: "臺", with: "台")
             .components(separatedBy: .whitespacesAndNewlines).joined()
     }
@@ -1184,20 +1301,16 @@ enum LiveMapPinPhotoSource: Equatable {
         return false
     }
 
-    static func isMapKitSafeRemoteURL(
-        _ url: URL,
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
-    ) -> Bool {
+    nonisolated static func isMapKitSafeRemoteURLNonisolated(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https",
               url.user == nil, url.password == nil,
               let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
-        // Defense-in-depth: never allow Railway photo proxy URLs onto Apple MapKit.
-        guard url.path.lowercased() != "/v0/places/photo",
-              !LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL) else {
+        // Defense-in-depth: never allow Railway photo proxy paths onto Apple MapKit (including trailing/double slashes).
+        guard !LiveRailwayPlacePhotoClient.isProxyPhotoPath(url) else {
             return false
         }
-        // Strict Google G6 gate: blocks all Google photo domains.
-        guard GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(url) != nil else {
+        // Strict Google G6 gate: blocks all Google photo URLs and Google photo CDN hosts (including trailing dots).
+        guard !GooglePlacesPhotoURL.isGooglePlacesPhotoURL(url) else {
             return false
         }
         let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -1207,14 +1320,38 @@ enum LiveMapPinPhotoSource: Equatable {
               host.withCString({ inet_aton($0, &ipv4) }) == 0,
               !["localhost", "local", "internal", "lan", "home", "test", "invalid"]
                 .contains(String(labels.last ?? "")) else { return false }
+        if labels.contains("google")
+            || labels.contains("googleapis")
+            || labels.contains("googleusercontent")
+            || labels.contains("gstatic")
+            || labels.contains("ggpht")
+            || host == "goo.gl" || host.hasSuffix(".goo.gl")
+            || host == "g.co" || host.hasSuffix(".g.co") {
+            return false
+        }
+        return true
+    }
+
+    static func isMapKitSafeRemoteURL(
+        _ url: URL,
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> Bool {
+        guard isMapKitSafeRemoteURLNonisolated(url) else { return false }
+        guard !LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL) else {
+            return false
+        }
+        guard GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(url) != nil else {
+            return false
+        }
         return true
     }
 
     static func isLookAroundEligible(_ place: Place) -> Bool {
         guard place.hasValidCoordinate else { return false }
+        let wgs = place.wgs84Coordinate
         return !ChinaCoordinateTransform.isInsideMainlandChina(
-            latitude: place.latitude,
-            longitude: place.longitude
+            latitude: wgs.latitude,
+            longitude: wgs.longitude
         )
     }
 
@@ -1497,6 +1634,7 @@ final class LiveMapPinImageStore: ObservableObject {
     private var postPreviewFlags: [String: Bool] = [:]
     private var remoteFailureExpiries: [String: Date] = [:]
     private var inFlightTasks: [UUID: PinTaskBox] = [:]
+    private var activeViewportIDs: Set<UUID> = []
     private var activeFetchCount = 0
     private var prefetchGeneration = 0
     private var resetEpoch = 0
@@ -1602,6 +1740,7 @@ final class LiveMapPinImageStore: ObservableObject {
     func reset() {
         resetEpoch &+= 1
         cancelAll()
+        activeViewportIDs.removeAll()
         loadedImages.removeAll()
         thumbnailCache.removeAllObjects()
         postPreviewFlags.removeAll()
@@ -1619,6 +1758,7 @@ final class LiveMapPinImageStore: ObservableObject {
         var seen = Set<UUID>()
         let targets = Array(pins.filter { seen.insert($0.place.id).inserted }.prefix(maxPrefetchPins))
         let targetIDs = Set(targets.map(\.place.id))
+        activeViewportIDs = targetIDs
 
         // Cancel tasks for pins that left the viewport, and purge any already-cancelled tasks.
         for (id, box) in inFlightTasks {
@@ -1698,10 +1838,11 @@ final class LiveMapPinImageStore: ObservableObject {
         guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
 
         let place = pin.place
+        let wgs = place.wgs84Coordinate
         let isMainland = place.hasValidCoordinate
             && ChinaCoordinateTransform.isInsideMainlandChina(
-                latitude: place.latitude,
-                longitude: place.longitude
+                latitude: wgs.latitude,
+                longitude: wgs.longitude
             )
 
         // Tier 1a & 1b: Direct non-Google bundled or verified business photo.
@@ -1801,8 +1942,11 @@ final class LiveMapPinImageStore: ObservableObject {
         loadedImages[placeID] = LoadedPinVisual(image: image, isPostPreview: isPostPreview, version: version)
         if loadedImages.count > Self.maxCachedThumbnails {
             let overflow = loadedImages.count - Self.maxCachedThumbnails
+            // Protect the LIVE viewport (`activeViewportIDs`) rather than a stale generation snapshot
+            // so adopted in-flight tasks never evict currently visible pins.
+            let protectedIDs = activeViewportIDs.isEmpty ? keepIDs : activeViewportIDs
             let evictable = loadedImages
-                .filter { $0.key != placeID && !keepIDs.contains($0.key) }
+                .filter { $0.key != placeID && !protectedIDs.contains($0.key) }
                 .sorted { $0.value.version < $1.value.version }
                 .prefix(overflow)
                 .map(\.key)
@@ -1826,6 +1970,31 @@ final class LiveMapPinImageStore: ObservableObject {
         return UIImage(cgImage: cgImage)
     }
 
+    private nonisolated final class MapPinRedirectGateDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let targetURL = request.url,
+                  LiveMapPinPhotoSource.isMapKitSafeRemoteURLNonisolated(targetURL) else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
+    private nonisolated static let mapPinRedirectDelegate = MapPinRedirectGateDelegate()
+    private nonisolated static let mapPinSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 12
+        return URLSession(configuration: config, delegate: mapPinRedirectDelegate, delegateQueue: nil)
+    }()
+
     nonisolated static func defaultRemoteImageLoader(_ url: URL) async -> UIImage? {
         let isAllowed: Bool = await MainActor.run {
 #if targetEnvironment(simulator)
@@ -1840,14 +2009,15 @@ final class LiveMapPinImageStore: ObservableObject {
         request.cachePolicy = .returnCacheDataElseLoad
         request.setValue("image/*", forHTTPHeaderField: "Accept")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await mapPinSession.data(for: request)
             guard !Task.isCancelled,
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
-                  data.count <= maximumDownloadBytes else { return nil }
+                  http.expectedContentLength <= Int64(maximumDownloadBytes),
+                  data.count <= maximumDownloadBytes,
+                  let finalURL = http.url else { return nil }
             let finalURLAllowed: Bool = await MainActor.run {
-                guard let finalURL = http.url else { return true }
-                return LiveMapPinPhotoSource.isMapKitSafeRemoteURL(finalURL)
+                LiveMapPinPhotoSource.isMapKitSafeRemoteURL(finalURL)
             }
             guard !Task.isCancelled, finalURLAllowed else { return nil }
             return await Task.detached(priority: .utility) {

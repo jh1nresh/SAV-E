@@ -218,6 +218,9 @@ export function clampPhotoMaxWidth(raw: string | null | undefined): number {
 }
 
 export function isInsideMainlandChinaCoords(latitude: number, longitude: number): boolean {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return false;
+  }
   if (latitude < 18.1 || latitude > 53.6 || longitude < 73.4 || longitude > 135.1) {
     return false;
   }
@@ -431,25 +434,39 @@ function googleCandidateDistanceMeters(
   request: PlacePhotoResolveRequest,
   candidateLat: number,
   candidateLng: number,
+  candidateDatum: "google_ambiguous" | "wgs84" = "google_ambiguous",
 ): number {
   const reqLat = request.latitude!;
   const reqLng = request.longitude!;
   if (isDeclaredGcj02(request)) {
     const wgs = gcj02ToWgs84(reqLat, reqLng);
-    return haversineDistanceMeters(wgs.latitude, wgs.longitude, candidateLat, candidateLng);
+    const wgsDist = haversineDistanceMeters(wgs.latitude, wgs.longitude, candidateLat, candidateLng);
+    if (candidateDatum === "google_ambiguous" && isInsideMainlandChinaCoords(candidateLat, candidateLng)) {
+      // Google Places returns GCJ-02 for many Mainland China POIs and WGS-84 for others.
+      // Compare both common datums so an exact Mainland GCJ-02 match is never rejected by the ~480m shift.
+      const gcjDist = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
+      return Math.min(wgsDist, gcjDist);
+    }
+    return wgsDist;
   }
   const rawDistance = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
-  if (!isDeclaredWgs84(request) && isInsideMainlandChinaCoords(reqLat, reqLng)) {
-    // Callers in Mainland China (including both Domestic AMap GCJ-02 and International AMap WGS-84)
-    // may omit coordinateSystem. Accept whichever datum aligns within 300m.
-    const wgs = gcj02ToWgs84(reqLat, reqLng);
-    const convertedDistance = haversineDistanceMeters(
-      wgs.latitude,
-      wgs.longitude,
-      candidateLat,
-      candidateLng,
-    );
-    return Math.min(rawDistance, convertedDistance);
+  if (isInsideMainlandChinaCoords(reqLat, reqLng)) {
+    const reqWgs = gcj02ToWgs84(reqLat, reqLng);
+    const reqConvertedDist = haversineDistanceMeters(reqWgs.latitude, reqWgs.longitude, candidateLat, candidateLng);
+    if (candidateDatum === "wgs84") {
+      // Candidate is already known to be WGS-84 (e.g. AMap match normalized in pickAmapPhotos).
+      // Only allow GCJ-02->WGS-84 conversion on an unlabelled request; never shift a known WGS-84 candidate.
+      return isDeclaredWgs84(request) ? rawDistance : Math.min(rawDistance, reqConvertedDist);
+    }
+    // Inside Mainland China, either an unlabelled request or a Google Places candidate may be in GCJ-02.
+    // Normalize across both datums so exact WGS-84 <-> GCJ-02 pairs match within 300m while distant branches fail.
+    const candWgs = isInsideMainlandChinaCoords(candidateLat, candidateLng)
+      ? gcj02ToWgs84(candidateLat, candidateLng)
+      : { latitude: candidateLat, longitude: candidateLng };
+    const candConvertedDist = haversineDistanceMeters(reqLat, reqLng, candWgs.latitude, candWgs.longitude);
+    return isDeclaredWgs84(request)
+      ? Math.min(rawDistance, candConvertedDist)
+      : Math.min(rawDistance, reqConvertedDist, candConvertedDist);
   }
   return rawDistance;
 }
@@ -996,6 +1013,7 @@ export async function executePlacePhotoResolve(
           request,
           matchWgs.latitude,
           matchWgs.longitude,
+          "wgs84",
         );
         if (distance <= PLACE_PHOTO_CANDIDATE_MAX_DISTANCE_METERS && (!best || distance < best.distance)) {
           best = { photoUrls: match.photoUrls, distance };
@@ -1005,6 +1023,8 @@ export async function executePlacePhotoResolve(
     };
 
     const runAmapPass = async (queryText: string): Promise<string[]> => {
+      const remainingFirstMs = deadlineMs - Date.now();
+      if (remainingFirstMs < 500) return [];
       const chinaReq = normalizeChinaPlaceResolveRequest({
         query: queryText,
         provider: "china",
@@ -1017,14 +1037,16 @@ export async function executePlacePhotoResolve(
         internationalApiKey: amapIntlKey,
         domesticApiKey: amapDomesticKey,
         fetcher: fetchImpl,
-        timeoutMs,
+        timeoutMs: Math.min(timeoutMs, Math.max(500, remainingFirstMs)),
       });
       let photoUrls = pickAmapPhotos(firstPass.matches);
 
       // If international AMap returned matches with empty photoUrls, resolveChinaPlace
       // stops before querying domestic AMap (v5 show_fields=photos). Retry domestic directly.
+      const remainingDomesticMs = deadlineMs - Date.now();
       if (
         photoUrls.length === 0
+        && remainingDomesticMs >= 500
         && amapIntlKey
         && amapDomesticKey
         && firstPass.matches.length > 0
@@ -1034,7 +1056,7 @@ export async function executePlacePhotoResolve(
           usageAuthorized: true,
           domesticApiKey: amapDomesticKey,
           fetcher: fetchImpl,
-          timeoutMs,
+          timeoutMs: Math.min(timeoutMs, Math.max(500, remainingDomesticMs)),
         });
         photoUrls = pickAmapPhotos(domesticPass.matches);
       }
@@ -1042,8 +1064,17 @@ export async function executePlacePhotoResolve(
     };
 
     try {
-      const queryWithAddress = [request.name, request.address].filter(Boolean).join(" ").slice(0, 80);
-      const nameOnlyQuery = request.name.slice(0, 80);
+      const clampQuery = (value: string, maxUtf16Units: number): string => {
+        if (value.length <= maxUtf16Units) return value;
+        let end = maxUtf16Units;
+        const lastCode = value.charCodeAt(end - 1);
+        if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+          end -= 1;
+        }
+        return value.slice(0, end).trim();
+      };
+      const queryWithAddress = clampQuery([request.name, request.address].filter(Boolean).join(" "), 80);
+      const nameOnlyQuery = clampQuery(request.name, 80);
       const hasCoords = request.latitude !== undefined && request.longitude !== undefined;
       let photoUrls = await runAmapPass(queryWithAddress);
       if (photoUrls.length === 0 && hasCoords && request.address && nameOnlyQuery !== queryWithAddress) {
@@ -1192,6 +1223,7 @@ export async function executePlacePhotoProxy(
     }
 
     if (upstream.status >= 300 && upstream.status < 400) {
+      await upstream.body?.cancel().catch(() => {});
       const location = upstream.headers.get("location");
       if (!location || hop === 2) {
         return { statusCode: 502, body: { error: "Photo redirect rejected" } };
@@ -1214,7 +1246,9 @@ export async function executePlacePhotoProxy(
       const nextHost = nextUrl.hostname.toLowerCase();
       // Never forward Google API keys (header or query param) to redirected googleusercontent/ggpht CDN hosts.
       if (nextHost !== "places.googleapis.com" && nextHost !== "maps.googleapis.com") {
-        nextUrl.searchParams.delete("key");
+        for (const paramKey of [...nextUrl.searchParams.keys()]) {
+          if (paramKey.toLowerCase() === "key") nextUrl.searchParams.delete(paramKey);
+        }
       }
       currentUrl = nextUrl.href;
       sendApiKeyHeader = nextHost === "places.googleapis.com";
@@ -1222,14 +1256,17 @@ export async function executePlacePhotoProxy(
     }
 
     if (upstream.status === 404) {
+      await upstream.body?.cancel().catch(() => {});
       return { statusCode: 404, body: { error: "Photo not found" } };
     }
     if (!upstream.ok) {
+      await upstream.body?.cancel().catch(() => {});
       return { statusCode: 502, body: { error: "Upstream photo unavailable" } };
     }
 
     const rawContentType = (upstream.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     if (!ALLOWED_IMAGE_MIME_TYPES.has(rawContentType)) {
+      await upstream.body?.cancel().catch(() => {});
       return { statusCode: 502, body: { error: "Upstream response is not a supported image" } };
     }
 

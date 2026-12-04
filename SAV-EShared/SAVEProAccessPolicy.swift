@@ -188,7 +188,9 @@ enum SavePlaceLimitHandoff {
         _ ownerSubject: String?,
         defaults: UserDefaults = makeDefaults()
     ) {
-        let owner = ownerSubject.flatMap { $0.isEmpty ? nil : $0 }
+        let owner = ownerSubject
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
         if cachedActiveOwner(defaults: defaults) != owner {
             // Quota and pending UI belong to the account that produced them.
             // A new owner starts unresolved until its own entitlement/count sync.
@@ -196,8 +198,8 @@ enum SavePlaceLimitHandoff {
             defaults.removeObject(forKey: cachedCountKey)
             defaults.removeObject(forKey: pendingPaywallKey)
         }
-        if let ownerSubject, !ownerSubject.isEmpty {
-            defaults.set(ownerSubject, forKey: cachedOwnerKey)
+        if let owner {
+            defaults.set(owner, forKey: cachedOwnerKey)
         } else {
             defaults.removeObject(forKey: cachedOwnerKey)
         }
@@ -207,6 +209,8 @@ enum SavePlaceLimitHandoff {
         defaults: UserDefaults = makeDefaults()
     ) -> String? {
         defaults.string(forKey: cachedOwnerKey)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Missing cache fails open so a cold extension still writes the item.
@@ -327,12 +331,16 @@ nonisolated struct SaveActiveOwnerSnapshot: Equatable, Sendable {
     let generation: Int?
 
     init(ownerSubject: String?, generation: Int? = nil) {
-        self.ownerSubject = ownerSubject.flatMap { $0.isEmpty ? nil : $0 }
+        self.ownerSubject = ownerSubject
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
         self.generation = generation
     }
 
     func revalidate(currentOwner: String?, currentGeneration: Int? = nil) throws {
-        let current = currentOwner.flatMap { $0.isEmpty ? nil : $0 }
+        let current = currentOwner
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
         guard current == ownerSubject else { throw SaveActiveOwnerError.ownerChanged }
         if let generation, let currentGeneration, generation != currentGeneration {
             throw SaveActiveOwnerError.ownerChanged
@@ -353,7 +361,9 @@ nonisolated enum SaveActiveOwnerResolver {
         authIsUnresolved: Bool
     ) throws -> SaveActiveOwnerSnapshot {
         if authIsUnresolved {
-            guard let cached = cachedOwner.flatMap({ $0.isEmpty ? nil : $0 }) else {
+            guard let cached = cachedOwner
+                .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+                .flatMap({ $0.isEmpty ? nil : $0 }) else {
                 throw SaveActiveOwnerError.unresolved
             }
             return SaveActiveOwnerSnapshot(ownerSubject: cached, generation: nil)

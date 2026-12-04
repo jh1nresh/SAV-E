@@ -1012,7 +1012,66 @@ enum LiveReviewedOriginals {
         }
     }
 
-    static func matching(_ key: LivePublicDiscoveryVenueKey?, in rows: [LiveReviewedOriginal] = rows) -> [LiveReviewedOriginal] {
+    private struct IndexedRow {
+        let row: LiveReviewedOriginal
+        let normalizedName: String
+        let normalizedAddress: String
+        let wgs84Lat: Double
+        let wgs84Lon: Double
+        let providerKey: String
+    }
+
+    private struct RowIndex {
+        let byVenueKey: [LivePublicDiscoveryVenueKey: [LiveReviewedOriginal]]
+        let byNormalizedName: [String: [IndexedRow]]
+        let providerCountByID: [String: Int]
+    }
+
+    private static let zhTWLocale = Locale(identifier: "zh_TW")
+
+    private static func normalizedText(_ value: String) -> String {
+        (value.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? value)
+            .folding(options: [.widthInsensitive, .caseInsensitive], locale: zhTWLocale)
+            .replacingOccurrences(of: "臺", with: "台")
+            .components(separatedBy: .whitespacesAndNewlines)
+            .joined()
+    }
+
+    private static let indexedRows: RowIndex = {
+        var byKey: [LivePublicDiscoveryVenueKey: [LiveReviewedOriginal]] = [:]
+        var byName: [String: [IndexedRow]] = [:]
+        var providersByID: [String: Set<String>] = [:]
+        for row in rows {
+            let pKey = "\(row.place.provider):\(row.place.providerPlaceID)"
+            providersByID[row.id, default: []].insert(pKey)
+            for key in row.keys {
+                byKey[key, default: []].append(row)
+            }
+            let normName = normalizedText(row.place.name)
+            let wgs = row.place.wgs84Coordinate
+            let indexed = IndexedRow(
+                row: row,
+                normalizedName: normName,
+                normalizedAddress: normalizedText(LivePlaceAddress.display(row.place.address)),
+                wgs84Lat: wgs.latitude,
+                wgs84Lon: wgs.longitude,
+                providerKey: pKey
+            )
+            byName[normName, default: []].append(indexed)
+        }
+        return RowIndex(
+            byVenueKey: byKey,
+            byNormalizedName: byName,
+            providerCountByID: providersByID.mapValues(\.count)
+        )
+    }()
+
+    static func matching(_ key: LivePublicDiscoveryVenueKey?) -> [LiveReviewedOriginal] {
+        guard let key, let bucket = indexedRows.byVenueKey[key] else { return [] }
+        return matching(key, in: bucket)
+    }
+
+    static func matching(_ key: LivePublicDiscoveryVenueKey?, in rows: [LiveReviewedOriginal]) -> [LiveReviewedOriginal] {
         guard let key else { return [] }
         let selected = rows.filter { $0.isVisible() && $0.keys.contains(key) }
         // Conflicting aliases must not join different branches.
@@ -1027,28 +1086,27 @@ enum LiveReviewedOriginals {
             if !selected.isEmpty { return selected }
         }
         guard place.isMapKitMappable else { return [] }
-        func text(_ value: String) -> String {
-            (value.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? value)
-                .folding(options: [.widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_TW"))
-                .replacingOccurrences(of: "臺", with: "台").components(separatedBy: .whitespacesAndNewlines).joined()
-        }
+        let targetName = normalizedText(place.name)
+        guard let candidates = indexedRows.byNormalizedName[targetName], !candidates.isEmpty else { return [] }
+        let targetAddress = normalizedText(LivePlaceAddress.display(place.address))
         let targetWGS = place.wgs84Coordinate
-        let matched = rows.filter { row in
-            let rowWGS = row.place.wgs84Coordinate
-            return row.isVisible() && text(place.name) == text(row.place.name)
-                && text(LivePlaceAddress.display(place.address)) == text(LivePlaceAddress.display(row.place.address))
-                && hypot((targetWGS.latitude - rowWGS.latitude) * 110540,
-                         (targetWGS.longitude - rowWGS.longitude) * 111320 * cos(targetWGS.latitude * .pi / 180)) <= 35
+        let cosLat = cos(targetWGS.latitude * .pi / 180)
+        let matched = candidates.filter { item in
+            item.row.isVisible()
+                && item.normalizedAddress == targetAddress
+                && hypot((targetWGS.latitude - item.wgs84Lat) * 110540,
+                         (targetWGS.longitude - item.wgs84Lon) * 111320 * cosLat) <= 35
         }
         guard let first = matched.first,
-              Set(matched.map { "\($0.place.provider):\($0.place.providerPlaceID)" }).count == 1 else { return [] }
-        return matching(LivePublicDiscoveryVenueKey(provider: first.place.provider, id: first.place.providerPlaceID))
+              Set(matched.map { $0.providerKey }).count == 1 else { return [] }
+        return matching(LivePublicDiscoveryVenueKey(provider: first.row.place.provider, id: first.row.place.providerPlaceID))
     }
 
     static func preview(in originals: [LiveReviewedOriginal]) -> LiveReviewedOriginal? {
         originals.first { candidate in
-            candidate.isVisible() && candidate.allowsPreview && Set(rows.filter { $0.id == candidate.id }
-                .map { "\($0.place.provider):\($0.place.providerPlaceID)" }).count == 1
+            candidate.isVisible()
+                && candidate.allowsPreview
+                && indexedRows.providerCountByID[candidate.id] == 1
         }
     }
 }

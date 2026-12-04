@@ -172,9 +172,10 @@ final class AccountSessionGate: ObservableObject {
             return
         }
 
-        if sessionOrigin == .interactive, let currentUserId, !currentUserId.isEmpty {
-            if verifiedOwnerStore.confirmedOwner() != currentUserId {
-                verifiedOwnerStore.markUnverifiedInteractiveOwner(currentUserId)
+        let normalizedUserId = currentUserId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if sessionOrigin == .interactive, let normalizedUserId, !normalizedUserId.isEmpty {
+            if verifiedOwnerStore.confirmedOwner() != normalizedUserId {
+                verifiedOwnerStore.markUnverifiedInteractiveOwner(normalizedUserId)
             }
         }
 
@@ -369,12 +370,13 @@ final class AccountSessionGate: ObservableObject {
               Self.isOfflineOrTimeoutError(error) else {
             return false
         }
-        if let currentUserId, !currentUserId.isEmpty {
+        if let normalizedUserId = currentUserId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !normalizedUserId.isEmpty {
             if let confirmedOwner = verifiedOwnerStore.confirmedOwner() {
-                return confirmedOwner == currentUserId
+                return confirmedOwner == normalizedUserId
             }
             if let unverifiedOwner = verifiedOwnerStore.unverifiedInteractiveOwner(),
-               unverifiedOwner == currentUserId {
+               unverifiedOwner == normalizedUserId {
                 return false
             }
         }

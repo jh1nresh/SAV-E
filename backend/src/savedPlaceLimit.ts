@@ -1,5 +1,7 @@
 import type { Pool } from "pg";
 import { entitlementTier, isEntitlementSchemaUnavailable } from "./entitlementPersistence.js";
+import { isInsideMainlandChinaCoords } from "./placePhotoProxy.js";
+import { gcj02ToWgs84 } from "./publicDiscovery.js";
 
 export const freeSavedPlaceLimit = 500;
 
@@ -237,6 +239,26 @@ function distanceMeters(left: [number, number], right: [number, number]): number
   return Infinity;
 }
 
+function canonicalCoordinateSystem(value: unknown): string {
+  if (typeof value !== "string") return "WGS84";
+  const cleaned = value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!cleaned || cleaned === "WGS84") return "WGS84";
+  if (cleaned === "GCJ02") return "GCJ02";
+  return cleaned;
+}
+
+function wgs84CoordinateForMainlandCrossDatum(
+  coord: [number, number],
+  system: string,
+): [number, number] | undefined {
+  if (system === "WGS84") return coord;
+  if (system === "GCJ02") {
+    const converted = gcj02ToWgs84(coord[0], coord[1]);
+    return [converted.latitude, converted.longitude];
+  }
+  return undefined;
+}
+
 export function savedPlacesMatch(left: SavedPlaceIdentity, right: SavedPlaceIdentity): boolean {
   if (nonEmpty(left.id) && left.id === right.id) return true;
   const lp = nonEmpty(left.provider_place_id), rp = nonEmpty(right.provider_place_id);
@@ -247,8 +269,21 @@ export function savedPlacesMatch(left: SavedPlaceIdentity, right: SavedPlaceIden
   if (!name || name !== normalized(right.name)) return false;
   const lc = coordinate(left), rc = coordinate(right);
   if (lc && rc) {
-    if ((left.coordinate_system ?? "WGS84") !== (right.coordinate_system ?? "WGS84")) return false;
-    return distanceMeters(lc, rc) < 120;
+    const leftSystem = canonicalCoordinateSystem(left.coordinate_system);
+    const rightSystem = canonicalCoordinateSystem(right.coordinate_system);
+    if (leftSystem === rightSystem) {
+      return distanceMeters(lc, rc) < 120;
+    }
+    // Cross-datum Mainland China deduplication (WGS84 <-> GCJ-02): normalize both sides to WGS-84
+    // so the same Mainland China venue saved across WGS-84 and GCJ-02 never double-counts against the 500-cap.
+    if (isInsideMainlandChinaCoords(lc[0], lc[1]) && isInsideMainlandChinaCoords(rc[0], rc[1])) {
+      const leftWgs = wgs84CoordinateForMainlandCrossDatum(lc, leftSystem);
+      const rightWgs = wgs84CoordinateForMainlandCrossDatum(rc, rightSystem);
+      if (leftWgs && rightWgs) {
+        return distanceMeters(leftWgs, rightWgs) < 120;
+      }
+    }
+    return false;
   }
   const address = normalized(left.address);
   return !!address && address === normalized(right.address);

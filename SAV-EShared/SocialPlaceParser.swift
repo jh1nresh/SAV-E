@@ -3225,8 +3225,23 @@ enum SavePlaceLinkGate {
     }
 
     static func isMapLink(_ url: URL) -> Bool {
-        let host = (url.host ?? "").lowercased()
-        if host.contains("maps.") || host == "goo.gl" || host == "g.co" || host.contains("openstreetmap.org") || url.path.lowercased().contains("/maps") {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return false
+        }
+        let host = (url.host ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !host.isEmpty else { return false }
+        let path = url.path.lowercased()
+        let labels = host.split(separator: ".")
+        let isGoogleMaps = host == "goo.gl"
+            || host.hasSuffix(".goo.gl")
+            || host == "g.co"
+            || host.hasSuffix(".g.co")
+            || (labels.first == "maps" && labels.contains("google"))
+            || (labels.contains("google") && path.contains("/maps"))
+        if isGoogleMaps
+            || host == "maps.apple.com"
+            || host == "openstreetmap.org"
+            || host.hasSuffix(".openstreetmap.org") {
             return true
         }
         let chinaMapDomains = ["amap.com", "autonavi.com", "map.baidu.com"]
@@ -3237,7 +3252,11 @@ enum SavePlaceLinkGate {
     }
 
     private static func isSupportedSocialOrPlacePlatformURL(_ url: URL) -> Bool {
-        let host = (url.host ?? "").lowercased()
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return false
+        }
+        let host = (url.host ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !host.isEmpty else { return false }
         let domains = [
             "xhslink.com", "xiaohongshu.com", "instagram.com", "threads.net", "threads.com",
             "tiktok.com", "douyin.com", "iesdouyin.com", "dpurl.cn", "dianping.com",

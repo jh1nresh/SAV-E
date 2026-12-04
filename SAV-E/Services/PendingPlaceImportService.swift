@@ -1652,27 +1652,42 @@ extension PlaceCategory {
         return inferred(from: fallbackText)
     }
 
+    private static let stayRegex = try! NSRegularExpression(pattern: #"\b(airbnb|stay|hotel|resort|villa|motel|lodge|inn|glamping|retreat)\b|住宿|飯店|酒店|旅館|民宿"#)
+    private static let cafeRegex = try! NSRegularExpression(pattern: #"\b(cafe|coffee|bakery|boba|milk tea|teahouse|tea house|dessert|patisserie|espresso)\b|咖啡|奶茶|珍珠|甜點|甜点|烘焙|麵包|面包"#)
+    private static let foodRegex = try! NSRegularExpression(pattern: #"\b(restaurant|food|eat|dining|dinner|lunch|breakfast|brunch|sushi|ramen|noodle|pizza|taco|burger|sandwich|bbq|barbecue|steak|hot pot|sukiyaki|yakiniku|izakaya)\b|餐廳|餐厅|美食|料理|燒肉|烧肉|火鍋|火锅|壽喜燒|寿喜烧|牛舌|拉麵|拉面|壽司|寿司"#)
+    private static let barRegex = try! NSRegularExpression(pattern: #"\b(bar|pub|cocktail|wine|brewery|tavern|speakeasy|nightlife)\b|酒吧|調酒|调酒|啤酒|葡萄酒"#)
+    private static let shoppingRegex = try! NSRegularExpression(pattern: #"\b(shop|store|market|mall|boutique|bookstore|pharmacy|spa|salon|massage|barber|beauty|fitness|gym|yoga|wellness|clinic|bank|atm|laundry)\b|商店|市場|市场|購物|购物|按摩|美容|健身|藥局|药房|銀行|银行"#)
+    private static let attractionRegex = try! NSRegularExpression(pattern: #"\b(museum|park|event|gallery|festival|summit|conference|theater|theatre|cinema|movie|stadium|zoo|aquarium|beach|landmark|monument|temple|shrine|church|library|school|university|airport|station|pier|garden)\b|博物館|博物馆|公園|公园|展覽|展览|景點|景点|寺|機場|机场|車站|车站"#)
+
+    private static let poiCafeRegex = try! NSRegularExpression(pattern: #"cafe|coffee|bakery|tea|dessert|patisserie"#)
+    private static let poiFoodRegex = try! NSRegularExpression(pattern: #"restaurant|meal|food|foodtruck"#)
+    private static let poiBarRegex = try! NSRegularExpression(pattern: #"bar|nightlife|brewery|winery|liquor|pub"#)
+    private static let poiStayRegex = try! NSRegularExpression(pattern: #"lodging|hotel|motel|resort|campground"#)
+    private static let poiShoppingRegex = try! NSRegularExpression(pattern: #"store|shop|mall|market|pharmacy|supermarket|spa|fitness|beauty|salon|massage|gym|bank|atm|laundry"#)
+    private static let poiAttractionRegex = try! NSRegularExpression(pattern: #"museum|park|tourist|attraction|gallery|zoo|aquarium|theater|theatre|cinema|movie|stadium|airport|school|university|library|hospital|doctor|dentist|parking|station|transit|charger|evcharger|gas|post|courthouse|government|cityhall|police|fire|religious|church|worship|nationalpark|amusementpark|fairground|conventioncenter|musicvenue|publictransport|landmark|beach"#)
+
     static func inferred(from content: String, fallback: PlaceCategory = .food) -> PlaceCategory {
         let lowercased = content
             .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: .current)
             .lowercased()
+        let range = NSRange(lowercased.startIndex..<lowercased.endIndex, in: lowercased)
 
-        if matches(lowercased, #"\b(airbnb|stay|hotel|resort|villa|motel|lodge|inn|glamping|retreat)\b|住宿|飯店|酒店|旅館|民宿"#) {
+        if stayRegex.firstMatch(in: lowercased, range: range) != nil {
             return .stay
         }
-        if matches(lowercased, #"\b(cafe|coffee|bakery|boba|milk tea|teahouse|tea house|dessert|patisserie|espresso)\b|咖啡|奶茶|珍珠|甜點|甜点|烘焙|麵包|面包"#) {
+        if cafeRegex.firstMatch(in: lowercased, range: range) != nil {
             return .cafe
         }
-        if matches(lowercased, #"\b(restaurant|food|eat|dining|dinner|lunch|breakfast|brunch|sushi|ramen|noodle|pizza|taco|burger|sandwich|bbq|barbecue|steak|hot pot|sukiyaki|yakiniku|izakaya)\b|餐廳|餐厅|美食|料理|燒肉|烧肉|火鍋|火锅|壽喜燒|寿喜烧|牛舌|拉麵|拉面|壽司|寿司"#) {
+        if foodRegex.firstMatch(in: lowercased, range: range) != nil {
             return .food
         }
-        if matches(lowercased, #"\b(bar|pub|cocktail|wine|brewery|tavern|speakeasy|nightlife)\b|酒吧|調酒|调酒|啤酒|葡萄酒"#) {
+        if barRegex.firstMatch(in: lowercased, range: range) != nil {
             return .bar
         }
-        if matches(lowercased, #"\b(shop|store|market|mall|boutique|bookstore|pharmacy|spa|salon|massage|barber|beauty|fitness|gym|yoga|wellness|clinic|bank|atm|laundry)\b|商店|市場|市场|購物|购物|按摩|美容|健身|藥局|药房|銀行|银行"#) {
+        if shoppingRegex.firstMatch(in: lowercased, range: range) != nil {
             return .shopping
         }
-        if matches(lowercased, #"\b(museum|park|event|gallery|festival|summit|conference|theater|theatre|cinema|movie|stadium|zoo|aquarium|beach|landmark|monument|temple|shrine|church|library|school|university|airport|station|pier|garden)\b|博物館|博物馆|公園|公园|展覽|展览|景點|景点|寺|機場|机场|車站|车站"#) {
+        if attractionRegex.firstMatch(in: lowercased, range: range) != nil {
             return .attraction
         }
 
@@ -1702,31 +1717,28 @@ extension PlaceCategory {
             .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: .current)
             .lowercased()
         guard !normalized.isEmpty else { return nil }
+        let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
 
-        if matches(normalized, #"cafe|coffee|bakery|tea|dessert|patisserie"#) {
+        if poiCafeRegex.firstMatch(in: normalized, range: range) != nil {
             return .cafe
         }
-        if matches(normalized, #"restaurant|meal|food|foodtruck"#) {
+        if poiFoodRegex.firstMatch(in: normalized, range: range) != nil {
             return .food
         }
-        if matches(normalized, #"bar|nightlife|brewery|winery|liquor|pub"#) {
+        if poiBarRegex.firstMatch(in: normalized, range: range) != nil {
             return .bar
         }
-        if matches(normalized, #"lodging|hotel|motel|resort|campground"#) {
+        if poiStayRegex.firstMatch(in: normalized, range: range) != nil {
             return .stay
         }
-        if matches(normalized, #"store|shop|mall|market|pharmacy|supermarket|spa|fitness|beauty|salon|massage|gym|bank|atm|laundry"#) {
+        if poiShoppingRegex.firstMatch(in: normalized, range: range) != nil {
             return .shopping
         }
-        if matches(normalized, #"museum|park|tourist|attraction|gallery|zoo|aquarium|theater|theatre|cinema|movie|stadium|airport|school|university|library|hospital|doctor|dentist|parking|station|transit|charger|evcharger|gas|post|courthouse|government|cityhall|police|fire|religious|church|worship|nationalpark|amusementpark|fairground|conventioncenter|musicvenue|publictransport|landmark|beach"#) {
+        if poiAttractionRegex.firstMatch(in: normalized, range: range) != nil {
             return .attraction
         }
 
         return nil
-    }
-
-    private static func matches(_ value: String, _ pattern: String) -> Bool {
-        value.range(of: pattern, options: .regularExpression) != nil
     }
 }
 
@@ -1832,19 +1844,45 @@ private extension String {
     }
 }
 
-private extension String {
+extension String {
+    private static let venueIdentityLocale = Locale(identifier: "en_US_POSIX")
+    private static let venueIdentityAlphanumerics = CharacterSet.alphanumerics
+
     var normalizedVenueIdentity: String {
         // Keep word boundaries: "AB-C" and "A-BC" stay distinct. Mirrors
         // backend savedPlaceLimit.normalized (separators → one space;
         // Latin/Greek/Cyrillic combining marks fold away, other marks stay).
+        guard !isEmpty else { return "" }
+        if utf8.allSatisfy({ $0 < 0x80 }) {
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(utf8.count)
+            var pendingSpace = false
+            for byte in utf8 {
+                let lower: UInt8
+                if byte >= 65 && byte <= 90 {
+                    lower = byte + 32
+                } else if (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) {
+                    lower = byte
+                } else {
+                    pendingSpace = true
+                    continue
+                }
+                if pendingSpace, !bytes.isEmpty { bytes.append(32) }
+                bytes.append(lower)
+                pendingSpace = false
+            }
+            return String(decoding: bytes, as: UTF8.self)
+        }
         let folded = folding(
             options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-            locale: Locale(identifier: "en_US_POSIX")
+            locale: Self.venueIdentityLocale
         )
         var scalars: [Unicode.Scalar] = []
+        scalars.reserveCapacity(folded.unicodeScalars.count)
         var pendingSpace = false
+        let alphanumerics = Self.venueIdentityAlphanumerics
         for scalar in folded.unicodeScalars {
-            if CharacterSet.alphanumerics.contains(scalar) {
+            if alphanumerics.contains(scalar) {
                 if pendingSpace, !scalars.isEmpty { scalars.append(" ") }
                 scalars.append(scalar)
                 pendingSpace = false

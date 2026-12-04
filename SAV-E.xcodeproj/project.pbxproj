@@ -142,6 +142,7 @@
 		8746C09CA17512D2446230C3 /* Secrets.plist in Resources */ = {isa = PBXBuildFile; fileRef = D22D539942802E3845E8D2CE /* Secrets.plist */; };
 		87C8379AEBB2A1A0B5ECAE92 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0F3F112D52C4FD9EA1453EF /* ProfileView.swift */; };
 		880832F6EBAEAE624661366E /* LivePlanningMapRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CF2588584A15CD60F0629BB /* LivePlanningMapRoot.swift */; };
+		881091B310059E4CFA8166EA /* HistoricalBugPropertyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA16F4A14A1A9F519C5BB89B /* HistoricalBugPropertyTests.swift */; };
 		885D0A9AE9CBA0CD485ACBF5 /* Screens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 059853D65770FEA0F3E4A6FD /* Screens.swift */; };
 		887601CFE6BC639CDD2B859A /* PlaceBusinessEnricher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9765EC478AD233D709637A /* PlaceBusinessEnricher.swift */; };
 		88DE482286F692ECAE09F7B2 /* LivePlaceInformation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FDF47E3D048FFBA4DFFB233 /* LivePlaceInformation.swift */; };
@@ -691,6 +692,7 @@
 		F87B768452BF9BDDF78FCE00 /* AppLanguageSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguageSettings.swift; sourceTree = "<group>"; };
 		F9E89A05F4B5106B4B256B87 /* SaveSearchResultsComponent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveSearchResultsComponent.swift; sourceTree = "<group>"; };
 		FA10E49DE5AF08F19B6CB97B /* SharePlaceSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharePlaceSelection.swift; sourceTree = "<group>"; };
+		FA16F4A14A1A9F519C5BB89B /* HistoricalBugPropertyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoricalBugPropertyTests.swift; sourceTree = "<group>"; };
 		FB3D1A62DA08F8AF418096FA /* LivePlanningInvariantPropertyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlanningInvariantPropertyTests.swift; sourceTree = "<group>"; };
 		FD9126F237A822AFE11DE195 /* SaveDoodlePassportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveDoodlePassportTests.swift; sourceTree = "<group>"; };
 		FF35DBF54C036C8685EC2236 /* ProfileViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileViewModel.swift; sourceTree = "<group>"; };
@@ -1276,6 +1278,7 @@
 		BA82BBC20030E40EEF01FF5A /* SAVETests */ = {
 			isa = PBXGroup;
 			children = (
+				FA16F4A14A1A9F519C5BB89B /* HistoricalBugPropertyTests.swift */,
 				4FA5C60EE5ED79EF8833A967 /* LiveBusinessPhotoSourceTests.swift */,
 				B64C129A25227EA8C065A75A /* LiveBusinessWebsitePhotoTests.swift */,
 				567A27E072B396D194F4F5B3 /* LiveCreatorCatalogTests.swift */,
@@ -1848,6 +1851,7 @@
 				C186F727BD550317E729119D /* ClipSignInCarryOverTests.swift in Sources */,
 				94AF43877A54FD0C34CD7217 /* DebugLegacyMigratorTests.swift in Sources */,
 				793EB5D582636871FD6FA8CE /* DeterministicTripPlannerTests.swift in Sources */,
+				881091B310059E4CFA8166EA /* HistoricalBugPropertyTests.swift in Sources */,
 				C36F0B46EF0857DA31F27291 /* ImportedLinkNoteTests.swift in Sources */,
 				F7D03B8834E81784780161B9 /* LiveBusinessPhotoSourceTests.swift in Sources */,
 				D5A4BD090B8E09E3B4FB806F /* LiveBusinessWebsitePhotoTests.swift in Sources */,
@@ -2224,7 +2228,7 @@
 				INFOPLIST_KEY_LSApplicationQueriesSchemes = (
 					savvy,
 				);
-				INFOPLIST_KEY_NSAppClip = "[\"NSAppClipRequestEphemeralUserNotification\": false, \"NSAppClipRequestLocationConfirmation\": false]";
+				INFOPLIST_KEY_NSAppClip = "[\"NSAppClipRequestLocationConfirmation\": false, \"NSAppClipRequestEphemeralUserNotification\": false]";
 				INFOPLIST_KEY_UIAppFonts = (
 					"Caveat-SemiBold.ttf",
 					"Iansui-ClipTitles.ttf",
@@ -2537,7 +2541,7 @@
 				INFOPLIST_KEY_LSApplicationQueriesSchemes = (
 					savvy,
 				);
-				INFOPLIST_KEY_NSAppClip = "[\"NSAppClipRequestEphemeralUserNotification\": false, \"NSAppClipRequestLocationConfirmation\": false]";
+				INFOPLIST_KEY_NSAppClip = "[\"NSAppClipRequestLocationConfirmation\": false, \"NSAppClipRequestEphemeralUserNotification\": false]";
 				INFOPLIST_KEY_UIAppFonts = (
 					"Caveat-SemiBold.ttf",
 					"Iansui-ClipTitles.ttf",
