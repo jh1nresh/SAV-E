@@ -1328,26 +1328,40 @@ struct LiveLibraryCollection {
                 resolvedRegion = nil
                 resolvedLocation = address
             }
-            if Self.localityCache.count >= 2_000 { Self.localityCache.removeAll(keepingCapacity: true) }
+            if Self.localityCache.count >= 4_096 { Self.localityCache.removeAll(keepingCapacity: true) }
             Self.localityCache[address] = (resolvedRegion, resolvedLocation)
             region = resolvedRegion
             location = resolvedLocation
         }
 
+        private static let taiwanPrefixRegex = try! NSRegularExpression(pattern: #"^(?:\d{3,6}\s*)?(?:台灣|台湾)?\s*"#)
+        private static let taiwanMunicipalityRegex = try! NSRegularExpression(
+            pattern: #"^(?:台北市|新北市|基隆市|桃園市|新竹[市縣]|苗栗縣|台中市|彰化縣|南投縣|雲林縣|嘉義[市縣]|台南市|高雄市|屏東縣|宜蘭縣|花蓮縣|台東縣|澎湖縣|金門縣|連江縣)"#
+        )
+        private static let cjkDistrictRegex = try! NSRegularExpression(pattern: #"^\s*[\p{Han}]{1,5}?[區区鄉乡鎮镇市]"#)
+
         private static func taiwanMunicipality(in address: String) -> Range<String.Index>? {
-            let prefix = address.range(of: #"^(?:\d{3,6}\s*)?(?:台灣|台湾)?\s*"#,
-                                       options: .regularExpression)
-            let remainder = address[(prefix?.upperBound ?? address.startIndex)...]
-            return remainder.range(
-                of: #"^(?:台北市|新北市|基隆市|桃園市|新竹[市縣]|苗栗縣|台中市|彰化縣|南投縣|雲林縣|嘉義[市縣]|台南市|高雄市|屏東縣|宜蘭縣|花蓮縣|台東縣|澎湖縣|金門縣|連江縣)"#,
-                options: .regularExpression
-            )
+            let fullRange = NSRange(address.startIndex..<address.endIndex, in: address)
+            let prefixEnd: String.Index
+            if let prefixMatch = taiwanPrefixRegex.firstMatch(in: address, range: fullRange),
+               let swiftRange = Range(prefixMatch.range, in: address) {
+                prefixEnd = swiftRange.upperBound
+            } else {
+                prefixEnd = address.startIndex
+            }
+            let remainderRange = NSRange(prefixEnd..<address.endIndex, in: address)
+            guard let match = taiwanMunicipalityRegex.firstMatch(in: address, range: remainderRange) else { return nil }
+            return Range(match.range, in: address)
         }
 
         private static func locationLabel(_ city: String, remainder: Substring) -> String {
-            guard let district = remainder.range(of: #"^\s*[\p{Han}]{1,5}?[區区鄉乡鎮镇市]"#,
-                                                  options: .regularExpression) else { return city }
-            return city + " · " + remainder[district].trimmingCharacters(in: .whitespacesAndNewlines)
+            let str = String(remainder)
+            let range = NSRange(str.startIndex..<str.endIndex, in: str)
+            guard let match = cjkDistrictRegex.firstMatch(in: str, range: range),
+                  let swiftRange = Range(match.range, in: str) else {
+                return city
+            }
+            return city + " · " + str[swiftRange].trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 

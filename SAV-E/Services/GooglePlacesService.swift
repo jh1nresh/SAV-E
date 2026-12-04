@@ -888,10 +888,13 @@ enum GooglePlacesPhotoURL {
     nonisolated static func isGooglePlacesPhotoURL(_ url: URL) -> Bool {
         let decoded = URL(string: decodePercentLayers(url.absoluteString)) ?? url
         let scheme = decoded.scheme?.lowercased()
-        let hostname = decoded.host?.lowercased() ?? ""
-        guard scheme == "https" else { return false }
-        if hostname == host && decoded.path == path { return true }
-        if hostname == "places.googleapis.com" && decoded.path.contains("/media") { return true }
+        guard scheme == "https" || scheme == "http" else { return false }
+        let hostname = (decoded.host?.lowercased() ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let lowercasedPath = decoded.path.lowercased()
+        let pathSegments = lowercasedPath.split(separator: "/")
+        if hostname == host && pathSegments == ["maps", "api", "place", "photo"] { return true }
+        if hostname == "places.googleapis.com" && lowercasedPath.contains("/media") { return true }
         if (hostname == "googleusercontent.com" || hostname.hasSuffix(".googleusercontent.com"))
             && googleusercontentPathIsPlacesPhoto(decoded.path) {
             return true

@@ -18,8 +18,23 @@ struct SavvyMoseyHomeView: View {
     @State private var walkingLeft = false
     @State private var settleTask: Task<Void, Never>?
 
-    private var visitedPlaces: [Place] {
-        places.filter { $0.status == .visited }.sorted { $0.createdAt < $1.createdAt }
+    private static let monthDayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MMM d"
+        return fmt
+    }()
+
+    static func orderedVisitedPlaces(from places: [Place]) -> [Place] {
+        places
+            .filter { $0.status == .visited }
+            .sorted {
+                if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+    }
+
+    static func formattedMonthDay(for date: Date) -> String {
+        monthDayFormatter.string(from: date)
     }
 
     private func copy(_ en: String, _ zh: String) -> String {
@@ -30,18 +45,16 @@ struct SavvyMoseyHomeView: View {
         if Calendar.current.isDateInToday(date) {
             return copy("Today", "今天")
         }
-        let fmt = DateFormatter()
-        fmt.dateFormat = "MMM d"
-        return fmt.string(from: date)
+        return Self.formattedMonthDay(for: date)
     }
 
     // Place.createdAt records saving, not a visit. Keep that provenance explicit.
-    private var walkDateRangeLabel: String {
-        "\(visitedPlaces.count) " + copy("footprints · ordered by save date", "個足跡・依收藏日期排列")
+    private func walkDateRangeLabel(count: Int) -> String {
+        "\(count) " + copy("footprints · ordered by save date", "個足跡・依收藏日期排列")
     }
 
     var body: some View {
-        let memories = visitedPlaces
+        let memories = Self.orderedVisitedPlaces(from: places)
         let activePlace = memories.first(where: { $0.id == activePlaceID }) ?? memories.first
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
@@ -51,14 +64,14 @@ struct SavvyMoseyHomeView: View {
                         .tracking(-0.4)
                         .lineSpacing(-1)
                         .foregroundStyle(EditsPalette.ink)
-                    Text(walkDateRangeLabel)
+                    Text(walkDateRangeLabel(count: memories.count))
                         .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(EditsPalette.muted)
                 }
                 Spacer()
                 Button {
-                    if let first = visitedPlaces.first {
+                    if let first = memories.first {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.65)) {
                             activePlaceID = first.id
                         }

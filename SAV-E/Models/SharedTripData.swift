@@ -673,12 +673,13 @@ enum ShareRoutePayloadSanitizer {
     ]
 
     static func isGoogleDomainHost(_ host: String) -> Bool {
-        let h = host.lowercased()
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         let labels = h.split(separator: ".")
         if labels.contains("google") { return true }
         if labels.contains("googleapis") { return true }
         if labels.contains("googleusercontent") { return true }
         if labels.contains("gstatic") { return true }
+        if labels.contains("ggpht") { return true }
         if h == "goo.gl" || h.hasSuffix(".goo.gl") { return true }
         if h == "g.co" || h.hasSuffix(".g.co") { return true }
         return false
@@ -690,10 +691,12 @@ enum ShareRoutePayloadSanitizer {
     }
 
     static func isGooglePlacesPhotoURL(_ url: URL) -> Bool {
-        let host = url.host?.lowercased() ?? ""
-        let path = url.path
-        if host == "maps.googleapis.com" && path == "/maps/api/place/photo" { return true }
-        if host == "places.googleapis.com" && path.contains("/media") { return true }
+        let host = (url.host?.lowercased() ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let lowercasedPath = url.path.lowercased()
+        let segments = lowercasedPath.split(separator: "/")
+        if host == "maps.googleapis.com" && segments == ["maps", "api", "place", "photo"] { return true }
+        if host == "places.googleapis.com" && lowercasedPath.contains("/media") { return true }
+        if segments == ["v0", "places", "photo"] { return true }
         return false
     }
 
