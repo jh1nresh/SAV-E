@@ -347,6 +347,200 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testPlaceDetailGalleryAllowsNonMainlandProxyPhotosWhenTravelerInChinaAndKeepsMainlandAmapOnly() throws {
+        let apiBase = "https://api.savvy.example"
+        let amapURL = "https://store.is.autonavi.com/showpic/beijing-amap.jpg"
+        let googleV1URL = "https://places.googleapis.com/v1/places/ChIJTaipei/photos/PH1/media?maxWidthPx=800"
+        let unproxyableGoogleURL = "https://lh3.googleusercontent.com/p/unproxyable-cn"
+        let proxy1 = try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJTaipei/photos/P1&maxWidth=800"))
+        let proxy2 = try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJTaipei/photos/P2&maxWidth=800"))
+        let proxy3 = try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJTaipei/photos/P3&maxWidth=800"))
+
+        // (a) Non-Mainland venue (Taipei) renders Railway-proxied business photos even when traveler GPS is CN (platformAllowsGoogle == false).
+        var taipeiPlace = fixtures[0]
+        taipeiPlace.name = "醇一拉麵 總店"
+        taipeiPlace.latitude = 25.0339
+        taipeiPlace.longitude = 121.5645
+        taipeiPlace.coordinateSystem = .wgs84
+        taipeiPlace.businessPhotoUrls = [googleV1URL, unproxyableGoogleURL, proxy1.absoluteString]
+
+        XCTAssertTrue(
+            LivePlaceDetailGallery.allowsGoogleBusinessPhotos(for: taipeiPlace, platformAllowsGoogle: false),
+            "Non-Mainland venue must allow Railway-proxied Google business photos when traveler is in CN"
+        )
+        let taipeiExtras = LivePlaceDetailGallery.extraPhotoInputs(from: [proxy1, proxy2], apiBaseURL: apiBase)
+        let taipeiItems = LivePlaceDetailGallery.resolveItems(
+            for: taipeiPlace,
+            hydrated: .proxiedGoogle(proxy3),
+            extraPhotoURLs: taipeiExtras,
+            platformAllowsGoogle: false,
+            hasDirectGoogleKey: true,
+            apiBaseURL: apiBase
+        )
+        XCTAssertEqual(taipeiItems.count, 4, "Should resolve rewritten v1 proxy + proxy1 + proxy2 + hydrated proxy3, skipping unproxyable direct Google URL in CN")
+        XCTAssertTrue(taipeiItems.allSatisfy(\.requiresGoogleAttribution), "All Google/proxied Taipei photos must carry Google attribution")
+        for item in taipeiItems {
+            if case .proxied(let url) = item.kind {
+                XCTAssertEqual(url.path, "/v0/places/photo")
+            } else {
+                XCTFail("Expected Railway .proxied item for Taipei venue when traveler is in CN, got \(item.kind)")
+            }
+        }
+
+        // (b) Mainland China venues (Beijing WGS-84 & Shanghai GCJ-02) remain strictly non-Google / AMap-only when platformAllowsGoogle == false.
+        var beijingPlace = fixtures[2]
+        beijingPlace.name = "北京三里屯餐廳"
+        beijingPlace.latitude = 39.9042
+        beijingPlace.longitude = 116.4074
+        beijingPlace.coordinateSystem = .wgs84
+        beijingPlace.businessPhotoUrls = [amapURL, googleV1URL, proxy1.absoluteString]
+
+        XCTAssertFalse(
+            LivePlaceDetailGallery.allowsGoogleBusinessPhotos(for: beijingPlace, platformAllowsGoogle: false),
+            "Mainland China venue must block Google/proxied photos when platformAllowsGoogle is false"
+        )
+        let beijingItems = LivePlaceDetailGallery.resolveItems(
+            for: beijingPlace,
+            hydrated: .proxiedGoogle(proxy3),
+            extraPhotoURLs: taipeiExtras,
+            platformAllowsGoogle: false,
+            hasDirectGoogleKey: false,
+            apiBaseURL: apiBase
+        )
+        XCTAssertEqual(beijingItems.count, 1)
+        XCTAssertEqual(beijingItems[0].id, amapURL)
+        XCTAssertFalse(beijingItems[0].requiresGoogleAttribution)
+
+        var shanghaiPlace = fixtures[2]
+        shanghaiPlace.name = "上海靜安咖啡"
+        shanghaiPlace.latitude = 31.2304
+        shanghaiPlace.longitude = 121.4737
+        shanghaiPlace.coordinateSystem = .gcj02
+        shanghaiPlace.businessPhotoUrls = [googleV1URL, proxy1.absoluteString]
+        XCTAssertFalse(LivePlaceDetailGallery.allowsGoogleBusinessPhotos(for: shanghaiPlace, platformAllowsGoogle: false))
+        XCTAssertTrue(
+            LivePlaceDetailGallery.resolveItems(
+                for: shanghaiPlace,
+                hydrated: .proxiedGoogle(proxy3),
+                extraPhotoURLs: taipeiExtras,
+                platformAllowsGoogle: false,
+                hasDirectGoogleKey: false,
+                apiBaseURL: apiBase
+            ).isEmpty
+        )
+
+        // Invalid coordinates fail closed when platformAllowsGoogle == false.
+        var invalidPlace = fixtures[0]
+        invalidPlace.latitude = 0
+        invalidPlace.longitude = 0
+        XCTAssertFalse(LivePlaceDetailGallery.allowsGoogleBusinessPhotos(for: invalidPlace, platformAllowsGoogle: false))
+    }
+
+    func testPlaceDetailSilencesApplePlaceNotFoundError() async throws {
+#if targetEnvironment(simulator)
+        var place = fixtures[0]
+        place.name = "醇一拉麵 總店"
+        place.address = "台北市大安區市民大道四段123號"
+        let pin = try XCTUnwrap(LiveMapPlace.saved(place))
+        let reader = NotFoundPlaceInformationReader()
+        let infoModel = LivePlaceInformationModel(reader: reader) { owner, generation in
+            owner == "cn-traveler" && generation == 1
+        }
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive },
+            "Test requires foreground simulator UIWindowScene"
+        )
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "place-detail-silent-error.\(UUID().uuidString)"))
+        let language = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+        let root = LivePlaceDetail(
+            pin: pin,
+            isSaving: false,
+            saveError: nil,
+            ownerSubject: "cn-traveler",
+            sessionGeneration: 1,
+            informationModel: infoModel,
+            onSave: nil,
+            onOpenSaved: {},
+            onDirections: {},
+            onAddToOuting: nil,
+            canAddToOuting: false,
+            onClose: {}
+        )
+        .environment(\.appLanguageSettings, language)
+        .environment(\.locale, Locale(identifier: "zh-Hant"))
+
+        let host = UIHostingController(rootView: root)
+        let size = CGSize(width: 393, height: 852)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            infoModel.cancel()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let notFoundExpectation = expectation(description: "Background Apple Maps lookup finishes with .notFound")
+        let cancellable = infoModel.$error
+            .filter { $0 == .notFound }
+            .prefix(1)
+            .sink { _ in notFoundExpectation.fulfill() }
+        await fulfillment(of: [notFoundExpectation], timeout: 3)
+        withExtendedLifetime(cancellable) {}
+        try await Task.sleep(nanoseconds: 250_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        XCTAssertEqual(infoModel.error, .notFound)
+
+        func collectVisibleText(from object: Any) -> [String] {
+            var texts: [String] = []
+            if let label = object as? UILabel, let text = label.text, !text.isEmpty {
+                texts.append(text)
+            }
+            if let element = object as? NSObject {
+                if let accLabel = element.accessibilityLabel, !accLabel.isEmpty {
+                    texts.append(accLabel)
+                }
+                if let accValue = element.accessibilityValue, !accValue.isEmpty {
+                    texts.append(accValue)
+                }
+                if let elements = element.accessibilityElements {
+                    for child in elements {
+                        texts.append(contentsOf: collectVisibleText(from: child))
+                    }
+                }
+            }
+            if let view = object as? UIView {
+                for subview in view.subviews {
+                    texts.append(contentsOf: collectVisibleText(from: subview))
+                }
+            }
+            return texts
+        }
+
+        let renderedTexts = collectVisibleText(from: host.view)
+        XCTAssertTrue(
+            renderedTexts.contains(where: { $0.contains("醇一拉麵 總店") }),
+            "Expected place title in rendered accessibility tree, got: \(renderedTexts)"
+        )
+        for forbidden in ["找不到確切符合的 Apple 地點", "No exact Apple place match", "重試", "Retry"] {
+            XCTAssertFalse(
+                renderedTexts.contains(where: { $0.contains(forbidden) }),
+                "Place Detail must never display Apple enrichment error text '\(forbidden)'"
+            )
+        }
+#else
+        throw XCTSkip("Requires simulator UIWindowScene")
+#endif
+    }
+
     func testMapDeclutterLabelThresholdsAndClusteringSpan() {
         // City / district zoom hides floating name pills unless the pin is active.
         let citySpan = MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
@@ -525,6 +719,13 @@ final class LivePlanningSurfaceTests: XCTestCase {
                   createdAt: Date(timeIntervalSince1970: 1_700_000_000))
         }
     }
+}
+
+@MainActor
+private final class NotFoundPlaceInformationReader: LivePlaceInformationReading {
+    func appleItem(identifier: String) async throws -> MKMapItem? { nil }
+    func search(name: String, address: String, coordinate: CLLocationCoordinate2D) async throws -> [MKMapItem] { [] }
+    func cancel() {}
 }
 
 @MainActor
