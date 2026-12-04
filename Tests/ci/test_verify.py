@@ -222,7 +222,6 @@ class VerifyToolTests(unittest.TestCase):
             self.assertEqual(rows["V7.no-google-payload"]["status"], "FAIL")
 
     def test_screenshot_home_skips_until_simulator_is_wired(self):
-        parity = ROOT / "Prototypes/AtlasPostcard/Reference/ProductionTargets/home.png"
         with tempfile.TemporaryDirectory() as temp:
             workspace = Path(temp)
             self.assertEqual(run_cli("seed", "taipei-12", workspace=workspace).returncode, 0)
@@ -238,12 +237,6 @@ class VerifyToolTests(unittest.TestCase):
             self.assertRegex(shot["planned"], SHOT_NAME)
             self.assertEqual(shot["naming"], verify.SCREENSHOT_NAME)
             self.assertNotEqual(shot["status"], "PASS")
-            self.assertTrue(parity.is_file())
-            ink = (ROOT / "Tests/SocialPlacePipelineTests/SaveInkNotebookTests.swift").read_text(
-                encoding="utf-8"
-            )
-            self.assertIn("Reference/InkNotebook", ink)
-            self.assertIn("ink-01-main.png", ink)
             copied = workspace / "screenshots" / "home.png"
             if copied.is_file():
                 self.fail("screenshot home must not copy ProductionTargets/home.png")

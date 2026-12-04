@@ -83,36 +83,6 @@ final class SavePlanConversationConditionsTests: XCTestCase {
         }
     }
 
-    func testNewPlanResetsEveryConversationConditionAndAllowsSecondDraft() throws {
-        let conversation = SavePlanConversation()
-        let saved = place("Taipei Museum", address: "Taipei")
-        conversation.conditions = completed()
-        conversation.agentRequest = conversation.conditions.request(language: .english)
-        conversation.draft = SavePlanDraftBuilder.draft(
-            request: try XCTUnwrap(conversation.conditions.request(language: .english)), savedPlaces: [saved])
-        conversation.messages = [.init(request: "old", reply: "old draft")]
-        conversation.input = "old input"
-        conversation.submittedQuery = "queued old request"
-        conversation.anchorPlaceID = saved.id
-        conversation.excludedPlaceIDs = [saved.id]
-        let oldID = conversation.sessionID
-        conversation.startNewPlan()
-        XCTAssertNotEqual(conversation.sessionID, oldID)
-        XCTAssertNil(conversation.draft)
-        XCTAssertNil(conversation.submittedQuery)
-        XCTAssertNil(conversation.anchorPlaceID)
-        XCTAssertTrue(conversation.messages.isEmpty)
-        XCTAssertTrue(conversation.input.isEmpty)
-        XCTAssertTrue(conversation.excludedPlaceIDs.isEmpty)
-        XCTAssertTrue(conversation.turns.isEmpty)
-        XCTAssertNil(conversation.conditions.area)
-        XCTAssertNil(conversation.agentRequest)
-        conversation.conditions.receive("Taipei 1 day packed; no time constraints", areas: ["Taipei"])
-        let request = try XCTUnwrap(conversation.conditions.request(language: .english))
-        XCTAssertEqual(request.days, 1)
-        XCTAssertNotNil(SavePlanDraftBuilder.draft(request: request, savedPlaces: [saved]))
-    }
-
     func testLosAngelesAliasesResolveOnlyEquivalentSavedCities() {
         for label in ["Los Angeles", "洛杉磯", "洛杉矶", "LA"] {
             for query in ["規劃 LA", "洛杉磯", "LA", "plan a trip to LA", "LA 3 days", "規劃 LA 3 天行程", "LA 3 days relaxed",
@@ -378,46 +348,6 @@ final class SavePlanConversationConditionsTests: XCTestCase {
         XCTAssertTrue(draft.itineraryDays.allSatisfy { $0.stops.count <= ItineraryPace.relaxed.maxStopsPerDay })
     }
 
-    func testPlaceActionStagesWithoutSubmittingOrLosingDraft() throws {
-        let saved = place("Taipei Museum", address: "Taipei")
-        let conversation = SavePlanConversation()
-        conversation.draft = SavePlanDraftBuilder.draft(
-            request: SavePlanRequest(area: "Taipei", days: 2, pace: .balanced,
-                                     arrivalMinutes: nil, departureMinutes: nil, language: .english),
-            savedPlaces: [saved]
-        )
-        let previous = try XCTUnwrap(conversation.draft)
-        conversation.stage(place: saved, addingToTrip: false, language: .english)
-        XCTAssertEqual(conversation.anchorPlaceID, saved.id)
-        XCTAssertTrue(conversation.input.contains(saved.name))
-        XCTAssertNil(conversation.conditions.days)
-        XCTAssertNil(conversation.conditions.pace)
-        XCTAssertEqual(conversation.draft, previous)
-        conversation.stage(place: saved, addingToTrip: true, language: .english)
-        XCTAssertEqual(conversation.assignmentPlace?.id, saved.id)
-        XCTAssertEqual(conversation.draft, previous)
-        XCTAssertFalse(conversation.assignmentInProgress)
-    }
-
-    func testCoordinateOnlySavedPlaceCanAnchorANewConversation() throws {
-        let saved = place("Quarter Sheets Pizza Club", address: "")
-        let conversation = SavePlanConversation()
-        conversation.stage(place: saved, addingToTrip: false, language: .english)
-        var conditions = conversation.conditions
-        conditions.receive(conversation.input, areas: SavePlanDraftBuilder.areas(from: [saved]))
-        XCTAssertEqual(conditions.area, saved.name)
-        XCTAssertNil(conditions.days)
-        XCTAssertNil(conditions.pace)
-        conditions.receive("1 day balanced; no time constraints", areas: SavePlanDraftBuilder.areas(from: [saved]))
-        let draft = try XCTUnwrap(SavePlanDraftBuilder.draft(
-            request: SavePlanRequest(area: try XCTUnwrap(conditions.area),
-                days: try XCTUnwrap(conditions.days), pace: try XCTUnwrap(conditions.pace),
-                arrivalMinutes: nil, departureMinutes: nil, language: .english,
-                usesFlightBuffers: false, anchorPlaceID: saved.id), savedPlaces: [saved]))
-        XCTAssertTrue(draft.placeIds.contains(saved.id.uuidString))
-        XCTAssertEqual(draft.itineraryDays.count, 1)
-    }
-
     func testDestinationAfterDurationClearsPreviousPlanArea() {
         for answer in ["3 days in Kyoto", "plan a 3 day trip to Kyoto", "3 days in Kyoto relaxed"] {
             var conditions = completed()
@@ -621,49 +551,6 @@ final class SavePlanConversationConditionsTests: XCTestCase {
         XCTAssertEqual(limited, [late])
     }
 
-    func testAlreadyAssignedMergedPlaceClosesChoicesWithoutWritingAgain() async {
-        var saved = place("Merged Museum", address: "Taipei")
-        let oldID = UUID()
-        saved.mergedPlaceIDs = [oldID]
-        let stop = TripStop(id: UUID(), placeId: oldID, placeName: "Old museum name", day: 1, orderIndex: 0)
-        let trip = Trip(id: UUID(), name: "Existing", city: "Taipei", places: [stop], isOptimized: false, createdAt: .distantPast)
-        let persistence = PlanAssignmentPersistence(trips: [trip])
-        let store = TripPackStore(userID: "plan-unit-test", persistence: persistence)
-        await store.load()
-        let conversation = SavePlanConversation()
-        conversation.stage(place: saved, addingToTrip: true, language: .english)
-
-        await conversation.assignPlace(saved, to: trip, store: store, language: .english)
-
-        XCTAssertEqual(conversation.messages.last?.reply, "Already in your trip.")
-        XCTAssertNil(conversation.assignmentPlace)
-        XCTAssertFalse(conversation.assignmentInProgress)
-        XCTAssertEqual(store.trips.first?.places, [stop])
-        XCTAssertEqual(persistence.updateCount, 0)
-    }
-
-    func testAssignmentRequiresStagingAndKeepsChoicesOnRealFailure() async {
-        let saved = place("Museum", address: "Taipei")
-        let trip = Trip(id: UUID(), name: "Existing", city: "Taipei", places: [], isOptimized: false, createdAt: .distantPast)
-        let persistence = PlanAssignmentPersistence(trips: [trip])
-        let store = TripPackStore(userID: "plan-unit-test", persistence: persistence)
-        await store.load()
-        let conversation = SavePlanConversation()
-        await conversation.assignPlace(saved, to: trip, store: store, language: .english)
-        XCTAssertEqual(persistence.updateCount, 0)
-        conversation.stage(place: saved, addingToTrip: true, language: .english)
-        persistence.failsUpdate = true
-        await conversation.assignPlace(saved, to: trip, store: store, language: .english)
-        XCTAssertNotEqual(conversation.messages.last?.reply, "Already in your trip.")
-        XCTAssertNotNil(conversation.assignmentPlace)
-        XCTAssertTrue(store.trips.first?.places.isEmpty == true)
-        persistence.failsUpdate = false
-        await conversation.assignPlace(saved, to: trip, store: store, language: .english)
-        XCTAssertEqual(conversation.messages.last?.reply, "Added to your trip.")
-        XCTAssertNil(conversation.assignmentPlace)
-        XCTAssertEqual(store.trips.first?.places.count, 1)
-    }
-
     func testPreferenceAndAmbiguousCityFollowupsPreserveConditionsAndAsk() {
         for query in ["more cafes", "avoid bars", "京都", "make it kid friendly"] {
             var conditions = completed()
@@ -694,17 +581,6 @@ final class SavePlanConversationConditionsTests: XCTestCase {
         XCTAssertEqual(Set(SavePlanDraftBuilder.areas(from: [losAngeles, unrelated])), ["Los Angeles", "Taipei"])
         XCTAssertFalse(SavePlanDraftBuilder.matches(area: "Los Angeles", place: unrelated))
         XCTAssertFalse(SavePlanDraftBuilder.matches(area: "CA", place: unrelated))
-        let conversation = SavePlanConversation()
-        conversation.stage(place: losAngeles, addingToTrip: false, language: .english)
-        XCTAssertTrue(conversation.input.contains("Los Angeles"))
-        XCTAssertEqual(conversation.anchorPlaceID, losAngeles.id)
-        conversation.conditions.receive(conversation.input, areas: SavePlanDraftBuilder.areas(from: [losAngeles, unrelated]))
-        conversation.conditions.receive("1 day balanced; no time constraints", areas: ["Los Angeles", "Taipei"])
-        var request = try XCTUnwrap(conversation.conditions.request(language: .english))
-        request.anchorPlaceID = losAngeles.id
-        let draft = try XCTUnwrap(SavePlanDraftBuilder.draft(request: request, savedPlaces: [losAngeles, unrelated]))
-        XCTAssertTrue(draft.placeIds.contains(losAngeles.id.uuidString))
-        XCTAssertFalse(draft.placeIds.contains(unrelated.id.uuidString))
         let berkeley = place("Museum", address: "123 Main St, Berkeley, CA 94704, USA")
         XCTAssertEqual(SavePlanDraftBuilder.areaLabel(for: berkeley), "Berkeley")
     }

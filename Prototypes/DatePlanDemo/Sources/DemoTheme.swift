@@ -1,4 +1,3 @@
-#if !SAVVY_MAIN_APP || (DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW)
 import SwiftUI
 
 enum DateTheme {
@@ -93,4 +92,3 @@ extension View {
     }
 }
 
-#endif

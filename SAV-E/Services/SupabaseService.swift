@@ -1016,7 +1016,7 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         }
     }
 
-#if SAVVY_MAIN_APP && ((DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW) || SAVVY_PUBLIC_DISCOVERY_BACKEND)
+#if SAVVY_MAIN_APP
     func fetchPublicDiscovery(viewport: LivePublicDiscoveryViewport, cursor: String?) async throws -> LivePublicDiscoveryPage {
         try await fetchPublicDiscovery(viewport: viewport, cursor: cursor, venue: nil)
     }
@@ -2957,5 +2957,27 @@ struct SaveAssistantQueryResponse: Codable, Equatable, Sendable {
         self.mode = mode
         self.model = model
         self.groundingPlaces = groundingPlaces
+    }
+}
+
+struct SaveOriginCapture: Identifiable, Hashable {
+    let id: UUID
+    let sourceURL: String?
+    let rawText: String?
+    let title: String?
+    let createdAt: Date
+
+    var originalURL: URL? {
+        guard let sourceURL,
+              let url = URL(string: sourceURL),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "https" || scheme == "http"),
+              url.host != nil
+        else { return nil }
+        return url
+    }
+
+    var hasDisplayableSource: Bool {
+        rawText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false || originalURL != nil
     }
 }

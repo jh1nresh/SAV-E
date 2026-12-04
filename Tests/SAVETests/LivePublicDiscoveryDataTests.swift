@@ -413,6 +413,7 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         try JSONDecoder().decode(LivePublicDiscoveryPage.self, from: JSONSerialization.data(withJSONObject: object))
     }
     private func timestamp(_ value: Date) -> String { ISO8601DateFormatter().string(from: value) }
+#if SAVVY_TAIPEI_SOURCE_SNAPSHOT
     func testExpiredFeedOnlyProvidesReviewedOriginalReferences() throws {
         let raw = page(posts: [post(), post(id: "Withdrawn", overrides: ["visibleUntil": timestamp(now.addingTimeInterval(20))]),
                               post(id: "Private", overrides: ["visibility": "private"])])
@@ -477,6 +478,7 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         }
         print("FULL_SOURCE_CATALOG references=\(references.count) branches=\(identities.count) mergedBranches=\(Set(LiveReviewedOriginals.rows.filter { $0.isVisible() }.map { $0.place.identity }).count)")
     }
+#endif
 
     func testAmapGCJ02ViewportChecksUseNormalizedWGS84Coordinate() throws {
         let gcjLat = 31.2016
@@ -508,9 +510,11 @@ final class LivePublicDiscoveryDataTests: XCTestCase {
         let validated = try decoded.validated(at: now, viewport: tightWGSViewport)
         XCTAssertEqual(validated.posts.map(\.id), ["threads:ShanghaiEdge"])
 
+#if SAVVY_TAIPEI_SOURCE_SNAPSHOT
         let snapshot = try LivePublicDiscoveryLocalSnapshot(data: JSONSerialization.data(withJSONObject: rawPage))
         let snapshotPage = try snapshot.page(viewport: tightWGSViewport, cursor: nil, venue: nil, at: now)
         XCTAssertEqual(snapshotPage.posts.map(\.id), ["threads:ShanghaiEdge"])
+#endif
     }
 
     func testAllSevenPlatformsCanonicalSourcesAndCoverageValidation() throws {

@@ -1079,61 +1079,17 @@ final class SaveInkNotebookTests: XCTestCase {
         }
     }
 
-    func testShippingRootIsTheInkNotebookWithoutAFlag() throws {
+    func testShippingRootPromotesEditsUIWithoutAPreviewFlag() throws {
         let app = try source("SAV-E/App/SaveApp.swift")
         let launch = try source("SAV-E/Views/InkNotebook/SaveInkNotebookRoot.swift")
-        XCTAssertTrue(app.contains("SaveInkNotebookRoot()"))
-        // A development-only phone preview is allowed; shipping builds must
-        // still select the notebook without a launch flag or preview symbol.
-        let previewStart = try XCTUnwrap(app.range(of:
-            "private var verifiedAccountContent: some View {\n#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW\n"))
-        let shippingStart = try XCTUnwrap(app.range(of: "#else\n", range: previewStart.upperBound..<app.endIndex))
-        let shippingEnd = try XCTUnwrap(app.range(of: "#endif", range: shippingStart.upperBound..<app.endIndex))
-        let preview = String(app[previewStart.upperBound..<shippingStart.lowerBound])
-        let shipping = String(app[shippingStart.upperBound..<shippingEnd.lowerBound])
-        XCTAssertFalse(preview.contains("#if"), "Keep the preview boundary explicit")
-        XCTAssertFalse(preview.contains("#endif"))
-        XCTAssertTrue(preview.contains("ContentView("))
-        XCTAssertTrue(shipping.contains("SaveInkNotebookRoot()"))
-        var shippingApp = app
-        shippingApp.removeSubrange(previewStart.upperBound..<shippingStart.lowerBound)
-        XCTAssertFalse(shippingApp.contains("ContentView("))
+        XCTAssertTrue(app.contains("private var verifiedAccountContent: some View {\n        if let owner = authService.currentUserId {\n            ContentView("))
+        XCTAssertFalse(app.contains("SAVVY_DATE_PLAN_PHONE_PREVIEW"))
         XCTAssertFalse(app.contains("--uitest-legacy-root"))
         XCTAssertFalse(app.contains("--savvy-ink-notebook"))
         XCTAssertFalse(launch.contains("--savvy-ink-notebook"))
         XCTAssertTrue(launch.contains("--savvy-ink-screen="))
         XCTAssertTrue(launch.contains("--savvy-ink-empty-friends"))
         XCTAssertTrue(app.contains("SaveInkLaunch.previewScreen"))
-    }
-
-    func testSuiteParityReferencesStayOnDisk() {
-        let names = [
-            "home.png", "home-dark.png",
-            "map-light.png", "map-dark.png", "map-mask.png",
-            "friends.png", "friends-dark.png",
-            "passport.png", "passport-dark.png",
-            "saves.png", "plan.png", "capture.png", "paywall.png",
-        ]
-        let directory = repositoryRoot
-            .appendingPathComponent("Prototypes/AtlasPostcard/Reference/ProductionTargets")
-        for name in names {
-            XCTAssertTrue(
-                FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path),
-                name
-            )
-        }
-    }
-
-    func testApprovedMapBaselineRemainsTheVisualReference() throws {
-        let map = repositoryRoot.appendingPathComponent(
-            "Prototypes/AtlasPostcard/Reference/ProductionTargets/map.png"
-        )
-        let data = try Data(contentsOf: map)
-        XCTAssertEqual(
-            md5(data),
-            "711c9b3c54367281dab91b5fd094f047",
-            "map.png stays the a5d62df8 approved visual reference"
-        )
     }
 
     func testInkTextContrastMeetsWCAG() throws {

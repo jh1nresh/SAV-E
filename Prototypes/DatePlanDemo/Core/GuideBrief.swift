@@ -1,4 +1,3 @@
-#if !SAVVY_MAIN_APP || (DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW)
 import Foundation
 
 /// Fictional content for evaluating the information layout. No venue research.
@@ -65,4 +64,3 @@ struct DemoBudgetTotals: Equatable, Sendable {
     }
 }
 
-#endif

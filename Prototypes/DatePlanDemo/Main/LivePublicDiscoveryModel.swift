@@ -1,4 +1,4 @@
-#if SAVVY_MAIN_APP && ((DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW) || SAVVY_PUBLIC_DISCOVERY_BACKEND)
+#if SAVVY_MAIN_APP
 import Combine
 import Foundation
 
@@ -19,7 +19,7 @@ extension LivePublicDiscoveryBackend {
 
 extension SupabaseService: LivePublicDiscoveryBackend {}
 
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW && SAVVY_TAIPEI_SOURCE_SNAPSHOT
+#if DEBUG && SAVVY_TAIPEI_SOURCE_SNAPSHOT
 /// The bundled index is a dated preview, never a permanent replacement for live
 /// discovery. Keep each model's continuation on its original backend.
 @MainActor
@@ -102,7 +102,7 @@ final class LivePublicDiscoveryModel: ObservableObject {
     private var authObservation: AnyCancellable?
 
     convenience init(ownerSubject: String, sessionGeneration: Int) {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW && SAVVY_TAIPEI_SOURCE_SNAPSHOT
+#if DEBUG && SAVVY_TAIPEI_SOURCE_SNAPSHOT
         let backend: any LivePublicDiscoveryBackend = BundledTaipeiPublicDiscoveryBackend()
 #else
         let backend: any LivePublicDiscoveryBackend = SupabaseService.shared

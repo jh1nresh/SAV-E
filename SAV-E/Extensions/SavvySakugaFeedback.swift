@@ -1,19 +1,19 @@
 import SwiftUI
 import UIKit
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if SAVVY_MAIN_APP
 import WebKit
 #endif
 
 extension View {
     @ViewBuilder func savvyPressFeedback(prominent: Bool = false, plain: Bool = true) -> some View {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if SAVVY_MAIN_APP
         buttonStyle(SakugaActionStyle(prominent: prominent))
 #else
         if plain { buttonStyle(.plain) } else { self }
 #endif
     }
     @ViewBuilder func savvyInputFeedback() -> some View {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if SAVVY_MAIN_APP
         overlay { SakugaInputBridge().allowsHitTesting(false).accessibilityHidden(true) }
 #else
         self
@@ -21,7 +21,7 @@ extension View {
     }
 }
 
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if SAVVY_MAIN_APP
 // Adapter to the native port in SakugaNativeDrawing.swift (upstream MIT).
 // Only successful native Button activation fires impact. Drag-out/cancel just
 // releases the spring; there is no replacement gesture or inferred save success.

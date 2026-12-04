@@ -1,4 +1,4 @@
-#if SAVVY_MAIN_APP && ((DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW) || SAVVY_PUBLIC_DISCOVERY_BACKEND)
+#if SAVVY_MAIN_APP
 import SwiftUI
 import WebKit
 
@@ -78,23 +78,17 @@ struct LiveSourcePostView: View {
     }
 
     private var readerPaper: Color {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
         if !usesInkStyle { return DateTheme.canvas }
-#endif
         return SaveInkPalette.paper
     }
 
     private var readerInk: Color {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
         if !usesInkStyle { return DateTheme.ink }
-#endif
         return SaveInkPalette.ink
     }
 
     private var readerTint: Color {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
         if !usesInkStyle { return DateTheme.blue }
-#endif
         return SaveInkPalette.ink
     }
 
