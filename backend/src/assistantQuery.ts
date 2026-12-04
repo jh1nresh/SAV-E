@@ -69,7 +69,7 @@ export const ASSISTANT_ANSWER_MAX_CHARS = 600;
 export const ASSISTANT_MAX_PLACES = 200;
 export const ASSISTANT_MAX_MATCHED_PLACE_IDS = 12;
 export const ASSISTANT_MAX_GROUNDING_PLACES = 6;
-export const ASSISTANT_GEMINI_TIMEOUT_MS = 8_000;
+export const ASSISTANT_GEMINI_TIMEOUT_MS = 20_000;
 export const ASSISTANT_GEMINI_RESPONSE_MAX_BYTES = 256 * 1_024;
 
 export class AssistantQueryInputError extends Error {
@@ -774,10 +774,16 @@ export function sanitizeAssistantModelOutput(
   };
 }
 
+export type AssistantGeminiPayloadOptions = {
+  disableThinking?: boolean;
+};
+
 export function buildGeminiAssistantPayload(
   request: AssistantQueryRequest,
   grounding: AssistantGroundingConfig = { enableGoogleMaps: false },
+  options: AssistantGeminiPayloadOptions = {},
 ): Record<string, unknown> {
+  const disableThinking = options.disableThinking ?? true;
   const languageHint = request.locale === "en"
     ? "Respond concisely in English (<= 550 characters)."
     : "Respond concisely in Traditional Chinese (繁體中文, <= 550 characters).";
@@ -827,6 +833,7 @@ export function buildGeminiAssistantPayload(
       temperature: 0.2,
       maxOutputTokens: 1024,
       candidateCount: 1,
+      ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
       // Gemini v1beta rejects responseMimeType: "application/json" combined with googleMaps tools on some model revisions.
       ...(grounding.enableGoogleMaps ? {} : { responseMimeType: "application/json" }),
     },
@@ -939,11 +946,17 @@ export type AssistantEndpointResult =
   | { statusCode: 429; body: { error: string; retry_after_seconds: number }; retryAfterSeconds: number };
 
 const SAFE_ERROR_TOKEN_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
-const MODEL_FALLBACK_STATUSES = new Set([400, 404, 429]);
+const THINKING_CONFIG_ERROR_PATTERN = /\bthinking(?:_?(?:config|budget|level|mode))?\b/i;
+const MODEL_FALLBACK_STATUSES = new Set([400, 402, 404, 429]);
 const GROUNDING_RETRYABLE_STATUSES = new Set([400, 403, 404, 422]);
 
-async function readSafeGeminiErrorCode(response: Response): Promise<string | null> {
-  if (!response.body) return null;
+type SafeGeminiErrorInfo = {
+  errorCode: string | null;
+  isThinkingConfigError: boolean;
+};
+
+async function readSafeGeminiErrorInfo(response: Response): Promise<SafeGeminiErrorInfo> {
+  if (!response.body) return { errorCode: null, isThinkingConfigError: false };
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -960,31 +973,35 @@ async function readSafeGeminiErrorCode(response: Response): Promise<string | nul
       if (value.byteLength > remaining) break;
     }
   } catch {
-    return null;
+    return { errorCode: null, isThinkingConfigError: false };
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
-  if (total === 0) return null;
+  if (total === 0) return { errorCode: null, isThinkingConfigError: false };
   try {
     const parsed = JSON.parse(Buffer.concat(chunks, total).toString("utf8")) as {
-      error?: { status?: unknown; code?: unknown };
+      error?: { status?: unknown; code?: unknown; message?: unknown };
     };
+    const isThinkingConfigError =
+      typeof parsed?.error?.message === "string"
+      && THINKING_CONFIG_ERROR_PATTERN.test(parsed.error.message);
     const rawStatus = typeof parsed?.error?.status === "string" ? parsed.error.status.trim() : "";
     if (rawStatus && SAFE_ERROR_TOKEN_PATTERN.test(rawStatus)) {
-      return rawStatus;
+      return { errorCode: rawStatus, isThinkingConfigError };
     }
     const rawCode =
       typeof parsed?.error?.code === "number" || typeof parsed?.error?.code === "string"
         ? String(parsed.error.code).trim()
         : "";
     if (rawCode && SAFE_ERROR_TOKEN_PATTERN.test(rawCode)) {
-      return rawCode;
+      return { errorCode: rawCode, isThinkingConfigError };
     }
+    return { errorCode: null, isThinkingConfigError };
   } catch {
     // Non-JSON or truncated error body; never log raw upstream error text.
   }
-  return null;
+  return { errorCode: null, isThinkingConfigError: false };
 }
 
 export async function executeAssistantQuery(
@@ -1034,6 +1051,7 @@ export async function executeAssistantQuery(
     targetModel: string,
     groundingConfig: AssistantGroundingConfig,
     budgetMs: number,
+    disableThinking = true,
   ): Promise<Response> => {
     const endpointUrl =
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -1043,7 +1061,7 @@ export async function executeAssistantQuery(
         "Content-Type": "application/json",
         "User-Agent": "Savvy backend assistant/1.0",
       },
-      body: JSON.stringify(buildGeminiAssistantPayload(request, groundingConfig)),
+      body: JSON.stringify(buildGeminiAssistantPayload(request, groundingConfig, { disableThinking })),
       redirect: "manual",
       signal: AbortSignal.timeout(Math.max(500, budgetMs)),
     });
@@ -1055,6 +1073,7 @@ export async function executeAssistantQuery(
   let upstream: Response | undefined;
   let groundingFallbackModel: string | undefined;
   let groundingFallback404Model: string | undefined;
+  const thinkingRejectedModels = new Set<string>();
 
   for (let i = 0; i < models.length; i += 1) {
     const candidateModel = models[i]!;
@@ -1067,7 +1086,7 @@ export async function executeAssistantQuery(
     activeGrounding = initialGrounding;
 
     try {
-      upstream = await sendGeminiRequest(candidateModel, activeGrounding, Math.max(500, remainingBeforeModel));
+      upstream = await sendGeminiRequest(candidateModel, activeGrounding, Math.max(500, remainingBeforeModel), true);
     } catch (error) {
       const errorName = error instanceof Error && SAFE_ERROR_TOKEN_PATTERN.test(error.name)
         ? error.name
@@ -1100,13 +1119,68 @@ export async function executeAssistantQuery(
       break;
     }
 
-    const errorCode = await readSafeGeminiErrorCode(upstream);
+    let errorInfo = await readSafeGeminiErrorInfo(upstream);
     console.warn("[assistant] gemini_upstream_error", {
       model: candidateModel,
       status: upstream.status,
       grounding: activeGrounding.enableGoogleMaps,
-      errorCode,
+      errorCode: errorInfo.errorCode,
     });
+
+    // If a model rejects thinkingConfig (400 mentioning thinking*, or any 400 when tools are absent),
+    // strip thinkingConfig and retry the same model once before falling back so latency optimization never regresses.
+    if (
+      upstream.status === 400
+      && (errorInfo.isThinkingConfigError || !activeGrounding.enableGoogleMaps)
+    ) {
+      thinkingRejectedModels.add(candidateModel);
+      const remainingBeforeThinkingRetry = deadlineMs - Date.now();
+      if (remainingBeforeThinkingRetry >= 500) {
+        try {
+          upstream = await sendGeminiRequest(
+            candidateModel,
+            activeGrounding,
+            Math.max(500, remainingBeforeThinkingRetry),
+            false,
+          );
+        } catch (error) {
+          const errorName = error instanceof Error && SAFE_ERROR_TOKEN_PATTERN.test(error.name)
+            ? error.name
+            : "unknown";
+          console.warn("[assistant] gemini_transport_error", {
+            model: candidateModel,
+            grounding: activeGrounding.enableGoogleMaps,
+            errorName,
+          });
+          await options.onTelemetry?.({
+            model: candidateModel,
+            outcome: "transport_failure",
+            latencyMs: Date.now() - startedAt,
+          });
+          return { statusCode: 200, body: buildFallbackAssistantResponse(request) };
+        }
+        if (upstream.ok) {
+          break;
+        }
+        if (upstream.status >= 300 && upstream.status < 400) {
+          await upstream.body?.cancel().catch(() => {});
+          console.warn("[assistant] gemini_upstream_error", {
+            model: candidateModel,
+            status: upstream.status,
+            grounding: activeGrounding.enableGoogleMaps,
+            errorCode: "REDIRECT",
+          });
+          break;
+        }
+        errorInfo = await readSafeGeminiErrorInfo(upstream);
+        console.warn("[assistant] gemini_upstream_error", {
+          model: candidateModel,
+          status: upstream.status,
+          grounding: activeGrounding.enableGoogleMaps,
+          errorCode: errorInfo.errorCode,
+        });
+      }
+    }
 
     if (activeGrounding.enableGoogleMaps && GROUNDING_RETRYABLE_STATUSES.has(upstream.status)) {
       if (upstream.status === 404) {
@@ -1116,7 +1190,7 @@ export async function executeAssistantQuery(
       }
     }
 
-    // When a configured model returns 404/400/429 and a fallback model (such as gemini-3-flash-preview
+    // When a configured model returns 400/402/404/429 and a fallback model (such as gemini-3-flash-preview
     // or gemini-2.5-flash) is available, advance to the next candidate model while preserving Google Maps grounding.
     if (hasNextModel && MODEL_FALLBACK_STATUSES.has(upstream.status)) {
       continue;
@@ -1133,8 +1207,14 @@ export async function executeAssistantQuery(
     if (remainingBeforeRetry >= 500) {
       selectedModel = noToolsRetryModel;
       activeGrounding = { enableGoogleMaps: false };
+      let useDisableThinking = !thinkingRejectedModels.has(noToolsRetryModel);
       try {
-        upstream = await sendGeminiRequest(noToolsRetryModel, activeGrounding, Math.max(500, remainingBeforeRetry));
+        upstream = await sendGeminiRequest(
+          noToolsRetryModel,
+          activeGrounding,
+          Math.max(500, remainingBeforeRetry),
+          useDisableThinking,
+        );
       } catch (error) {
         const errorName = error instanceof Error && SAFE_ERROR_TOKEN_PATTERN.test(error.name)
           ? error.name
@@ -1151,6 +1231,42 @@ export async function executeAssistantQuery(
         });
         return { statusCode: 200, body: buildFallbackAssistantResponse(request) };
       }
+      if (!upstream.ok && upstream.status === 400 && useDisableThinking) {
+        const firstRetryErr = await readSafeGeminiErrorInfo(upstream);
+        console.warn("[assistant] gemini_upstream_error", {
+          model: noToolsRetryModel,
+          status: upstream.status,
+          grounding: false,
+          errorCode: firstRetryErr.errorCode,
+        });
+        const remainingBeforeNoThinking = deadlineMs - Date.now();
+        if (remainingBeforeNoThinking >= 500) {
+          useDisableThinking = false;
+          try {
+            upstream = await sendGeminiRequest(
+              noToolsRetryModel,
+              activeGrounding,
+              Math.max(500, remainingBeforeNoThinking),
+              false,
+            );
+          } catch (error) {
+            const errorName = error instanceof Error && SAFE_ERROR_TOKEN_PATTERN.test(error.name)
+              ? error.name
+              : "unknown";
+            console.warn("[assistant] gemini_transport_error", {
+              model: noToolsRetryModel,
+              grounding: false,
+              errorName,
+            });
+            await options.onTelemetry?.({
+              model: noToolsRetryModel,
+              outcome: "transport_failure",
+              latencyMs: Date.now() - startedAt,
+            });
+            return { statusCode: 200, body: buildFallbackAssistantResponse(request) };
+          }
+        }
+      }
       if (!upstream.ok) {
         if (upstream.status >= 300 && upstream.status < 400) {
           await upstream.body?.cancel().catch(() => {});
@@ -1160,13 +1276,13 @@ export async function executeAssistantQuery(
             grounding: false,
             errorCode: "REDIRECT",
           });
-        } else {
-          const retryErrorCode = await readSafeGeminiErrorCode(upstream);
+        } else if (!upstream.bodyUsed) {
+          const retryErrorInfo = await readSafeGeminiErrorInfo(upstream);
           console.warn("[assistant] gemini_upstream_error", {
             model: noToolsRetryModel,
             status: upstream.status,
             grounding: false,
-            errorCode: retryErrorCode,
+            errorCode: retryErrorInfo.errorCode,
           });
         }
       }
