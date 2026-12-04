@@ -40,11 +40,101 @@ struct LiveInteractiveMapSurface: View {
         let group: LiveExplorePinGroup
         let id: String
 
-        init(group: LiveExplorePinGroup, epoch: Int) {
+        init(group: LiveExplorePinGroup, epoch: Int, visualVersion: Int) {
             self.group = group
-            let members = group.pins.map(\.id).sorted().joined(separator: ",")
-            self.id = "\(epoch):\(String(describing: group.origin)):\(group.pins.count):\(members)"
+            self.id = LiveInteractiveMapSurface.renderableGroupID(
+                group: group,
+                epoch: epoch,
+                visualVersion: visualVersion
+            )
         }
+    }
+
+    static func renderableGroupID(group: LiveExplorePinGroup, epoch: Int, visualVersion: Int) -> String {
+        let members = group.pins.map(\.id).sorted().joined(separator: ",")
+        return "\(epoch):\(String(describing: group.origin)):\(group.pins.count):\(members):v\(visualVersion)"
+    }
+
+    private static let coverExpiryFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let coverExpiryFallbackFormatter = ISO8601DateFormatter()
+
+    static func buildPublicCoverURLByPlaceID(
+        pins: [LiveMapPlace],
+        publicVenues: [LivePublicDiscoveryVenue],
+        now: Date = Date(),
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> [UUID: URL] {
+        guard !pins.isEmpty, !publicVenues.isEmpty else { return [:] }
+
+        func safeCoverURL(for venue: LivePublicDiscoveryVenue) -> URL? {
+            for post in venue.postsByHighlight {
+                guard let cover = post.cover else { continue }
+                if let expiry = Self.coverExpiryFormatter.date(from: cover.expiresAt)
+                    ?? Self.coverExpiryFallbackFormatter.date(from: cover.expiresAt),
+                   expiry <= now {
+                    continue
+                }
+                let candidate = LivePublicDiscoveryCover.validatedURL(cover.url, platform: post.platform)
+                    ?? URL(string: cover.url)
+                if let url = candidate,
+                   LiveMapPinPhotoSource.isMapKitSafeRemoteURL(url, apiBaseURL: apiBaseURL) {
+                    return url
+                }
+            }
+            return nil
+        }
+
+        func normalizedName(_ raw: String) -> String {
+            raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+
+        var coverByPublicPinID: [String: URL] = [:]
+        var coverByVenueKey: [LivePublicDiscoveryVenueKey: URL] = [:]
+        var coverByNormalizedName: [String: [(coord: CLLocationCoordinate2D, url: URL)]] = [:]
+
+        for venue in publicVenues {
+            guard let url = safeCoverURL(for: venue) else { continue }
+            coverByPublicPinID["public:\(venue.id)"] = url
+            if let key = LivePublicDiscoveryVenueKey(provider: venue.place.provider, id: venue.place.providerPlaceID) {
+                coverByVenueKey[key] = url
+            }
+            let name = normalizedName(venue.place.name)
+            if !name.isEmpty {
+                let wgs = venue.place.wgs84Coordinate
+                let coord = CLLocationCoordinate2D(latitude: wgs.latitude, longitude: wgs.longitude)
+                coverByNormalizedName[name, default: []].append((coord: coord, url: url))
+            }
+        }
+
+        guard !coverByPublicPinID.isEmpty else { return [:] }
+
+        var result: [UUID: URL] = [:]
+        for pin in pins {
+            if let direct = coverByPublicPinID[pin.id] {
+                result[pin.place.id] = direct
+                continue
+            }
+            if let key = LivePublicDiscoveryVenueKey(savedPlace: pin.place),
+               let byKey = coverByVenueKey[key] {
+                result[pin.place.id] = byKey
+                continue
+            }
+            let name = normalizedName(pin.place.name)
+            if !name.isEmpty, let candidates = coverByNormalizedName[name] {
+                let pinLocation = CLLocation(latitude: pin.coordinate.latitude, longitude: pin.coordinate.longitude)
+                if let matched = candidates.first(where: { candidate in
+                    let candidateLocation = CLLocation(latitude: candidate.coord.latitude, longitude: candidate.coord.longitude)
+                    return pinLocation.distance(from: candidateLocation) < 150.0
+                }) {
+                    result[pin.place.id] = matched.url
+                }
+            }
+        }
+        return result
     }
 
     init(position: Binding<MapCameraPosition>, pins: [LiveMapPlace], routes: [MKRoute], isInteractive: Bool = true,
@@ -52,6 +142,7 @@ struct LiveInteractiveMapSurface: View {
          heatZones: [LiveMapHeatZone] = [],
          savedVenueKeys: Set<LivePublicDiscoveryVenueKey> = [],
          ownerSubject: String, sessionGeneration: Int,
+         pinImageStore: LiveMapPinImageStore? = nil,
          onSelect: @escaping (LiveMapPlace) -> Void,
          onCameraSettled: @escaping (MapCamera, MKCoordinateRegion) -> Void) {
         _position = position
@@ -67,6 +158,7 @@ struct LiveInteractiveMapSurface: View {
         self.sessionGeneration = sessionGeneration
         self.onSelect = onSelect
         self.onCameraSettled = onCameraSettled
+        _pinImageStore = StateObject(wrappedValue: pinImageStore ?? LiveMapPinImageStore())
         _cameraDistance = State(initialValue: position.wrappedValue.camera?.distance ?? .infinity)
         _visibleSpan = State(initialValue: position.wrappedValue.region?.span
             ?? MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07))
@@ -110,17 +202,26 @@ struct LiveInteractiveMapSurface: View {
             venue.recentTopicAccountCount(at: now).map { _ in id }
         })
         let groups = LiveExplorePinGroup.group(pins, span: Self.clusteringSpan(for: visibleSpan))
-            .map { RenderablePinGroup(group: $0, epoch: emptyResetEpoch) }
+            .map { group in
+                let visualVersion = group.pins.count == 1
+                    ? (pinImageStore.visual(for: group.pins[0])?.version ?? 0)
+                    : 0
+                return RenderablePinGroup(group: group, epoch: emptyResetEpoch, visualVersion: visualVersion)
+            }
         let singlePins = groups.compactMap { entry -> LiveMapPlace? in
             guard entry.group.pins.count == 1 else { return nil }
-            let pin = entry.group.pins[0]
-            return publicByPinID[pin.id] == nil ? pin : nil
+            return entry.group.pins[0]
         }
         let viewportPrefetchPins = LiveMapPinImageStore.selectViewportPins(
             from: singlePins,
             visibleRegion: visibleRegion
         )
-        let prefetchTaskID = "\(ownerSubject):\(sessionGeneration):"
+        let publicCoverURLByPlaceID = Self.buildPublicCoverURLByPlaceID(
+            pins: viewportPrefetchPins,
+            publicVenues: publicVenues,
+            now: now
+        )
+        let prefetchTaskID = "\(ownerSubject):\(sessionGeneration):\(publicCoverURLByPlaceID.count):"
             + viewportPrefetchPins.map(\.id).joined(separator: "|")
         let showHeatOverlay = !heatZones.isEmpty && Self.shouldShowHeatZoneOverlay(visibleSpan: visibleSpan)
         let hotPlaceIDs: Set<String> = heatZones.reduce(into: Set<String>()) { $0.formUnion($1.hotPlaceIDs) }
@@ -180,7 +281,7 @@ struct LiveInteractiveMapSurface: View {
         .mapControls { MapCompass() }
         .task(id: prefetchTaskID) {
             guard sessionIsCurrent else { return }
-            await pinImageStore.prefetch(pins: viewportPrefetchPins)
+            await pinImageStore.prefetch(pins: viewportPrefetchPins, publicCoverURLs: publicCoverURLByPlaceID)
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             guard isMounted else { return }
@@ -588,10 +689,63 @@ private struct LiveInteractivePinButton: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 0.5))
     }
 
+    private func publicVenueDetailPill(for publicVenue: LivePublicDiscoveryVenue) -> some View {
+        VStack(spacing: 2) {
+            Text(pin.place.name)
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if let platformSummary = publicPlatformSummary(for: publicVenue) {
+                Text(isSaved
+                     ? "\(platformSummary) · \(language.localized(english: "Saved", traditionalChinese: "已收藏"))"
+                     : "\(platformSummary) · \(language.localized(english: "Public", traditionalChinese: "公開分享"))")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(EditsPalette.muted)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: 112)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+    }
+
     private var artwork: some View {
         VStack(spacing: showsDetails ? 4 : 0) {
             if let publicVenue {
-                if showsDetails {
+                if let pinVisual {
+                    let diameter = isActive ? Self.activePhotoDiameter : Self.photoDiameter
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(uiImage: pinVisual.image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: diameter, height: diameter)
+                            .clipped()
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(Color.white, lineWidth: isActive ? 3.0 : 2.5))
+                            .shadow(color: .black.opacity(isActive ? 0.24 : 0.18), radius: isActive ? 8 : 5, y: 2)
+                        HStack(spacing: 2) {
+                            if isRecentTopic { Image(systemName: "flame.fill") }
+                            Text(publicVenue.posts.count, format: .number).monospacedDigit()
+                        }
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(EditsPalette.ink, in: Capsule())
+                        .overlay(Capsule().stroke(Color.white, lineWidth: 1.5))
+                        .offset(x: 4, y: 2)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if isHotSpot { hotSpotMicroBadge.offset(x: -2, y: -2) }
+                    }
+                    if showsDetails {
+                        publicVenueDetailPill(for: publicVenue)
+                    }
+                } else if showsDetails {
                     ZStack(alignment: .bottomTrailing) {
                         if let post = publicVenue.posts.first(where: { $0.cover != nil }) {
                             LivePublicPostCover(post: post, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration)
@@ -612,24 +766,7 @@ private struct LiveInteractivePinButton: View {
                     .overlay(alignment: .topTrailing) {
                         if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
                     }
-                    VStack(spacing: 2) {
-                        Text(pin.place.name)
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if let platformSummary = publicPlatformSummary(for: publicVenue) {
-                            Text(isSaved
-                                 ? "\(platformSummary) · \(language.localized(english: "Saved", traditionalChinese: "已收藏"))"
-                                 : "\(platformSummary) · \(language.localized(english: "Public", traditionalChinese: "公開分享"))")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(EditsPalette.muted)
-                                .lineLimit(1)
-                        }
-                    }
-                    .frame(maxWidth: 112)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                    publicVenueDetailPill(for: publicVenue)
                 } else {
                     ZStack(alignment: .bottom) {
                         Image(systemName: isRecentTopic ? "flame.fill" : "text.bubble.fill")

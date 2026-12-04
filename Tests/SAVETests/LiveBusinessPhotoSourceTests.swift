@@ -921,6 +921,162 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
               googlePriceLevel: nil, openingHours: nil,
               createdAt: Date(timeIntervalSince1970: 1_700_000_000))
     }
+
+    func testBuildResolveRequestMapSafeOnlySetsFlagSourceUrlAndOmitsGooglePlaceId() throws {
+        var place = fixture(id: UUID(), photos: [], sourceImage: nil)
+        place.googlePlaceId = "ChIJTaipei123"
+        place.sourceUrl = "https://www.instagram.com/p/TaipeiRamen123/"
+
+        let mapSafe = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: place, mapSafeOnly: true))
+        XCTAssertEqual(mapSafe.mapSafeOnly, true)
+        XCTAssertEqual(mapSafe.sourceUrl, "https://www.instagram.com/p/TaipeiRamen123/")
+        XCTAssertNil(mapSafe.googlePlaceId, "mapSafeOnly requests must not pass googlePlaceId")
+
+        let detail = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: place, mapSafeOnly: false))
+        XCTAssertNil(detail.mapSafeOnly)
+        XCTAssertNil(detail.sourceUrl)
+        XCTAssertEqual(detail.googlePlaceId, "ChIJTaipei123")
+    }
+
+    func testMapPinImageStorePrefetchesPublicVenueMatchedSavedCoverAndGlobalMapSafeHydratorWithStrictG6() async throws {
+        let apiBase = "https://api.savvy.example"
+        let publicCoverURL = try XCTUnwrap(URL(string: "https://scontent.cdninstagram.com/v/taipei-public-cover.jpg"))
+        let wikiURL = try XCTUnwrap(URL(string: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Taipei_101.jpg/320px-Taipei_101.jpg"))
+        let googleCDNURL = try XCTUnwrap(URL(string: "https://lh3.googleusercontent.com/p/AF1QipEvilLeak"))
+        let proxyURL = try XCTUnwrap(URL(string: "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/abc&maxWidth=800"))
+
+        func solidImage(_ color: UIColor) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: 80, height: 80)).image { ctx in
+                color.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+            }
+        }
+        let publicImage = solidImage(.systemOrange)
+        let wikiImage = solidImage(.systemTeal)
+
+        let now = Date()
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let futureExpiry = formatter.string(from: now.addingTimeInterval(3600))
+        let verifiedAt = formatter.string(from: now.addingTimeInterval(-60))
+
+        let publicPlace = LivePublicDiscoveryPlace(
+            provider: "apple_maps",
+            providerPlaceID: "apple-fika-1",
+            name: "Fika Fika Cafe",
+            address: "台北市中山區伊通街33號",
+            latitude: 25.0504,
+            longitude: 121.5349,
+            coordinateSystem: "WGS84",
+            category: "cafe"
+        )
+        let publicPost = LivePublicDiscoveryPost(
+            id: "instagram:FikaPost1",
+            platform: "instagram",
+            sourceURL: "https://www.instagram.com/p/FikaPost1/",
+            authorName: "Foodie",
+            authorHandle: "foodie_tw",
+            title: "Fika Fika pour over",
+            publishedAt: verifiedAt,
+            verifiedAt: verifiedAt,
+            visibility: "public",
+            locationEvidence: "reviewed_match",
+            cover: LivePublicDiscoveryCover(url: publicCoverURL.absoluteString, expiresAt: futureExpiry, permission: "public"),
+            place: publicPlace,
+            highlightRank: 1,
+            multiVenue: false,
+            publishedOn: nil
+        )
+        let publicVenue = LivePublicDiscoveryVenue(id: "apple_maps:apple-fika-1", place: publicPlace, posts: [publicPost])
+        let publicPin = try XCTUnwrap(LiveMapPlace.discovery(publicVenue))
+
+        // Saved pin matching the publicVenue by normalized name + <150m (no providerPlaceId).
+        var savedNearMatch = fixture(id: UUID(), photos: [googleCDNURL.absoluteString], sourceImage: nil)
+        savedNearMatch.name = "  fika fika cafe "
+        savedNearMatch.latitude = 25.0506
+        savedNearMatch.longitude = 121.5351
+        let savedNearPin = try XCTUnwrap(LiveMapPlace.saved(savedNearMatch))
+
+        // Saved pin with same name but > 500m away must NOT borrow the publicVenue cover.
+        var savedFarSameName = fixture(id: UUID(), photos: [], sourceImage: nil)
+        savedFarSameName.name = "Fika Fika Cafe"
+        savedFarSameName.latitude = 25.0590
+        savedFarSameName.longitude = 121.5351
+        let savedFarPin = try XCTUnwrap(LiveMapPlace.saved(savedFarSameName))
+
+        // Taipei pin with no direct/public/source cover -> resolves via global mapSafeHydrator (Wikimedia), rejecting Google/proxy leaks.
+        var taipeiWikiPlace = fixture(id: UUID(), photos: [googleCDNURL.absoluteString], sourceImage: nil)
+        taipeiWikiPlace.name = "台北101觀景台"
+        taipeiWikiPlace.latitude = 25.0339
+        taipeiWikiPlace.longitude = 121.5645
+        let taipeiWikiPin = try XCTUnwrap(LiveMapPlace.saved(taipeiWikiPlace))
+
+        let coverMap = LiveInteractiveMapSurface.buildPublicCoverURLByPlaceID(
+            pins: [publicPin, savedNearPin, savedFarPin, taipeiWikiPin],
+            publicVenues: [publicVenue],
+            now: now,
+            apiBaseURL: apiBase
+        )
+        XCTAssertEqual(coverMap[publicPin.place.id], publicCoverURL)
+        XCTAssertEqual(coverMap[savedNearPin.place.id], publicCoverURL)
+        XCTAssertNil(coverMap[savedFarPin.place.id], "Same-name venue > 150m away must not borrow cover")
+        XCTAssertNil(coverMap[taipeiWikiPin.place.id])
+
+        var fetchedURLs: [URL] = []
+        let store = LiveMapPinImageStore(
+            apiBaseURL: apiBase,
+            remoteImageLoader: { url in
+                await MainActor.run { fetchedURLs.append(url) }
+                if url == publicCoverURL { return publicImage }
+                if url == wikiURL { return wikiImage }
+                return nil
+            },
+            mapSafeHydrator: { place in
+                if place.id == taipeiWikiPlace.id {
+                    // Simulate a misbehaving server returning Google + proxy alongside Wikimedia; G6 must reject the Google/proxy URLs.
+                    return [googleCDNURL, proxyURL, wikiURL]
+                }
+                return []
+            },
+            lookAroundLoader: { _ in nil }
+        )
+
+        let groupBefore = LiveExplorePinGroup(pins: [taipeiWikiPin], center: taipeiWikiPin.coordinate)
+        let idBefore = LiveInteractiveMapSurface.renderableGroupID(
+            group: groupBefore,
+            epoch: 0,
+            visualVersion: store.visual(for: taipeiWikiPin)?.version ?? 0
+        )
+        XCTAssertTrue(idBefore.hasSuffix(":v0"))
+
+        await store.prefetch(
+            pins: [publicPin, savedNearPin, taipeiWikiPin],
+            publicCoverURLs: coverMap
+        )
+
+        let publicVisual = try XCTUnwrap(store.visual(for: publicPin))
+        XCTAssertTrue(publicVisual.image === publicImage)
+        XCTAssertFalse(publicVisual.isPostPreview)
+
+        let savedNearVisual = try XCTUnwrap(store.visual(for: savedNearPin))
+        XCTAssertTrue(savedNearVisual.image === publicImage)
+
+        let wikiVisual = try XCTUnwrap(store.visual(for: taipeiWikiPin))
+        XCTAssertTrue(wikiVisual.image === wikiImage)
+        XCTAssertGreaterThan(wikiVisual.version, 0)
+
+        let idAfter = LiveInteractiveMapSurface.renderableGroupID(
+            group: groupBefore,
+            epoch: 0,
+            visualVersion: wikiVisual.version
+        )
+        XCTAssertNotEqual(idBefore, idAfter, "RenderablePinGroup.id must bump version when photo finishes decoding so SwiftUI Map refreshes without a tap")
+
+        for url in fetchedURLs {
+            XCTAssertFalse(GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url))
+            XCTAssertFalse(LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBase))
+        }
+    }
 }
 #endif
 

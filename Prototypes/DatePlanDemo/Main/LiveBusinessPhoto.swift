@@ -271,6 +271,8 @@ enum LiveRailwayPlacePhotoClient {
         let googlePlaceId: String?
         let providerPlaceId: String?
         let locationProvider: String?
+        let mapSafeOnly: Bool?
+        let sourceUrl: String?
     }
 
     struct ResolvePhotoItem: Decodable, Equatable {
@@ -430,7 +432,7 @@ enum LiveRailwayPlacePhotoClient {
         return validated
     }
 
-    static func buildResolveRequest(for place: Place) -> ResolveRequest? {
+    static func buildResolveRequest(for place: Place, mapSafeOnly: Bool = false) -> ResolveRequest? {
         let name = place.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
         let address = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -441,14 +443,19 @@ enum LiveRailwayPlacePhotoClient {
         let amapProviderPlaceID: String? = place.locationProvider == .amap
             ? place.providerPlaceId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             : nil
+        let safeSourceURL: String? = mapSafeOnly
+            ? place.sourceUrl?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            : nil
         return ResolveRequest(
             name: name,
             address: address.isEmpty ? nil : address,
             latitude: lat,
             longitude: lon,
-            googlePlaceId: place.googlePlaceId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            googlePlaceId: mapSafeOnly ? nil : place.googlePlaceId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             providerPlaceId: amapProviderPlaceID,
-            locationProvider: place.locationProvider?.rawValue
+            locationProvider: place.locationProvider?.rawValue,
+            mapSafeOnly: mapSafeOnly ? true : nil,
+            sourceUrl: safeSourceURL
         )
     }
 
@@ -469,14 +476,18 @@ enum LiveRailwayPlacePhotoClient {
     }
 
     @MainActor
-    static func resolvePhotos(for place: Place, apiBaseURL: String? = nil) async -> ResolveOutcome {
+    static func resolvePhotos(
+        for place: Place,
+        mapSafeOnly: Bool = false,
+        apiBaseURL: String? = nil
+    ) async -> ResolveOutcome {
 #if targetEnvironment(simulator)
         if LivePlanningReviewFixture.isRequested { return .notFound }
 #endif
         let base = apiBaseURL ?? defaultAPIBaseURL
         guard let base,
               let endpoint = URL(string: "\(base)/v0/places/photos/resolve"),
-              let payload = buildResolveRequest(for: place),
+              let payload = buildResolveRequest(for: place, mapSafeOnly: mapSafeOnly),
               let body = try? JSONEncoder().encode(payload) else { return .notFound }
         guard let headers = await authHeaders() else { return .transientError }
 
@@ -498,9 +509,15 @@ enum LiveRailwayPlacePhotoClient {
             guard let decoded = try? JSONDecoder().decode(ResolveResponse.self, from: data) else {
                 return .transientError
             }
-            let urls = validatedResolvedPhotoURLs(from: decoded, apiBaseURL: base)
+            if mapSafeOnly, decoded.requiresGoogleAttribution {
+                return .notFound
+            }
+            var urls = validatedResolvedPhotoURLs(from: decoded, apiBaseURL: base)
+            if mapSafeOnly {
+                urls = urls.filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0, apiBaseURL: base) }
+            }
             guard !urls.isEmpty else { return .notFound }
-            return .resolved(ResolvedPhotoSet(urls: urls, requiresGoogleAttribution: decoded.requiresGoogleAttribution))
+            return .resolved(ResolvedPhotoSet(urls: urls, requiresGoogleAttribution: mapSafeOnly ? false : decoded.requiresGoogleAttribution))
         } catch is CancellationError {
             return .transientError
         } catch {
@@ -1663,9 +1680,11 @@ final class LiveMapPinImageStore: ObservableObject {
     private let apiBaseURL: String?
     private let bundledImageLoader: @MainActor (LiveBundledBusinessPhoto) -> UIImage?
     private let remoteImageLoader: @Sendable (URL) async -> UIImage?
-    private let amapHydrator: @MainActor (Place) async -> [URL]
+    private let amapHydrator: (@MainActor (Place) async -> [URL])?
+    private let mapSafeHydrator: (@MainActor (Place) async -> [URL])?
     private let lookAroundLoader: @MainActor (CLLocationCoordinate2D) async -> UIImage?
     private let nowProvider: () -> Date
+    private var mapSafeHydrationExpiries: [UUID: Date] = [:]
 
     init(
         maxPrefetchPins: Int = LiveMapPinImageStore.maxPrefetchPins,
@@ -1675,7 +1694,8 @@ final class LiveMapPinImageStore: ObservableObject {
             LiveBundledPhotoImage.image(photo)
         },
         remoteImageLoader: @escaping @Sendable (URL) async -> UIImage? = LiveMapPinImageStore.defaultRemoteImageLoader,
-        amapHydrator: @escaping @MainActor (Place) async -> [URL] = LiveMapPinImageStore.defaultAmapHydrator,
+        amapHydrator: (@MainActor (Place) async -> [URL])? = nil,
+        mapSafeHydrator: (@MainActor (Place) async -> [URL])? = nil,
         lookAroundLoader: @escaping @MainActor (CLLocationCoordinate2D) async -> UIImage? = { coord in
             await LiveMapLookAroundCache.shared.snapshot(for: coord)
         },
@@ -1687,6 +1707,15 @@ final class LiveMapPinImageStore: ObservableObject {
         self.bundledImageLoader = bundledImageLoader
         self.remoteImageLoader = remoteImageLoader
         self.amapHydrator = amapHydrator
+        // Default production path uses the global mapSafeOnly Railway hydrator (AMap + source_og + Wikimedia).
+        // When a unit test explicitly injects `amapHydrator` alone, preserve its Mainland-only scope.
+        if let mapSafeHydrator {
+            self.mapSafeHydrator = mapSafeHydrator
+        } else if amapHydrator == nil {
+            self.mapSafeHydrator = LiveMapPinImageStore.defaultMapSafeHydrator
+        } else {
+            self.mapSafeHydrator = nil
+        }
         self.lookAroundLoader = lookAroundLoader
         self.nowProvider = nowProvider
         let cache = NSCache<NSString, UIImage>()
@@ -1764,12 +1793,13 @@ final class LiveMapPinImageStore: ObservableObject {
         thumbnailCache.removeAllObjects()
         postPreviewFlags.removeAll()
         remoteFailureExpiries.removeAll()
+        mapSafeHydrationExpiries.removeAll()
     }
 
     /// Prefetches thumbnails for up to `maxPrefetchPins` visible single pins with bounded concurrency
     /// (`maxConcurrent`). Generation-owned per-pin tasks ensure a cancelled pan/zoom prefetch never
     /// strands or skips a still-visible pin when a replacement prefetch starts immediately.
-    func prefetch(pins: [LiveMapPlace]) async {
+    func prefetch(pins: [LiveMapPlace], publicCoverURLs: [UUID: URL] = [:]) async {
         prefetchGeneration &+= 1
         let myGen = prefetchGeneration
         let capturedResetEpoch = resetEpoch
@@ -1812,6 +1842,7 @@ final class LiveMapPinImageStore: ObservableObject {
                 continue
             }
 
+            let matchedPublicCover = publicCoverURLs[placeID]
             let taskToken = UUID()
             let task = Task<Void, Never> { @MainActor [weak self] in
                 guard let self else { return }
@@ -1826,7 +1857,12 @@ final class LiveMapPinImageStore: ObservableObject {
                         self.inFlightTasks.removeValue(forKey: placeID)
                     }
                 }
-                await self.loadAndPublish(pin: pin, keepIDs: targetIDs, expectedResetEpoch: capturedResetEpoch)
+                await self.loadAndPublish(
+                    pin: pin,
+                    publicCoverURL: matchedPublicCover,
+                    keepIDs: targetIDs,
+                    expectedResetEpoch: capturedResetEpoch
+                )
             }
             let box = PinTaskBox(token: taskToken, task: task, generation: myGen)
             inFlightTasks[placeID] = box
@@ -1852,7 +1888,12 @@ final class LiveMapPinImageStore: ObservableObject {
         }
     }
 
-    private func loadAndPublish(pin: LiveMapPlace, keepIDs: Set<UUID>, expectedResetEpoch: Int) async {
+    private func loadAndPublish(
+        pin: LiveMapPlace,
+        publicCoverURL: URL?,
+        keepIDs: Set<UUID>,
+        expectedResetEpoch: Int
+    ) async {
         let placeID = pin.place.id
         guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
 
@@ -1883,8 +1924,19 @@ final class LiveMapPinImageStore: ObservableObject {
 
         guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
 
-        // Tier 1c: Mainland China AMap hydration (strictly non-Google, non-proxy).
-        if isMainland {
+        // Tier 1c: Matched publicVenue social cover (both publicVenue pins and saved pins matching a publicVenue).
+        if let publicCoverURL,
+           LiveMapPinPhotoSource.isMapKitSafeRemoteURL(publicCoverURL, apiBaseURL: apiBaseURL) {
+            if let image = await loadRemoteIfNotRecentlyFailed(publicCoverURL) {
+                guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
+                cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
+                return
+            }
+            guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
+        }
+
+        // Legacy Mainland-only AMap test hook when explicitly injected without `mapSafeHydrator`.
+        if isMainland, let amapHydrator {
             let hydratedURLs = await amapHydrator(place)
                 .filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0, apiBaseURL: apiBaseURL) }
             guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
@@ -1911,7 +1963,36 @@ final class LiveMapPinImageStore: ObservableObject {
             guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
         }
 
-        // Tier 3: Native Apple MapKit Look Around thumbnail for non-Mainland coordinates.
+        // Tier 3: Railway `mapSafeOnly: true` hydrator (Mainland AMap + Taipei/Global source_og & Wikimedia).
+        if let mapSafeHydrator {
+            let shouldAttemptHydration: Bool = {
+                if let expiry = mapSafeHydrationExpiries[placeID] {
+                    if expiry > nowProvider() { return false }
+                    mapSafeHydrationExpiries.removeValue(forKey: placeID)
+                }
+                return true
+            }()
+            if shouldAttemptHydration {
+                let hydratedURLs = await mapSafeHydrator(place)
+                    .filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0, apiBaseURL: apiBaseURL) }
+                guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
+                if hydratedURLs.isEmpty {
+                    mapSafeHydrationExpiries[placeID] = nowProvider().addingTimeInterval(Self.remoteFailureTTL)
+                } else {
+                    for url in hydratedURLs {
+                        if let image = await loadRemoteIfNotRecentlyFailed(url) {
+                            guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
+                            cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
+                            return
+                        }
+                        guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
+                    }
+                    mapSafeHydrationExpiries[placeID] = nowProvider().addingTimeInterval(Self.remoteFailureTTL)
+                }
+            }
+        }
+
+        // Tier 4: Native Apple MapKit Look Around thumbnail for non-Mainland coordinates.
         if LiveMapPinPhotoSource.isLookAroundEligible(place) {
             if let image = await lookAroundLoader(pin.coordinate) {
                 guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
@@ -2048,17 +2129,17 @@ final class LiveMapPinImageStore: ObservableObject {
     }
 
     @MainActor
-    static func defaultAmapHydrator(_ place: Place) async -> [URL] {
-        let initial = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: place)
-        if !initial.requiresGoogleAttribution {
-            let safe = initial.urls.filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0) }
-            if !safe.isEmpty { return safe }
+    static func defaultMapSafeHydrator(_ place: Place) async -> [URL] {
+        guard case .resolved(let set) = await LiveRailwayPlacePhotoClient.resolvePhotos(for: place, mapSafeOnly: true),
+              !set.requiresGoogleAttribution else {
+            return []
         }
-        _ = await LiveSavedPlacePhotoHydrator.shared.resolveIfNeeded(for: place)
-        guard !Task.isCancelled else { return [] }
-        let updated = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: place)
-        guard !updated.requiresGoogleAttribution else { return [] }
-        return updated.urls.filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0) }
+        return set.urls.filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0) }
+    }
+
+    @MainActor
+    static func defaultAmapHydrator(_ place: Place) async -> [URL] {
+        await defaultMapSafeHydrator(place)
     }
 }
 
