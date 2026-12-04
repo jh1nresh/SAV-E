@@ -201,7 +201,7 @@ final class ClipListSaveTests: XCTestCase {
             shareCode: "LiSt99_z",
             listId: "22222222-2222-2222-2222-222222222222"
         )
-        XCTAssertEqual(compact.absoluteString, "https://sav-e-app.vercel.app/list?c=LiSt99_z")
+        XCTAssertEqual(compact.absoluteString, "https://savvy.jeezlabs.io/list?c=LiSt99_z")
         XCTAssertLessThanOrEqual(compact.absoluteString.utf8.count, ClipListSavePlanner.fullAppListURLMaxBytes)
         XCTAssertEqual(
             ClipListSavePlanner.compactHandoffURL(
@@ -209,7 +209,7 @@ final class ClipListSaveTests: XCTestCase {
                 shareCode: nil,
                 listId: nil
             ).absoluteString,
-            "https://sav-e-app.vercel.app/list"
+            "https://savvy.jeezlabs.io/list"
         )
         let small = URL(string: "https://sav-e-app.vercel.app/list?c=LiSt99_z")!
         XCTAssertEqual(

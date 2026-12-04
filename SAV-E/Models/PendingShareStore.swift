@@ -341,7 +341,7 @@ enum ClipListHandoff {
         if !code.isEmpty {
             var components = URLComponents()
             components.scheme = "https"
-            components.host = "sav-e-app.vercel.app"
+            components.host = "savvy.jeezlabs.io"
             components.path = "/list"
             components.queryItems = [URLQueryItem(name: "c", value: code)]
             if let url = components.url {
@@ -351,7 +351,7 @@ enum ClipListHandoff {
         if let incoming, incoming.absoluteString.utf8.count <= listURLMaxBytes {
             return incoming
         }
-        return URL(string: "https://sav-e-app.vercel.app/list")!
+        return URL(string: "https://savvy.jeezlabs.io/list")!
     }
 
     /// Oversized embedded list URLs are still accepted when a matching

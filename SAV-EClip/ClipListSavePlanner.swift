@@ -279,13 +279,13 @@ enum ClipListSavePlanner {
     ) -> URL {
         _ = listId
         let code = (shareCode ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !code.isEmpty, let url = URL(string: "https://sav-e-app.vercel.app/list?c=\(code)") {
+        if !code.isEmpty, let url = URL(string: "https://savvy.jeezlabs.io/list?c=\(code)") {
             return url
         }
         if let incoming, incoming.absoluteString.utf8.count <= fullAppListURLMaxBytes {
             return incoming
         }
-        return URL(string: "https://sav-e-app.vercel.app/list")!
+        return URL(string: "https://savvy.jeezlabs.io/list")!
     }
 
     static func allocate(

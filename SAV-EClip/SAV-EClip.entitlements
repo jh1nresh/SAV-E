@@ -18,6 +18,7 @@
 	</array>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
+		<string>appclips:savvy.jeezlabs.io</string>
 		<string>appclips:sav-e-app.vercel.app</string>
 	</array>
 </dict>

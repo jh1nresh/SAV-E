@@ -1123,9 +1123,18 @@ final class SaveCollaborativeListTests: XCTestCase {
 
     @MainActor
     func testShareCodeParsesServerListLinks() throws {
+        let primaryHTTPS = try XCTUnwrap(URL(string: "https://savvy.jeezlabs.io/list?c=Ab3_x-9Q"))
+        XCTAssertEqual(SaveSharedListPayload.shareCode(from: primaryHTTPS), "Ab3_x-9Q")
+        XCTAssertTrue(SaveSharedListPayload.isListLink(primaryHTTPS))
+
         let https = try XCTUnwrap(URL(string: "https://sav-e-app.vercel.app/list?c=Ab3_x-9Q"))
         XCTAssertEqual(SaveSharedListPayload.shareCode(from: https), "Ab3_x-9Q")
         XCTAssertTrue(SaveSharedListPayload.isListLink(https))
+
+        let referralProfile = SaveReferralProfile.preview(handle: "mina", code: "ref99")
+        XCTAssertEqual(referralProfile.referralURL?.absoluteString, "https://savvy.jeezlabs.io/u/mina?ref=ref99")
+        XCTAssertTrue(SaveReferralLink.isReferralLink(try XCTUnwrap(URL(string: "https://savvy.jeezlabs.io/u/mina?ref=ref99"))))
+        XCTAssertTrue(SaveReferralLink.isReferralLink(try XCTUnwrap(URL(string: "https://sav-e-app.vercel.app/u/mina?ref=ref99"))))
 
         let currentScheme = try XCTUnwrap(URL(string: "savvy://list?c=abcdef"))
         XCTAssertEqual(SaveSharedListPayload.shareCode(from: currentScheme), "abcdef")

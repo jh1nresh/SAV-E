@@ -9,9 +9,13 @@ enum SAVEProductionConfig {
     static let pendingPlacesFileName = "pending-places.json"
     static let pendingReviewCandidatesFileName = "pending-review-candidates.json"
 
-    static let defaultPlaceShareBaseURL = "https://sav-e-app.vercel.app/p"
-    static let defaultTripShareBaseURL = "https://sav-e-app.vercel.app/trip"
-    static let defaultListShareBaseURL = "https://sav-e-app.vercel.app/list"
+    nonisolated static let defaultPlaceShareBaseURL = "https://savvy.jeezlabs.io/p"
+    nonisolated static let defaultTripShareBaseURL = "https://savvy.jeezlabs.io/trip"
+    nonisolated static let defaultListShareBaseURL = "https://savvy.jeezlabs.io/list"
+    nonisolated static let acceptedWebShareHosts: Set<String> = [
+        "savvy.jeezlabs.io",
+        "sav-e-app.vercel.app",
+    ]
     static let defaultAPIBaseURL = "https://save-backend-production.up.railway.app"
     // Strongest current flash-class model first; transport falls back to the
     // next entry on 404 (model unavailable) or 429 (rate limited).
@@ -23,6 +27,11 @@ enum SAVEProductionConfig {
 
     nonisolated static func supportsCustomURLScheme(_ url: URL) -> Bool {
         url.scheme == currentCustomURLScheme || url.scheme == legacyCustomURLScheme
+    }
+
+    nonisolated static func isAcceptedWebShareHost(_ host: String?) -> Bool {
+        guard let normalized = host?.lowercased() else { return false }
+        return acceptedWebShareHosts.contains(normalized)
     }
 
     static func allowsClientGeminiFallback(bundle: Bundle = .main) -> Bool {

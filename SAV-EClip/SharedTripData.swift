@@ -63,7 +63,7 @@ struct SharedPlaceData: Codable {
         try? await SharedPlaceReceipt.resolve(from: url, apiBaseURL: apiBaseURL).payload
     }
 
-    func toURL(baseURL: String = "https://sav-e-app.vercel.app/p") -> URL? {
+    func toURL(baseURL: String = "https://savvy.jeezlabs.io/p") -> URL? {
         let sanitized = sanitizedForReceipt()
         guard ShareRoutePayloadLimits.allowsPlacePayload(sanitized) else { return nil }
         return ShareRouteCodec.url(for: sanitized, baseURL: baseURL)
@@ -363,7 +363,7 @@ struct SharedTripData: Codable {
     }
 
     /// Encode to a shareable URL.
-    func toURL(baseURL: String = "https://sav-e-app.vercel.app/trip") -> URL? {
+    func toURL(baseURL: String = "https://savvy.jeezlabs.io/trip") -> URL? {
         guard isShareable, ShareRoutePayloadLimits.allowsTripPayload(self) else { return nil }
         guard let url = ShareRouteCodec.url(for: self, baseURL: baseURL),
               url.lastPathComponent.count <= ShareRoutePayloadLimits.embeddedTokenMaxCharacters
@@ -606,7 +606,8 @@ struct SharedMySavesData: Codable {
             return token(from: url) != nil
         }
         guard url.scheme == "https",
-              ["sav-e-app.vercel.app", "wanderly-api-production.up.railway.app"].contains(url.host ?? "") else {
+              SAVEProductionConfig.isAcceptedWebShareHost(url.host)
+                || url.host?.lowercased() == "wanderly-api-production.up.railway.app" else {
             return false
         }
         return token(from: url) != nil
@@ -769,7 +770,7 @@ struct SharedListPayload: Codable {
             return true
         }
         return url.scheme == "https" &&
-            ["sav-e-app.vercel.app"].contains(url.host ?? "") &&
+            SAVEProductionConfig.isAcceptedWebShareHost(url.host) &&
             url.path == "/list"
     }
 }
@@ -869,7 +870,7 @@ struct SharedReferralProfile: Codable, Hashable {
 
     static func isReferralLink(_ url: URL) -> Bool {
         url.scheme == "https" &&
-            ["sav-e-app.vercel.app"].contains(url.host ?? "") &&
+            SAVEProductionConfig.isAcceptedWebShareHost(url.host) &&
             (url.path.hasPrefix("/r/") || url.path.hasPrefix("/u/"))
     }
 

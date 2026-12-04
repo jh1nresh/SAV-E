@@ -969,7 +969,7 @@ final class PendingShareStoreTests: XCTestCase {
             url: oversized.absoluteString
         )
         let accepted = ClipListHandoff.acceptedListURL(pending: journal, incomingURL: oversized)
-        XCTAssertEqual(accepted?.absoluteString, "https://sav-e-app.vercel.app/list?c=LiSt99_z")
+        XCTAssertEqual(accepted?.absoluteString, "https://savvy.jeezlabs.io/list?c=LiSt99_z")
         XCTAssertNil(ClipListHandoff.acceptedListURL(pending: nil, incomingURL: oversized))
         XCTAssertNil(ClipListHandoff.acceptedListURL(
             pending: PendingSharePayload(

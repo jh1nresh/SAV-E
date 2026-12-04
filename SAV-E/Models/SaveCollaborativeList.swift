@@ -322,7 +322,7 @@ struct SaveSharedListPayload: Codable, Hashable {
             return true
         }
         return url.scheme == "https" &&
-            ["sav-e-app.vercel.app"].contains(url.host ?? "") &&
+            SAVEProductionConfig.isAcceptedWebShareHost(url.host) &&
             url.path == "/list"
     }
 
