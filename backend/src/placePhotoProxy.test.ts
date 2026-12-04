@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import test from "node:test";
 import {
   clampPhotoMaxWidth,
@@ -7,8 +9,11 @@ import {
   createPlacePhotoResolveRateLimiter,
   executePlacePhotoProxy,
   executePlacePhotoResolve,
+  extractOpenGraphImageCandidates,
   isInsideMainlandChinaCoords,
   isValidGooglePhotoRef,
+  normalizeMapSafePublicHttpsUrl,
+  normalizeWikimediaThumbnailUrl,
   PLACE_PHOTO_MAX_WIDTH,
   PLACE_PHOTO_MIN_WIDTH,
   PlacePhotoResolveCache,
@@ -1243,5 +1248,398 @@ test("executePlacePhotoResolve rejects distant AMap branches (>300m) on name-onl
   if (localMatch.statusCode === 200) {
     assert.equal(localMatch.body.provider, "amap");
     assert.equal(localMatch.body.url, "https://store.is.autonavi.com/showpic/shanghai-local.jpg");
+  }
+});
+
+test("executePlacePhotoResolve mapSafeOnly=true enforces G6 (never calls Google), isolates cache, extracts safe source_og, and resolves Wikimedia thumbnails", async () => {
+  // 0. Validation: non-boolean mapSafeOnly returns 400.
+  const invalidFlag = await executePlacePhotoResolve(
+    { name: "台北101", mapSafeOnly: "yes" },
+    { publicOrigin: "https://api.savvy.example", env: {} },
+  );
+  assert.equal(invalidFlag.statusCode, 400);
+
+  // 1. STRICT G6 + Cache Isolation: mapSafeOnly=true NEVER calls Google even when GOOGLE_PLACES_API_KEY is set,
+  // and shares cache safely with mapSafeOnly=false (Place Detail still gets Google Places photos).
+  const sharedCache = new PlacePhotoResolveCache();
+  let googleCallsDuringMapSafe = 0;
+  let googleCallsDuringFull = 0;
+
+  const mapSafeMiss = await executePlacePhotoResolve(
+    {
+      name: "Simple Kaffa",
+      address: "Zhongxiao East Rd, Taipei",
+      latitude: 25.0439,
+      longitude: 121.5293,
+      mapSafeOnly: true,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      cache: sharedCache,
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("googleapis.com")) {
+          googleCallsDuringMapSafe += 1;
+          return Response.json({
+            places: [{ id: "ChIJ_sk", location: { latitude: 25.0439, longitude: 121.5293 }, photos: [{ name: "places/ChIJ_sk/photos/p1" }] }],
+          });
+        }
+        // Wikipedia returns empty pages
+        return Response.json({ query: { pages: { "-1": { missing: "" } } } });
+      },
+    },
+  );
+  assert.equal(googleCallsDuringMapSafe, 0, "mapSafeOnly=true must NEVER call Google Places");
+  assert.equal(mapSafeMiss.statusCode, 404, "mapSafeOnly=true returns 404 cleanly on miss (never 503)");
+
+  // Same place with mapSafeOnly=false (Place Detail) MUST NOT hit the negative mapSafeOnly cache and MUST return Google photo.
+  const fullDetailHit = await executePlacePhotoResolve(
+    {
+      name: "Simple Kaffa",
+      address: "Zhongxiao East Rd, Taipei",
+      latitude: 25.0439,
+      longitude: 121.5293,
+      mapSafeOnly: false,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      cache: sharedCache,
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("places:searchText")) {
+          googleCallsDuringFull += 1;
+          return Response.json({
+            places: [{ id: "ChIJ_sk", location: { latitude: 25.0439, longitude: 121.5293 }, photos: [{ name: "places/ChIJ_sk/photos/p1" }] }],
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(googleCallsDuringFull, 1);
+  assert.equal(fullDetailHit.statusCode, 200);
+  if (fullDetailHit.statusCode === 200) {
+    assert.equal(fullDetailHit.body.provider, "google_places");
+    assert.equal(fullDetailHit.body.requiresGoogleAttribution, true);
+  }
+
+  // 2. source_og: extracts safe public HTTPS og:image (resolving relative URL + decoding &amp;),
+  // cancels stream after 64 KiB cap, and rejects Google CDN / private IP / DNS-private og:image URLs.
+  let overshotStreamCancelled = false;
+  let sawManualRedirect = false;
+  const ogSuccess = await executePlacePhotoResolve(
+    {
+      name: "興波咖啡",
+      latitude: 25.0439,
+      longitude: 121.5293,
+      mapSafeOnly: true,
+      sourceUrl: "https://foodblog.example/posts/simple-kaffa",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        assert.ok(!url.includes("googleapis.com"), "mapSafeOnly must never hit Google APIs");
+        sawManualRedirect = init?.redirect === "manual";
+        const headHtml =
+          '<html><head>'
+          + '<meta property="og:image" content="https://lh3.googleusercontent.com/blocked-google.jpg" />'
+          + '<meta name="twitter:image" content="/media/kaffa.jpg?w=640&amp;q=80" />'
+          + "</head><body>";
+        let sent = 0;
+        const stream = new ReadableStream({
+          pull(controller) {
+            if (sent === 0) {
+              sent += 1;
+              controller.enqueue(new TextEncoder().encode(headHtml));
+            } else {
+              sent += 1;
+              controller.enqueue(new Uint8Array(32 * 1024).fill(65));
+            }
+          },
+          cancel() {
+            overshotStreamCancelled = true;
+          },
+        });
+        return new Response(stream, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+      },
+    },
+  );
+  assert.equal(sawManualRedirect, true);
+  assert.equal(overshotStreamCancelled, true, "source_og must cancel HTML stream after 64 KiB prefix");
+  assert.equal(ogSuccess.statusCode, 200);
+  if (ogSuccess.statusCode === 200) {
+    assert.equal(ogSuccess.body.provider, "source_og");
+    assert.equal(ogSuccess.body.requiresGoogleAttribution, false);
+    assert.equal(ogSuccess.body.url, "https://foodblog.example/media/kaffa.jpg?w=640&q=80");
+  }
+
+  // source_og MUST block DNS resolution to private/loopback IP BEFORE fetchImpl is ever called.
+  let fetchedBlockedSource = false;
+  const ssrfBlocked = await executePlacePhotoResolve(
+    {
+      name: "Secret Spot",
+      mapSafeOnly: true,
+      sourceUrl: "https://rebind.example/post",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      lookupImpl: async () => [{ address: "169.254.169.254" }],
+      fetchImpl: async (input) => {
+        if (String(input).includes("rebind.example")) {
+          fetchedBlockedSource = true;
+        }
+        return Response.json({ query: { pages: { "-1": { missing: "" } } } });
+      },
+    },
+  );
+  assert.equal(fetchedBlockedSource, false, "source_og must never fetch host resolving to private/metadata IP");
+  assert.equal(ssrfBlocked.statusCode, 404);
+
+  // 3. Wikimedia: geosearch rejects unrelated nearby page, matches similar title, and resolves upload.wikimedia.org thumbnail.
+  const wikiCalls: string[] = [];
+  const wikiSuccess = await executePlacePhotoResolve(
+    {
+      name: "台北101",
+      latitude: 25.033964,
+      longitude: 121.564468,
+      mapSafeOnly: true,
+      sourceUrl: "https://maps.google.com/?cid=12345", // Google sourceUrl must be skipped in mapSafeOnly
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        wikiCalls.push(url);
+        assert.ok(!url.includes("maps.google.com") && !url.includes("googleapis.com"), "must never fetch Google URLs in mapSafeOnly");
+        if (url.includes("zh.wikipedia.org") && url.includes("generator=geosearch")) {
+          return Response.json({
+            query: {
+              pages: {
+                "10": {
+                  title: "信義計畫區", // unrelated title -> must NOT match 台北101
+                  thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/xinyi.jpg" },
+                },
+                "20": {
+                  title: "台北101",
+                  thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/taipei101.jpg/320px-taipei101.jpg" },
+                },
+              },
+            },
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(wikiSuccess.statusCode, 200);
+  if (wikiSuccess.statusCode === 200) {
+    assert.equal(wikiSuccess.body.provider, "wikimedia");
+    assert.equal(wikiSuccess.body.requiresGoogleAttribution, false);
+    assert.equal(wikiSuccess.body.attribution, "Wikimedia Commons");
+    assert.equal(
+      wikiSuccess.body.url,
+      "https://upload.wikimedia.org/wikipedia/commons/thumb/taipei101.jpg/320px-taipei101.jpg",
+    );
+  }
+  assert.equal(wikiCalls.length, 1);
+
+  // Helper sanity checks
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://api.savvy.example/v0/places/photo?ref=abc", "https://api.savvy.example"), null);
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://api.savvy.example//v0//places//photo?ref=abc", "https://api.savvy.example"), null);
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://lh3.googleusercontent.com./photo.jpg"), null);
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://g.co/kgs/abc"), null);
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://localhost./a.jpg"), null);
+  assert.equal(normalizeWikimediaThumbnailUrl("https://upload.wikimedia.org/wikipedia/commons/Flag_of_Taiwan.svg"), null);
+  assert.deepEqual(
+    extractOpenGraphImageCandidates('<meta content="https://cdn.example/a.jpg" property="og:image">'),
+    ["https://cdn.example/a.jpg"],
+  );
+});
+
+test("executePlacePhotoResolve pins validated DNS IP on source_og HTTPS connection (blocks DNS rebinding) and validates Wikimedia title-lookup coordinates", async () => {
+  // 1. DNS rebinding defense: lookupImpl returns public IP once, then 127.0.0.1 on any second lookup for rebind.example.
+  // The pinned httpsRequestImpl path MUST connect using the pre-validated IP (93.184.216.34) with TLS servername=rebind.example
+  // without issuing a second DNS lookup for rebind.example, and destroy the stream at the 64 KiB cap.
+  let rebindLookups = 0;
+  let capturedServername: string | undefined;
+  let capturedHostHeader: string | string[] | undefined;
+  let capturedSingleIp: string | undefined;
+  let capturedSingleFamily: number | undefined;
+  let capturedAllIps: Array<{ address: string; family: number }> | undefined;
+  let streamDestroyedAtCap = false;
+
+  const pinnedRes = await executePlacePhotoResolve(
+    {
+      name: "Rebind Guarded Cafe",
+      mapSafeOnly: true,
+      sourceUrl: "https://rebind.example/posts/cafe",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      lookupImpl: async (hostname) => {
+        if (hostname === "rebind.example") {
+          rebindLookups += 1;
+          return rebindLookups === 1 ? [{ address: "93.184.216.34" }] : [{ address: "127.0.0.1" }];
+        }
+        if (hostname === "cdn.public.example") {
+          return [{ address: "93.184.216.35" }];
+        }
+        return [];
+      },
+      httpsRequestImpl: (reqOptions, callback) => {
+        capturedServername = reqOptions.servername;
+        capturedHostHeader = reqOptions.headers && !Array.isArray(reqOptions.headers)
+          ? ((reqOptions.headers as Record<string, string | string[] | number | undefined>).Host as string | string[] | undefined)
+          : undefined;
+        assert.equal(reqOptions.agent, false, "pinned source_og request must not reuse pooled sockets");
+        assert.equal(typeof reqOptions.lookup, "function", "pinned source_og request must inject pinned lookup");
+        reqOptions.lookup!("rebind.example", { all: false }, (_err, address, family) => {
+          capturedSingleIp = typeof address === "string" ? address : undefined;
+          capturedSingleFamily = family;
+        });
+        reqOptions.lookup!("rebind.example", { all: true }, (_err, addresses) => {
+          capturedAllIps = Array.isArray(addresses) ? addresses : undefined;
+        });
+
+        const req = new EventEmitter() as ClientRequest;
+        req.destroy = () => req;
+        req.end = (() => {
+          queueMicrotask(() => {
+            const res = new EventEmitter() as IncomingMessage;
+            res.statusCode = 200;
+            res.headers = { "content-type": "text/html; charset=utf-8" };
+            res.destroy = () => {
+              streamDestroyedAtCap = true;
+              return res;
+            };
+            callback(res);
+            res.emit(
+              "data",
+              Buffer.from('<html><head><meta property="og:image" content="https://cdn.public.example/safe.jpg" /></head>'),
+            );
+            res.emit("data", Buffer.alloc(70 * 1_024, 65));
+          });
+          return req;
+        }) as ClientRequest["end"];
+        return req;
+      },
+    },
+  );
+
+  assert.equal(pinnedRes.statusCode, 200);
+  if (pinnedRes.statusCode === 200) {
+    assert.equal(pinnedRes.body.provider, "source_og");
+    assert.equal(pinnedRes.body.url, "https://cdn.public.example/safe.jpg");
+  }
+  assert.equal(rebindLookups, 1, "source host must be resolved only once and pinned to the connection");
+  assert.equal(capturedServername, "rebind.example", "TLS SNI/cert verification must stay on original hostname");
+  assert.equal(capturedHostHeader, "rebind.example");
+  assert.equal(capturedSingleIp, "93.184.216.34");
+  assert.equal(capturedSingleFamily, 4);
+  assert.deepEqual(capturedAllIps, [{ address: "93.184.216.34", family: 4 }]);
+  assert.equal(streamDestroyedAtCap, true, "pinned HTTPS stream must be destroyed at 64 KiB cap");
+
+  // 2. Wikimedia title-lookup coordinate validation:
+  // "Central Park" requested in Sydney (-33.8845, 151.2005) MUST reject the New York Central Park article (40.7829, -73.9654),
+  // AND reject articles lacking coordinates when request supplies coordinates.
+  const seenTitleUrls: string[] = [];
+  const wrongCityWiki = await executePlacePhotoResolve(
+    {
+      name: "Central Park",
+      latitude: -33.8845,
+      longitude: 151.2005,
+      mapSafeOnly: true,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("generator=geosearch")) {
+          return Response.json({ query: { pages: {} } });
+        }
+        seenTitleUrls.push(url);
+        if (url.includes("en.wikipedia.org")) {
+          return Response.json({
+            query: {
+              pages: {
+                "1": {
+                  title: "Central Park",
+                  coordinates: [{ lat: 40.7829, lon: -73.9654, globe: "earth" }],
+                  thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/nyc_central_park.jpg" },
+                },
+              },
+            },
+          });
+        }
+        // zh.wikipedia.org returns an unlocated article (no coordinates)
+        return Response.json({
+          query: {
+            pages: {
+              "2": {
+                title: "Central Park",
+                thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/unlocated.jpg" },
+              },
+            },
+          },
+        });
+      },
+    },
+  );
+  assert.equal(wrongCityWiki.statusCode, 404, "title-lookup must reject distant-city and unlocated Wikipedia articles when coords are provided");
+  assert.ok(seenTitleUrls.length >= 2);
+  assert.ok(
+    seenTitleUrls.every((u) => u.includes("prop=pageimages%7Ccoordinates") && u.includes("colimit=1")),
+    "title-lookup must request coordinates when request has coordinates",
+  );
+
+  // 3. Wikimedia title-lookup ACCEPTS an article whose coordinates are within 1,500m (~400m away when 250m geosearch missed).
+  const nearbyTitleWiki = await executePlacePhotoResolve(
+    {
+      name: "Central Park",
+      latitude: -33.8845,
+      longitude: 151.2005,
+      mapSafeOnly: true,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("generator=geosearch")) {
+          return Response.json({ query: { pages: {} } });
+        }
+        if (url.includes("en.wikipedia.org")) {
+          return Response.json({
+            query: {
+              pages: {
+                "3": {
+                  title: "Central Park, Sydney",
+                  coordinates: [{ lat: -33.8881, lon: 151.2005, globe: "earth" }], // ~400m south
+                  thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/sydney_central_park.jpg" },
+                },
+              },
+            },
+          });
+        }
+        return Response.json({ query: { pages: { "-1": { missing: "" } } } });
+      },
+    },
+  );
+  assert.equal(nearbyTitleWiki.statusCode, 200);
+  if (nearbyTitleWiki.statusCode === 200) {
+    assert.equal(nearbyTitleWiki.body.provider, "wikimedia");
+    assert.equal(
+      nearbyTitleWiki.body.url,
+      "https://upload.wikimedia.org/wikipedia/commons/thumb/sydney_central_park.jpg",
+    );
   }
 });
