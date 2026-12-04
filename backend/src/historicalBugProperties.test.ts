@@ -25,7 +25,7 @@ import {
   promoteGooglePlaceId,
   uniqueClipListItems,
 } from "./clipListSave.js";
-import { listDatabasePublicDiscoveryPosts } from "./editorialDiscoveryStore.js";
+import { listDatabasePublicDiscoveryPosts, upsertEditorialDiscoveryBatch } from "./editorialDiscoveryStore.js";
 import {
   normalizeGoogleMapsUrl,
   resolveMapsUrlsWithMapsTools,
@@ -770,4 +770,196 @@ test("property: savedPlaceLimit consolidation determinism & 500-cap + server.ts 
   const verifiedFn = serverSource.slice(fnStart, fnEnd);
   assert.match(verifiedFn, /try\s*\{[\s\S]*jwtVerify\(/);
   assert.match(verifiedFn, /throw new ApiError\(401,\s*"Invalid bearer token"\)/);
+});
+
+// ============================================================================
+// 8. Verifier INV-04, INV-05, INV-14 Counterexample & Property Tests
+// ============================================================================
+
+test("property: INV-04 (Google Mainland GCJ-02/WGS-84 photo parity), INV-05 (cross-datum Mainland dedup), INV-14 (atomic editorial batch)", async () => {
+  const rng = mulberry32(202612048);
+
+  // INV-04: When Google Places returns a Mainland China candidate in GCJ-02 (exact Shanghai coords),
+  // a request with coordinateSystem: "GCJ-02" OR "WGS84" must STILL match within 300m,
+  // while a distant branch (>1.5km) must still be rejected.
+  const shanghaiWgs = { lat: 31.237863, lng: 121.482205 };
+  const shanghaiGcj = forwardWgs84ToGcj02(shanghaiWgs.lat, shanghaiWgs.lng);
+
+  for (const [reqSystem, reqLat, reqLng] of [
+    ["GCJ-02", shanghaiGcj.latitude, shanghaiGcj.longitude],
+    ["WGS84", shanghaiWgs.lat, shanghaiWgs.lng],
+  ] as const) {
+    const res = await executePlacePhotoResolve(
+      {
+        name: "大壺春（四川中路店）",
+        latitude: reqLat,
+        longitude: reqLng,
+        coordinateSystem: reqSystem,
+      },
+      {
+        publicOrigin: "https://api.example",
+        env: { GOOGLE_PLACES_API_KEY: "google-key" },
+        fetchImpl: async () =>
+          Response.json({
+            places: [
+              {
+                id: "ChIJ_shanghai_gcj02_google",
+                location: { latitude: shanghaiGcj.latitude, longitude: shanghaiGcj.longitude },
+                photos: [{ name: "places/ChIJ_shanghai_gcj02_google/photos/gcj02_match" }],
+              },
+            ],
+          }),
+      },
+    );
+    assert.equal(res.statusCode, 200, `INV-04: ${reqSystem} request must match Google Mainland GCJ-02 candidate`);
+    if (res.statusCode === 200) {
+      assert.match(res.body.url, /gcj02_match/);
+    }
+  }
+
+  // INV-05: Cross-datum Mainland China consolidation across 200 random Mainland venues:
+  // WGS84 and GCJ-02 representations of the exact same venue MUST consolidate into 1 canonical place,
+  // while two distinct venues with identical raw numbers (~480m apart across datums) MUST stay separate.
+  for (let trial = 0; trial < 200; trial += 1) {
+    const lat = 27.0 + rng() * 13.0;
+    const lon = 103.0 + rng() * 18.0;
+    const gcj = forwardWgs84ToGcj02(lat, lon);
+    const wgsRow: SavedPlaceIdentity = {
+      id: `wgs-${trial}`,
+      name: `蘭心餐廳 ${trial}`,
+      latitude: lat,
+      longitude: lon,
+      coordinate_system: "WGS84",
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const gcjRow: SavedPlaceIdentity = {
+      id: `gcj-${trial}`,
+      name: `蘭心餐廳 ${trial}`,
+      latitude: gcj.latitude,
+      longitude: gcj.longitude,
+      coordinate_system: trial % 2 === 0 ? "GCJ-02" : "GCJ02",
+      created_at: "2026-01-02T00:00:00Z",
+    };
+    assert.equal(savedPlacesMatch(wgsRow, gcjRow), true, `INV-05: same Mainland venue across WGS84/GCJ-02 must match on trial ${trial}`);
+    assert.equal(consolidatedSavedPlaceGroups([wgsRow, gcjRow]).length, 1);
+
+    // Same raw numbers in different datums inside Mainland China are ~480m apart -> must NOT merge.
+    const rawMismatchGcj: SavedPlaceIdentity = {
+      ...gcjRow,
+      id: `raw-mismatch-${trial}`,
+      latitude: lat,
+      longitude: lon,
+    };
+    assert.equal(savedPlacesMatch(wgsRow, rawMismatchGcj), false, "raw same numbers across WGS84/GCJ-02 in Mainland (~480m apart) must not match");
+  }
+
+  // INV-14: upsertEditorialDiscoveryBatch executes atomically inside BEGIN ... COMMIT on pool.connect(),
+  // and issues ROLLBACK + releases client on mid-batch failure.
+  const executedSql: string[] = [];
+  let released = false;
+  const mockPool = {
+    query: async () => {
+      throw new Error("pool.query must not be called directly when pool.connect is available");
+    },
+    connect: async () => ({
+      query: async (sql: string) => {
+        const trimmed = sql.trim().toLowerCase();
+        executedSql.push(trimmed.split(/\s+/)[0] ?? trimmed);
+        if (trimmed.startsWith("insert into canonical_places")) {
+          return { rows: [{ id: "11111111-1111-4111-8111-111111111111" }] };
+        }
+        return { rows: [] };
+      },
+      release: () => {
+        released = true;
+      },
+    }),
+  };
+  const batchRes = await upsertEditorialDiscoveryBatch(mockPool, {
+    places: [
+      {
+        provider: "amap",
+        providerPlaceID: "B00155TX1",
+        name: "大壺春",
+        address: "上海市黃浦區四川中路136號",
+        city: "上海",
+        category: "food",
+        latitude: 31.2359,
+        longitude: 121.4867,
+        coordinateSystem: "GCJ02",
+      },
+    ],
+    links: [
+      {
+        placeProvider: "amap",
+        placeProviderID: "B00155TX1",
+        platform: "threads",
+        externalPostID: "PostTx1",
+        sourceURL: "https://www.threads.com/@savvysave_/post/PostTx1",
+        title: "上海生煎",
+      },
+    ],
+  });
+  assert.equal(batchRes.placesUpserted, 1);
+  assert.equal(batchRes.linksUpserted, 1);
+  assert.equal(released, true);
+  assert.equal(executedSql[0], "begin");
+  assert.equal(executedSql.at(-1), "commit");
+
+  // Mid-batch failure must ROLLBACK and release client.
+  const failSql: string[] = [];
+  let failReleased = false;
+  await assert.rejects(
+    () =>
+      upsertEditorialDiscoveryBatch(
+        {
+          query: async () => ({ rows: [] }),
+          connect: async () => ({
+            query: async (sql: string) => {
+              const first = sql.trim().toLowerCase().split(/\s+/)[0] ?? "";
+              failSql.push(first);
+              if (sql.includes("insert into place_social_links")) {
+                throw new Error("simulated link failure");
+              }
+              if (sql.includes("insert into canonical_places")) {
+                return { rows: [{ id: "11111111-1111-4111-8111-111111111111" }] };
+              }
+              return { rows: [] };
+            },
+            release: () => {
+              failReleased = true;
+            },
+          }),
+        },
+        {
+          places: [
+            {
+              provider: "amap",
+              providerPlaceID: "B00155TX2",
+              name: "大壺春",
+              address: "上海市",
+              city: "上海",
+              category: "food",
+              latitude: 31.2359,
+              longitude: 121.4867,
+              coordinateSystem: "GCJ02",
+            },
+          ],
+          links: [
+            {
+              placeProvider: "amap",
+              placeProviderID: "B00155TX2",
+              platform: "threads",
+              externalPostID: "PostTx2",
+              sourceURL: "https://www.threads.com/@savvysave_/post/PostTx2",
+              title: "上海生煎",
+            },
+          ],
+        },
+      ),
+    /simulated link failure/,
+  );
+  assert.equal(failReleased, true);
+  assert.equal(failSql[0], "begin");
+  assert.equal(failSql.at(-1), "rollback");
 });

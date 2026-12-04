@@ -74,6 +74,14 @@ export type EditorialDiscoveryQueryable = {
   query: (sql: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
 };
 
+export type EditorialDiscoveryClient = EditorialDiscoveryQueryable & {
+  release?: () => void;
+};
+
+export type EditorialDiscoveryTransactionalDb = EditorialDiscoveryQueryable & {
+  connect?: () => Promise<EditorialDiscoveryClient>;
+};
+
 const wireDiscoveryPlatforms = new Set<PublicDiscoveryPlatform>([
   "instagram",
   "threads",
@@ -120,143 +128,182 @@ export function validateCanonicalPlaceUpsert(input: CanonicalPlaceUpsert): Canon
 }
 
 export async function upsertEditorialDiscoveryBatch(
-  db: EditorialDiscoveryQueryable,
+  db: EditorialDiscoveryTransactionalDb,
   batch: {
     places: CanonicalPlaceUpsert[];
     links: PlaceSocialLinkUpsert[];
   },
 ): Promise<{ placesUpserted: number; linksUpserted: number }> {
-  const canonicalIdByKey = new Map<string, string>();
   const dedupedPlaces = new Map<string, CanonicalPlaceUpsert>();
   for (const raw of batch.places) {
     const place = validateCanonicalPlaceUpsert(raw);
     const key = `${place.provider}:${place.providerPlaceID}`;
     dedupedPlaces.set(key, place);
   }
-
-  for (const [key, place] of dedupedPlaces) {
-    const { rows } = await db.query(
-      `insert into canonical_places (
-        provider, provider_place_id, google_place_id, amap_id,
-        name, name_en, local_name, address, local_address,
-        city, category, latitude, longitude, coordinate_system,
-        map_href, curation, curation_en, metro, metro_en, verified_at
-      ) values (
-        $1, $2, $3, $4,
-        $5, $6, $7, $8, $9,
-        $10, $11, $12, $13, $14,
-        $15, $16, $17, $18, $19, $20
-      )
-      on conflict (provider, provider_place_id) do update set
-        google_place_id = coalesce(excluded.google_place_id, canonical_places.google_place_id),
-        amap_id = coalesce(excluded.amap_id, canonical_places.amap_id),
-        name = excluded.name,
-        name_en = coalesce(excluded.name_en, canonical_places.name_en),
-        local_name = coalesce(excluded.local_name, canonical_places.local_name),
-        address = case when excluded.address <> '' then excluded.address else canonical_places.address end,
-        local_address = coalesce(excluded.local_address, canonical_places.local_address),
-        city = case when excluded.city <> '' then excluded.city else canonical_places.city end,
-        category = excluded.category,
-        latitude = coalesce(excluded.latitude, canonical_places.latitude),
-        longitude = coalesce(excluded.longitude, canonical_places.longitude),
-        coordinate_system = case
-          when excluded.latitude is not null then excluded.coordinate_system
-          else canonical_places.coordinate_system
-        end,
-        map_href = coalesce(excluded.map_href, canonical_places.map_href),
-        curation = coalesce(excluded.curation, canonical_places.curation),
-        curation_en = coalesce(excluded.curation_en, canonical_places.curation_en),
-        metro = coalesce(excluded.metro, canonical_places.metro),
-        metro_en = coalesce(excluded.metro_en, canonical_places.metro_en),
-        verified_at = coalesce(excluded.verified_at, canonical_places.verified_at),
-        updated_at = now()
-      returning id`,
-      [
-        place.provider,
-        place.providerPlaceID,
-        place.googlePlaceID ?? null,
-        place.amapID ?? null,
-        place.name,
-        place.nameEn ?? null,
-        place.localName ?? null,
-        place.address,
-        place.localAddress ?? null,
-        place.city,
-        place.category,
-        place.latitude,
-        place.longitude,
-        place.coordinateSystem,
-        place.mapHref ?? null,
-        place.curation ?? null,
-        place.curationEn ?? null,
-        place.metro ?? null,
-        place.metroEn ?? null,
-        place.verifiedAt ?? null,
-      ],
-    );
-    const id = rows[0]?.id;
-    if (typeof id === "string") canonicalIdByKey.set(key, id);
-  }
-
-  let linksUpserted = 0;
-  const seenLinkKeys = new Set<string>();
   for (const link of batch.links) {
     if (!EDITORIAL_SOCIAL_PLATFORMS.includes(link.platform)) {
       throw new Error(`Unsupported social platform: ${link.platform}`);
     }
-    const placeKey = `${link.placeProvider}:${link.placeProviderID.trim()}`;
-    const canonicalPlaceId = canonicalIdByKey.get(placeKey);
-    if (!canonicalPlaceId) continue;
-
-    const externalPostID = link.externalPostID.trim();
-    const dedupKey = `${canonicalPlaceId}|${link.platform}|${externalPostID}`;
-    if (seenLinkKeys.has(dedupKey)) continue;
-    seenLinkKeys.add(dedupKey);
-
-    await db.query(
-      `insert into place_social_links (
-        canonical_place_id, platform, external_post_id, source_url,
-        author_name, author_handle, title, published_at, published_on,
-        verified_at, location_evidence, visibility, highlight_rank, source_slug
-      ) values (
-        $1, $2, $3, $4,
-        $5, $6, $7, $8, $9,
-        $10::timestamptz, $11, $12, $13, $14
-      )
-      on conflict (canonical_place_id, platform, external_post_id) do update set
-        source_url = excluded.source_url,
-        author_name = coalesce(excluded.author_name, place_social_links.author_name),
-        author_handle = coalesce(excluded.author_handle, place_social_links.author_handle),
-        title = excluded.title,
-        published_at = coalesce(excluded.published_at, place_social_links.published_at),
-        published_on = coalesce(excluded.published_on, place_social_links.published_on),
-        verified_at = coalesce(excluded.verified_at, place_social_links.verified_at),
-        location_evidence = excluded.location_evidence,
-        visibility = excluded.visibility,
-        highlight_rank = coalesce(excluded.highlight_rank, place_social_links.highlight_rank),
-        source_slug = coalesce(excluded.source_slug, place_social_links.source_slug),
-        updated_at = now()`,
-      [
-        canonicalPlaceId,
-        link.platform,
-        externalPostID,
-        link.sourceURL,
-        link.authorName ?? null,
-        link.authorHandle ?? null,
-        link.title.trim(),
-        link.publishedAt ?? null,
-        link.publishedOn ?? null,
-        link.verifiedAt ?? null,
-        link.locationEvidence ?? "reviewed_match",
-        link.visibility ?? "public",
-        link.highlightRank ?? null,
-        link.sourceSlug ?? null,
-      ],
-    );
-    linksUpserted += 1;
   }
 
-  return { placesUpserted: canonicalIdByKey.size, linksUpserted };
+  const runInTransaction = async (
+    client: EditorialDiscoveryQueryable,
+  ): Promise<{ placesUpserted: number; linksUpserted: number }> => {
+    const canonicalIdByKey = new Map<string, string>();
+    for (const [key, place] of dedupedPlaces) {
+      const { rows } = await client.query(
+        `insert into canonical_places (
+          provider, provider_place_id, google_place_id, amap_id,
+          name, name_en, local_name, address, local_address,
+          city, category, latitude, longitude, coordinate_system,
+          map_href, curation, curation_en, metro, metro_en, verified_at
+        ) values (
+          $1, $2, $3, $4,
+          $5, $6, $7, $8, $9,
+          $10, $11, $12, $13, $14,
+          $15, $16, $17, $18, $19, $20
+        )
+        on conflict (provider, provider_place_id) do update set
+          google_place_id = coalesce(excluded.google_place_id, canonical_places.google_place_id),
+          amap_id = coalesce(excluded.amap_id, canonical_places.amap_id),
+          name = excluded.name,
+          name_en = coalesce(excluded.name_en, canonical_places.name_en),
+          local_name = coalesce(excluded.local_name, canonical_places.local_name),
+          address = case when excluded.address <> '' then excluded.address else canonical_places.address end,
+          local_address = coalesce(excluded.local_address, canonical_places.local_address),
+          city = case when excluded.city <> '' then excluded.city else canonical_places.city end,
+          category = excluded.category,
+          latitude = coalesce(excluded.latitude, canonical_places.latitude),
+          longitude = coalesce(excluded.longitude, canonical_places.longitude),
+          coordinate_system = case
+            when excluded.latitude is not null then excluded.coordinate_system
+            else canonical_places.coordinate_system
+          end,
+          map_href = coalesce(excluded.map_href, canonical_places.map_href),
+          curation = coalesce(excluded.curation, canonical_places.curation),
+          curation_en = coalesce(excluded.curation_en, canonical_places.curation_en),
+          metro = coalesce(excluded.metro, canonical_places.metro),
+          metro_en = coalesce(excluded.metro_en, canonical_places.metro_en),
+          verified_at = coalesce(excluded.verified_at, canonical_places.verified_at),
+          updated_at = now()
+        returning id`,
+        [
+          place.provider,
+          place.providerPlaceID,
+          place.googlePlaceID ?? null,
+          place.amapID ?? null,
+          place.name,
+          place.nameEn ?? null,
+          place.localName ?? null,
+          place.address,
+          place.localAddress ?? null,
+          place.city,
+          place.category,
+          place.latitude,
+          place.longitude,
+          place.coordinateSystem,
+          place.mapHref ?? null,
+          place.curation ?? null,
+          place.curationEn ?? null,
+          place.metro ?? null,
+          place.metroEn ?? null,
+          place.verifiedAt ?? null,
+        ],
+      );
+      const id = rows[0]?.id;
+      if (typeof id === "string") canonicalIdByKey.set(key, id);
+    }
+
+    let linksUpserted = 0;
+    const seenLinkKeys = new Set<string>();
+    for (const link of batch.links) {
+      const placeKey = `${link.placeProvider}:${link.placeProviderID.trim()}`;
+      const canonicalPlaceId = canonicalIdByKey.get(placeKey);
+      if (!canonicalPlaceId) continue;
+
+      const externalPostID = link.externalPostID.trim();
+      const dedupKey = `${canonicalPlaceId}|${link.platform}|${externalPostID}`;
+      if (seenLinkKeys.has(dedupKey)) continue;
+      seenLinkKeys.add(dedupKey);
+
+      await client.query(
+        `insert into place_social_links (
+          canonical_place_id, platform, external_post_id, source_url,
+          author_name, author_handle, title, published_at, published_on,
+          verified_at, location_evidence, visibility, highlight_rank, source_slug
+        ) values (
+          $1, $2, $3, $4,
+          $5, $6, $7, $8, $9,
+          $10::timestamptz, $11, $12, $13, $14
+        )
+        on conflict (canonical_place_id, platform, external_post_id) do update set
+          source_url = excluded.source_url,
+          author_name = coalesce(excluded.author_name, place_social_links.author_name),
+          author_handle = coalesce(excluded.author_handle, place_social_links.author_handle),
+          title = excluded.title,
+          published_at = coalesce(excluded.published_at, place_social_links.published_at),
+          published_on = coalesce(excluded.published_on, place_social_links.published_on),
+          verified_at = coalesce(excluded.verified_at, place_social_links.verified_at),
+          location_evidence = excluded.location_evidence,
+          visibility = excluded.visibility,
+          highlight_rank = coalesce(excluded.highlight_rank, place_social_links.highlight_rank),
+          source_slug = coalesce(excluded.source_slug, place_social_links.source_slug),
+          updated_at = now()`,
+        [
+          canonicalPlaceId,
+          link.platform,
+          externalPostID,
+          link.sourceURL,
+          link.authorName ?? null,
+          link.authorHandle ?? null,
+          link.title.trim(),
+          link.publishedAt ?? null,
+          link.publishedOn ?? null,
+          link.verifiedAt ?? null,
+          link.locationEvidence ?? "reviewed_match",
+          link.visibility ?? "public",
+          link.highlightRank ?? null,
+          link.sourceSlug ?? null,
+        ],
+      );
+      linksUpserted += 1;
+    }
+
+    return { placesUpserted: canonicalIdByKey.size, linksUpserted };
+  };
+
+  if (typeof db.connect === "function") {
+    const client = await db.connect();
+    let began = false;
+    try {
+      await client.query("begin");
+      began = true;
+      const outcome = await runInTransaction(client);
+      await client.query("commit");
+      return outcome;
+    } catch (error) {
+      if (began) {
+        await client.query("rollback").catch(() => {});
+      }
+      throw error;
+    } finally {
+      client.release?.();
+    }
+  }
+
+  let began = false;
+  try {
+    await db.query("begin");
+    began = true;
+    const outcome = await runInTransaction(db);
+    await db.query("commit");
+    return outcome;
+  } catch (error) {
+    if (began) {
+      await db.query("rollback").catch(() => {});
+    }
+    throw error;
+  }
 }
 
 function toIsoTimestamp(value: unknown): string | null {

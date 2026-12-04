@@ -439,20 +439,28 @@ function googleCandidateDistanceMeters(
   const reqLng = request.longitude!;
   if (isDeclaredGcj02(request)) {
     const wgs = gcj02ToWgs84(reqLat, reqLng);
-    return haversineDistanceMeters(wgs.latitude, wgs.longitude, candidateLat, candidateLng);
+    const wgsDist = haversineDistanceMeters(wgs.latitude, wgs.longitude, candidateLat, candidateLng);
+    if (isInsideMainlandChinaCoords(candidateLat, candidateLng)) {
+      // Google Places returns GCJ-02 for many Mainland China POIs and WGS-84 for others.
+      // Compare both common datums so an exact Mainland GCJ-02 match is never rejected by the ~480m shift.
+      const gcjDist = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
+      return Math.min(wgsDist, gcjDist);
+    }
+    return wgsDist;
   }
   const rawDistance = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
-  if (!isDeclaredWgs84(request) && isInsideMainlandChinaCoords(reqLat, reqLng)) {
-    // Callers in Mainland China (including both Domestic AMap GCJ-02 and International AMap WGS-84)
-    // may omit coordinateSystem. Accept whichever datum aligns within 300m.
-    const wgs = gcj02ToWgs84(reqLat, reqLng);
-    const convertedDistance = haversineDistanceMeters(
-      wgs.latitude,
-      wgs.longitude,
-      candidateLat,
-      candidateLng,
-    );
-    return Math.min(rawDistance, convertedDistance);
+  if (isInsideMainlandChinaCoords(reqLat, reqLng)) {
+    // Inside Mainland China, either an unlabelled request or a Google Places candidate may be in GCJ-02.
+    // Normalize across both datums so exact WGS-84 <-> GCJ-02 pairs match within 300m while distant branches fail.
+    const reqWgs = gcj02ToWgs84(reqLat, reqLng);
+    const candWgs = isInsideMainlandChinaCoords(candidateLat, candidateLng)
+      ? gcj02ToWgs84(candidateLat, candidateLng)
+      : { latitude: candidateLat, longitude: candidateLng };
+    const reqConvertedDist = haversineDistanceMeters(reqWgs.latitude, reqWgs.longitude, candidateLat, candidateLng);
+    const candConvertedDist = haversineDistanceMeters(reqLat, reqLng, candWgs.latitude, candWgs.longitude);
+    return isDeclaredWgs84(request)
+      ? Math.min(rawDistance, candConvertedDist)
+      : Math.min(rawDistance, reqConvertedDist, candConvertedDist);
   }
   return rawDistance;
 }
