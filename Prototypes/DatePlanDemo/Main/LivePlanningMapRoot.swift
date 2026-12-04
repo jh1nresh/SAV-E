@@ -64,6 +64,8 @@ struct LivePlanningMapRoot: View {
     @State private var savingPinID: String?
     @State private var saveError: String?
     @State private var saveOperation: Task<Void, Never>?
+    @State private var isImportingStarterPack = false
+    @State private var starterPackTask: Task<Void, Never>?
     @State private var searchPin: LiveMapPlace?
     @State private var selectedStops: [String] = []
     @State private var stopSelectionListID: UUID?
@@ -372,6 +374,7 @@ struct LivePlanningMapRoot: View {
             reviewInboxPresented = false; pendingReviewCandidateID = nil; pendingOpenCaptureFromInbox = false
             assistantPresented = false; pendingAssistantPlaceID = nil; pendingOpenCaptureFromAssistant = false
             isMounted = false; suspendPlanning(); saveOperation?.cancel()
+            starterPackTask?.cancel(); starterPackTask = nil; isImportingStarterPack = false
         }
         .task(id: weatherArea) { await followWeather(in: weatherArea) }
         .task(id: discoveryQuery) {
@@ -1146,7 +1149,13 @@ struct LivePlanningMapRoot: View {
             onOpenCityInSaved: openCityInSaved,
             onManageTrips: { teamPresented = true },
             onOpenReviewInbox: { reviewInboxPresented = true },
-            onCapture: onCapture
+            onCapture: onCapture,
+            onOpenPlace: { place in
+                if let pin = LiveMapPlace.saved(place) { selected = pin }
+                else { onOpenSaved(place) }
+            },
+            onImportStarterPack: importStarterPack,
+            isImportingStarterPack: isImportingStarterPack
         )
     }
 
@@ -1169,8 +1178,40 @@ struct LivePlanningMapRoot: View {
             onSelectCategory: { savedCategory = $0 },
             onSelectStatus: { statusFilter = $0 },
             onClearCity: { cityFilter = .all },
-            onClearFilters: clearFilters
+            onClearFilters: clearFilters,
+            onImportStarterPack: importStarterPack,
+            isImportingStarterPack: isImportingStarterPack
         )
+    }
+
+    private func importStarterPack() {
+        guard sessionIsCurrent, !isImportingStarterPack else { return }
+        isImportingStarterPack = true
+        let activeOwner = ownerSubject
+        let activeGen = sessionGeneration
+        starterPackTask = Task { @MainActor in
+            defer {
+                isImportingStarterPack = false
+                starterPackTask = nil
+            }
+            for candidate in LiveStarterPackCatalog.candidates {
+                guard !Task.isCancelled, sessionIsCurrent else { break }
+                do {
+                    _ = try await LiveMapConfirmation.save(
+                        candidate,
+                        using: mapVM,
+                        ownerSubject: activeOwner,
+                        sessionGeneration: activeGen
+                    )
+                } catch ReviewCandidateError.alreadySavedMapStamp {
+                    continue
+                } catch is SavePlaceLimitError {
+                    break
+                } catch {
+                    continue
+                }
+            }
+        }
     }
 
     private var passport: some View {

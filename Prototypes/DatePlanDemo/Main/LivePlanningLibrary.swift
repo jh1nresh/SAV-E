@@ -154,6 +154,8 @@ struct LivePlanningLibraryView: View {
     let isSearchBarVisible: Bool
     let onDismissSearch: (() -> Void)?
     let bulkActions: LiveReviewBulkActions?
+    let onImportStarterPack: (() -> Void)?
+    let isImportingStarterPack: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.liveReviewBulkActions) private var environmentBulkActions
@@ -175,7 +177,9 @@ struct LivePlanningLibraryView: View {
          onSelectStatus: ((PlaceStatus?) -> Void)? = nil,
          onClearCity: (() -> Void)? = nil,
          onClearFilters: (() -> Void)? = nil,
-         bulkActions: LiveReviewBulkActions? = nil) {
+         bulkActions: LiveReviewBulkActions? = nil,
+         onImportStarterPack: (() -> Void)? = nil,
+         isImportingStarterPack: Bool = false) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -197,6 +201,8 @@ struct LivePlanningLibraryView: View {
         self.isSearchBarVisible = isSearchBarVisible
         self.onDismissSearch = onDismissSearch
         self.bulkActions = bulkActions
+        self.onImportStarterPack = onImportStarterPack
+        self.isImportingStarterPack = isImportingStarterPack
     }
 
     private var resolvedBulkActions: LiveReviewBulkActions? { bulkActions ?? environmentBulkActions }
@@ -710,32 +716,41 @@ struct LivePlanningLibraryView: View {
         }
     }
 
+    @ViewBuilder
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: places.isEmpty ? "tray" : "magnifyingglass")
-                .font(.system(.title2, design: .rounded)).foregroundStyle(EditsPalette.muted)
-                .accessibilityHidden(true)
-            Text(places.isEmpty
-                 ? copy("Your collection starts here", "從第一個收藏開始")
-                 : copy("No matching saved places", "沒有符合的收藏"))
-                .font(.system(.headline, design: .rounded)).foregroundStyle(EditsPalette.ink)
-            Text(places.isEmpty
-                 ? copy("Add a clue from a post or screenshot, then confirm the place.", "從貼文或截圖加入線索，再確認地點。")
-                 : copy("Try another keyword or clear the filters above.", "試試其他關鍵字，或清除上方的篩選條件。"))
-                .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
-            if !searchText.isEmpty {
-                Button(copy("Clear search", "清除搜尋"), action: clearSearch)
-                    .font(.system(.body, design: .rounded, weight: .semibold))
-                    .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
+        if places.isEmpty {
+            LiveStarterEmptyStateCard(
+                title: copy("Your collection starts here", "從第一個收藏開始"),
+                subtitle: copy("Paste a social post or Google Maps link to extract places, or load a curated Taipei & Shanghai starter pack.",
+                               "貼上社群貼文或 Google Maps 連結快速存店，或一鍵匯入台北／上海精選新手包，立即體驗地圖。"),
+                onCapture: onCapture,
+                onImportStarterPack: onImportStarterPack,
+                isImportingStarterPack: isImportingStarterPack
+            )
+            .accessibilityIdentifier("live.library.emptyStarter")
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(.title2, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                    .accessibilityHidden(true)
+                Text(copy("No matching saved places", "沒有符合的收藏"))
+                    .font(.system(.headline, design: .rounded)).foregroundStyle(EditsPalette.ink)
+                Text(copy("Try another keyword or clear the filters above.", "試試其他關鍵字，或清除上方的篩選條件。"))
+                    .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                if !searchText.isEmpty {
+                    Button(copy("Clear search", "清除搜尋"), action: clearSearch)
+                        .font(.system(.body, design: .rounded, weight: .semibold))
+                        .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
+                }
+                if hasActiveFilters, let onClearFilters {
+                    Button(copy("Clear filters", "清除篩選"), action: onClearFilters)
+                        .font(.system(.body, design: .rounded, weight: .semibold))
+                        .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
+                        .accessibilityIdentifier("live.library.clearFilters")
+                }
             }
-            if hasActiveFilters, let onClearFilters {
-                Button(copy("Clear filters", "清除篩選"), action: onClearFilters)
-                    .font(.system(.body, design: .rounded, weight: .semibold))
-                    .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
-                    .accessibilityIdentifier("live.library.clearFilters")
-            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
     }
 
 
@@ -1470,7 +1485,572 @@ enum LiveCityTripShareBuilder {
     }
 }
 
-/// Tab 1 (`旅程` / Lists): organizes real confirmed saves by city with App Clip trip sharing.
+/// Curated 6-spot Taipei & Shanghai starter pack explicitly imported on user tap when 0 places exist.
+enum LiveStarterPackCatalog {
+    struct Entry: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let address: String
+        let latitude: Double
+        let longitude: Double
+        let category: PlaceCategory
+        let city: LiveCityFilter
+    }
+
+    static let entries: [Entry] = [
+        Entry(
+            id: "starter-taipei-simple-kaffa",
+            name: "Simple Kaffa 興波咖啡",
+            address: "100台北市中正區忠孝東路二段27號",
+            latitude: 25.0439,
+            longitude: 121.5296,
+            category: .cafe,
+            city: .taipei
+        ),
+        Entry(
+            id: "starter-taipei-din-tai-fung",
+            name: "鼎泰豐 新生店",
+            address: "100台北市中正區信義路二段277號",
+            latitude: 25.0337,
+            longitude: 121.5326,
+            category: .food,
+            city: .taipei
+        ),
+        Entry(
+            id: "starter-taipei-huashan-1914",
+            name: "華山1914文化創意產業園區",
+            address: "100台北市中正區八德路一段1號",
+            latitude: 25.0441,
+            longitude: 121.5293,
+            category: .attraction,
+            city: .taipei
+        ),
+        Entry(
+            id: "starter-shanghai-peets-donghu",
+            name: "Peet's Coffee 東湖路店",
+            address: "上海市徐匯區東湖路9號",
+            latitude: 31.2165,
+            longitude: 121.4545,
+            category: .cafe,
+            city: .shanghai
+        ),
+        Entry(
+            id: "starter-shanghai-wukang-mansion",
+            name: "武康大樓 Wukang Mansion",
+            address: "上海市徐匯區淮海中路1850號",
+            latitude: 31.2054,
+            longitude: 121.4366,
+            category: .attraction,
+            city: .shanghai
+        ),
+        Entry(
+            id: "starter-shanghai-renheguan",
+            name: "人和館 靜安寺店",
+            address: "上海市靜安區愚園路142號",
+            latitude: 31.2238,
+            longitude: 121.4459,
+            category: .food,
+            city: .shanghai
+        ),
+    ]
+
+    static var candidates: [SaveMapCandidate] {
+        entries.map { entry in
+            SaveMapCandidate(
+                id: entry.id,
+                title: entry.name,
+                subtitle: entry.address,
+                latitude: entry.latitude,
+                longitude: entry.longitude,
+                category: entry.category,
+                sourceURL: nil,
+                sourcePlatform: .other,
+                evidence: ["Starter pack curated spot"]
+            )
+        }
+    }
+}
+
+/// Crisp Edits monochrome 0-place onboarding empty state with link-paste and starter-pack CTAs.
+@MainActor
+struct LiveStarterEmptyStateCard: View {
+    let title: String
+    let subtitle: String
+    let onCapture: () -> Void
+    let onImportStarterPack: (() -> Void)?
+    let isImportingStarterPack: Bool
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(EditsPalette.activePill)
+                Image(systemName: "map.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+            }
+            .frame(width: 48, height: 48)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.system(.title3, design: .rounded, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(EditsPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(spacing: 10) {
+                Button(action: onCapture) {
+                    Label(
+                        copy("Paste IG / Threads / Google Maps link", "貼上 IG / Threads / Google Maps 連結"),
+                        systemImage: "link.badge.plus"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .padding(.horizontal, 16)
+                    .foregroundStyle(Color.white)
+                    .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityIdentifier("live.empty.pasteLink")
+
+                if let onImportStarterPack {
+                    Button(action: onImportStarterPack) {
+                        HStack(spacing: 8) {
+                            if isImportingStarterPack {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(EditsPalette.ink)
+                            } else {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                            Text(isImportingStarterPack
+                                 ? copy("Importing starter spots…", "正在匯入精選新手包…")
+                                 : copy("Import Taipei & Shanghai starter pack", "匯入台北／上海精選新手包"))
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .padding(.horizontal, 14)
+                        .foregroundStyle(EditsPalette.ink)
+                        .background(EditsPalette.canvas, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
+                    .disabled(isImportingStarterPack)
+                    .accessibilityIdentifier("live.empty.importStarterPack")
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(LiveLibraryCard())
+    }
+}
+
+/// Pure, deterministic O(n log n) offline Day-by-Day geographic itinerary planner (1..3 days).
+struct LiveCityDayPlan: Equatable {
+    struct Stop: Identifiable, Equatable {
+        let id: UUID
+        let place: Place
+        let orderInDay: Int
+        let districtLabel: String
+        let legDistanceKmFromPrevious: Double?
+    }
+
+    struct Day: Identifiable, Equatable {
+        let id: Int
+        let stops: [Stop]
+        let totalDistanceKm: Double
+        let primaryDistrict: String?
+    }
+
+    let city: LiveCityFilter
+    let requestedDays: Int
+    let days: [Day]
+
+    var totalStops: Int {
+        days.reduce(0) { $0 + $1.stops.count }
+    }
+
+    var totalDistanceKm: Double {
+        days.reduce(0.0) { $0 + $1.totalDistanceKm }
+    }
+
+    func sharedTrip(language: AppLanguage) -> SharedTripData? {
+        guard city != .all, totalStops > 0 else { return nil }
+        let cityName = city.displayName(language: language)
+        let title = language == .traditionalChinese
+            ? "\(cityName) \(days.count) 日順路行程"
+            : "\(cityName) \(days.count)-Day Route"
+        let allStops: [(day: Int, stop: Stop)] = days.flatMap { day in
+            day.stops.map { (day.id, $0) }
+        }
+        for limit in [20, 12, 8, 5, 3, 1] {
+            let sharedStops = allStops.prefix(limit).enumerated().map { idx, item in
+                SharedTripData.SharedStop(
+                    id: item.stop.place.id.uuidString,
+                    name: item.stop.place.name,
+                    address: item.stop.place.address,
+                    lat: item.stop.place.latitude,
+                    lng: item.stop.place.longitude,
+                    time: nil,
+                    note: nil,
+                    day: item.day,
+                    order: idx
+                )
+            }
+            let trip = SharedTripData(name: title, city: cityName, stops: sharedStops)
+            if trip.toURL() != nil { return trip }
+        }
+        return nil
+    }
+}
+
+enum LiveCityDayPlanner {
+    private static let nearestNeighborMaxClusterSize = 120
+
+    @MainActor
+    static func build(for city: LiveCityFilter, places: [Place], dayCount: Int) -> LiveCityDayPlan {
+        let clampedRequested = min(3, max(1, dayCount))
+        let matching = places
+            .filter { (city == .all || city.matches(place: $0)) && $0.hasValidCoordinate }
+            .sorted {
+                if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+        guard !matching.isEmpty else {
+            return LiveCityDayPlan(city: city, requestedDays: clampedRequested, days: [])
+        }
+
+        let effectiveDays = min(clampedRequested, matching.count)
+
+        struct ProjectedPlace {
+            let place: Place
+            let wgsLat: Double
+            let wgsLon: Double
+            let district: String
+        }
+
+        let projected: [ProjectedPlace] = matching.map { place in
+            let wgs = place.wgs84Coordinate
+            let entry = LiveLibraryCollection.Entry(place: place)
+            let label = entry.location.isEmpty ? place.address : entry.location
+            return ProjectedPlace(place: place, wgsLat: wgs.latitude, wgsLon: wgs.longitude, district: label)
+        }
+
+        // Principal geographic axis split (O(n log n)): partitions stops into spatially coherent day bands.
+        var minLat = Double.greatestFiniteMagnitude
+        var maxLat = -Double.greatestFiniteMagnitude
+        var minLon = Double.greatestFiniteMagnitude
+        var maxLon = -Double.greatestFiniteMagnitude
+        var latSum = 0.0
+        for item in projected {
+            minLat = min(minLat, item.wgsLat)
+            maxLat = max(maxLat, item.wgsLat)
+            minLon = min(minLon, item.wgsLon)
+            maxLon = max(maxLon, item.wgsLon)
+            latSum += item.wgsLat
+        }
+        let meanLat = latSum / Double(projected.count)
+        let cosLat = max(0.1, cos(meanLat * .pi / 180.0))
+        let useLongitudeAxis = (maxLon - minLon) * cosLat >= (maxLat - minLat)
+
+        let geographicallySorted = projected.sorted { lhs, rhs in
+            let lPrimary = useLongitudeAxis ? lhs.wgsLon : lhs.wgsLat
+            let rPrimary = useLongitudeAxis ? rhs.wgsLon : rhs.wgsLat
+            if lPrimary != rPrimary { return lPrimary < rPrimary }
+            let lSecondary = useLongitudeAxis ? lhs.wgsLat : lhs.wgsLon
+            let rSecondary = useLongitudeAxis ? rhs.wgsLat : rhs.wgsLon
+            if lSecondary != rSecondary { return lSecondary < rSecondary }
+            return lhs.place.id.uuidString < rhs.place.id.uuidString
+        }
+
+        // Even contiguous partition into `effectiveDays` buckets (0 dropped places, 0 empty days).
+        var buckets: [[ProjectedPlace]] = []
+        buckets.reserveCapacity(effectiveDays)
+        let baseSize = geographicallySorted.count / effectiveDays
+        let remainder = geographicallySorted.count % effectiveDays
+        var cursor = 0
+        for dayIndex in 0..<effectiveDays {
+            let size = baseSize + (dayIndex < remainder ? 1 : 0)
+            buckets.append(Array(geographicallySorted[cursor..<(cursor + size)]))
+            cursor += size
+        }
+
+        func distanceKm(_ a: ProjectedPlace, _ b: ProjectedPlace) -> Double {
+            let dLat = (a.wgsLat - b.wgsLat) * 110.574
+            let midCos = cos(((a.wgsLat + b.wgsLat) * 0.5) * .pi / 180.0)
+            let dLon = (a.wgsLon - b.wgsLon) * 111.320 * midCos
+            let d = hypot(dLat, dLon)
+            return d.isFinite ? d : 0
+        }
+
+        var days: [LiveCityDayPlan.Day] = []
+        days.reserveCapacity(effectiveDays)
+        for (dayOffset, bucket) in buckets.enumerated() {
+            let ordered: [ProjectedPlace]
+            if bucket.count <= 2 || bucket.count > nearestNeighborMaxClusterSize {
+                ordered = bucket
+            } else {
+                // Nearest-neighbor greedy ordering starting from the first extreme stop in this band.
+                var remaining = bucket
+                var route: [ProjectedPlace] = [remaining.removeFirst()]
+                route.reserveCapacity(bucket.count)
+                while !remaining.isEmpty {
+                    let current = route[route.count - 1]
+                    var bestIdx = 0
+                    var bestDist = distanceKm(current, remaining[0])
+                    for idx in 1..<remaining.count {
+                        let candidateDist = distanceKm(current, remaining[idx])
+                        if candidateDist < bestDist
+                            || (candidateDist == bestDist && remaining[idx].place.id.uuidString < remaining[bestIdx].place.id.uuidString) {
+                            bestDist = candidateDist
+                            bestIdx = idx
+                        }
+                    }
+                    route.append(remaining.remove(at: bestIdx))
+                }
+                ordered = route
+            }
+
+            var stops: [LiveCityDayPlan.Stop] = []
+            stops.reserveCapacity(ordered.count)
+            var totalKm = 0.0
+            var districtCounts: [String: Int] = [:]
+            for (idx, item) in ordered.enumerated() {
+                let legKm: Double?
+                if idx > 0 {
+                    let leg = distanceKm(ordered[idx - 1], item)
+                    legKm = leg
+                    totalKm += leg
+                } else {
+                    legKm = nil
+                }
+                if !item.district.isEmpty {
+                    districtCounts[item.district, default: 0] += 1
+                }
+                stops.append(LiveCityDayPlan.Stop(
+                    id: item.place.id,
+                    place: item.place,
+                    orderInDay: idx + 1,
+                    districtLabel: item.district,
+                    legDistanceKmFromPrevious: legKm
+                ))
+            }
+            let primaryDistrict = districtCounts
+                .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+                .first?.key
+            days.append(LiveCityDayPlan.Day(
+                id: dayOffset + 1,
+                stops: stops,
+                totalDistanceKm: totalKm,
+                primaryDistrict: primaryDistrict
+            ))
+        }
+
+        return LiveCityDayPlan(city: city, requestedDays: clampedRequested, days: days)
+    }
+}
+
+/// Offline Edits monochrome Day-by-Day route planner sheet for a city collection.
+@MainActor
+struct LiveCityDayPlannerSheet: View {
+    let city: LiveCityFilter
+    let places: [Place]
+    let onOpenPlace: (Place) -> Void
+    let onClose: () -> Void
+
+    @State private var selectedDays = 2
+    @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        let plan = LiveCityDayPlanner.build(for: city, places: places, dayCount: selectedDays)
+        let cityName = city.displayName(language: language.language)
+        let shareURL = plan.sharedTrip(language: language.language)?.toURL()
+
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    // 1 / 2 / 3 day selector
+                    HStack(spacing: 8) {
+                        ForEach([1, 2, 3], id: \.self) { count in
+                            let isSelected = selectedDays == count
+                            Button {
+                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                                    selectedDays = count
+                                }
+                            } label: {
+                                Text(copy("\(count) \(count == 1 ? "Day" : "Days")", "\(count) 天"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .monospacedDigit()
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                                    .background(isSelected ? EditsPalette.ink : EditsPalette.card, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback(prominent: isSelected)
+                            .accessibilityIdentifier("live.planner.days.\(count)")
+                        }
+                    }
+
+                    // Summary + App Clip ShareLink bar
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(copy("\(plan.totalStops) stops · \(String(format: "%.1f", plan.totalDistanceKm)) km",
+                                      "共 \(plan.totalStops) 站・順路 \(String(format: "%.1f", plan.totalDistanceKm)) km"))
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(EditsPalette.ink)
+                            Text(copy("Offline geographic route · tap any stop for details",
+                                      "離線地理順路排程・點擊任意地點查看詳情"))
+                                .font(.caption)
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+                        Spacer(minLength: 4)
+                        if let shareURL {
+                            ShareLink(item: shareURL, subject: Text(cityName)) {
+                                Label(copy("Share", "分享"), systemImage: "square.and.arrow.up")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 40)
+                                    .foregroundStyle(Color.white)
+                                    .background(EditsPalette.ink, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback(prominent: true)
+                            .accessibilityIdentifier("live.planner.share")
+                        }
+                    }
+                    .padding(14)
+                    .modifier(LiveLibraryCard())
+
+                    // Day 1..N cards
+                    ForEach(plan.days) { day in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text("Day \(day.id)")
+                                    .font(.caption.weight(.bold))
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .foregroundStyle(Color.white)
+                                    .background(EditsPalette.ink, in: Capsule())
+                                if let district = day.primaryDistrict, !district.isEmpty {
+                                    Text(district)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Text(copy("\(day.stops.count) stops · \(String(format: "%.1f", day.totalDistanceKm)) km",
+                                          "\(day.stops.count) 站・\(String(format: "%.1f", day.totalDistanceKm)) km"))
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(EditsPalette.muted)
+                            }
+
+                            VStack(spacing: 0) {
+                                ForEach(Array(day.stops.enumerated()), id: \.element.id) { idx, stop in
+                                    if let leg = stop.legDistanceKmFromPrevious {
+                                        HStack(spacing: 8) {
+                                            Rectangle()
+                                                .fill(EditsPalette.hairline)
+                                                .frame(width: 2, height: 18)
+                                                .padding(.leading, 13)
+                                            Text(String(format: "%.1f km", leg))
+                                                .font(.caption2.weight(.medium))
+                                                .monospacedDigit()
+                                                .foregroundStyle(EditsPalette.muted)
+                                            Spacer()
+                                        }
+                                        .padding(.vertical, 2)
+                                    }
+
+                                    Button {
+                                        onClose()
+                                        onOpenPlace(stop.place)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Text("\(stop.orderInDay)")
+                                                .font(.caption.weight(.bold))
+                                                .monospacedDigit()
+                                                .frame(width: 28, height: 28)
+                                                .foregroundStyle(EditsPalette.ink)
+                                                .background(EditsPalette.activePill, in: Circle())
+
+                                            LiveSavedPlaceCover(place: stop.place)
+                                                .frame(width: 44, height: 44)
+                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(stop.place.name)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(EditsPalette.ink)
+                                                    .lineLimit(1)
+                                                Text(stop.districtLabel.isEmpty ? stop.place.address : stop.districtLabel)
+                                                    .font(.caption)
+                                                    .foregroundStyle(EditsPalette.muted)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer(minLength: 4)
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(EditsPalette.muted)
+                                                .accessibilityHidden(true)
+                                        }
+                                        .frame(minHeight: 52, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .savvyPressFeedback()
+                                    .accessibilityIdentifier("live.planner.stop.\(day.id).\(idx + 1)")
+                                }
+                            }
+                            .padding(14)
+                            .modifier(LiveLibraryCard())
+                        }
+                        .accessibilityIdentifier("live.planner.day.\(day.id)")
+                    }
+                }
+                .padding(16)
+            }
+            .background(EditsPalette.canvas)
+            .navigationTitle(copy("\(cityName) Route Plan", "\(cityName) 順路行程"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(copy("Done", "完成"), action: onClose)
+                        .accessibilityIdentifier("live.planner.close")
+                }
+            }
+        }
+        .tint(EditsPalette.ink)
+        .foregroundStyle(EditsPalette.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.planner.sheet")
+    }
+}
+
+/// Tab 1 (`旅程` / Lists): organizes real confirmed saves by city with thumbnails, collapsible review strip,
+/// offline day-by-day route planner, and App Clip trip sharing.
 @MainActor
 struct LiveTripsHomeView: View {
     let places: [Place]
@@ -1483,19 +2063,22 @@ struct LiveTripsHomeView: View {
     let onManageTrips: () -> Void
     let onOpenReviewInbox: () -> Void
     let onCapture: () -> Void
+    var onOpenPlace: ((Place) -> Void)? = nil
+    var onImportStarterPack: (() -> Void)? = nil
+    var isImportingStarterPack: Bool = false
+
+    @State private var isReviewBannerExpanded = false
+    @State private var planningCity: LiveCityFilter?
     @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let citySummaries = LiveTripCitySummary.build(from: places)
         let isEmpty = citySummaries.isEmpty && !isLoadingPlaces
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 if pendingReviewCount > 0 {
-                    LiveActionRowCard(title: copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"),
-                                      subtitle: copy("Check imported clues before adding to Saved", "確認匯入的線索後才會加入收藏"),
-                                      icon: "tray.full.fill",
-                                      action: onOpenReviewInbox)
-                        .accessibilityIdentifier("live.trips.reviewBanner")
+                    collapsibleReviewBanner
                 }
                 if isEmpty {
                     emptyState
@@ -1506,30 +2089,104 @@ struct LiveTripsHomeView: View {
             .padding(.top, 8).padding(.bottom, 92)
         }
         .scrollIndicators(.hidden).foregroundStyle(EditsPalette.ink)
+        .sheet(item: $planningCity) { city in
+            LiveCityDayPlannerSheet(
+                city: city,
+                places: places,
+                onOpenPlace: { place in
+                    onOpenPlace?(place)
+                },
+                onClose: { planningCity = nil }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.trips")
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle().fill(SaveBrandUI.soft)
-                Image(systemName: "bookmark.circle.fill").font(.system(size: 26, weight: .medium)).foregroundStyle(SaveBrandUI.accent)
-            }.frame(width: 68, height: 68).accessibilityHidden(true)
-            VStack(spacing: 6) {
-                Text(copy("Organize your place lists", "整理你的地點清單")).font(.system(.title3, design: .rounded, weight: .bold))
-                    .foregroundStyle(EditsPalette.ink)
-                Text(copy("Saved places group automatically by city so you can browse or share a trip link.",
-                          "確認收藏地點後會自動依城市整理，隨時可瀏覽或分享行程連結。"))
-                    .font(.subheadline).foregroundStyle(EditsPalette.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
+    private var collapsibleReviewBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                        isReviewBannerExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "tray.full.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .frame(width: 30, height: 30)
+                            .background(EditsPalette.activePill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        Text(copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"))
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(EditsPalette.ink)
+                        Image(systemName: isReviewBannerExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("live.trips.reviewBanner.toggle")
+
+                Spacer(minLength: 4)
+
+                Button(action: onOpenReviewInbox) {
+                    Text(copy("Review", "去確認"))
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                        .foregroundStyle(Color.white)
+                        .background(EditsPalette.ink, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityIdentifier("live.trips.reviewBanner.action")
             }
-            Button(action: onCapture) {
-                Label(copy("Add clue", "新增線索"), systemImage: "plus")
-                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 44)
-                    .foregroundStyle(Color.white).background(EditsPalette.ink, in: Capsule())
-            }.buttonStyle(.plain).savvyPressFeedback(prominent: true)
+
+            if isReviewBannerExpanded {
+                Text(copy("Check imported clues before adding them to Saved and your city itineraries.",
+                          "確認匯入的貼文線索後，才會正式加入收藏與城市行程。"))
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 4)
+            }
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 52).padding(.horizontal, 20)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .modifier(LiveLibraryCard())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.trips.reviewBanner")
+    }
+
+    private var emptyState: some View {
+        LiveStarterEmptyStateCard(
+            title: copy("Organize your place lists", "整理你的城市行程"),
+            subtitle: copy("Saved places group automatically by city for instant 1–3 day route planning and sharing.",
+                           "確認收藏地點後會自動依城市整理，並能一鍵排定 1–3 日順路行程與分享連結。"),
+            onCapture: onCapture,
+            onImportStarterPack: onImportStarterPack,
+            isImportingStarterPack: isImportingStarterPack
+        )
+        .padding(.top, 12)
+        .accessibilityIdentifier("live.trips.emptyStarter")
+    }
+
+    private func firstCoverPlace(for city: LiveCityFilter) -> Place? {
+        places
+            .filter { city.matches(place: $0) }
+            .sorted {
+                if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+            .first
     }
 
     private func cityCollectionsSection(_ summaries: [LiveTripCitySummary]) -> some View {
@@ -1538,14 +2195,30 @@ struct LiveTripsHomeView: View {
             ForEach(summaries) { summary in
                 let cityName = summary.city.displayName(language: language.language)
                 let tripURL = LiveCityTripShareBuilder.shareURL(for: summary.city, places: places, language: language.language)
+                let coverPlace = firstCoverPlace(for: summary.city)
                 collectionRow(
                     title: cityName,
-                    subtitle: copy("\(summary.totalCount) saved · \(summary.wantToGoCount) want to go · \(summary.visitedCount) visited",
-                                   "\(summary.totalCount) 間收藏 · 想去 \(summary.wantToGoCount) · 去過 \(summary.visitedCount)"),
-                    icon: "building.2.fill", iconTint: EditsPalette.ink, iconFill: EditsPalette.activePill,
+                    subtitle: copy("\(summary.totalCount) saved · \(summary.wantToGoCount) to go · \(summary.visitedCount) visited",
+                                   "\(summary.totalCount) 間 · 想去 \(summary.wantToGoCount) · 去過 \(summary.visitedCount)"),
+                    coverPlace: coverPlace,
                     onPrimary: { onOpenCityOnMap(summary.city) }
                 ) {
                     HStack(spacing: 4) {
+                        Button { planningCity = summary.city } label: {
+                            Label(copy("Plan", "排行程"), systemImage: "calendar")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 11)
+                                .frame(minHeight: 36)
+                                .foregroundStyle(Color.white)
+                                .background(EditsPalette.ink, in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback(prominent: true)
+                        .accessibilityLabel(copy("Plan \(cityName) route", "排定 \(cityName) 順路行程"))
+                        .accessibilityIdentifier("live.trips.city.plan.\(summary.city.rawValue)")
+
                         if let tripURL {
                             ShareLink(item: tripURL, subject: Text(cityName)) {
                                 trailingCircleIcon("square.and.arrow.up", tint: EditsPalette.ink)
@@ -1569,14 +2242,31 @@ struct LiveTripsHomeView: View {
     }
 
     private func collectionRow<Trailing: View>(
-        title: String, subtitle: String, icon: String, iconTint: Color, iconFill: Color,
+        title: String, subtitle: String, coverPlace: Place?,
         onPrimary: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing
     ) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button(action: onPrimary) {
                 HStack(spacing: 12) {
-                    Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(iconTint)
-                        .frame(width: 40, height: 40).background(iconFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Group {
+                        if let coverPlace {
+                            LiveSavedPlaceCover(place: coverPlace)
+                        } else {
+                            ZStack {
+                                EditsPalette.activePill
+                                Image(systemName: "building.2.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                            }
+                        }
+                    }
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                    )
+
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(EditsPalette.ink).lineLimit(1)
                         Text(subtitle)
@@ -1590,7 +2280,7 @@ struct LiveTripsHomeView: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).savvyPressFeedback()
             trailing()
-        }.padding(.vertical, 10).padding(.leading, 14).padding(.trailing, 8).modifier(LiveLibraryCard())
+        }.padding(.vertical, 10).padding(.leading, 12).padding(.trailing, 8).modifier(LiveLibraryCard())
     }
 
     private func trailingCircleIcon(_ symbol: String, tint: Color) -> some View {
@@ -2039,6 +2729,97 @@ enum LiveGroundedAssistantClient {
     }
 }
 
+/// City-aware 1-tap quick prompts for Savvy AI assistant drawer.
+enum LiveAssistantQuickPromptCatalog {
+    struct PromptChip: Identifiable, Equatable {
+        let id: String
+        let en: String
+        let zh: String
+
+        func title(for language: AppLanguage) -> String {
+            language == .traditionalChinese ? zh : en
+        }
+    }
+
+    static func prompts(for city: LiveCityFilter) -> [PromptChip] {
+        switch city {
+        case .taipei:
+            return [
+                PromptChip(id: "tpe-ramen", en: "Late-night ramen in Da'an", zh: "大安區開到半夜的拉麵"),
+                PromptChip(id: "tpe-cafe", en: "Specialty coffee in Xinyi", zh: "信義區質感咖啡"),
+                PromptChip(id: "tpe-halfday", en: "Plan a Taipei half-day food route", zh: "幫我排台北半日美食"),
+                PromptChip(id: "tpe-taxi", en: "Taipei want-to-go + taxi card", zh: "台北想去清單＋打車卡"),
+            ]
+        case .shanghai:
+            return [
+                PromptChip(id: "sha-dinner", en: "Dinner near Jing'an + taxi card", zh: "靜安寺附近晚餐＋打車卡"),
+                PromptChip(id: "sha-frencon", en: "French Concession walking cafes", zh: "法租界散步咖啡館"),
+                PromptChip(id: "sha-unvisited", en: "Unvisited Shanghai food spots", zh: "上海還沒去過的美食"),
+                PromptChip(id: "sha-route", en: "Plan a 1-day Shanghai route", zh: "幫我排上海一日順路行程"),
+            ]
+        case .beijing:
+            return [
+                PromptChip(id: "bjs-sanlitun", en: "Sanlitun / Hutong spots + taxi card", zh: "三里屯/胡同推薦＋打車卡"),
+                PromptChip(id: "bjs-cafe", en: "Must-visit Beijing cafes", zh: "北京必訪咖啡館"),
+                PromptChip(id: "bjs-want", en: "Beijing want-to-go list", zh: "北京想去清單"),
+                PromptChip(id: "bjs-walk", en: "Plan a Beijing afternoon walk", zh: "幫我排北京半日散步"),
+            ]
+        case .all:
+            return [
+                PromptChip(id: "all-tpe-ramen", en: "Late-night ramen in Da'an", zh: "大安區開到半夜的拉麵"),
+                PromptChip(id: "all-sha-dinner", en: "Dinner near Jing'an + taxi card", zh: "靜安寺附近晚餐＋打車卡"),
+                PromptChip(id: "all-tpe-cafe", en: "Specialty coffee in Xinyi", zh: "信義區質感咖啡"),
+                PromptChip(id: "all-bjs-hutong", en: "Sanlitun / Hutong spots + taxi card", zh: "三里屯/胡同推薦＋打車卡"),
+            ]
+        }
+    }
+}
+
+/// Edits monochrome thinking skeleton shimmer for Savvy AI (honors Reduce Motion).
+@MainActor
+struct LiveAssistantThinkingSkeleton: View {
+    let statusText: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                Text(statusText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.muted)
+            }
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(EditsPalette.activePill)
+                .frame(height: 14)
+                .frame(maxWidth: .infinity)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(EditsPalette.activePill)
+                .frame(height: 14)
+                .frame(maxWidth: 230)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(EditsPalette.activePill)
+                .frame(height: 52)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(LiveLibraryCard())
+        .opacity(reduceMotion ? 0.85 : (pulse ? 0.45 : 0.95))
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("live.ai.loading")
+    }
+}
+
 /// Detached far-right AI assistant sheet: calls live `POST /v0/assistant/query` (Gemini)
 /// with instant local preview and seamless offline/timeout fallback, strictly grounded in real saved places.
 @MainActor
@@ -2063,17 +2844,11 @@ struct LiveGroundedAssistantSheet: View {
     @FocusState private var inputFocused: Bool
     @Environment(\.appLanguageSettings) private var language
 
-    private static let starterPrompts: [(en: String, zh: String)] = [
-        ("Taipei want to go", "台北想去"),
-        ("Shanghai food", "上海美食"),
-        ("Unvisited cafes", "還沒去過的咖啡"),
-        ("Taxi card for my next stop", "司機地址卡")
-    ]
-
     var body: some View {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let evaluation = trimmed.isEmpty ? nil : LiveGroundedPlaceAssistant.evaluate(query: trimmed, in: places)
         let activeReply = (remoteReply?.query == trimmed) ? remoteReply : nil
+        let quickPrompts = LiveAssistantQuickPromptCatalog.prompts(for: activeCity)
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
@@ -2087,17 +2862,32 @@ struct LiveGroundedAssistantSheet: View {
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).modifier(LiveLibraryCard())
 
                         if trimmed.isEmpty {
-                            Text(copy("Quick questions", "快速提問")).font(.caption.weight(.semibold)).foregroundStyle(EditsPalette.muted)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 8)], alignment: .leading, spacing: 8) {
-                                ForEach(Self.starterPrompts, id: \.en) { chip in
-                                    let label = copy(chip.en, chip.zh)
+                            HStack {
+                                Text(copy("Quick questions", "快速提問"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.muted)
+                                if activeCity != .all {
+                                    Text("· " + activeCity.displayName(language: language.language))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                }
+                            }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], alignment: .leading, spacing: 8) {
+                                ForEach(quickPrompts) { chip in
+                                    let label = chip.title(for: language.language)
                                     Button { submitQuery(label) } label: {
                                         Text(label).font(.subheadline.weight(.medium))
-                                            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                            .padding(.horizontal, 14).padding(.vertical, 10)
+                                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                             .foregroundStyle(EditsPalette.ink)
                                             .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
-                                    }.buttonStyle(.plain).savvyPressFeedback()
+                                    }
+                                    .buttonStyle(.plain)
+                                    .savvyPressFeedback()
+                                    .accessibilityIdentifier("live.ai.chip.\(chip.id)")
                                 }
                             }
                             LiveActionRowCard(title: copy("Import a post or screenshot", "匯入貼文連結或截圖"),
@@ -2105,23 +2895,26 @@ struct LiveGroundedAssistantSheet: View {
                                               icon: "link.badge.plus", action: { onCapture(nil) })
                                 .accessibilityIdentifier("live.ai.capture")
                         } else if let evaluation {
-                            HStack(alignment: .top, spacing: 8) {
-                                Text(activeReply?.answer ?? evaluation.summary(language: language.language))
-                                    .font(.subheadline.weight(.semibold))
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("live.ai.summary")
-                                Spacer(minLength: 4)
-                                if isQuerying {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .accessibilityIdentifier("live.ai.loading")
-                                } else if let source = activeReply?.source {
-                                    Text(sourceBadge(for: source))
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(EditsPalette.muted)
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
-                                        .background(EditsPalette.card, in: Capsule())
-                                        .accessibilityIdentifier("live.ai.sourceBadge")
+                            if isQuerying {
+                                LiveAssistantThinkingSkeleton(
+                                    statusText: copy("Savvy AI is searching your map & live places…",
+                                                     "Savvy AI 正在整理你的收藏與即時地圖推薦…")
+                                )
+                            } else {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text(activeReply?.answer ?? evaluation.summary(language: language.language))
+                                        .font(.subheadline.weight(.semibold))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .accessibilityIdentifier("live.ai.summary")
+                                    Spacer(minLength: 4)
+                                    if let source = activeReply?.source {
+                                        Text(sourceBadge(for: source))
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(EditsPalette.muted)
+                                            .padding(.horizontal, 8).padding(.vertical, 3)
+                                            .background(EditsPalette.card, in: Capsule())
+                                            .accessibilityIdentifier("live.ai.sourceBadge")
+                                    }
                                 }
                             }
 
