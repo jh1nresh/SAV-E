@@ -245,31 +245,46 @@ export function extractDetectedUrl(query: string): string | null {
   }
 }
 
-export const ASSISTANT_GEMINI_DEFAULT_MODEL = "gemini-2.5-flash";
+export const ASSISTANT_GEMINI_DEFAULT_MODELS = [
+  "gemini-3.5-flash",
+  "gemini-3-flash-preview",
+  "gemini-2.5-flash",
+] as const;
+export const ASSISTANT_GEMINI_FALLBACK_MODEL = "gemini-2.5-flash";
 const RETIRED_GEMINI_MODEL_PATTERN = /^gemini-1\.5(?:-|$)/i;
 const MAX_ASSISTANT_GEMINI_MODEL_CANDIDATES = 4;
 
 export function resolveAssistantGeminiModels(env: NodeJS.ProcessEnv = process.env): string[] {
   const configured = (env.SAVE_GEMINI_PROXY_MODELS ?? "")
     .split(",")
-    .map((item) => item.trim())
+    .map((item) => item.trim().replace(/^models\//i, "").trim())
     .filter((item) => item.length > 0 && !RETIRED_GEMINI_MODEL_PATTERN.test(item));
   const models: string[] = [];
   const seen = new Set<string>();
-  for (const candidate of configured) {
-    if (seen.has(candidate)) continue;
+  const tryAdd = (candidate: string, reserveFallbackSlot: boolean): void => {
+    if (seen.has(candidate)) return;
+    const limit =
+      reserveFallbackSlot
+      && candidate !== ASSISTANT_GEMINI_FALLBACK_MODEL
+      && !seen.has(ASSISTANT_GEMINI_FALLBACK_MODEL)
+        ? MAX_ASSISTANT_GEMINI_MODEL_CANDIDATES - 1
+        : MAX_ASSISTANT_GEMINI_MODEL_CANDIDATES;
+    if (models.length >= limit) return;
     seen.add(candidate);
     models.push(candidate);
-    if (models.length >= MAX_ASSISTANT_GEMINI_MODEL_CANDIDATES - 1) break;
+  };
+  for (const candidate of configured) {
+    tryAdd(candidate, true);
   }
-  if (!seen.has(ASSISTANT_GEMINI_DEFAULT_MODEL)) {
-    models.push(ASSISTANT_GEMINI_DEFAULT_MODEL);
+  for (const candidate of ASSISTANT_GEMINI_DEFAULT_MODELS) {
+    tryAdd(candidate, true);
   }
+  tryAdd(ASSISTANT_GEMINI_FALLBACK_MODEL, false);
   return models;
 }
 
 export function resolveAssistantGeminiModel(env: NodeJS.ProcessEnv = process.env): string {
-  return resolveAssistantGeminiModels(env)[0] ?? ASSISTANT_GEMINI_DEFAULT_MODEL;
+  return resolveAssistantGeminiModels(env)[0] ?? ASSISTANT_GEMINI_FALLBACK_MODEL;
 }
 
 export function resolveAssistantGeminiApiKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -1035,9 +1050,11 @@ export async function executeAssistantQuery(
   };
 
   const initialGrounding = resolveAssistantGroundingConfig(request);
-  let selectedModel = models[0] ?? ASSISTANT_GEMINI_DEFAULT_MODEL;
+  let selectedModel = models[0] ?? ASSISTANT_GEMINI_FALLBACK_MODEL;
   let activeGrounding: AssistantGroundingConfig = initialGrounding;
   let upstream: Response | undefined;
+  let groundingFallbackModel: string | undefined;
+  let groundingFallback404Model: string | undefined;
 
   for (let i = 0; i < models.length; i += 1) {
     const candidateModel = models[i]!;
@@ -1090,43 +1107,54 @@ export async function executeAssistantQuery(
       errorCode,
     });
 
-    // When a configured model returns 404/400/429 and a fallback model (such as gemini-2.5-flash)
-    // is available, advance to the next candidate model while preserving Google Maps grounding.
+    if (activeGrounding.enableGoogleMaps && GROUNDING_RETRYABLE_STATUSES.has(upstream.status)) {
+      if (upstream.status === 404) {
+        groundingFallback404Model = candidateModel;
+      } else if (!groundingFallbackModel) {
+        groundingFallbackModel = candidateModel;
+      }
+    }
+
+    // When a configured model returns 404/400/429 and a fallback model (such as gemini-3-flash-preview
+    // or gemini-2.5-flash) is available, advance to the next candidate model while preserving Google Maps grounding.
     if (hasNextModel && MODEL_FALLBACK_STATUSES.has(upstream.status)) {
       continue;
     }
 
-    // Resilient fallback: if Gemini rejects googleMaps grounding (e.g. 400/403/404/422 due to model/key config),
-    // automatically retry once on this model with the standard vault-grounded Gemini request without `tools`.
-    if (activeGrounding.enableGoogleMaps && GROUNDING_RETRYABLE_STATUSES.has(upstream.status)) {
-      const remainingBeforeRetry = deadlineMs - Date.now();
-      if (remainingBeforeRetry >= 500) {
-        activeGrounding = { enableGoogleMaps: false };
-        try {
-          upstream = await sendGeminiRequest(candidateModel, activeGrounding, Math.max(500, remainingBeforeRetry));
-        } catch (error) {
-          const errorName = error instanceof Error && SAFE_ERROR_TOKEN_PATTERN.test(error.name)
-            ? error.name
-            : "unknown";
-          console.warn("[assistant] gemini_transport_error", {
-            model: candidateModel,
-            grounding: false,
-            errorName,
-          });
-          await options.onTelemetry?.({
-            model: candidateModel,
-            outcome: "transport_failure",
-            latencyMs: Date.now() - startedAt,
-          });
-          return { statusCode: 200, body: buildFallbackAssistantResponse(request) };
-        }
-        if (upstream.ok) {
-          break;
-        }
+    break;
+  }
+
+  // Resilient no-tools retry: if Google Maps grounding failed across the candidate chain, retry once
+  // without `tools` on the earliest viable model that rejected grounding (preferring 400/403/422 over 404).
+  const noToolsRetryModel = groundingFallbackModel ?? groundingFallback404Model;
+  if (upstream && !upstream.ok && initialGrounding.enableGoogleMaps && noToolsRetryModel) {
+    const remainingBeforeRetry = deadlineMs - Date.now();
+    if (remainingBeforeRetry >= 500) {
+      selectedModel = noToolsRetryModel;
+      activeGrounding = { enableGoogleMaps: false };
+      try {
+        upstream = await sendGeminiRequest(noToolsRetryModel, activeGrounding, Math.max(500, remainingBeforeRetry));
+      } catch (error) {
+        const errorName = error instanceof Error && SAFE_ERROR_TOKEN_PATTERN.test(error.name)
+          ? error.name
+          : "unknown";
+        console.warn("[assistant] gemini_transport_error", {
+          model: noToolsRetryModel,
+          grounding: false,
+          errorName,
+        });
+        await options.onTelemetry?.({
+          model: noToolsRetryModel,
+          outcome: "transport_failure",
+          latencyMs: Date.now() - startedAt,
+        });
+        return { statusCode: 200, body: buildFallbackAssistantResponse(request) };
+      }
+      if (!upstream.ok) {
         if (upstream.status >= 300 && upstream.status < 400) {
           await upstream.body?.cancel().catch(() => {});
           console.warn("[assistant] gemini_upstream_error", {
-            model: candidateModel,
+            model: noToolsRetryModel,
             status: upstream.status,
             grounding: false,
             errorCode: "REDIRECT",
@@ -1134,7 +1162,7 @@ export async function executeAssistantQuery(
         } else {
           const retryErrorCode = await readSafeGeminiErrorCode(upstream);
           console.warn("[assistant] gemini_upstream_error", {
-            model: candidateModel,
+            model: noToolsRetryModel,
             status: upstream.status,
             grounding: false,
             errorCode: retryErrorCode,
@@ -1142,8 +1170,6 @@ export async function executeAssistantQuery(
         }
       }
     }
-
-    break;
   }
 
   if (!upstream || !upstream.ok) {
