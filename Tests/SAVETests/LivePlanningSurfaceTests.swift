@@ -1120,6 +1120,150 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testMapPinsShowPhotosImmediatelyWithoutTapAtOverviewZoom() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let surfaceSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LiveInteractiveMapSurface.swift"),
+            encoding: .utf8
+        )
+        let artworkStart = try XCTUnwrap(surfaceSource.range(of: "private var artwork: some View"))
+        let artworkSlice = String(surfaceSource[artworkStart.lowerBound...])
+        let idxVisual = try XCTUnwrap(artworkSlice.range(of: "if let pinVisual {"))
+        let idxDetails = try XCTUnwrap(artworkSlice.range(of: "else if showsDetails {"))
+        XCTAssertLessThan(idxVisual.lowerBound, idxDetails.lowerBound, "publicVenue pins must show circular photo when pinVisual != nil even when showsDetails == false")
+
+        func makePinPhoto(top: UIColor, bottom: UIColor, badge: UIColor) -> UIImage {
+            let size = CGSize(width: 120, height: 120)
+            return UIGraphicsImageRenderer(size: size).image { ctx in
+                let cg = ctx.cgContext
+                let colors = [top.cgColor, bottom.cgColor] as CFArray
+                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                    cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+                }
+                badge.setFill()
+                cg.fillEllipse(in: CGRect(x: 24, y: 24, width: 72, height: 72))
+                UIColor.white.withAlphaComponent(0.35).setFill()
+                cg.fillEllipse(in: CGRect(x: 38, y: 34, width: 26, height: 26))
+            }
+        }
+
+        let now = Date()
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let futureExpiry = formatter.string(from: now.addingTimeInterval(3600))
+        let verifiedAt = formatter.string(from: now.addingTimeInterval(-60))
+
+        let photoA = try XCTUnwrap(URL(string: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Taipei_Cafe.jpg/320px-Taipei_Cafe.jpg"))
+        let photoB = try XCTUnwrap(URL(string: "https://scontent.cdninstagram.com/v/taipei-ramen-public.jpg"))
+        let photoC = try XCTUnwrap(URL(string: "https://scontent.cdninstagram.com/v/taipei-bar-public.jpg"))
+        let photoD = try XCTUnwrap(URL(string: "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Taipei_Park.jpg/320px-Taipei_Park.jpg"))
+
+        let imagesByURL: [URL: UIImage] = [
+            photoA: makePinPhoto(top: UIColor(red: 0.86, green: 0.52, blue: 0.28, alpha: 1), bottom: UIColor(red: 0.34, green: 0.16, blue: 0.10, alpha: 1), badge: UIColor(red: 0.98, green: 0.86, blue: 0.62, alpha: 1)),
+            photoB: makePinPhoto(top: UIColor(red: 0.78, green: 0.26, blue: 0.32, alpha: 1), bottom: UIColor(red: 0.28, green: 0.08, blue: 0.12, alpha: 1), badge: UIColor(red: 0.99, green: 0.78, blue: 0.44, alpha: 1)),
+            photoC: makePinPhoto(top: UIColor(red: 0.22, green: 0.34, blue: 0.56, alpha: 1), bottom: UIColor(red: 0.08, green: 0.12, blue: 0.24, alpha: 1), badge: UIColor(red: 0.94, green: 0.52, blue: 0.38, alpha: 1)),
+            photoD: makePinPhoto(top: UIColor(red: 0.24, green: 0.52, blue: 0.38, alpha: 1), bottom: UIColor(red: 0.10, green: 0.22, blue: 0.16, alpha: 1), badge: UIColor(red: 0.86, green: 0.92, blue: 0.70, alpha: 1)),
+        ]
+
+        var savedCafe = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8217-000000000001")!,
+            name: "興波咖啡 Simple Kaffa", address: "台北市中正區忠孝東路二段27號",
+            latitude: 25.0442, longitude: 121.5295, googlePlaceId: nil, category: .cafe,
+            status: .wantToGo, rating: nil, note: nil, sourceUrl: "https://example.com/simple-kaffa",
+            sourcePlatform: .other, coordinateSystem: .wgs84, sourceImageUrl: nil,
+            extractedDishes: nil, priceRange: nil, recommender: nil, googleRating: 4.7,
+            googlePriceLevel: nil, openingHours: nil, createdAt: now
+        )
+        savedCafe.businessPhotoUrls = [photoA.absoluteString]
+
+        var savedPark = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8217-000000000002")!,
+            name: "華山1914文創園區", address: "台北市中正區八德路一段1號",
+            latitude: 25.0440, longitude: 121.5465, googlePlaceId: nil, category: .attraction,
+            status: .visited, rating: nil, note: nil, sourceUrl: nil,
+            sourcePlatform: .other, coordinateSystem: .wgs84, sourceImageUrl: nil,
+            extractedDishes: nil, priceRange: nil, recommender: nil, googleRating: 4.6,
+            googlePriceLevel: nil, openingHours: nil, createdAt: now
+        )
+        savedPark.businessPhotoUrls = nil // hydrated via mapSafeOnly (Wikimedia)
+
+        let publicPlaceB = LivePublicDiscoveryPlace(
+            provider: "apple_maps", providerPlaceID: "apple-ramen-217",
+            name: "勝王拉麵", address: "台北市中山區林森北路306號",
+            latitude: 25.0555, longitude: 121.5255, coordinateSystem: "WGS84", category: "food"
+        )
+        let publicPostB = LivePublicDiscoveryPost(
+            id: "instagram:Ramen217", platform: "instagram",
+            sourceURL: "https://www.instagram.com/p/Ramen217/",
+            authorName: "RamenTW", authorHandle: "ramentw", title: "勝王拉麵必吃",
+            publishedAt: verifiedAt, verifiedAt: verifiedAt, visibility: "public",
+            locationEvidence: "reviewed_match",
+            cover: LivePublicDiscoveryCover(url: photoB.absoluteString, expiresAt: futureExpiry, permission: "public"),
+            place: publicPlaceB, highlightRank: 1, multiVenue: false, publishedOn: nil
+        )
+        let publicVenueB = LivePublicDiscoveryVenue(id: "apple_maps:apple-ramen-217", place: publicPlaceB, posts: [publicPostB, publicPostB])
+
+        let publicPlaceC = LivePublicDiscoveryPlace(
+            provider: "apple_maps", providerPlaceID: "apple-bar-217",
+            name: "Draft Land Taipei", address: "台北市大安區忠孝東路四段248巷2號",
+            latitude: 25.0355, longitude: 121.5525, coordinateSystem: "WGS84", category: "bar"
+        )
+        let publicPostC = LivePublicDiscoveryPost(
+            id: "threads:Draft217", platform: "threads",
+            sourceURL: "https://www.threads.com/@taipeibar/post/Draft217",
+            authorName: "TaipeiBar", authorHandle: "taipeibar", title: "Draft Land cocktails",
+            publishedAt: verifiedAt, verifiedAt: verifiedAt, visibility: "public",
+            locationEvidence: "reviewed_match",
+            cover: LivePublicDiscoveryCover(url: photoC.absoluteString, expiresAt: futureExpiry, permission: "public"),
+            place: publicPlaceC, highlightRank: 1, multiVenue: false, publishedOn: nil
+        )
+        let publicVenueC = LivePublicDiscoveryVenue(id: "apple_maps:apple-bar-217", place: publicPlaceC, posts: [publicPostC])
+
+        let pinA = try XCTUnwrap(LiveMapPlace.saved(savedCafe))
+        let pinD = try XCTUnwrap(LiveMapPlace.saved(savedPark))
+        let pinB = try XCTUnwrap(LiveMapPlace.discovery(publicVenueB))
+        let pinC = try XCTUnwrap(LiveMapPlace.discovery(publicVenueC))
+        let allPins = [pinA, pinD, pinB, pinC]
+        let allPublicVenues = [publicVenueB, publicVenueC]
+
+        let store = LiveMapPinImageStore(
+            remoteImageLoader: { url in imagesByURL[url] },
+            mapSafeHydrator: { place in place.id == savedPark.id ? [photoD] : [] },
+            lookAroundLoader: { _ in nil }
+        )
+        let coverMap = LiveInteractiveMapSurface.buildPublicCoverURLByPlaceID(pins: allPins, publicVenues: allPublicVenues, now: now)
+        await store.prefetch(pins: allPins, publicCoverURLs: coverMap)
+        XCTAssertEqual(allPins.compactMap { store.visual(for: $0) }.count, 4, "All 4 pins (2 saved + 2 publicVenue) must decode photos without tapping")
+
+        // Overview zoom (span = 0.036 > detailLabelMaxLatitudeDelta 0.015 -> showsDetails == false, activePinID == nil)
+        let taipeiOverview = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: 25.0450, longitude: 121.5390),
+            span: MKCoordinateSpan(latitudeDelta: 0.036, longitudeDelta: 0.036)
+        )
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowPinLabel(visibleSpan: taipeiOverview.span, isActive: false))
+
+        try await recordComponent("map-pins-photos-without-tap", fullBleed: true) {
+            LiveInteractiveMapSurface(
+                position: .constant(.region(taipeiOverview)),
+                pins: allPins,
+                routes: [],
+                activePinID: nil,
+                friends: [],
+                publicVenues: allPublicVenues,
+                heatZones: [],
+                ownerSubject: "component-fixture",
+                sessionGeneration: 0,
+                pinImageStore: store,
+                onSelect: { _ in XCTFail("Rendering must not tap any pin") },
+                onCameraSettled: { _, _ in }
+            )
+            .ignoresSafeArea()
+        }
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
         fullBleed: Bool = false,
@@ -1180,8 +1324,8 @@ final class LivePlanningSurfaceTests: XCTestCase {
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()
             // Yield to UIKit/SwiftUI so TextField and the lazy collection actually mount.
-            let settleDelay: UInt64 = name == "map-heat-zones"
-                ? 2_500_000_000
+            let settleDelay: UInt64 = ["map-heat-zones", "map-pins-photos-without-tap"].contains(name)
+                ? 2_200_000_000
                 : (["place-detail", "friends-map", "saved-grid-and-tab-order"].contains(name) ? 800_000_000 : 150_000_000)
             try await Task.sleep(nanoseconds: settleDelay)
             try await beforeCapture?()
