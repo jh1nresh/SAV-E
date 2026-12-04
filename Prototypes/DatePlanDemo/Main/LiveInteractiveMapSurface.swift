@@ -24,6 +24,7 @@ struct LiveInteractiveMapSurface: View {
     @State private var selectedFeature: MapFeature?
     @State private var cameraDistance: Double
     @State private var visibleSpan: MKCoordinateSpan
+    @State private var visibleRegion: MKCoordinateRegion?
     @State private var itemRequest: MKMapItemRequest?
     @State private var requestTask: Task<Void, Never>?
     @State private var revision = 0
@@ -32,6 +33,7 @@ struct LiveInteractiveMapSurface: View {
     @State private var isMounted = false
     @State private var pinGroupSelection: LiveExplorePinGroup?
     @State private var emptyResetEpoch = 0
+    @StateObject private var pinImageStore = LiveMapPinImageStore()
 
     private struct RenderablePinGroup: Identifiable {
         let group: LiveExplorePinGroup
@@ -65,6 +67,7 @@ struct LiveInteractiveMapSurface: View {
         _cameraDistance = State(initialValue: position.wrappedValue.camera?.distance ?? .infinity)
         _visibleSpan = State(initialValue: position.wrappedValue.region?.span
             ?? MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07))
+        _visibleRegion = State(initialValue: position.wrappedValue.region)
     }
 
     static let detailLabelMaxLatitudeDelta: CLLocationDegrees = 0.015
@@ -96,6 +99,17 @@ struct LiveInteractiveMapSurface: View {
         })
         let groups = LiveExplorePinGroup.group(pins, span: Self.clusteringSpan(for: visibleSpan))
             .map { RenderablePinGroup(group: $0, epoch: emptyResetEpoch) }
+        let singlePins = groups.compactMap { entry -> LiveMapPlace? in
+            guard entry.group.pins.count == 1 else { return nil }
+            let pin = entry.group.pins[0]
+            return publicByPinID[pin.id] == nil ? pin : nil
+        }
+        let viewportPrefetchPins = LiveMapPinImageStore.selectViewportPins(
+            from: singlePins,
+            visibleRegion: visibleRegion
+        )
+        let prefetchTaskID = "\(ownerSubject):\(sessionGeneration):"
+            + viewportPrefetchPins.map(\.id).joined(separator: "|")
         return Map(position: $position, interactionModes: .all, selection: $selectedFeature) {
             ForEach(groups) { entry in
                 let group = entry.group
@@ -107,6 +121,7 @@ struct LiveInteractiveMapSurface: View {
                         let pinActive = activePinID == pin.id
                         LiveInteractivePinButton(
                             pin: pin,
+                            pinVisual: pinImageStore.visual(for: pin),
                             showsDetails: Self.shouldShowPinLabel(visibleSpan: visibleSpan, isActive: pinActive),
                             isActive: pinActive,
                             isSaved: isSavedByOwner(pin),
@@ -130,15 +145,23 @@ struct LiveInteractiveMapSurface: View {
         .environment(\.colorScheme, .light)
         .mapFeatureSelectionDisabled { $0.kind != .pointOfInterest }
         .mapControls { MapCompass() }
+        .task(id: prefetchTaskID) {
+            guard sessionIsCurrent else { return }
+            await pinImageStore.prefetch(pins: viewportPrefetchPins)
+        }
         .onMapCameraChange(frequency: .onEnd) { context in
             guard isMounted else { return }
             cameraDistance = context.camera.distance
             visibleSpan = context.region.span
+            visibleRegion = context.region
             guard isInteractive, sessionIsCurrent else { return }
             onCameraSettled(context.camera, context.region)
         }
         .onChange(of: position) { _, next in
-            if let region = next.region { visibleSpan = region.span }
+            if let region = next.region {
+                visibleSpan = region.span
+                visibleRegion = region
+            }
         }
         .onChange(of: selectedFeature) { _, feature in
             if let feature { resolve(feature) }
@@ -155,8 +178,14 @@ struct LiveInteractiveMapSurface: View {
         .onChange(of: isInteractive) { _, enabled in
             if !enabled { invalidateInteraction() }
         }
-        .onChange(of: ownerSubject) { _, _ in invalidateInteraction() }
-        .onChange(of: sessionGeneration) { _, _ in invalidateInteraction() }
+        .onChange(of: ownerSubject) { _, _ in
+            invalidateInteraction()
+            pinImageStore.reset()
+        }
+        .onChange(of: sessionGeneration) { _, _ in
+            invalidateInteraction()
+            pinImageStore.reset()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { invalidateInteraction() }
         }
@@ -173,7 +202,11 @@ struct LiveInteractiveMapSurface: View {
             }
         }
         .onAppear { isMounted = true }
-        .onDisappear { isMounted = false; invalidateInteraction() }
+        .onDisappear {
+            isMounted = false
+            invalidateInteraction()
+            pinImageStore.cancelAll()
+        }
         .confirmationDialog(copy("Choose a place", "選擇地點"), isPresented: pinGroupPresented,
                             titleVisibility: .visible, presenting: pinGroupSelection) { group in
             ForEach(group.pins) { option in
@@ -358,6 +391,7 @@ struct LiveInteractiveMapSurface: View {
 @MainActor
 private struct LiveInteractivePinButton: View {
     let pin: LiveMapPlace
+    let pinVisual: LiveMapPinImageStore.LoadedPinVisual?
     let showsDetails: Bool
     let isActive: Bool
     let isSaved: Bool
@@ -424,15 +458,15 @@ private struct LiveInteractivePinButton: View {
             .accessibilityHidden(true)
     }
 
-    /// Plan 1 Apple MapKit legal photo pin (100% Google G6 compliant):
+    /// Plan 1 Apple MapKit legal photo pin (100% Google G6 compliant, prefetched at Map viewport level):
     /// 1) Verified non-Google business photo / hydrated AMap photo
-    /// 2) User's saved post/social cover (`sourceImageUrl`)
+    /// 2) User's saved post/social cover (`sourceImageUrl`, distinct rounded-square + `link` badge)
     /// 3) Native Apple `MKLookAroundSnapshotter` storefront thumbnail (non-Mainland)
     /// 4) Sleek `30×30pt` (`42×42pt` active) `#111111` monochrome category circle.
     private var smartPinCircle: some View {
         LiveMapPinPhoto(
-            place: pin.place,
-            coordinate: pin.coordinate,
+            category: pin.place.category,
+            visual: pinVisual,
             isActive: isActive,
             showsBookmarkBadge: showsOwnedBookmarkBadge,
             reduceMotion: reduceMotion,
