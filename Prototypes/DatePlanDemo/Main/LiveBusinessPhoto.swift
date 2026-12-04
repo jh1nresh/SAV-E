@@ -1482,11 +1482,24 @@ final class LiveMapPinImageStore: ObservableObject {
 
     @Published private(set) var loadedImages: [UUID: LoadedPinVisual] = [:]
 
+    private final class PinTaskBox {
+        let token: UUID
+        let task: Task<Void, Never>
+        var generation: Int
+        init(token: UUID, task: Task<Void, Never>, generation: Int) {
+            self.token = token
+            self.task = task
+            self.generation = generation
+        }
+    }
+
     private let thumbnailCache: NSCache<NSString, UIImage>
     private var postPreviewFlags: [String: Bool] = [:]
     private var remoteFailureExpiries: [String: Date] = [:]
-    private var inFlightPlaceIDs: Set<UUID> = []
-    private var pendingPinsByID: [UUID: LiveMapPlace] = [:]
+    private var inFlightTasks: [UUID: PinTaskBox] = [:]
+    private var activeFetchCount = 0
+    private var prefetchGeneration = 0
+    private var resetEpoch = 0
     private var nextVersion = 1
     private let maxPrefetchPins: Int
     private let maxConcurrent: Int
@@ -1578,83 +1591,111 @@ final class LiveMapPinImageStore: ObservableObject {
         return nil
     }
 
+    func cancelAll() {
+        prefetchGeneration &+= 1
+        for (_, box) in inFlightTasks {
+            box.task.cancel()
+        }
+        inFlightTasks.removeAll()
+    }
+
     func reset() {
+        resetEpoch &+= 1
+        cancelAll()
         loadedImages.removeAll()
         thumbnailCache.removeAllObjects()
         postPreviewFlags.removeAll()
         remoteFailureExpiries.removeAll()
-        inFlightPlaceIDs.removeAll()
-        pendingPinsByID.removeAll()
     }
 
     /// Prefetches thumbnails for up to `maxPrefetchPins` visible single pins with bounded concurrency
-    /// (`maxConcurrent`). Cancels cleanly when the caller's SwiftUI `.task(id:)` cancels on pan/zoom.
+    /// (`maxConcurrent`). Generation-owned per-pin tasks ensure a cancelled pan/zoom prefetch never
+    /// strands or skips a still-visible pin when a replacement prefetch starts immediately.
     func prefetch(pins: [LiveMapPlace]) async {
-        var seen = Set<UUID>()
-        let targets = pins.filter { seen.insert($0.place.id).inserted }.prefix(maxPrefetchPins)
-        guard !targets.isEmpty else { return }
+        prefetchGeneration &+= 1
+        let myGen = prefetchGeneration
+        let capturedResetEpoch = resetEpoch
 
-        var pending: [LiveMapPlace] = []
+        var seen = Set<UUID>()
+        let targets = Array(pins.filter { seen.insert($0.place.id).inserted }.prefix(maxPrefetchPins))
+        let targetIDs = Set(targets.map(\.place.id))
+
+        // Cancel tasks for pins that left the viewport, and purge any already-cancelled tasks.
+        for (id, box) in inFlightTasks {
+            if !targetIDs.contains(id) {
+                box.task.cancel()
+                inFlightTasks.removeValue(forKey: id)
+            } else if box.task.isCancelled {
+                inFlightTasks.removeValue(forKey: id)
+            }
+        }
+
+        guard !targets.isEmpty, !Task.isCancelled else { return }
+
+        var tasksToAwait: [Task<Void, Never>] = []
         for pin in targets {
             let placeID = pin.place.id
             if loadedImages[placeID] != nil { continue }
             let key = placeID.uuidString
             if let cached = thumbnailCache.object(forKey: key as NSString) {
-                publish(image: cached, isPostPreview: postPreviewFlags[key] ?? false, for: placeID)
+                publish(image: cached, isPostPreview: postPreviewFlags[key] ?? false, for: placeID, keepIDs: targetIDs)
                 continue
             }
             if case .bundled(let photo) = LiveMapPinPhotoSource.resolve(pin.place, apiBaseURL: apiBaseURL),
                let image = bundledImageLoader(photo) {
-                cacheAndPublish(image: image, isPostPreview: false, for: placeID)
+                cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: targetIDs)
                 continue
             }
-            if !inFlightPlaceIDs.contains(placeID) {
-                pending.append(pin)
+            if let existing = inFlightTasks[placeID], !existing.task.isCancelled {
+                // Claim ownership so an older cancelled prefetch cannot kill a still-visible pin.
+                existing.generation = myGen
+                tasksToAwait.append(existing.task)
+                continue
             }
-        }
 
-        guard !pending.isEmpty, !Task.isCancelled else { return }
-
-        let targetIDs = Set(targets.map(\.place.id))
-        let pendingIDs = pending.map(\.place.id)
-        for pin in pending {
-            pendingPinsByID[pin.place.id] = pin
-        }
-        defer {
-            for id in pendingIDs where !inFlightPlaceIDs.contains(id) {
-                pendingPinsByID.removeValue(forKey: id)
-            }
-        }
-
-        await withTaskGroup(of: Void.self) { group in
-            var index = 0
-            let initialBatch = min(maxConcurrent, pendingIDs.count)
-            for _ in 0..<initialBatch {
-                let placeID = pendingIDs[index]
-                index += 1
-                inFlightPlaceIDs.insert(placeID)
-                group.addTask {
-                    await self.loadAndPublish(placeID: placeID, keepIDs: targetIDs)
+            let taskToken = UUID()
+            let task = Task<Void, Never> { @MainActor [weak self] in
+                guard let self else { return }
+                while self.activeFetchCount >= self.maxConcurrent {
+                    do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
                 }
+                guard !Task.isCancelled, self.resetEpoch == capturedResetEpoch else { return }
+                self.activeFetchCount += 1
+                defer {
+                    self.activeFetchCount = max(0, self.activeFetchCount - 1)
+                    if self.inFlightTasks[placeID]?.token == taskToken {
+                        self.inFlightTasks.removeValue(forKey: placeID)
+                    }
+                }
+                await self.loadAndPublish(pin: pin, keepIDs: targetIDs, expectedResetEpoch: capturedResetEpoch)
             }
-            while await group.next() != nil {
-                guard !Task.isCancelled, index < pendingIDs.count else { continue }
-                let placeID = pendingIDs[index]
-                index += 1
-                inFlightPlaceIDs.insert(placeID)
-                group.addTask {
-                    await self.loadAndPublish(placeID: placeID, keepIDs: targetIDs)
+            let box = PinTaskBox(token: taskToken, task: task, generation: myGen)
+            inFlightTasks[placeID] = box
+            tasksToAwait.append(task)
+        }
+
+        guard !tasksToAwait.isEmpty else { return }
+
+        await withTaskCancellationHandler {
+            for task in tasksToAwait {
+                await task.value
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                // Only cancel tasks still owned by this generation; pins claimed by a newer
+                // viewport prefetch keep running cleanly without losing progress.
+                for (id, box) in self.inFlightTasks where box.generation == myGen {
+                    box.task.cancel()
+                    self.inFlightTasks.removeValue(forKey: id)
                 }
             }
         }
     }
 
-    private func loadAndPublish(placeID: UUID, keepIDs: Set<UUID>) async {
-        defer {
-            inFlightPlaceIDs.remove(placeID)
-            pendingPinsByID.removeValue(forKey: placeID)
-        }
-        guard !Task.isCancelled, let pin = pendingPinsByID[placeID] else { return }
+    private func loadAndPublish(pin: LiveMapPlace, keepIDs: Set<UUID>, expectedResetEpoch: Int) async {
+        let placeID = pin.place.id
+        guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
 
         let place = pin.place
         let isMainland = place.hasValidCoordinate
@@ -1672,7 +1713,7 @@ final class LiveMapPinImageStore: ObservableObject {
             }
         case .verifiedBusiness(let url):
             if let image = await loadRemoteIfNotRecentlyFailed(url) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
                 cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
                 return
             }
@@ -1680,20 +1721,20 @@ final class LiveMapPinImageStore: ObservableObject {
             break
         }
 
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
 
         // Tier 1c: Mainland China AMap hydration (strictly non-Google, non-proxy).
         if isMainland {
             let hydratedURLs = await amapHydrator(place)
                 .filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0, apiBaseURL: apiBaseURL) }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
             for url in hydratedURLs {
                 if let image = await loadRemoteIfNotRecentlyFailed(url) {
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
                     cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
                     return
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
             }
         }
 
@@ -1703,17 +1744,17 @@ final class LiveMapPinImageStore: ObservableObject {
            let sourceURL = URL(string: rawSource),
            LiveMapPinPhotoSource.isMapKitSafeRemoteURL(sourceURL, apiBaseURL: apiBaseURL) {
             if let image = await loadRemoteIfNotRecentlyFailed(sourceURL) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
                 cacheAndPublish(image: image, isPostPreview: true, for: placeID, keepIDs: keepIDs)
                 return
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
         }
 
         // Tier 3: Native Apple MapKit Look Around thumbnail for non-Mainland coordinates.
         if LiveMapPinPhotoSource.isLookAroundEligible(place) {
             if let image = await lookAroundLoader(pin.coordinate) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, resetEpoch == expectedResetEpoch else { return }
                 cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
                 return
             }
@@ -1804,6 +1845,11 @@ final class LiveMapPinImageStore: ObservableObject {
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
                   data.count <= maximumDownloadBytes else { return nil }
+            let finalURLAllowed: Bool = await MainActor.run {
+                guard let finalURL = http.url else { return true }
+                return LiveMapPinPhotoSource.isMapKitSafeRemoteURL(finalURL)
+            }
+            guard !Task.isCancelled, finalURLAllowed else { return nil }
             return await Task.detached(priority: .utility) {
                 decodeThumbnail(from: data)
             }.value

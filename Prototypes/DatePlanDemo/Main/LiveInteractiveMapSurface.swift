@@ -202,7 +202,11 @@ struct LiveInteractiveMapSurface: View {
             }
         }
         .onAppear { isMounted = true }
-        .onDisappear { isMounted = false; invalidateInteraction() }
+        .onDisappear {
+            isMounted = false
+            invalidateInteraction()
+            pinImageStore.cancelAll()
+        }
         .confirmationDialog(copy("Choose a place", "選擇地點"), isPresented: pinGroupPresented,
                             titleVisibility: .visible, presenting: pinGroupSelection) { group in
             ForEach(group.pins) { option in

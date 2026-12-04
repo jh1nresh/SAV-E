@@ -857,6 +857,52 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
         XCTAssertLessThanOrEqual(peakConcurrent, 4, "Pin thumbnail concurrency must stay bounded at <= 4")
     }
 
+    func testMapPinImageStoreNeverDropsStillVisiblePinAcrossRapidCancelAndReplacementPrefetch() async throws {
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10)).image { ctx in
+            UIColor.orange.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+        }
+        let sharedURL = "https://store.is.autonavi.com/showpic/still-visible.jpg"
+        let offscreenURL = "https://store.is.autonavi.com/showpic/panned-away.jpg"
+
+        var placeA = fixture(id: UUID(), photos: [sharedURL])
+        placeA.latitude = 25.0330; placeA.longitude = 121.5654
+        let pinA = try XCTUnwrap(LiveMapPlace.saved(placeA))
+
+        var placeB = fixture(id: UUID(), photos: [offscreenURL])
+        placeB.latitude = 25.0390; placeB.longitude = 121.5690
+        let pinB = try XCTUnwrap(LiveMapPlace.saved(placeB))
+
+        let store = LiveMapPinImageStore(
+            remoteImageLoader: { url in
+                do {
+                    try await Task.sleep(for: .milliseconds(60))
+                } catch {
+                    return nil
+                }
+                return url.absoluteString == sharedURL ? img : img
+            }
+        )
+
+        // Start initial viewport prefetch with [pinA, pinB], cancel it mid-flight (simulating pan/zoom),
+        // and immediately start a replacement prefetch keeping [pinA] visible.
+        let first = Task { @MainActor in
+            await store.prefetch(pins: [pinA, pinB])
+        }
+        try await Task.sleep(for: .milliseconds(15))
+        first.cancel()
+        let second = Task { @MainActor in
+            await store.prefetch(pins: [pinA])
+        }
+        await first.value
+        await second.value
+
+        let loadedA = try XCTUnwrap(store.loadedImages[pinA.place.id],
+                                    "Still-visible pin must never be stranded when prior viewport prefetch is cancelled")
+        XCTAssertTrue(loadedA.image === img)
+        XCTAssertFalse(loadedA.isPostPreview)
+    }
+
     private func catalogRow() -> LiveBundledBusinessPhoto {
         LiveBundledBusinessPhoto(id: "poi/node/123", name: "Redacted Business", point: [121.54, 25.03],
                                  file: "fixture.jpg", alt: "Fixture", credit: "Fixture attribution",
