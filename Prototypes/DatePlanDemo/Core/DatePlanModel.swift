@@ -1,4 +1,3 @@
-#if !SAVVY_MAIN_APP || (DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW)
 import Foundation
 import Observation
 
@@ -167,4 +166,3 @@ final class DatePlanStore {
     }
 }
 
-#endif

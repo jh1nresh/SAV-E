@@ -237,20 +237,6 @@ final class SaveCollaborativeListTests: XCTestCase {
         XCTAssertFalse(mark.contains("accessibilityHidden(true)"))
         XCTAssertFalse(mark.contains(".font(.system(size: 6, weight: .semibold))"))
         XCTAssertFalse(mark.contains("ForEach("))
-
-        let stamp = try source(at: "SAV-E/Legacy/Views/TileTown/SaveKraftStamp.swift")
-        XCTAssertTrue(stamp.contains("GooglePlacesPhotoSourceMark(style: .footer)"))
-        XCTAssertTrue(stamp.contains("displaysGooglePhoto("))
-        XCTAssertTrue(stamp.contains("gapAbove"))
-        XCTAssertFalse(stamp.contains("homeStacked"))
-        XCTAssertFalse(stamp.contains("displaysStackedGooglePhoto"))
-        XCTAssertFalse(stamp.contains("GoogleMapsAttributionLogo"))
-        XCTAssertFalse(stamp.contains(".font(.system(size: 6, weight: .semibold))"))
-
-        let home = try source(at: "SAV-E/Legacy/Views/Home/SaveDoodleHomeView.swift")
-        XCTAssertTrue(home.contains("SaveDoodleSticker("))
-        XCTAssertFalse(home.contains("CachedImageView("), "Current Home uses illustrations, not photo thumbnails")
-        XCTAssertFalse(home.contains("SaveTileTownPeekCard("))
     }
 
     @MainActor
@@ -335,20 +321,13 @@ final class SaveCollaborativeListTests: XCTestCase {
             URL(string: "https://example.com/own.jpg")
         ))
 
-        let drawer = try source(at: "SAV-E/Legacy/Views/Drawer/Components/SaveSearchResultsComponent.swift")
+        let drawer = try source(at: "SAV-E/Views/Drawer/Components/SaveSearchResultsComponent.swift")
         XCTAssertTrue(drawer.contains("GooglePlacesPhotoSourceMark(style: .footer)"))
         XCTAssertTrue(drawer.contains("displaysGooglePhoto("))
         XCTAssertTrue(drawer.contains("availableWidth: rowWidth"))
         XCTAssertFalse(drawer.contains("availableWidth: 52"))
         XCTAssertFalse(drawer.contains("homeStacked"))
 
-        let trip = try source(at: "SAV-E/Legacy/Views/Trips/TripPackViews.swift")
-        XCTAssertTrue(trip.contains("GooglePlacesPhotoSourceMark(style: .footer)"))
-        XCTAssertTrue(trip.contains("displaysGooglePhoto("))
-        XCTAssertTrue(trip.contains("availableWidth: rowWidth"))
-        XCTAssertFalse(trip.contains("availableWidth: 70"))
-        XCTAssertFalse(trip.contains("homeStacked"))
-        XCTAssertTrue(trip.contains("struct TripStopRow: View"))
         let supabasePersist = try source(at: "SAV-E/Services/SupabaseService.swift")
         XCTAssertTrue(supabasePersist.contains("private struct TripStopPersistRow: Codable"))
         XCTAssertFalse(
@@ -356,81 +335,19 @@ final class SaveCollaborativeListTests: XCTestCase {
             "Persist DTO must not reuse the TripStopRow view name"
         )
 
-        let origin = try source(at: "SAV-E/Legacy/Views/Origin/SaveOriginView.swift")
-        XCTAssertTrue(origin.contains("GooglePlacesPhotoSourceMark(style: .footer)"))
-        XCTAssertTrue(origin.contains("displaysGooglePhoto("))
-        XCTAssertTrue(origin.contains("struct SaveOriginFoodCard"))
-        XCTAssertFalse(origin.contains("homeStacked"))
-
-        let atlas = try source(at: "SAV-E/Legacy/Views/Atlas/SaveAtlasProductionBridge.swift")
-        // Was GooglePlacesPhotoSourceMark(style: .homeStacked) on 56pt.
-        // HoP G6: no mark View on the map callout. Metrics.mapSafePhotoURL stays.
-        XCTAssertFalse(atlas.contains("GooglePlacesPhotoSourceMark("))
-        XCTAssertFalse(atlas.contains("style: .footer"))
-        XCTAssertFalse(atlas.contains("style: .homeStacked"))
-        XCTAssertFalse(atlas.contains("displaysGooglePhoto("))
-        XCTAssertFalse(atlas.contains("displaysStackedGooglePhoto"))
-        XCTAssertFalse(atlas.contains("homeStacked"))
-        XCTAssertTrue(atlas.contains("GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL"))
-        XCTAssertTrue(atlas.contains("place.businessPhotoURLStrings.first"))
-        XCTAssertTrue(atlas.contains("map.place.thumb.fallback"))
-        XCTAssertTrue(atlas.contains("map.place.thumb.own"))
-        XCTAssertTrue(atlas.contains("AtlasPalette.coral"))
-        XCTAssertTrue(atlas.contains("map.place.card"))
-        XCTAssertTrue(atlas.contains("callout"))
-        XCTAssertFalse(atlas.contains("PlaceMapPin("))
-
-        let postcard = try source(at: "SAV-E/Legacy/Views/Drawer/AIDrawerView.swift")
+        let postcard = try source(at: "SAV-E/Views/Drawer/AIDrawerView.swift")
         XCTAssertTrue(postcard.contains("struct SavedPostcardPhoto"))
         XCTAssertTrue(postcard.contains("GooglePlacesPhotoSourceMark(style: .footer)"))
         XCTAssertTrue(postcard.contains("displaysGooglePhoto("))
         XCTAssertTrue(postcard.contains("availableWidth: 104"))
         XCTAssertTrue(postcard.contains("detailPlace.businessPhotoURLStrings"))
 
-        let carousel = try source(at: "SAV-E/Legacy/Views/Map/PlaceBottomSheet.swift")
+        let carousel = try source(at: "SAV-E/Views/Detail/PlaceDetailComponents.swift")
         XCTAssertTrue(
             carousel.contains("GooglePlacesPhotoAttributionBar"),
             "Detail (off the map) still marks Google photos"
         )
         XCTAssertTrue(carousel.contains("place.photo.attribution.row"))
-    }
-
-    @MainActor
-    func testHomeThumbnailViewsAnnounceGoogleMapsPhoto() throws {
-        let google = try XCTUnwrap(URL(
-            string: "https://maps.googleapis.com/maps/api/place/photo?maxwidth=900&photo_reference=view-test"
-        ))
-        let own = try XCTUnwrap(URL(string: "https://example.com/own-view-test.jpg"))
-        let fixture = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { context in
-            UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
-        }
-        CachedImageStore.shared.store(fixture, for: google)
-        CachedImageStore.shared.store(fixture, for: own)
-
-        let english = hostedTexts(
-            language: .english,
-            google: google,
-            own: own
-        )
-        XCTAssertTrue(
-            english.contains(where: { $0.contains("Photo: Google Maps") }),
-            "Rendered 52pt Google stamp must expose a VoiceOver Google Maps label. saw=\(english)"
-        )
-        XCTAssertTrue(
-            english.contains(where: { $0.contains("Map Stamp, Harbor Oven") }),
-            "Rendered stamp must keep Map Stamp language. saw=\(english)"
-        )
-        XCTAssertFalse(
-            english.contains(where: { $0.contains("Own shot") && $0.contains("Photo: Google Maps") }),
-            "Own photo must stay unlabeled. saw=\(english)"
-        )
-
-        let chinese = hostedTexts(language: .traditionalChinese, google: google, own: own)
-        XCTAssertTrue(
-            chinese.contains(where: { $0.contains("照片來源：Google Maps") }),
-            "zh-Hant VoiceOver must say 照片來源：Google Maps. saw=\(chinese)"
-        )
     }
 
     @MainActor
@@ -450,27 +367,6 @@ final class SaveCollaborativeListTests: XCTestCase {
             GooglePlacesPhotoSourceMarkMetrics.displaysGooglePhoto(google, availableWidth: 52, dynamicType: .large)
         )
 
-        let home = try source(at: "SAV-E/Legacy/Views/Home/SaveDoodleHomeView.swift")
-        XCTAssertTrue(home.contains("SaveDoodleSticker("))
-        XCTAssertFalse(home.contains("CachedImageView("), "Current Home uses illustrations, not photo thumbnails")
-        XCTAssertFalse(home.contains("SaveTileTownPeekCard("))
-
-        let stamp = try source(at: "SAV-E/Legacy/Views/TileTown/SaveKraftStamp.swift")
-        XCTAssertTrue(stamp.contains("displaysGooglePhoto("))
-        XCTAssertTrue(stamp.contains("style: .footer"))
-        XCTAssertTrue(stamp.contains("max(size.face, GooglePlacesPhotoSourceMarkMetrics.markWidth"))
-        XCTAssertFalse(stamp.contains("displaysStackedGooglePhoto("))
-        XCTAssertFalse(stamp.contains("style: .homeStacked"))
-
-        let recent = hostedTexts(
-            of: SaveKraftStamp(title: "Harbor Oven", face: .photo(google), size: .recent)
-                .environment(\.dynamicTypeSize, .large)
-        )
-        XCTAssertTrue(
-            recent.contains(where: { $0.contains("Photo: Google Maps") }),
-            "Recent production stamp grows tileWidth to the live mark width. saw=\(recent)"
-        )
-
         let drawer = hostedTexts(
             of: SaveSearchResultsComponent(response: drawerResponse(photoURL: google, title: "Harbor Oven"))
                 .frame(width: 320)
@@ -480,99 +376,8 @@ final class SaveCollaborativeListTests: XCTestCase {
             "Drawer production row must call displaysGooglePhoto with row width. saw=\(drawer)"
         )
 
-        let trip = hostedTexts(
-            of: TripStopRow(
-                stop: TripStop(
-                    id: UUID(),
-                    placeId: UUID(),
-                    placeName: "Harbor Oven",
-                    day: 1,
-                    orderIndex: 0,
-                    startTime: "10:00 AM",
-                    duration: 60,
-                    note: "Cafe stop"
-                ),
-                place: photoPlace(name: "Harbor Oven", photoURL: google),
-                position: 1,
-                isLast: true,
-                canMoveEarlier: false,
-                canMoveLater: false,
-                onEdit: {},
-                onMoveEarlier: {},
-                onMoveLater: {}
-            )
-            .frame(width: 320)
-        )
-        XCTAssertTrue(
-            trip.contains(where: { $0.contains("Photo: Google Maps") }),
-            "Trip production row must call displaysGooglePhoto with row width. saw=\(trip)"
-        )
-
-        let origin = hostedTexts(
-            of: SaveOriginFoodCard(place: photoPlace(name: "Harbor Oven", photoURL: google))
-                .frame(width: 320)
-        )
-        XCTAssertTrue(
-            origin.contains(where: { $0.contains("Photo: Google Maps") }),
-            "Origin production card must call displaysGooglePhoto with container width. saw=\(origin)"
-        )
-
-        let atlasGooglePlace = photoPlace(name: "Harbor Oven", photoURL: google)
-        XCTAssertNil(
-            GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(
-                atlasGooglePlace.businessPhotoURLStrings.first.flatMap(URL.init(string:))
-            ),
-            "map.place.card photoURL uses mapSafePhotoURL; a Google Places URL must become nil"
-        )
-        let atlasGoogle = hostedTexts(
-            of: SaveAtlasLivePlaceCard(
-                place: atlasGooglePlace,
-                onClose: {},
-                onOpen: {},
-                onOpenAssistant: {},
-                onPlanAround: {}
-            )
-            .frame(width: 372, height: 180)
-        )
-        XCTAssertFalse(
-            atlasGoogle.contains(where: { $0.contains("Photo: Google Maps") }),
-            "map.place.card must not show a Google photo or mark. saw=\(atlasGoogle)"
-        )
-        XCTAssertTrue(
-            atlasGoogle.contains(where: { $0.contains("map.place.thumb.fallback") }),
-            "Google URL on map.place.card must render coral/fallback, not a Google image. saw=\(atlasGoogle)"
-        )
-        XCTAssertFalse(
-            atlasGoogle.contains(where: { $0.contains("map.place.thumb.own") }),
-            "Google URL must not take the own-photo thumb path. saw=\(atlasGoogle)"
-        )
         XCTAssertNil(GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(google))
-
-        let atlasOwnPlace = photoPlace(name: "Own shot", photoURL: own)
-        XCTAssertEqual(
-            GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(
-                atlasOwnPlace.businessPhotoURLStrings.first.flatMap(URL.init(string:))
-            ),
-            own
-        )
-        let atlasOwn = hostedTexts(
-            of: SaveAtlasLivePlaceCard(
-                place: atlasOwnPlace,
-                onClose: {},
-                onOpen: {},
-                onOpenAssistant: {},
-                onPlanAround: {}
-            )
-            .frame(width: 372, height: 180)
-        )
-        XCTAssertFalse(
-            atlasOwn.contains(where: { $0.contains("Photo: Google Maps") }),
-            "Own photo on the map card stays unmarked. saw=\(atlasOwn)"
-        )
-        XCTAssertTrue(
-            atlasOwn.contains(where: { $0.contains("map.place.thumb.own") }),
-            "Own/friend photo may sit on the map card. saw=\(atlasOwn)"
-        )
+        XCTAssertEqual(GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(own), own)
 
         let postcardGoogle = hostedTexts(
             of: SavedPostcardPhoto(imageURLs: [google.absoluteString], isSearching: false)
@@ -1050,7 +855,7 @@ final class SaveCollaborativeListTests: XCTestCase {
     }
 
     func testCompactAttributionRowIsAHittableButton() throws {
-        let sheet = try source(at: "SAV-E/Legacy/Views/Map/PlaceBottomSheet.swift")
+        let sheet = try source(at: "SAV-E/Views/Detail/PlaceDetailComponents.swift")
         let uiTest = try source(at: "Tests/SAVEUITests/SAVEGooglePhotoAttributionTests.swift")
         let evidence = try source(at: "SAV-E/Testing/GooglePlacesPhotoAttributionEvidenceView.swift")
 
@@ -1142,12 +947,9 @@ final class SaveCollaborativeListTests: XCTestCase {
         )
         XCTAssertFalse(evidence.contains("SaveTileTownPeekCard("))
         XCTAssertTrue(evidence.contains("this is not a Home screenshot"))
-        XCTAssertTrue(evidence.contains("SaveKraftStamp("))
-        XCTAssertTrue(evidence.contains("size: .recent"))
         XCTAssertTrue(evidence.contains("evidence.homeThumbs"))
         XCTAssertTrue(evidence.contains("case atlasThumbs"))
         XCTAssertTrue(evidence.contains("case layoutXSmall"))
-        XCTAssertTrue(evidence.contains("SaveAtlasLivePlaceCard("))
         XCTAssertTrue(evidence.contains("evidence.atlasThumbs"))
         XCTAssertTrue(evidence.contains("dynamicTypeSize(.xSmall)"))
         XCTAssertTrue(uiTest.contains("map.place.thumb.fallback"))
@@ -1645,63 +1447,6 @@ final class SaveCollaborativeListTests: XCTestCase {
         var texts: [String] = []
         while Date() < deadline {
             texts = collectAccessibilityStrings(from: host.view, seen: NSHashTable<NSObject>.weakObjects())
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
-        }
-        window.isHidden = true
-        defaults.removePersistentDomain(forName: suite)
-        return texts
-    }
-
-    @MainActor
-    private func hostedTexts(language: AppLanguage, google: URL, own: URL) -> [String] {
-        let suite = "save.home.thumb.\(language.rawValue).\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.set(language.rawValue, forKey: "save.appLanguage")
-        let settings = AppLanguageSettings(userDefaults: defaults)
-        let root = VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 16) {
-                SaveKraftStamp(
-                    title: "Harbor Oven",
-                    face: .photo(google),
-                    size: .recent,
-                    accessibilityIdentifier: "test.recent.google"
-                )
-                SaveKraftStamp(
-                    title: "Own shot",
-                    face: .photo(own),
-                    size: .recent,
-                    accessibilityIdentifier: "test.recent.own"
-                )
-            }
-        }
-        .environment(\.appLanguageSettings, settings)
-        .frame(width: 320, height: 360)
-
-        let host = UIHostingController(rootView: root)
-        let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window = UIWindow(windowScene: scene)
-            window.frame = CGRect(x: 0, y: 0, width: 320, height: 360)
-        } else {
-            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 360))
-        }
-        window.rootViewController = host
-        window.isHidden = false
-        window.makeKeyAndVisible()
-        host.view.frame = window.bounds
-        host.beginAppearanceTransition(true, animated: false)
-        host.endAppearanceTransition()
-        host.view.setNeedsLayout()
-        host.view.layoutIfNeeded()
-
-        let deadline = Date().addingTimeInterval(1)
-        var texts: [String] = []
-        let expected = language.localized(english: "Photo: Google Maps", traditionalChinese: "照片來源：Google Maps")
-        while Date() < deadline {
-            texts = collectAccessibilityStrings(from: host.view, seen: NSHashTable<NSObject>.weakObjects())
-            if texts.contains(where: { $0.contains(expected) }) { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()

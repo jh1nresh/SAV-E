@@ -219,8 +219,8 @@ struct GooglePlacesPhotoAttributionEvidenceView: View {
                     .foregroundColor(.saveInk)
                     .accessibilityIdentifier("evidence.mapPins")
                 HStack(spacing: 24) {
-                    PlaceMapPin(place: Self.evidencePlace, isSelected: false) {}
-                    PlaceMapPin(place: Self.evidencePlace, isSelected: true) {}
+                    Image(systemName: "mappin.circle.fill").font(.title)
+                    Image(systemName: "mappin.circle.fill").font(.largeTitle)
                 }
                 .frame(maxWidth: .infinity, minHeight: 80)
                 .padding(16)
@@ -313,26 +313,6 @@ struct GooglePlacesPhotoAttributionEvidenceView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundColor(.saveInk)
                 .accessibilityIdentifier(identifier)
-            HStack(alignment: .top, spacing: 16) {
-                SaveKraftStamp(
-                    title: "Harbor Oven",
-                    face: .photo(Self.googleThumbURL),
-                    size: .recent,
-                    accessibilityIdentifier: "evidence.homeThumbs.recentGoogle"
-                )
-                SaveKraftStamp(
-                    title: "Own shot",
-                    face: .photo(Self.ownThumbURL),
-                    size: .recent,
-                    accessibilityIdentifier: "evidence.homeThumbs.recentOwn"
-                )
-                SaveKraftStamp(
-                    title: "Friend shot",
-                    face: .photo(Self.friendThumbURL),
-                    size: .recent,
-                    accessibilityIdentifier: "evidence.homeThumbs.recentFriend"
-                )
-            }
         }
         .onAppear(perform: seedPhotoFixtures)
     }
@@ -358,112 +338,28 @@ struct GooglePlacesPhotoAttributionEvidenceView: View {
 
     private var tripStopContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Trip stop paper card. Single-line Google Maps footer under the row.")
+            Text("Retired legacy TripStopRow.")
                 .font(.caption.weight(.semibold))
                 .foregroundColor(.saveInk)
                 .accessibilityIdentifier("evidence.tripStop")
-            Text("Trip · Google")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.saveCocoa)
-                .accessibilityIdentifier("evidence.trip.google")
-            TripStopRow(
-                stop: Self.tripStop(id: Self.tripGoogleStopID, name: "Harbor Oven"),
-                place: Self.originPlace(id: Self.tripGooglePlaceID, name: "Harbor Oven", photoURL: Self.googleThumbURL),
-                position: 1,
-                isLast: false,
-                canMoveEarlier: false,
-                canMoveLater: true,
-                onEdit: {},
-                onMoveEarlier: {},
-                onMoveLater: {}
-            )
-            Text("Trip · own")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.saveCocoa)
-                .accessibilityIdentifier("evidence.trip.own")
-            TripStopRow(
-                stop: Self.tripStop(id: Self.tripOwnStopID, name: "Own shot"),
-                place: Self.originPlace(id: Self.tripOwnPlaceID, name: "Own shot", photoURL: Self.ownThumbURL),
-                position: 2,
-                isLast: true,
-                canMoveEarlier: true,
-                canMoveLater: false,
-                onEdit: {},
-                onMoveEarlier: {},
-                onMoveLater: {}
-            )
         }
     }
 
     private var originFoodContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Origin food card. Single-line Google Maps footer under the photo.")
+            Text("Retired legacy SaveOriginFoodCard.")
                 .font(.caption.weight(.semibold))
                 .foregroundColor(.saveInk)
                 .accessibilityIdentifier("evidence.originFood")
-            Text("Origin · Google")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.saveCocoa)
-                .accessibilityIdentifier("evidence.origin.google")
-            SaveOriginFoodCard(
-                place: Self.originPlace(
-                    id: Self.originGooglePlaceID,
-                    name: "Harbor Oven",
-                    photoURL: Self.googleThumbURL
-                )
-            )
-            Text("Origin · own")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.saveCocoa)
-                .accessibilityIdentifier("evidence.origin.own")
-            SaveOriginFoodCard(
-                place: Self.originPlace(
-                    id: Self.originOwnPlaceID,
-                    name: "Own shot",
-                    photoURL: Self.ownThumbURL
-                )
-            )
         }
     }
 
     private var atlasThumbsContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Atlas map.place.card is a MapView callout (G6): own/friend photo or coral, never Google.")
+            Text("Retired legacy SaveAtlasLivePlaceCard.")
                 .font(.caption.weight(.semibold))
                 .foregroundColor(.saveInk)
                 .accessibilityIdentifier("evidence.atlasThumbs")
-            Text("Atlas · Google")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.saveCocoa)
-                .accessibilityIdentifier("evidence.atlas.google")
-            SaveAtlasLivePlaceCard(
-                place: Self.originPlace(
-                    id: Self.atlasGooglePlaceID,
-                    name: "Harbor Oven",
-                    photoURL: Self.googleThumbURL
-                ),
-                onClose: {},
-                onOpen: {},
-                onOpenAssistant: {},
-                onPlanAround: {}
-            )
-            .frame(width: 372, height: 180)
-            Text("Atlas · own")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.saveCocoa)
-                .accessibilityIdentifier("evidence.atlas.own")
-            SaveAtlasLivePlaceCard(
-                place: Self.originPlace(
-                    id: Self.atlasOwnPlaceID,
-                    name: "Own shot",
-                    photoURL: Self.ownThumbURL
-                ),
-                onClose: {},
-                onOpen: {},
-                onOpenAssistant: {},
-                onPlanAround: {}
-            )
-            .frame(width: 372, height: 180)
         }
     }
 

@@ -1,4 +1,4 @@
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if SAVVY_MAIN_APP
 import Foundation
 import MapKit
 

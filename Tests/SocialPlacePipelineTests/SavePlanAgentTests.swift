@@ -80,104 +80,6 @@ final class SavePlanAgentTests: XCTestCase {
             savedPlaces: places, candidates: [], anchorID: nil, language: .traditionalChinese)
     }
 
-    func testOfflineFixturePlansAroundCoordinateOnlyStamp() throws {
-        let anchor = place("Quarter Sheets Pizza Club", area: "", category: .food)
-        let conversation = SavePlanConversation()
-        conversation.stage(place: anchor, addingToTrip: false, language: .english)
-        let result = try SavePlanAgent.reviewFixture(
-            query: conversation.input + " 1 day balanced; no time constraints", history: [],
-            request: nil, draft: nil, savedPlaces: [anchor], anchorID: anchor.id, language: .english)
-        XCTAssertEqual(try XCTUnwrap(result.draft).placeIds, [anchor.id.uuidString])
-    }
-
-    func testConfirmedCanvasIdentitySurvivesUntouchedDayFollowUp() throws {
-        let a = place("Museum"), b = place("Garden"), confirmed = place("New Cafe", category: .cafe)
-        let candidate = SaveMapCandidate(id: "new-cafe", title: confirmed.name, subtitle: "Taipei",
-                                        latitude: confirmed.latitude, longitude: confirmed.longitude, category: .cafe)
-        var action = decision([[a], [b]])
-        action.changedDays?[0].stops[0].ref = "c:" + candidate.id
-        let first = try validate(action, places: [a, b], candidates: [candidate])
-        let original = try XCTUnwrap(first.draft)
-        let conversation = SavePlanConversation()
-        conversation.draft = original
-        var canvas = TripCanvasDraft(days: original.itineraryDays)
-        canvas.confirmExternalStop(original.itineraryDays[0].stops[0].id, as: confirmed)
-        conversation.updateDraftDays(canvas.visibleDays, replacing: original, availablePlaces: [a, b, confirmed], language: .english)
-        let edited = try XCTUnwrap(conversation.draft)
-        XCTAssertEqual(edited.itineraryDays[0].stops[0].placeState, .confirmedMapStamp)
-        XCTAssertTrue(edited.placeIds.contains(confirmed.id.uuidString))
-        var followUp = decision([[a], [b]])
-        followUp.changedDays?.removeFirst()
-        followUp.changedDays?[0].stops[0].duration = 45
-        let result = try validate(followUp, places: [a, b, confirmed],
-                                  previous: .init(message: first.message, request: first.request, draft: edited))
-        XCTAssertEqual(result.draft?.itineraryDays[0], edited.itineraryDays[0])
-        conversation.startNewPlan()
-        conversation.updateDraftDays(canvas.visibleDays, replacing: edited, availablePlaces: [a, b, confirmed], language: .english)
-        XCTAssertNil(conversation.draft, "A late callback cannot restore a discarded draft.")
-    }
-
-    func testManualCanvasEditsBecomeTheConversationDraft() throws {
-        let a = place("Museum"), b = place("Garden"), c = place("Gallery")
-        let original = try XCTUnwrap(validate(decision([[a, b, c]]), places: [a, b, c]).draft)
-        let conversation = SavePlanConversation()
-        conversation.draft = original
-        var canvas = TripCanvasDraft(days: original.itineraryDays)
-        canvas.moveStopEarlier(original.itineraryDays[0].stops[1].id)
-        canvas.skipStop(original.itineraryDays[0].stops[2].id)
-        conversation.updateDraftDays(canvas.visibleDays, replacing: original, availablePlaces: [a, b, c], language: .english)
-        XCTAssertEqual(conversation.draft?.itineraryDays.flatMap(\.stops), canvas.visibleDays.flatMap(\.stops))
-        XCTAssertEqual(conversation.draft?.placeIds, [b.id.uuidString, a.id.uuidString])
-    }
-
-    func testCanvasLunchRemovalRecomputesDayAndOverallHealth() throws {
-        let museum = place("Museum"), lunch = place("Lunch", category: .food)
-        let first = try validate(decision([[museum, lunch]]), places: [museum, lunch])
-        let source = try XCTUnwrap(first.draft)
-        XCTAssertFalse(source.itineraryDays[0].health?.gaps.contains { $0.type == .missingLunch } ?? true)
-        let conversation = SavePlanConversation()
-        conversation.draft = source
-        conversation.agentRequest = first.request
-        var canvas = TripCanvasDraft(days: source.itineraryDays)
-        canvas.skipStop(source.itineraryDays[0].stops[1].id)
-        conversation.updateDraftDays(canvas.visibleDays, replacing: source, availablePlaces: [museum, lunch], language: .english)
-        let edited = try XCTUnwrap(conversation.draft)
-        XCTAssertTrue(edited.itineraryDays[0].health?.gaps.contains { $0.type == .missingLunch } ?? false)
-        XCTAssertTrue(edited.tripHealth?.gaps.contains { $0.type == .missingLunch } ?? false)
-        XCTAssertEqual(edited.itineraryDays[0].stops[0].id, source.itineraryDays[0].stops[0].id)
-    }
-
-    func testCanvasEditInvalidatesOnlyChangedDayTravelEvidence() throws {
-        let a = place("Museum"), b = place("Garden"), c = place("Gallery"), d = place("Cafe"), e = place("Park")
-        let first = try validate(decision([[a, b, c], [d, e]]), places: [a, b, c, d, e])
-        var source = try XCTUnwrap(first.draft)
-        var days = source.itineraryDays
-        var stops = days[0].stops
-        stops[2].risks.append(.tooFarFromPrevious)
-        days[0] = days[0].replacingStops(stops)
-        days[0].windowNote = "Stale travel warning"
-        days[1].windowNote = "Retained route evidence"
-        source = source.replacingItineraryDays(days, tripHealth: source.tripHealth)
-        let retained = TripTravelLeg(fromPlaceId: d.id.uuidString, toPlaceId: e.id.uuidString,
-                                    durationMinutes: 20, distanceMeters: 1000, mode: .walking)
-        source.travelLegs = [TripTravelLeg(fromPlaceId: b.id.uuidString, toPlaceId: c.id.uuidString,
-                                           durationMinutes: 120, distanceMeters: 8000, mode: .walking), retained]
-        let conversation = SavePlanConversation()
-        conversation.draft = source
-        conversation.agentRequest = first.request
-        var canvas = TripCanvasDraft(days: days)
-        canvas.skipStop(stops[1].id)
-        conversation.updateDraftDays(canvas.visibleDays, replacing: source, availablePlaces: [a, b, c, d, e], language: .english)
-        let edited = try XCTUnwrap(conversation.draft)
-        XCTAssertEqual(edited.itineraryDays[1], days[1])
-        XCTAssertEqual(edited.travelLegs, [retained])
-        XCTAssertFalse(edited.itineraryDays[0].stops.contains { $0.risks.contains(.tooFarFromPrevious) })
-        XCTAssertTrue(edited.itineraryDays[0].windowNote?.contains("Travel times are unverified") ?? false)
-        XCTAssertTrue(edited.itineraryDays[0].windowNote?.contains("9:00 AM – 9:00 PM") ?? false)
-        XCTAssertFalse(edited.itineraryDays[0].windowNote?.contains("Stale travel warning") ?? true)
-        XCTAssertEqual(edited.tripHealth, DeterministicTripPlanner().overallTripHealth(for: edited.itineraryDays, outputLanguage: .english))
-    }
-
     func testFirstTurnReachesModelWithoutPaceOrClockQuestionnaire() async throws {
         let a = place("Museum")
         var calls = 0
@@ -190,28 +92,6 @@ final class SavePlanAgentTests: XCTestCase {
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(result.draft?.placeIds, [a.id.uuidString])
         XCTAssertTrue(result.message.contains("這版先採用"))
-    }
-
-    func testExplicitCanvasAnchorRemovalReleasesConstraintForNextEdit() throws {
-        let anchor = place("Museum"), other = place("Garden")
-        let first = try validate(decision([[anchor], [other]]), places: [anchor, other], anchor: anchor.id)
-        let original = try XCTUnwrap(first.draft)
-        let conversation = SavePlanConversation()
-        conversation.draft = original
-        conversation.agentRequest = first.request
-        conversation.anchorPlaceID = anchor.id
-        var canvas = TripCanvasDraft(days: original.itineraryDays)
-        canvas.skipStop(original.itineraryDays[0].stops[0].id)
-        conversation.updateDraftDays(canvas.visibleDays, replacing: original, availablePlaces: [anchor, other], language: .english)
-        XCTAssertNil(conversation.anchorPlaceID)
-        XCTAssertNil(conversation.agentRequest?.anchorPlaceID)
-        var patch = decision([[], [other]])
-        patch.changedDays?.removeFirst()
-        patch.changedDays?[0].stops[0].duration = 45
-        let result = try validate(patch, places: [anchor, other], previous: .init(
-            message: first.message, request: conversation.agentRequest, draft: conversation.draft))
-        XCTAssertEqual(result.draft?.placeIds, [other.id.uuidString])
-        XCTAssertNil(result.request?.anchorPlaceID)
     }
 
     func testLocalDayEditPreservesOtherDayExactlyAndChangesActualStops() throws {
@@ -503,18 +383,6 @@ final class SavePlanAgentTests: XCTestCase {
         }
         XCTAssertNotEqual(days[0].stops[1].id, days[1].stops[0].id)
         XCTAssertEqual(days[2], source.itineraryDays[2])
-        let conversation = SavePlanConversation()
-        conversation.draft = source
-        conversation.agentRequest = first.request
-        conversation.updateDraftDays(days, replacing: source, availablePlaces: [anchor, confirmed], language: .english)
-        var patch = action
-        patch.changedDays = [action.changedDays![2]]
-        patch.changedDays?[0].stops[0].duration = 45
-        let result = try validate(patch, places: [anchor, confirmed], previous: .init(message: first.message,
-            request: first.request, draft: conversation.draft))
-        XCTAssertEqual(result.draft?.itineraryDays[0], conversation.draft?.itineraryDays[0])
-        XCTAssertEqual(result.draft?.itineraryDays[1], conversation.draft?.itineraryDays[1])
-        XCTAssertEqual(result.draft?.itineraryDays[2].stops[0].placeState, .externalSuggestion)
     }
 
     func testNearbySearchBoundsWrapLongitudeAndRejectOutsideRegion() {

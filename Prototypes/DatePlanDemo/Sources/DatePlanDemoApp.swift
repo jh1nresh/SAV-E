@@ -1,4 +1,3 @@
-#if !SAVVY_MAIN_APP || (DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW)
 import SwiftUI
 import MapKit
 
@@ -264,4 +263,3 @@ struct DateMap: View {
     }
 }
 
-#endif

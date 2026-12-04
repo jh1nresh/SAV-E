@@ -37,7 +37,7 @@ enum PlaceBusinessEnricher {
         refreshPhotos: Bool = false,
         mapsPlatformAllowed: Bool = GoogleMapsPlatformAvailability.isAllowed()
     ) async -> Place? {
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+#if DEBUG && SAVVY_MAIN_APP && targetEnvironment(simulator)
         if LivePlanningReviewFixture.isRequested { return nil }
 #endif
         guard mapsPlatformAllowed else { return nil }
@@ -98,7 +98,7 @@ enum PlaceBusinessEnricher {
         service: GooglePlacesServiceProtocol = GooglePlacesService.shared,
         mapsPlatformAllowed: Bool = GoogleMapsPlatformAvailability.isAllowed()
     ) async -> SaveMapCandidate? {
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+#if DEBUG && SAVVY_MAIN_APP && targetEnvironment(simulator)
         if LivePlanningReviewFixture.isRequested { return nil }
 #endif
         guard mapsPlatformAllowed else { return nil }

@@ -1,4 +1,4 @@
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if SAVVY_MAIN_APP
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -504,13 +504,22 @@ struct LivePlanningLibraryView: View {
                 if reviewOnly, resolvedBulkActions != nil {
                     reviewBulkActionBar(matches: projection.matches)
                 }
+                if projection.matches.contains(where: \.isUnplacedInbox) {
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .accessibilityIdentifier("saves.unplaced")
+                }
                 ForEach(projection.matches) { candidate in
                     let id = candidate.id
                     Button { onOpenReview(id) } label: { LiveLibraryReviewRow(candidate: candidate) }
                         .savvyPressFeedback()
                         .disabled(activeBulkOperation != nil)
                         .accessibilityHint(copy("Open this clue to check it before saving", "打開線索，確認後才會收藏"))
-                        .accessibilityIdentifier("live.library.review.\(id.uuidString)")
+                        .accessibilityIdentifier(
+                            candidate.isUnplacedInbox
+                                ? "saves.unplaced.row.\(id.uuidString)"
+                                : "live.library.review.\(id.uuidString)"
+                        )
                 }
             }
         }

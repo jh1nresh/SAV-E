@@ -10,7 +10,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     /// launch paywall, core memory loop free, enforcement off until Slice 3.
     func testPaywallExistsButNeverPresentsAutomaticallyAtLaunch() throws {
         let policy = try source(at: "SAV-EShared/SAVEProAccessPolicy.swift")
-        let paywall = try source(at: "SAV-E/Legacy/Views/Profile/SaveProPaywallView.swift")
+        let paywall = try source(at: "SAV-E/Views/Profile/SaveProPaywallView.swift")
         let backend = try source(at: "backend/src/server.ts")
 
         XCTAssertFalse(SAVEProAccessPolicy.showsAutomaticLaunchPaywall)
@@ -101,7 +101,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertFalse(paywall.contains("boundaryGroup"))
         XCTAssertFalse(policy.contains("saved-place memory loop is free forever"))
 
-        let profile = try source(at: "SAV-E/Legacy/Views/Profile/ProfileView.swift")
+        let profile = try source(at: "SAV-E/Views/Profile/ProfileView.swift")
         XCTAssertTrue(profile.contains("english: \"Savvy Pro\""))
         XCTAssertTrue(
             profile.contains("english: \"Free: \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places\"")
@@ -120,17 +120,11 @@ final class SAVEProductionConfigTests: XCTestCase {
         )
 
         let share = try source(at: "SAV-EShareExtension/ShareViewController.swift")
-        let content = try source(at: "SAV-E/Legacy/App/ContentView.swift")
-        let social = try source(at: "SAV-E/Legacy/Views/Origin/SharedPostViews.swift")
+        let content = try source(at: "SAV-E/App/ContentView.swift")
         XCTAssertTrue(share.contains("SaveShareExtensionPlaceDestination.resolve"))
         XCTAssertTrue(share.contains("unplacedReviewCandidate"))
         XCTAssertTrue(content.contains("SaveProPaywallView(trigger: .savedPlaceLimit)"))
         XCTAssertTrue(content.contains("consumePendingSavedPlaceLimitPaywall"))
-        XCTAssertTrue(content.contains("parkPlaceInUnplacedInbox($0, requestPaywall: false)"))
-        XCTAssertTrue(social.contains("case .parkedAtFreeLimit"))
-        XCTAssertTrue(social.contains("error = nil"))
-        XCTAssertTrue(social.contains("showSavedPlaceLimitPaywall = true"))
-        XCTAssertTrue(social.contains("SaveProPaywallView(trigger: .savedPlaceLimit)"))
 
         // Backend metering stays intact and untouched by this slice.
         XCTAssertTrue(backend.contains("recordAIUsageEvent"))
@@ -167,7 +161,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     }
 
     func testFreeCapE4ScreenshotFixturesStayOnDebugLaunchArgs() throws {
-        let content = try source(at: "SAV-E/Legacy/App/ContentView.swift")
+        let content = try source(at: "SAV-E/App/ContentView.swift")
         XCTAssertTrue(content.contains("--uitest-show-saved-place-limit-paywall"))
         XCTAssertTrue(content.contains("--uitest-show-unplaced-candidate"))
         XCTAssertTrue(content.contains("--uitest-show-ai-quota-notice"))
@@ -285,26 +279,6 @@ final class SAVEProductionConfigTests: XCTestCase {
             rail.contains("staticTexts[\"home.featuredName\"]"),
             "Home B removed the mini-map featured-name wait"
         )
-        let saves = try source(at: "SAV-E/Legacy/Views/Home/SaveRootViews.swift")
-        XCTAssertTrue(saves.contains("saves.unplaced"))
-        XCTAssertTrue(saves.contains("saves.unplaced.row.\\(candidate.id.uuidString)"))
-        XCTAssertTrue(
-            saves.contains("localized(\"Unplaced\", \"暫未放入\")"),
-            "P2 4366181909: Unplaced section and row title must be visible, not a11y-only"
-        )
-        XCTAssertTrue(
-            saves.contains("if candidate.isUnplacedInbox {\n            return localized(\"Unplaced\", \"暫未放入\")"),
-            "P2 4366181909: candidateKindTitle must distinguish parked items from Review Candidate"
-        )
-        XCTAssertTrue(
-            saves.contains("Held after 50 places saved. Not on the map yet."),
-            "B8-1: Unplaced section must explain the 50-place park in English"
-        )
-        XCTAssertTrue(
-            saves.contains("已存 50 個地點，所以暫放，還沒放上地圖。"),
-            "B8-2: Unplaced section must explain the 50-place park in zh-Hant"
-        )
-        XCTAssertTrue(saves.contains("localized(\"Review Candidate\", \"待確認地點\")"))
         let candidate = try source(at: "SAV-E/Services/PendingPlaceImportService.swift")
         XCTAssertTrue(candidate.contains("unplacedInboxMarker"))
         XCTAssertTrue(candidate.contains("isUnplacedInbox"))
@@ -1427,7 +1401,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
         }
 
-        let content = try source(at: "SAV-E/Legacy/App/ContentView.swift")
+        let content = try source(at: "SAV-E/App/ContentView.swift")
         XCTAssertFalse(content.contains("Free Savvy is full (50 places)."))
         XCTAssertFalse(content.contains("免費版 Savvy 已滿 50 個地點。"))
         XCTAssertFalse(content.contains("已滿 50 個"))
@@ -2995,11 +2969,11 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertEqual(persisted.name, "Ruling B New Venue")
         XCTAssertTrue(try vault.confirmedPlaces(belongingTo: owner).isEmpty)
 
-        let content = try source(at: "SAV-E/Legacy/App/ContentView.swift")
+        let content = try source(at: "SAV-E/App/ContentView.swift")
         XCTAssertTrue(content.contains(".onChange(of: mapVM.shouldPresentSavedPlaceLimitPaywall)"))
         XCTAssertTrue(content.contains("presentSavedPlaceLimitPaywall()"))
         XCTAssertTrue(content.contains("SaveProPaywallView(trigger: .savedPlaceLimit)"))
-        let paywall = try source(at: "SAV-E/Legacy/Views/Profile/SaveProPaywallView.swift")
+        let paywall = try source(at: "SAV-E/Views/Profile/SaveProPaywallView.swift")
         XCTAssertTrue(paywall.contains("if trigger == .savedPlaceLimit"))
         XCTAssertTrue(
             paywall.contains("You've saved \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going.")
@@ -3814,8 +3788,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         )
         for sibling in [
             "SAV-E/ViewModels/SharedPostsStore.swift",
-            "SAV-E/Legacy/Views/Origin/SaveFriendsView.swift",
-            "SAV-E/Legacy/Views/Origin/SharedPostViews.swift",
         ] {
             let text = try source(at: sibling)
             XCTAssertTrue(
@@ -4170,7 +4142,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             map.contains("alignAuthoritativeSavedPlaceCountWithPlaces"),
             "P2 4347594688: assigning places.count after delete keeps a stale vault row at 50"
         )
-        let memoryInspector = try source(at: "SAV-E/Legacy/Views/Profile/SaveMemoryDebugView.swift")
+        let memoryInspector = try source(at: "SAV-E/Views/Profile/SaveMemoryDebugView.swift")
         XCTAssertTrue(memoryInspector.contains("SaveMemoryInspector.records"))
         XCTAssertTrue(
             memoryInspector.contains("belongingTo: PrivyAuthService.shared.currentUserId"),
@@ -4658,17 +4630,14 @@ final class SAVEProductionConfigTests: XCTestCase {
 
     @MainActor
     func testHopU1ExactSearchAtFreeCapParksToUnplacedWithoutManManCopy() async throws {
-        let paywall = try source(at: "SAV-E/Legacy/Views/Profile/SaveProPaywallView.swift")
-        let saves = try source(at: "SAV-E/Legacy/Views/Home/SaveRootViews.swift")
+        let paywall = try source(at: "SAV-E/Views/Profile/SaveProPaywallView.swift")
         XCTAssertTrue(paywall.contains("accessibilityIdentifier(\"paywall.root\")"))
         XCTAssertTrue(
             paywall.contains("已存 \\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去")
                 || paywall.contains("已存 500 個地點，繼續存下去")
                 || paywall.contains("已存 50 個地點，繼續存下去")
         )
-        XCTAssertTrue(saves.contains("saves.unplaced"))
         XCTAssertFalse(paywall.contains("已滿"))
-        XCTAssertFalse(saves.contains("已滿"))
 
         let auth = PrivyAuthService.shared
         let previousAuth = auth.authState
@@ -5905,55 +5874,11 @@ final class SAVEProductionConfigTests: XCTestCase {
     /// P2 4366181909: parked rows must show a visible Unplaced title, not only
     /// an accessibility identifier wrapping the same Review Candidate ticket.
     func testUnplacedSectionShowsVisibleKindTitle() throws {
-        let saves = try source(at: "SAV-E/Legacy/Views/Home/SaveRootViews.swift")
-        XCTAssertTrue(saves.contains("saves.unplaced"))
-        XCTAssertTrue(saves.contains("saves.unplaced.row.\\(candidate.id.uuidString)"))
-        XCTAssertTrue(saves.contains("localized(\"Unplaced\", \"暫未放入\")"))
-        XCTAssertTrue(
-            saves.contains("if candidate.isUnplacedInbox {\n            return localized(\"Unplaced\", \"暫未放入\")"),
-            "candidateKindTitle must name parked items Unplaced"
-        )
-        XCTAssertTrue(saves.contains("localized(\"Review Candidate\", \"待確認地點\")"))
-        XCTAssertTrue(saves.contains(".accessibilityAddTraits(.isHeader)"))
-        XCTAssertTrue(
-            saves.contains("Held after 50 places saved. Not on the map yet."),
-            "B8-1/B8-2: English Unplaced reason must stay visible"
-        )
-        XCTAssertTrue(
-            saves.contains("已存 50 個地點，所以暫放，還沒放上地圖。"),
-            "B8-2: zh-Hant Unplaced reason must stay visible"
-        )
-        XCTAssertTrue(
-            saves.contains("saves.unplaced.title"),
-            "B8-4: Unplaced title must expose a stable accessibility identifier"
-        )
-        XCTAssertTrue(
-            saves.contains("saves.unplaced.reason"),
-            "B8-4: Unplaced reason must expose a stable accessibility identifier"
-        )
-    }
-
-    /// B8-4 / supplementary B8-5: parked Unplaced copy must be readable at
-    /// the 375pt and 430pt canvases via the accessibility tree (SwiftUI Text
-    /// is not a UILabel). These view-render stills cannot satisfy B8-5
-    /// alone; the required gate is the XCUITest
-    /// `testUnplacedLabelFullScreenAtDeviceWidth`.
-    @MainActor
-    func testUnplacedVisibleLabelAt375And430() throws {
-        try assertUnplacedVisibleLabel(
-            width: 375,
-            height: 812,
-            language: .english,
-            expectedTitle: "Unplaced",
-            expectedReason: "Held after 50 places saved. Not on the map yet."
-        )
-        try assertUnplacedVisibleLabel(
-            width: 430,
-            height: 932,
-            language: .traditionalChinese,
-            expectedTitle: "暫未放入",
-            expectedReason: "已存 50 個地點，所以暫放，還沒放上地圖。"
-        )
+        let library = try source(at: "Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift")
+        XCTAssertTrue(library.contains("saves.unplaced"))
+        XCTAssertTrue(library.contains("saves.unplaced.row.\\(id.uuidString)"))
+        XCTAssertTrue(library.contains("Unplaced · not on your map yet"))
+        XCTAssertTrue(library.contains("暫未放入 · 尚未加入你的地圖"))
     }
 
     func testEntitlementRefreshResyncsAppGroupCacheInSource() throws {
@@ -7459,13 +7384,11 @@ final class SAVEProductionConfigTests: XCTestCase {
         let mainInfo = try plistTemplate(at: "SAV-E/Info.plist")
         let shareInfo = try plistTemplate(at: "SAV-EShareExtension/Info.plist")
         let projectSpec = try source(at: "project.yml")
-        let brandHeader = try source(at: "Prototypes/AtlasPostcard/Legacy/Sources/Components.swift")
         let storeKit = try source(at: "SAV-E/Resources/SAVEPro.storekit")
 
         XCTAssertEqual(mainInfo["CFBundleDisplayName"] as? String, "Savvy")
         XCTAssertEqual(shareInfo["CFBundleDisplayName"] as? String, "Savvy")
         XCTAssertTrue(projectSpec.contains("INFOPLIST_KEY_CFBundleDisplayName: Savvy"))
-        XCTAssertTrue(brandHeader.contains("Text(\"Savvy\")"))
         XCTAssertTrue(storeKit.contains("Savvy Pro Annual"))
         XCTAssertTrue(storeKit.contains("Savvy Pro Monthly"))
         // Founder lock 2026-10-13: local StoreKit config only. ASC IAP
@@ -7498,7 +7421,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 "SAVEPro.storekit must not mention \(forbidden)"
             )
         }
-        let paywallCopy = try source(at: "SAV-E/Legacy/Views/Profile/SaveProPaywallView.swift")
+        let paywallCopy = try source(at: "SAV-E/Views/Profile/SaveProPaywallView.swift")
         for forbidden in ["AI", "assist", "次數"] {
             XCTAssertFalse(
                 paywallCopy.contains(forbidden),
@@ -7565,126 +7488,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         let url = repositoryRoot.appendingPathComponent(relativePath)
         let data = try Data(contentsOf: url)
         return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-    }
-
-    @MainActor
-    private func assertUnplacedVisibleLabel(
-        width: CGFloat,
-        height: CGFloat,
-        language: AppLanguage,
-        expectedTitle: String,
-        expectedReason: String
-    ) throws {
-        XCTAssertFalse(
-            SaveAtlasRuntime.usesParityFixture,
-            "unit tests must render savesContent, not the Atlas parity fixture"
-        )
-        let suite = "save.b8.unplaced.\(language.rawValue).\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.removePersistentDomain(forName: suite)
-        defaults.set(language.rawValue, forKey: "save.appLanguage")
-        let settings = AppLanguageSettings(userDefaults: defaults)
-        XCTAssertEqual(settings.language, language)
-
-        let parked = PlaceReviewCandidate(
-            id: UUID(uuidString: "E4000000-0000-4000-8000-000000000051")!,
-            captureId: nil,
-            name: "Unplaced Harbor Cafe",
-            address: "Harbor Street",
-            city: nil,
-            latitude: 25.15,
-            longitude: 121.78,
-            evidence: [],
-            confidence: 0.9,
-            missingInfo: [PlaceReviewCandidate.unplacedInboxMarker],
-            status: "review",
-            createdAt: Date()
-        )
-        let host = UIHostingController(
-            rootView: SaveLibraryView(
-                places: [],
-                reviewCandidates: [parked],
-                onOpenCapture: {},
-                onOpenReviewCandidate: { _ in },
-                onOpenSavedPlace: { _ in },
-                onOpenPassport: {}
-            )
-            .environment(\.appLanguageSettings, settings)
-            .frame(width: width, height: height)
-        )
-        let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window = UIWindow(windowScene: scene)
-            window.frame = CGRect(x: 0, y: 0, width: width, height: height)
-        } else {
-            window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
-        }
-        window.rootViewController = host
-        window.isHidden = false
-        window.makeKeyAndVisible()
-        host.view.frame = window.bounds
-        host.beginAppearanceTransition(true, animated: false)
-        host.endAppearanceTransition()
-        host.view.setNeedsLayout()
-        host.view.layoutIfNeeded()
-        let deadline = Date().addingTimeInterval(1)
-        var labels: [String] = []
-        while Date() < deadline {
-            labels = visibleTexts(in: host.view)
-            if labels.contains(where: { $0 == expectedTitle || $0.hasPrefix("\(expectedTitle),") }),
-               labels.contains(where: { $0 == expectedReason || $0.contains(expectedReason) }) {
-                break
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
-        }
-        XCTAssertTrue(
-            labels.contains(where: { $0 == expectedTitle || $0.hasPrefix("\(expectedTitle),") }),
-            "B8-4: visible \(language.rawValue) title must be \(expectedTitle), not only saves.unplaced. saw=\(labels)"
-        )
-        XCTAssertTrue(
-            labels.contains(where: { $0 == expectedReason || $0.contains(expectedReason) }),
-            "B8-4: visible \(language.rawValue) reason must appear as label/text. saw=\(labels)"
-        )
-        XCTAssertFalse(
-            labels.contains("Review Candidate"),
-            "B8-3: parked fixture must not use Review Candidate as the kind title. saw=\(labels)"
-        )
-        XCTAssertFalse(
-            labels.contains("待確認地點"),
-            "B8-3: parked fixture must not use 待確認地點 as the kind title. saw=\(labels)"
-        )
-
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let size = CGSize(width: width, height: height)
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-            host.view.layer.render(in: context.cgContext)
-        }
-        XCTAssertEqual(image.size.width, width, accuracy: 0.5, "B8-5: still must be \(Int(width))pt wide")
-        let attachment = XCTAttachment(image: image)
-        attachment.name = "e4-unplaced-candidate-\(Int(width))-\(language.rawValue)"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        if let data = image.pngData() {
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("save-b8-unplaced", isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let file = directory.appendingPathComponent(
-                "e4-unplaced-candidate-\(Int(width))-\(language.rawValue).png"
-            )
-            try data.write(to: file)
-            let note = XCTAttachment(string: file.path)
-            note.name = "e4-unplaced-candidate-\(Int(width))-\(language.rawValue)-path"
-            note.lifetime = .keepAlways
-            add(note)
-        }
-        defaults.removePersistentDomain(forName: suite)
-        window.isHidden = true
     }
 
     @MainActor

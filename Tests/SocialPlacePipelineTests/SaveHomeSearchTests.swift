@@ -310,59 +310,13 @@ final class SaveHomeLibrarySearchTests: XCTestCase {
         XCTAssertFalse(search.matchesLibraryPlace(name: "Taipei Lunch", address: "台北市信義區", note: "lunch"))
     }
 
-    func testReviewPresentationCountsKeepSourceCluesDistinct() {
-        let items = [
-            AtlasReviewPresentation(id: "a", kind: .candidate, name: "Harbor", detail: "From a handle"),
-            AtlasReviewPresentation(id: "b", kind: .sourceOnly, name: "Clue", detail: "Missing exact place"),
-            AtlasReviewPresentation(id: "c", kind: .sourceOnly, name: "Other", detail: "Shared link"),
-        ]
-        let counts = SaveHomeReviewCounts(from: items)
-        XCTAssertEqual(counts.candidates, 1)
-        XCTAssertEqual(counts.sources, 2)
-        XCTAssertEqual(counts.total, 3)
-    }
-
     func testConfirmedPlaceSearchUsesCategoryAndStoredMetadata() {
         let unnamedCafe = place(name: "Blue Bottle", address: "San Francisco", category: .cafe)
         let quietStay = place(name: "Hill House", address: "Kyoto", category: .stay, vibeTags: ["quiet"])
         let loudStay = place(name: "Night Market Inn", address: "Tainan", category: .stay)
-        let cafeRow = AtlasPlacePresentation(
-            id: unnamedCafe.id.uuidString,
-            name: unnamedCafe.name,
-            area: "San Francisco",
-            region: "San Francisco",
-            photoURL: nil,
-            relativeDay: "Today",
-            note: unnamedCafe.address,
-            searchPlace: unnamedCafe
-        )
-        let quietRow = AtlasPlacePresentation(
-            id: quietStay.id.uuidString,
-            name: quietStay.name,
-            area: "Kyoto",
-            region: "Kyoto",
-            photoURL: nil,
-            relativeDay: "Today",
-            note: quietStay.address,
-            searchPlace: quietStay
-        )
-        let loudRow = AtlasPlacePresentation(
-            id: loudStay.id.uuidString,
-            name: loudStay.name,
-            area: "Tainan",
-            region: "Tainan",
-            photoURL: nil,
-            relativeDay: "Today",
-            note: loudStay.address,
-            searchPlace: loudStay
-        )
 
         XCTAssertEqual(SaveHomeSearch(draft: "cafe").matchingPlaces(in: [unnamedCafe, quietStay]).map(\.id), [unnamedCafe.id])
-        XCTAssertTrue(SaveHomeSearch(draft: "cafe").matches(cafeRow))
-        XCTAssertFalse(SaveHomeSearch(draft: "cafe").matches(quietRow))
         XCTAssertEqual(SaveHomeSearch(draft: "quiet").matchingPlaces(in: [unnamedCafe, quietStay, loudStay]).map(\.id), [quietStay.id])
-        XCTAssertTrue(SaveHomeSearch(draft: "quiet").matches(quietRow))
-        XCTAssertFalse(SaveHomeSearch(draft: "quiet").matches(loudRow))
     }
 
     func testHomeReviewQueueKeepsSourceCluesBehindCandidates() {

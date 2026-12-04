@@ -1,4 +1,4 @@
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+#if DEBUG && SAVVY_MAIN_APP && targetEnvironment(simulator)
 import Foundation
 import MapKit
 import SwiftUI

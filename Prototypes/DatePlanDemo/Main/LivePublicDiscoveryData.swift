@@ -1,4 +1,4 @@
-#if SAVVY_MAIN_APP && ((DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW) || SAVVY_PUBLIC_DISCOVERY_BACKEND)
+#if SAVVY_MAIN_APP
 import Foundation
 
 enum LivePublicDiscoveryValidationError: Error, Equatable {
@@ -766,7 +766,7 @@ private enum LivePublicDiscoveryPolicy {
         return (url, postID)
     }
 }
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW && SAVVY_TAIPEI_SOURCE_SNAPSHOT
+#if DEBUG && SAVVY_TAIPEI_SOURCE_SNAPSHOT
 import CryptoKit
 import Foundation
 
@@ -946,7 +946,7 @@ struct LivePublicDiscoveryLocalSnapshot {
 }
 #endif
 
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
+#if SAVVY_MAIN_APP
 struct LiveReviewedOriginal: Identifiable, Equatable {
     let id: String
     let source: LiveSourcePostURL
@@ -971,7 +971,7 @@ enum LiveReviewedOriginals {
 #else
         var rows: [LiveReviewedOriginal] = []
         var suppressed = Set<String>()
-#if SAVVY_TAIPEI_SOURCE_SNAPSHOT
+#if DEBUG && SAVVY_TAIPEI_SOURCE_SNAPSHOT
         if let url = Bundle.main.url(forResource: "TaipeiPublicSourceSnapshot", withExtension: "json"),
            let data = try? Data(contentsOf: url), data.count <= 6 * 1_024 * 1_024,
            let snapshot = try? LivePublicDiscoveryLocalSnapshot(data: data) {

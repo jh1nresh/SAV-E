@@ -25,19 +25,10 @@ final class SaveSearchControllerTests: XCTestCase {
         XCTAssertFalse(map.isSavedCollectionReady)
         await map.loadPlaces()
         XCTAssertFalse(map.isSavedCollectionReady, "A failed fetch cannot prove the selected city was deleted")
-        let selected = SaveDoodleCitySelection.city("tokyo")
-        XCTAssertEqual(SaveDoodleHomeCatalog.persistedCityAfterCollectionChange(
-            current: selected, places: map.places, locationDenied: false,
-            collectionReady: map.isSavedCollectionReady
-        ), selected)
         service.fetchPlacesError = nil
         await map.loadPlaces(force: true)
         XCTAssertTrue(map.isSavedCollectionReady)
         XCTAssertTrue(map.places.isEmpty)
-        XCTAssertEqual(SaveDoodleHomeCatalog.persistedCityAfterCollectionChange(
-            current: selected, places: map.places, locationDenied: false,
-            collectionReady: map.isSavedCollectionReady
-        ), .nearYou)
         auth.authState = .authenticated(userId: "did:privy:other-city-owner")
         XCTAssertFalse(map.isSavedCollectionReady, "Readiness belongs only to the loaded account session")
     }
@@ -69,15 +60,6 @@ final class SaveSearchControllerTests: XCTestCase {
             "A successful foreground /places retry must mark the collection ready"
         )
         XCTAssertTrue(map.places.isEmpty)
-        XCTAssertEqual(
-            SaveDoodleHomeCatalog.persistedCityAfterCollectionChange(
-                current: .city("tokyo"),
-                places: map.places,
-                locationDenied: false,
-                collectionReady: map.isSavedCollectionReady
-            ),
-            .nearYou
-        )
     }
 
     @MainActor
@@ -100,15 +82,6 @@ final class SaveSearchControllerTests: XCTestCase {
             "A successful local foreground vault reload must mark the collection ready"
         )
         XCTAssertTrue(map.places.isEmpty)
-        XCTAssertEqual(
-            SaveDoodleHomeCatalog.persistedCityAfterCollectionChange(
-                current: .city("tokyo"),
-                places: map.places,
-                locationDenied: false,
-                collectionReady: map.isSavedCollectionReady
-            ),
-            .nearYou
-        )
     }
 
     @MainActor
@@ -7250,8 +7223,8 @@ final class MapReviewLocationRepairTests: XCTestCase {
     }
 
     func testReviewHeroAndExactSearchWiringStaySplit() throws {
-        let drawer = try source(at: "SAV-E/Legacy/Views/Drawer/AIDrawerView.swift")
-        let content = try source(at: "SAV-E/Legacy/App/ContentView.swift")
+        let drawer = try source(at: "SAV-E/Views/Drawer/AIDrawerView.swift")
+        let content = try source(at: "SAV-E/App/ContentView.swift")
         let mapModel = try source(at: "SAV-E/ViewModels/MapViewModel.swift")
         XCTAssertTrue(drawer.contains("if candidate.hasReliableCoordinates"))
         XCTAssertTrue(drawer.contains("onFocusOnMap ?? onFindExactPlace"))
@@ -7273,9 +7246,9 @@ final class MapReviewLocationRepairTests: XCTestCase {
         XCTAssertFalse(content.contains("let shouldResolveClue = isExactSearchSessionActive"))
         XCTAssertTrue(content.contains("|| exactSearchClueID != nil"))
         XCTAssertTrue(content.contains("hasActiveExactSearchResolution"))
-        let doodleMap = try source(at: "SAV-E/Legacy/Views/Map/SaveDoodleMapView.swift")
-        XCTAssertTrue(doodleMap.contains("let shouldResolve = isExactSearchSessionActive"))
-        XCTAssertTrue(doodleMap.contains("chooseSavedStampFromExactSearch"))
+        let peekHelper = try source(at: "SAV-E/Views/Drawer/SaveMapSearchContent.swift")
+        XCTAssertTrue(peekHelper.contains("let shouldResolve = isExactSearchSessionActive"))
+        XCTAssertTrue(peekHelper.contains("chooseSavedStampFromExactSearch"))
         XCTAssertTrue(content.contains("activateExactSearchSession"))
         XCTAssertTrue(content.contains("restoreExactSearchResolutionIfNeeded"))
         XCTAssertTrue(content.contains("preserveExactSearchClue"))
@@ -7334,7 +7307,7 @@ final class MapReviewLocationRepairTests: XCTestCase {
     }
 
     func testCloseDrawerContentEndsExactSearchWithoutVisibleResults() throws {
-        let drawer = try source(at: "SAV-E/Legacy/Views/Drawer/AIDrawerView.swift")
+        let drawer = try source(at: "SAV-E/Views/Drawer/AIDrawerView.swift")
         let closer = try XCTUnwrap(
             drawer.components(separatedBy: "private func closeDrawerContent()").last?
                 .components(separatedBy: "private func closeMapSearchResults()").first

@@ -135,29 +135,6 @@ final class LivePlanningInvariantPropertyTests: XCTestCase {
         XCTAssertEqual(first.regions.map(\.id), second.regions.map(\.id))
         XCTAssertEqual(first.matches.count, 1)
     }
-    func testGalleryPreservesIdentityOrderAndProvenance() {
-        var rng = SplitMix64(state: 0x6A11_E2F0)
-        for trial in 0..<256 {
-            let count = rng.int(in: 0...120)
-            let items = (0..<count).map { index in
-                SavedGalleryItem(id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", index))!,
-                    title: "Place \(index)", regionName: index.isMultiple(of: 2) ? "Taipei" : "Tokyo",
-                    location: "Address \(index)", symbol: "mappin",
-                    photoURL: URL(string: "https://example.invalid/photo-\(index).jpg"), aspectRatio: 1,
-                    photoCredit: "Author \(index)", photoSource: URL(string: "https://example.invalid/source-\(index)"), markedVisited: rng.int(in: 0...1) == 1)
-            }
-            let input = items + Array(items.prefix(rng.int(in: 0...max(0, count))))
-            let layout = SavedGalleryLayout(items: input)
-            let output = layout.items
-            XCTAssertEqual(Set(output.map(\.id)), Set(items.map(\.id)), "trial \(trial)")
-            XCTAssertEqual(output.count, items.count, "A repeated saved identity never creates a second frame")
-            XCTAssertEqual(output, items, "Cities never regroup the saved order")
-            XCTAssertEqual(output.map { $0.markedVisited }, output.map { layout.itemsByID[$0.id]!.markedVisited })
-            for item in items {
-                XCTAssertEqual(layout.itemsByID[item.id], item, "Projection cannot mutate status or provenance")
-            }
-        }
-    }
 
     func testSavedCategoryPartitionSearchAndInputOrderIndependence() {
         var rng = SplitMix64(state: 0x5017_2026)

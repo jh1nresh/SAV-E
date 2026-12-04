@@ -74,6 +74,7 @@ final class LivePublicDiscoveryModelTests: XCTestCase {
         XCTAssertNotNil(LivePublicPostCover.date("2026-11-14T12:00:00.000Z"))
     }
 
+#if SAVVY_TAIPEI_SOURCE_SNAPSHOT
     func testExpiredSnapshotUsesLiveBackendAndKeepsVenueScope() async throws {
         let now = Date()
         let snapshot = try snapshot(generated: now.addingTimeInterval(-172_800))
@@ -167,6 +168,7 @@ final class LivePublicDiscoveryModelTests: XCTestCase {
                          ["platform": "xiaohongshu", "status": "not_connected"]], "posts": posts
         ]))
     }
+#endif
 
     static func viewport(west: Double = 121.5, east: Double = 121.6) throws -> LivePublicDiscoveryViewport {
         try .init(west: west, south: 25, east: east, north: 25.1)

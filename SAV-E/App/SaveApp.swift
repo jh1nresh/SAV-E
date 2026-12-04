@@ -87,9 +87,7 @@ struct SaveApp: App {
     @State private var accountScopedURLProcessingID: UUID?
     @State private var lastAccountUserId: String?
     @State private var minimumOpeningAnimationCompleted = false
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
     @State private var previewOpeningStartedAt: Double?
-#endif
     /// A real clue typed during onboarding is handed to the explicit capture
     /// screen after sign-in. It is not queued or saved until the user taps
     /// Analyze into Review.
@@ -103,10 +101,6 @@ struct SaveApp: App {
     @State private var forceOnboardingForUITests = ProcessInfo.processInfo.arguments.contains("--uitest-reset-onboarding")
     private let stampFeedFixtureActive = ProcessInfo.processInfo.arguments.contains("--uitest-stamp-feed-fixture")
     private let photoAttributionEvidenceActive = GooglePlacesPhotoAttributionEvidence.isLaunchEnabled
-    private let mapPhotoPinCatalogActive = ProcessInfo.processInfo.arguments.contains("--uitest-map-photo-pin-catalog")
-    private let mapPhotoPinMotionActive = ProcessInfo.processInfo.arguments.contains("--uitest-map-photo-pin-motion")
-    private let mapPhotoPinCoralCardActive = ProcessInfo.processInfo.arguments.contains("--uitest-map-photo-pin-coral-card")
-    private let mapPhotoPinCardActive = ProcessInfo.processInfo.arguments.contains("--uitest-map-photo-pin-card")
 #endif
 
     private let supabaseService = SupabaseService.shared
@@ -119,11 +113,7 @@ struct SaveApp: App {
             return 8_000_000_000
         }
 #endif
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
         return 3_200_000_000
-#else
-        return 1_800_000_000
-#endif
     }
 
     init() {
@@ -139,7 +129,7 @@ struct SaveApp: App {
             appState: DebugQAState.shared,
             register: DebugQAStateAccessor.register
         )
-#if SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+#if SAVVY_MAIN_APP && targetEnvironment(simulator)
         let permitsLegacyTestMutations = !LivePlanningReviewFixture.hasLaunchIntent(arguments: ProcessInfo.processInfo.arguments)
 #else
         let permitsLegacyTestMutations = true
@@ -181,7 +171,7 @@ struct SaveApp: App {
 
     var body: some Scene {
         WindowGroup {
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+#if DEBUG && SAVVY_MAIN_APP && targetEnvironment(simulator)
             if LivePlanningReviewFixture.hasLaunchIntent(arguments: ProcessInfo.processInfo.arguments) {
                 LivePlanningReviewFixtureRoot()
             } else {
@@ -267,21 +257,6 @@ struct SaveApp: App {
             GooglePlacesPhotoAttributionEvidenceView()
         } else if stampFeedFixtureActive {
             SaveStampFeedFixtureView()
-        } else if mapPhotoPinCatalogActive {
-            SavvyMapPhotoPinPreviewCatalog(
-                colorScheme: ProcessInfo.processInfo.arguments.contains("--uitest-dark") ? .dark : .light,
-                language: ProcessInfo.processInfo.arguments.contains("--uitest-map-photo-pin-zh") ? .traditionalChinese : .english
-            )
-        } else if mapPhotoPinMotionActive {
-            SavvyMapPhotoPinMotionFixtureRoot()
-        } else if mapPhotoPinCoralCardActive {
-            previewPage(
-                .coralCardHero,
-                scheme: ProcessInfo.processInfo.arguments.contains("--uitest-dark") ? .dark : .light
-            )
-            .accessibilityIdentifier("map.fixture.coralCard")
-        } else if mapPhotoPinCardActive {
-            SavvyMapPhotoPinCardFlowFixtureRoot()
         } else if relatedSourcesHarnessActive {
             SaveRelatedSourcesHarnessView()
         } else if smokeHarnessActive {
@@ -300,9 +275,7 @@ struct SaveApp: App {
             SaveInkNotebookRoot(launch: .preview(screen))
         } else {
             standardRootContent
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
                 .environment(\.savvyOpeningStart, previewOpeningStartedAt)
-#endif
         }
     }
 
@@ -318,9 +291,7 @@ struct SaveApp: App {
                 forceOnboardingForUITests = false
 #endif
                 minimumOpeningAnimationCompleted = false
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
                 previewOpeningStartedAt = nil
-#endif
             }
         } else if shouldShowOpeningAnimation {
             AuthLoadingView(showsOpeningAnimation: true)
@@ -366,9 +337,7 @@ struct SaveApp: App {
     @MainActor
     private func completeMinimumOpeningAnimation() async {
         guard !minimumOpeningAnimationCompleted else { return }
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
         if previewOpeningStartedAt == nil { previewOpeningStartedAt = CACurrentMediaTime() }
-#endif
 #if DEBUG
         // Screenshot evidence must not race the normal eight-second test hold.
         if ProcessInfo.processInfo.arguments.contains("--uitest-freeze-opening") { return }
@@ -826,27 +795,22 @@ private struct AuthenticatedRootView: View {
 
     @ViewBuilder
     private var verifiedAccountContent: some View {
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
         if let owner = authService.currentUserId {
             ContentView(
                 incomingPlaceReceipt: $incomingPlaceReceipt,
                 requiresShareConfirmation: $requiresShareConfirmation,
                 requiresListConfirmation: $requiresListConfirmation,
                 pendingClipListSave: $pendingClipListSave,
-                pendingOnboardingClue: accountOnboardingClue
+                pendingOnboardingClue: accountOnboardingClue,
+                storageScope: authService.isReviewerDemo ? .reviewerDemo : .production
             )
             .id("date-plan-\(owner)-\(sessionGeneration)")
             .onAppear(perform: claimPendingOnboardingClueIfNeeded)
         } else {
             AuthLoadingView()
         }
-#else
-        SaveInkNotebookRoot()
-            .onAppear(perform: claimPendingOnboardingClueIfNeeded)
-#endif
     }
 
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
     private var accountOnboardingClue: Binding<String> {
         Binding(get: {
             guard authService.sessionGeneration == sessionGeneration else { return "" }
@@ -863,7 +827,6 @@ private struct AuthenticatedRootView: View {
                 newText: value, ownerUserID: pendingOnboardingClueOwnerID, currentUserID: owner)
         })
     }
-#endif
 
     private func claimPendingOnboardingClueIfNeeded() {
         guard !pendingOnboardingClue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -1270,12 +1233,9 @@ private struct AccountAccessView: View {
 struct AuthLoadingView: View {
     var showsOpeningAnimation = false
     @Environment(\.appLanguageSettings) private var languageSettings
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
     @Environment(\.savvyOpeningStart) private var openingStartedAt
-#endif
 
     @ViewBuilder var body: some View {
-#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
         GeometryReader { proxy in
             ScrollView {
                 VStack(spacing: 8) {
@@ -1299,9 +1259,6 @@ struct AuthLoadingView: View {
         .foregroundStyle(AuthEditsPalette.ink)
         .background(AuthEditsPalette.canvas.ignoresSafeArea())
         .preferredColorScheme(.light)
-#else
-        originalLoading
-#endif
     }
 
     private var originalLoading: some View {

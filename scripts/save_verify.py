@@ -44,6 +44,7 @@ SWIFT_ROOTS = (
     Path("SAV-E"),
     Path("SAV-EClip"),
     Path("SAV-EShared"),
+    Path("Prototypes/DatePlanDemo/Main"),
     Path("backend/src"),
 )
 

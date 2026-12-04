@@ -117,17 +117,6 @@ struct SaveHomeSearch {
             }
         }
     }
-
-    func matches(_ place: AtlasPlacePresentation) -> Bool {
-        if let searchPlace = place.searchPlace {
-            return !matchingPlaces(in: [searchPlace]).isEmpty
-        }
-        return matchesLibraryPlace(
-            name: place.name,
-            address: [place.area, place.region].compactMap { $0 }.joined(separator: " "),
-            note: place.note
-        )
-    }
 }
 
 enum SaveHomeReviewQueue {
@@ -166,11 +155,6 @@ struct SaveHomeReviewCounts: Equatable {
 
     init(_ items: [PlaceReviewCandidate]) {
         sources = items.filter(SaveHomeReviewQueue.isSourceClue).count
-        candidates = items.count - sources
-    }
-
-    init(from items: [AtlasReviewPresentation]) {
-        sources = items.filter { $0.kind == .sourceOnly }.count
         candidates = items.count - sources
     }
 }
