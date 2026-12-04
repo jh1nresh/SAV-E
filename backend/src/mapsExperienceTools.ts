@@ -223,10 +223,12 @@ export async function resolveMapsUrlsWithMapsTools(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
       console.warn(`[maps-tools] resolveMapsUrls status=${response.status}`);
       return null;
     }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       if (response.status !== 403 && response.status !== 404) {
         console.warn(`[maps-tools] resolveMapsUrls status=${response.status}`);
       }
@@ -282,10 +284,12 @@ export async function resolveNamesWithMapsTools(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
       console.warn(`[maps-tools] resolveNames status=${response.status}`);
       return null;
     }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       if (response.status !== 403 && response.status !== 404) {
         console.warn(`[maps-tools] resolveNames status=${response.status}`);
       }

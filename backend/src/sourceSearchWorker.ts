@@ -315,11 +315,22 @@ export async function runLegacySourceSearchRecovery(
   // Falls back transparently to the standard resolver if unconfigured or unavailable (e.g. 403).
   const rawSourceUrl = input.sourceUrl?.trim();
   if (rawSourceUrl && isGoogleMapsShareUrl(rawSourceUrl)) {
-    const resolvedMaps = await (options.mapsUrlResolver ?? resolveMapsUrlsWithMapsTools)([rawSourceUrl]).catch(() => null);
+    let resolvedMaps: MapsToolsResolvedPlace[] | null = null;
+    try {
+      resolvedMaps = await (options.mapsUrlResolver ?? resolveMapsUrlsWithMapsTools)([rawSourceUrl]);
+    } catch (error) {
+      if (error instanceof AnalysisControlError) throw error;
+      resolvedMaps = null;
+    }
     const resolvedPlaceId = resolvedMaps?.[0]?.placeId;
     if (resolvedPlaceId && isValidGooglePlaceId(resolvedPlaceId)) {
-      const details = await (options.googlePlaceDetailsResolver ?? defaultGooglePlaceDetailsResolver)(resolvedPlaceId)
-        .catch(() => undefined);
+      let details: PlacesCorroboration | undefined;
+      try {
+        details = await (options.googlePlaceDetailsResolver ?? defaultGooglePlaceDetailsResolver)(resolvedPlaceId);
+      } catch (error) {
+        if (error instanceof AnalysisControlError) throw error;
+        details = undefined;
+      }
       if (
         details?.name
         && details.address

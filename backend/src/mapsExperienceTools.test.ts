@@ -10,6 +10,7 @@ import {
   resolveMapsUrlsWithMapsTools,
   resolveNamesWithMapsTools,
 } from "./mapsExperienceTools.js";
+import { AnalysisControlError } from "./analysisUsage.js";
 import { runSourceSearchRecovery } from "./sourceSearchWorker.js";
 
 function mulberry32(seed: number): () => number {
@@ -264,4 +265,37 @@ test("sourceSearchWorker pre-resolves Google Maps share links via Maps Tools and
   );
   assert.equal(fallbackResolverCalled, 1, "must fall back transparently to existing resolver when Maps Tools returns null");
   assert.equal(fallbackResult.sourceResolution?.status, "resolved");
+
+  // AnalysisControlError (quota/admission denial) must NEVER be swallowed by Maps Tools pre-resolver
+  await assert.rejects(
+    () =>
+      runSourceSearchRecovery(
+        { sourceUrl: "https://maps.app.goo.gl/TaipeiFuhang123" },
+        async () => "<html></html>",
+        async () => [],
+        {
+          includeMediaEvidence: false,
+          mapsUrlResolver: async () => [{ input: "https://maps.app.goo.gl/TaipeiFuhang123", placeId: "ChIJ_fuhang_taipei" }],
+          googlePlaceDetailsResolver: async () => {
+            throw new AnalysisControlError(429, "analysis_quota_exceeded", "Quota exceeded");
+          },
+        },
+      ),
+    (err: unknown) => err instanceof AnalysisControlError && err.code === "analysis_quota_exceeded",
+  );
+  await assert.rejects(
+    () =>
+      runSourceSearchRecovery(
+        { sourceUrl: "https://maps.app.goo.gl/TaipeiFuhang123" },
+        async () => "<html></html>",
+        async () => [],
+        {
+          includeMediaEvidence: false,
+          mapsUrlResolver: async () => {
+            throw new AnalysisControlError(429, "analysis_quota_exceeded", "Quota exceeded");
+          },
+        },
+      ),
+    (err: unknown) => err instanceof AnalysisControlError && err.code === "analysis_quota_exceeded",
+  );
 });
