@@ -149,47 +149,53 @@ final class SaveLocalVaultService: Sendable {
         }
     }
 
-    func confirmedPlaces(limit: Int = 250) throws -> [Place] {
+    func confirmedPlaces(limit: Int? = nil) throws -> [Place] {
         try confirmedPlaces(limit: limit, belongingTo: nil, scopedToActiveAccount: false)
     }
 
     func confirmedPlaces(
-        limit: Int = 250,
+        limit: Int? = nil,
         belongingTo currentUserId: String?
     ) throws -> [Place] {
         try confirmedPlaces(limit: limit, belongingTo: currentUserId, scopedToActiveAccount: true)
     }
 
     private func confirmedPlaces(
-        limit: Int,
+        limit: Int?,
         belongingTo currentUserId: String?,
         scopedToActiveAccount: Bool
     ) throws -> [Place] {
         try withLock {
             try withCoordinatedVaultRead { url in
-                Array(
-                    Place.consolidated(
-                        try visibleRecords(from: url).compactMap { record -> Place? in
-                            guard record.state == .confirmedPlace else { return nil }
-                            if scopedToActiveAccount,
-                               !MapViewModel.localVaultRecordBelongsToActiveAccount(
-                                record.ownerSubject,
-                                currentUserId: currentUserId
-                               ) {
-                                return nil
-                            }
-                            return record.confirmedPlace
+                let consolidated = Place.consolidated(
+                    try visibleRecords(from: url).compactMap { record -> Place? in
+                        guard record.state == .confirmedPlace else { return nil }
+                        if scopedToActiveAccount,
+                           !MapViewModel.localVaultRecordBelongsToActiveAccount(
+                            record.ownerSubject,
+                            currentUserId: currentUserId
+                           ) {
+                            return nil
                         }
-                    ).prefix(limit)
+                        return record.confirmedPlace
+                    }
                 )
+                if let limit {
+                    return Array(consolidated.prefix(max(0, limit)))
+                }
+                return consolidated
             }
         }
     }
 
-    func confirmedPlaceRecords(limit: Int = 250) throws -> [SaveMemoryRecord] {
+    func confirmedPlaceRecords(limit: Int? = nil) throws -> [SaveMemoryRecord] {
         try withLock {
             try withCoordinatedVaultRead { url in
-                Array(try visibleRecords(from: url).filter { $0.state == .confirmedPlace }.prefix(limit))
+                let records = try visibleRecords(from: url).filter { $0.state == .confirmedPlace }
+                if let limit {
+                    return Array(records.prefix(max(0, limit)))
+                }
+                return records
             }
         }
     }

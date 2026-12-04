@@ -56,6 +56,10 @@ struct PendingSharedPlace: Codable {
     var sourceURL: String?
     var sourceText: String?
     var savedAt: Date
+    var coordinateSystem: String? = nil
+    var locationProvider: String? = nil
+    var providerPlaceId: String? = nil
+    var providerMapUrl: String? = nil
 }
 
 struct RecommendedItem: Codable, Hashable {
@@ -1436,6 +1440,39 @@ extension Place {
     static func from(_ pendingPlace: PendingSharedPlace, id: UUID = UUID()) -> Place {
         let hasSource = pendingPlace.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         let linkNote = ImportedLinkNote.normalizedURL(pendingPlace.sourceURL)
+        let normalizedCoordinateSystem: PlaceCoordinateSystem? = {
+            guard let raw = pendingPlace.coordinateSystem?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased(),
+                !raw.isEmpty else {
+                return nil
+            }
+            switch raw {
+            case "GCJ-02", "GCJ02":
+                return .gcj02
+            case "BD-09", "BD09":
+                return .bd09
+            case "WGS84", "WGS-84":
+                return .wgs84
+            default:
+                return PlaceCoordinateSystem(rawValue: raw)
+            }
+        }()
+        let normalizedProvider: PlaceMatchProvider? = {
+            guard let raw = pendingPlace.locationProvider?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased(),
+                !raw.isEmpty else {
+                return nil
+            }
+            return PlaceMatchProvider(rawValue: raw)
+        }()
+        let providerPlaceId = pendingPlace.providerPlaceId
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        let providerMapUrl = pendingPlace.providerMapUrl
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
         return Place(
             id: id,
             name: pendingPlace.name,
@@ -1449,6 +1486,10 @@ extension Place {
             note: hasSource ? linkNote : pendingPlace.sourceText,
             sourceUrl: pendingPlace.sourceURL,
             sourcePlatform: SourcePlatform.from(urlString: pendingPlace.sourceURL),
+            coordinateSystem: normalizedCoordinateSystem,
+            locationProvider: normalizedProvider,
+            providerPlaceId: providerPlaceId,
+            providerMapUrl: providerMapUrl,
             sourceImageUrl: nil,
             extractedDishes: pendingPlace.dishes,
             priceRange: pendingPlace.priceRange,

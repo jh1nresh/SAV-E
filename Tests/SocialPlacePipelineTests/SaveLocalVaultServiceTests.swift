@@ -825,6 +825,50 @@ final class SaveLocalVaultServiceTests: XCTestCase {
     }
 
     @MainActor
+    func testConfirmedPlacesDefaultLimitDoesNotTruncateProCollectionsPast500() throws {
+        // INV-09: Savvy Pro (unlimited) accounts must never have places 501..N silently truncated
+        // on cold start or offline vault reads, while explicit caller limits remain respected.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("save-vault-inv09-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let vault = SaveLocalVaultService(overrideVaultURL: tempDir.appendingPathComponent("vault.json"))
+        let owner = "did:privy:pro-traveler"
+        let totalCount = 520
+        for index in 0..<totalCount {
+            let record = SaveMemoryRecord(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", index + 1))!,
+                state: .confirmedPlace,
+                sourceURL: nil,
+                sourceText: nil,
+                title: "Pro Spot \(index)",
+                placeName: "Pro Spot \(index)",
+                address: "106台北市大安區忠孝東路\(index)號",
+                evidence: [],
+                latitude: 25.03 + Double(index % 40) * 0.002,
+                longitude: 121.52 + Double(index / 40) * 0.002,
+                category: .cafe,
+                status: .wantToGo,
+                rating: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(index)),
+                ownerSubject: owner
+            )
+            try vault.append(record)
+        }
+
+        let allForOwner = try vault.confirmedPlaces(belongingTo: owner)
+        XCTAssertEqual(allForOwner.count, totalCount, "Default vault read must not truncate Pro collections at 250 or 500")
+        let allUnscoped = try vault.confirmedPlaces()
+        XCTAssertEqual(allUnscoped.count, totalCount)
+        let allRecords = try vault.confirmedPlaceRecords()
+        XCTAssertEqual(allRecords.count, totalCount)
+
+        let bounded = try vault.confirmedPlaces(limit: 12, belongingTo: owner)
+        XCTAssertEqual(bounded.count, 12, "Explicit caller limit must still be honored")
+    }
+
+    @MainActor
     private func makePlace(
         id: UUID,
         name: String,
