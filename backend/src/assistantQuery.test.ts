@@ -3,15 +3,20 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   ASSISTANT_ANSWER_MAX_CHARS,
+  ASSISTANT_MAX_GROUNDING_PLACES,
   ASSISTANT_MAX_MATCHED_PLACE_IDS,
   ASSISTANT_MAX_PLACES,
   ASSISTANT_QUERY_MAX_CHARS,
   buildFallbackAssistantResponse,
+  buildGeminiAssistantPayload,
   createAssistantQueryRateLimiter,
   executeAssistantQuery,
   extractDetectedUrl,
+  extractGroundingPlacesFromGeminiResponse,
+  isMainlandChinaAssistantQuery,
   normalizeAssistantQueryRequest,
   resolveAssistantGeminiModel,
+  resolveAssistantGroundingConfig,
   sanitizeAssistantModelOutput,
   type AssistantPlaceInput,
   type AssistantQueryRequest,
@@ -357,4 +362,383 @@ test("server.ts registers POST /v0/assistant/query behind auth, rate limiter, an
   assert.match(handler, /Cache-Control", "private, no-store"/);
   assert.match(handler, /assistantQueryRateLimiter\.consume\(userId\)/);
   assert.match(handler, /Retry-After/);
+});
+
+test("dual-engine geographic router gates Google Maps grounding on supportsGroundingSources=true and disables it for Mainland China", () => {
+  // Older clients omitting supportsGroundingSources (or sending false) MUST NEVER enable Google Maps grounding
+  for (const supportsGroundingSources of [undefined, false] as const) {
+    const legacyTaipeiReq: AssistantQueryRequest = {
+      query: "台北大安區現在還開的拉麵店",
+      locale: "zh-Hant",
+      city: "台北",
+      places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+      ...(supportsGroundingSources !== undefined ? { supportsGroundingSources } : {}),
+    };
+    assert.equal(
+      resolveAssistantGroundingConfig(legacyTaipeiReq).enableGoogleMaps,
+      false,
+      "clients without supportsGroundingSources=true must not enable Google Maps grounding",
+    );
+  }
+  assert.throws(
+    () => normalizeAssistantQueryRequest({ query: "台北拉麵", places: [], supportsGroundingSources: "yes" }),
+    /supportsGroundingSources/,
+  );
+
+  // Mainland China queries (Shanghai / Beijing / Shenzhen / Guangzhou / Chengdu / Hangzhou / CN coords) -> NEVER Google Maps grounding even with supportsGroundingSources=true
+  for (const city of ["上海", "Beijing", "深圳", "廣州", "成都", "杭州"]) {
+    const req: AssistantQueryRequest = {
+      query: `推薦 ${city} 不辣的本幫菜`,
+      locale: "zh-Hant",
+      city,
+      places: [{ id: "cn-1", name: "蘭心餐廳", city, status: "want_to_go" }],
+      supportsGroundingSources: true,
+    };
+    assert.equal(isMainlandChinaAssistantQuery(req), true, `${city} must route to Mainland China`);
+    const cfg = resolveAssistantGroundingConfig(req);
+    assert.equal(cfg.enableGoogleMaps, false, `${city} must NOT enable Google Maps grounding`);
+    const payload = buildGeminiAssistantPayload(req, cfg);
+    assert.equal(payload.tools, undefined);
+    assert.equal(payload.toolConfig, undefined);
+  }
+
+  // Mainland China coordinates alone -> disable Google Maps grounding
+  const coordCnReq: AssistantQueryRequest = {
+    query: "今晚吃什麼",
+    locale: "zh-Hant",
+    places: [{ id: "cn-coord", name: "大壺春", latitude: 31.2359, longitude: 121.4867, status: "want_to_go" }],
+    supportsGroundingSources: true,
+  };
+  assert.equal(resolveAssistantGroundingConfig(coordCnReq).enableGoogleMaps, false);
+
+  // Taipei query with supportsGroundingSources=true (even if activeCity was Shanghai!) -> enables Google Maps grounding anchored to Taipei
+  const taipeiReq: AssistantQueryRequest = {
+    query: "台北大安區現在還開的拉麵店",
+    locale: "zh-Hant",
+    city: "上海",
+    places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+    supportsGroundingSources: true,
+  };
+  const taipeiCfg = resolveAssistantGroundingConfig(taipeiReq);
+  assert.equal(taipeiCfg.enableGoogleMaps, true);
+  assert.deepEqual(taipeiCfg.latLng, { latitude: 25.033, longitude: 121.5654 });
+  const taipeiPayload = buildGeminiAssistantPayload(taipeiReq, taipeiCfg);
+  assert.deepEqual(taipeiPayload.tools, [{ googleMaps: {} }]);
+  assert.deepEqual(taipeiPayload.toolConfig, {
+    retrievalConfig: { latLng: { latitude: 25.033, longitude: 121.5654 } },
+  });
+
+  // Non-Mainland saved places with coordinates use centroid over static city center
+  const tokyoCentroidReq: AssistantQueryRequest = {
+    query: "Best coffee near my saved spots in Tokyo",
+    locale: "en",
+    city: "Tokyo",
+    places: [
+      { id: "jp-1", name: "Onibus", city: "Tokyo", latitude: 35.644, longitude: 139.699, status: "want_to_go" },
+      { id: "jp-2", name: "Koffee Mameya", city: "Tokyo", latitude: 35.666, longitude: 139.711, status: "visited" },
+    ],
+    supportsGroundingSources: true,
+  };
+  const tokyoCfg = resolveAssistantGroundingConfig(tokyoCentroidReq);
+  assert.equal(tokyoCfg.enableGoogleMaps, true);
+  assert.deepEqual(tokyoCfg.latLng, { latitude: 35.655, longitude: 139.705 });
+
+  // Hong Kong is non-Mainland -> Google Maps grounding enabled when client opts in
+  const hkCfg = resolveAssistantGroundingConfig({
+    query: "香港中環茶餐廳",
+    locale: "zh-Hant",
+    city: "香港",
+    places: [{ id: "hk-1", name: "蘭芳園", city: "香港", status: "want_to_go" }],
+    supportsGroundingSources: true,
+  });
+  assert.equal(hkCfg.enableGoogleMaps, true);
+  assert.deepEqual(hkCfg.latLng, { latitude: 22.3193, longitude: 114.1694 });
+
+  // South Korea (Seoul, Busan) and western Japan / Okinawa must NOT be misclassified as Mainland China
+  // on generic queries with no active city filter, and their coordinates must anchor the grounding centroid.
+  for (const sample of [
+    { id: "kr-seoul-city", name: "Tosokchon", city: "Seoul", latitude: 37.5665, longitude: 126.978 },
+    { id: "kr-seoul-coord", name: "Myeongdong Kyoja", city: undefined, latitude: 37.5634, longitude: 126.9856 },
+    { id: "kr-busan", name: "Haeundae Galbi", city: undefined, latitude: 35.1796, longitude: 129.0756 },
+    { id: "jp-fukuoka", name: "ShinShin Ramen", city: undefined, latitude: 33.5902, longitude: 130.4017 },
+    { id: "jp-okinawa", name: "Danbo Ramen", city: undefined, latitude: 26.2124, longitude: 127.6809 },
+  ]) {
+    const cfg = resolveAssistantGroundingConfig({
+      query: "What is open now?",
+      locale: "en",
+      places: [{ id: sample.id, name: sample.name, ...(sample.city ? { city: sample.city } : {}), latitude: sample.latitude, longitude: sample.longitude, status: "want_to_go" }],
+      supportsGroundingSources: true,
+    });
+    assert.equal(cfg.enableGoogleMaps, true, `${sample.id} must enable Google Maps grounding`);
+    assert.deepEqual(cfg.latLng, { latitude: sample.latitude, longitude: sample.longitude });
+  }
+
+  // Mainland China coordinate-only places (Shanghai, Beijing, Guangzhou, Chengdu) and city-tagged Shenzhen
+  // remain excluded from Google Maps grounding.
+  for (const cnPlace of [
+    { id: "cn-sh", name: "大壺春", latitude: 31.2359, longitude: 121.4867 },
+    { id: "cn-bj", name: "四季民福", latitude: 39.9042, longitude: 116.4074 },
+    { id: "cn-gz", name: "點都德", latitude: 23.1291, longitude: 113.2644 },
+    { id: "cn-cd", name: "陳麻婆豆腐", latitude: 30.5728, longitude: 104.0668 },
+    { id: "cn-sz", name: "八合里", city: "深圳", latitude: 22.5431, longitude: 114.0579 },
+  ]) {
+    const cfg = resolveAssistantGroundingConfig({
+      query: "What is open now?",
+      locale: "en",
+      places: [{ ...cnPlace, status: "want_to_go" }],
+      supportsGroundingSources: true,
+    });
+    assert.equal(cfg.enableGoogleMaps, false, `${cnPlace.id} must keep Google Maps grounding disabled`);
+  }
+});
+
+test("executeAssistantQuery attaches googleMaps tools for Taipei when supportsGroundingSources=true, skips for legacy clients, parses groundingPlaces (<=6), and retries without tools on 400/403", async () => {
+  // 0. Legacy client omitting supportsGroundingSources -> NEVER attaches googleMaps tools
+  let legacyPayload: Record<string, unknown> | undefined;
+  const legacyRes = await executeAssistantQuery(
+    {
+      query: "台北推薦咖啡廳",
+      locale: "zh-Hant",
+      city: "台北",
+      places: [{ id: "tw-1", name: "興波咖啡 Simple Kaffa", city: "台北", status: "want_to_go" }],
+    },
+    {
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: async (_input, init) => {
+        legacyPayload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ answer: "推薦興波咖啡。", matchedPlaceIds: ["tw-1"], taxiCard: null }) }],
+              },
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.equal(legacyRes.statusCode, 200);
+  assert.equal(legacyPayload?.tools, undefined, "legacy clients omitting supportsGroundingSources must not attach googleMaps tools");
+
+  // 1. Happy path: Taipei query with supportsGroundingSources=true sends googleMaps tool + latLng and returns deduped validated groundingPlaces
+  const sentPayloads: Array<Record<string, unknown>> = [];
+  const groundedRes = await executeAssistantQuery(
+    {
+      query: "台北推薦現在有開的咖啡廳",
+      locale: "zh-Hant",
+      city: "台北",
+      supportsGroundingSources: true,
+      places: [
+        { id: "tw-1", name: "興波咖啡 Simple Kaffa", city: "台北", status: "want_to_go" },
+      ],
+    },
+    {
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: async (_input, init) => {
+        sentPayloads.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      answer: "推薦你清單裡的興波咖啡 Simple Kaffa，現場評價推薦西西里咖啡，附近也有幾間評分不錯的咖啡館。",
+                      matchedPlaceIds: ["tw-1", "hallucinated-id"],
+                      taxiCard: null,
+                    }),
+                  },
+                ],
+              },
+              groundingMetadata: {
+                groundingChunks: [
+                  {
+                    maps: {
+                      title: "Simple Kaffa Flagship",
+                      uri: "https://maps.google.com/?cid=111",
+                      placeId: "places/ChIJ_simple_kaffa",
+                    },
+                  },
+                  {
+                    // Duplicate placeId must be deduplicated
+                    maps: {
+                      title: "Simple Kaffa Duplicate",
+                      uri: "https://maps.google.com/?cid=111",
+                      placeId: "ChIJ_simple_kaffa",
+                    },
+                  },
+                  {
+                    // Non-Google-Maps / SSRF URI must be stripped
+                    maps: {
+                      title: "Evil Link",
+                      uri: "https://evil.example/phish",
+                      placeId: "ChIJ_evil",
+                    },
+                  },
+                  ...Array.from({ length: 8 }, (_, idx) => ({
+                    maps: {
+                      title: `Taipei Cafe ${idx + 1}`,
+                      uri: `https://www.google.com/maps/place/Cafe+${idx + 1}`,
+                      placeId: `ChIJ_cafe_${idx + 1}`,
+                    },
+                  })),
+                ],
+              },
+            },
+          ],
+        });
+      },
+    },
+  );
+
+  assert.equal(groundedRes.statusCode, 200);
+  if (groundedRes.statusCode === 200) {
+    assert.equal(groundedRes.body.mode, "gemini");
+    assert.deepEqual(groundedRes.body.matchedPlaceIds, ["tw-1"]);
+    assert.equal(groundedRes.body.groundingPlaces?.length, ASSISTANT_MAX_GROUNDING_PLACES);
+    assert.deepEqual(groundedRes.body.groundingPlaces?.[0], {
+      title: "Simple Kaffa Flagship",
+      uri: "https://maps.google.com/?cid=111",
+      placeId: "ChIJ_simple_kaffa",
+    });
+    assert.ok(
+      groundedRes.body.groundingPlaces?.every((p) => p.title !== "Evil Link"),
+      "non-Google-Maps grounding URIs must be stripped",
+    );
+  }
+  assert.equal(sentPayloads.length, 1);
+  assert.deepEqual(sentPayloads[0]?.tools, [{ googleMaps: {} }]);
+  assert.deepEqual(sentPayloads[0]?.toolConfig, {
+    retrievalConfig: { latLng: { latitude: 25.033, longitude: 121.5654 } },
+  });
+
+  // 2. Resilient retry: Gemini returns 400/403 when tools are attached -> retries ONCE without tools and succeeds!
+  const retryPayloads: Array<Record<string, unknown>> = [];
+  const retryRes = await executeAssistantQuery(
+    {
+      query: "Taipei breakfast ideas",
+      locale: "en",
+      city: "Taipei",
+      supportsGroundingSources: true,
+      places: [{ id: "tw-2", name: "Fuhang Soy Milk", city: "Taipei", status: "want_to_go" }],
+    },
+    {
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: async (_input, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        retryPayloads.push(body);
+        if (body.tools) {
+          return Response.json({ error: { code: 400, message: "googleMaps tool not enabled" } }, { status: 400 });
+        }
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      answer: "Try Fuhang Soy Milk from your Taipei list.",
+                      matchedPlaceIds: ["tw-2"],
+                      taxiCard: null,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.equal(retryPayloads.length, 2);
+  assert.deepEqual(retryPayloads[0]?.tools, [{ googleMaps: {} }]);
+  assert.equal(retryPayloads[1]?.tools, undefined);
+  assert.equal(retryPayloads[1]?.toolConfig, undefined);
+  assert.equal(retryRes.statusCode, 200);
+  if (retryRes.statusCode === 200) {
+    assert.equal(retryRes.body.mode, "gemini");
+    assert.deepEqual(retryRes.body.matchedPlaceIds, ["tw-2"]);
+    assert.equal(retryRes.body.groundingPlaces, undefined);
+  }
+
+  // 3. Grounded plain-text prose response with groundingChunks still succeeds cleanly
+  const proseRes = await executeAssistantQuery(
+    {
+      query: "台北宵夜推薦",
+      locale: "zh-Hant",
+      city: "台北",
+      supportsGroundingSources: true,
+      places: [{ id: "tw-3", name: "林東芳牛肉麵", city: "台北", status: "want_to_go" }],
+    },
+    {
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: async () =>
+        Response.json({
+          candidates: [
+            {
+              content: { parts: [{ text: "推薦林東芳牛肉麵，營業到凌晨，半筋半肉麵很受歡迎。" }] },
+              groundingMetadata: {
+                groundingChunks: [
+                  { maps: { title: "林東芳牛肉麵", uri: "https://maps.app.goo.gl/LinDongFang1", placeId: "ChIJ_ldf" } },
+                ],
+              },
+            },
+          ],
+        }),
+    },
+  );
+  assert.equal(proseRes.statusCode, 200);
+  if (proseRes.statusCode === 200) {
+    assert.equal(proseRes.body.mode, "gemini");
+    assert.match(proseRes.body.answer, /林東芳牛肉麵/);
+    assert.deepEqual(proseRes.body.groundingPlaces, [
+      { title: "林東芳牛肉麵", uri: "https://maps.app.goo.gl/LinDongFang1", placeId: "ChIJ_ldf" },
+    ]);
+  }
+});
+
+test("property: extractGroundingPlacesFromGeminiResponse strictly enforces Google Maps HTTPS URIs and <= 6 cap across 100 seeded trials", () => {
+  const rng = mulberry32(20261204);
+  const badUris = [
+    "http://maps.google.com/?cid=1",
+    "javascript:alert(1)",
+    "https://169.254.169.254/latest",
+    "https://evil.example/maps",
+    "https://user:pass@maps.google.com/?cid=1",
+    "https://www.google.com/search?q=ramen",
+  ];
+  const goodUris = [
+    "https://maps.google.com/?cid=100",
+    "https://www.google.com/maps/place/Test",
+    "https://maps.app.goo.gl/ValidShort1",
+  ];
+
+  for (let trial = 0; trial < 100; trial += 1) {
+    const chunkCount = Math.floor(rng() * 18);
+    const chunks = Array.from({ length: chunkCount }, (_, i) => {
+      const isGood = rng() < 0.5;
+      const uri = isGood
+        ? `${goodUris[i % goodUris.length]}&t=${trial}_${i}`
+        : badUris[i % badUris.length];
+      return {
+        maps: {
+          title: `Place ${trial}-${i}`,
+          uri,
+          placeId: rng() < 0.7 ? `ChIJ_${trial}_${i}` : "bad/../../id",
+        },
+      };
+    });
+    const extracted = extractGroundingPlacesFromGeminiResponse({
+      candidates: [{ groundingMetadata: { groundingChunks: chunks } }],
+    });
+    assert.ok(extracted.length <= ASSISTANT_MAX_GROUNDING_PLACES);
+    for (const item of extracted) {
+      assert.ok(item.uri.startsWith("https://"));
+      assert.ok(!item.uri.includes("evil.example") && !item.uri.includes("169.254.169.254"));
+      if (item.placeId !== undefined) {
+        assert.match(item.placeId, /^[A-Za-z0-9_-]{1,180}$/);
+      }
+    }
+  }
 });
