@@ -156,13 +156,13 @@ enum PendingShareStore {
         guard let defaults = defaults(store) else { return nil }
         if let data = defaults.data(forKey: key),
            let payload = try? JSONDecoder().decode(PendingSharePayload.self, from: data),
-           !payload.url.isEmpty {
+           !payload.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return payload
         }
         if let raw = defaults.string(forKey: key),
            let data = raw.data(using: .utf8),
            let payload = try? JSONDecoder().decode(PendingSharePayload.self, from: data),
-           !payload.url.isEmpty {
+           !payload.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return payload
         }
         return nil
@@ -338,8 +338,15 @@ enum ClipListHandoff {
     static func compactHandoffURL(incoming: URL?, shareCode: String?, listId: String?) -> URL {
         _ = listId
         let code = (shareCode ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !code.isEmpty, let url = URL(string: "https://sav-e-app.vercel.app/list?c=\(code)") {
-            return url
+        if !code.isEmpty {
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "sav-e-app.vercel.app"
+            components.path = "/list"
+            components.queryItems = [URLQueryItem(name: "c", value: code)]
+            if let url = components.url {
+                return url
+            }
         }
         if let incoming, incoming.absoluteString.utf8.count <= listURLMaxBytes {
             return incoming
@@ -621,25 +628,40 @@ enum ClipListHandoff {
         let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let rowName = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.caseInsensitiveCompare(rowName) == .orderedSame else { return false }
-        return String(format: "%.4f", item.latitude) == String(format: "%.4f", row.latitude)
-            && String(format: "%.4f", item.longitude) == String(format: "%.4f", row.longitude)
+        let normalizedLat = item.latitude == 0 ? 0 : item.latitude
+        let normalizedLon = item.longitude == 0 ? 0 : item.longitude
+        let rowLat = row.latitude == 0 ? 0 : row.latitude
+        let rowLon = row.longitude == 0 ? 0 : row.longitude
+        return String(format: "%.4f", normalizedLat) == String(format: "%.4f", rowLat)
+            && String(format: "%.4f", normalizedLon) == String(format: "%.4f", rowLon)
     }
 
     static func uniqueItems(_ items: [SaveListItem]) -> [SaveListItem] {
         var indexByKey: [String: Int] = [:]
+        indexByKey.reserveCapacity(items.count * 2)
+        var indexesByName: [String: [Int]] = [:]
+        indexesByName.reserveCapacity(items.count)
         var unique: [SaveListItem] = []
+        unique.reserveCapacity(items.count)
+
         for item in items {
             let keys = identities(of: item)
             guard !keys.isEmpty else { continue }
             var matchedIndexes = Set(keys.compactMap { indexByKey[$0] })
-            for (index, existing) in unique.enumerated() where isNearbyDuplicate(item, existing) {
-                matchedIndexes.insert(index)
+            let normalizedName = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !normalizedName.isEmpty, let nameCandidates = indexesByName[normalizedName] {
+                for index in nameCandidates where !matchedIndexes.contains(index) && isNearbyDuplicate(item, unique[index]) {
+                    matchedIndexes.insert(index)
+                }
             }
             let matched = matchedIndexes.sorted()
             if matched.isEmpty {
                 let index = unique.count
                 unique.append(item)
                 for key in keys { indexByKey[key] = index }
+                if !normalizedName.isEmpty {
+                    indexesByName[normalizedName, default: []].append(index)
+                }
                 continue
             }
             let keep = matched[0]
@@ -655,8 +677,13 @@ enum ClipListHandoff {
             let remove = Set(matched.dropFirst())
             unique = unique.enumerated().compactMap { remove.contains($0.offset) ? nil : $0.element }
             indexByKey = [:]
+            indexesByName = [:]
             for (index, remaining) in unique.enumerated() {
                 for key in identities(of: remaining) { indexByKey[key] = index }
+                let remainingName = remaining.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !remainingName.isEmpty {
+                    indexesByName[remainingName, default: []].append(index)
+                }
             }
         }
         return unique
@@ -693,7 +720,11 @@ enum ClipListHandoff {
     static func isNearbyDuplicate(title: String, coordinate: CLLocationCoordinate2D, place: Place) -> Bool {
         let left = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let right = place.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !left.isEmpty, left == right, place.hasValidCoordinate else { return false }
+        guard !left.isEmpty, left == right,
+              place.hasValidCoordinate,
+              ChinaCoordinateTransform.isValid(latitude: coordinate.latitude, longitude: coordinate.longitude) else {
+            return false
+        }
         let target = place.mapKitCoordinate
         return CLLocation(latitude: target.latitude, longitude: target.longitude)
             .distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) < 120
@@ -702,7 +733,11 @@ enum ClipListHandoff {
     private static func isNearbyDuplicate(_ left: SaveListItem, _ right: SaveListItem) -> Bool {
         let leftName = left.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let rightName = right.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !leftName.isEmpty, leftName == rightName else { return false }
+        guard !leftName.isEmpty, leftName == rightName,
+              ChinaCoordinateTransform.isValid(latitude: left.latitude, longitude: left.longitude),
+              ChinaCoordinateTransform.isValid(latitude: right.latitude, longitude: right.longitude) else {
+            return false
+        }
         let leftPoint = left.coordinate
         let rightPoint = right.coordinate
         return CLLocation(latitude: leftPoint.latitude, longitude: leftPoint.longitude)

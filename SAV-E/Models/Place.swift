@@ -264,18 +264,98 @@ struct Place: Identifiable, Codable, Hashable {
 
     /// Stable venue identity with every original ID retained for old trip stops.
     static func consolidated(_ places: [Place]) -> [Place] {
-        var result: [Place] = []
-        for place in places.sorted(by: {
+        guard places.count > 1 else { return places }
+
+        struct ProviderKey: Hashable {
+            let provider: PlaceMatchProvider
+            let placeID: String
+        }
+
+        @inline(__always)
+        func trimmedNonEmpty(_ value: String?) -> String? {
+            guard let value else { return nil }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        let ordered = places.sorted {
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
             return $0.id.uuidString < $1.id.uuidString
-        }) {
-            if let index = result.firstIndex(where: { $0.matches(place) }) {
-                result[index] = result[index].mergingSources(from: place)
-            } else {
-                result.append(place)
+        }
+
+        var result: [Place] = []
+        result.reserveCapacity(ordered.count)
+        var indexByID: [UUID: Int] = [:]
+        indexByID.reserveCapacity(ordered.count)
+        var indicesByProvider: [ProviderKey: [Int]] = [:]
+        var indicesByGoogleID: [String: [Int]] = [:]
+        var indicesByName: [String: [Int]] = [:]
+        indicesByName.reserveCapacity(ordered.count)
+
+        func register(_ place: Place, at index: Int, normalizedName: String) {
+            indexByID[place.id] = index
+            if let provider = place.locationProvider,
+               let providerID = trimmedNonEmpty(place.providerPlaceId) {
+                let key = ProviderKey(provider: provider, placeID: providerID)
+                if indicesByProvider[key]?.last != index {
+                    indicesByProvider[key, default: []].append(index)
+                }
+            }
+            if let googleID = trimmedNonEmpty(place.googlePlaceId) {
+                if indicesByGoogleID[googleID]?.last != index {
+                    indicesByGoogleID[googleID, default: []].append(index)
+                }
+            }
+            if !normalizedName.isEmpty {
+                if indicesByName[normalizedName]?.last != index {
+                    indicesByName[normalizedName, default: []].append(index)
+                }
             }
         }
-        return result.sorted { $0.createdAt > $1.createdAt }
+
+        for place in ordered {
+            let normalizedName = place.name.normalizedVenueIdentity
+            var bestMatch: Int?
+
+            func consider(_ candidateIndex: Int) {
+                if let current = bestMatch, candidateIndex >= current { return }
+                if result[candidateIndex].matches(place) {
+                    bestMatch = candidateIndex
+                }
+            }
+
+            if let idIndex = indexByID[place.id] {
+                consider(idIndex)
+            }
+            if let provider = place.locationProvider,
+               let providerID = trimmedNonEmpty(place.providerPlaceId),
+               let bucket = indicesByProvider[ProviderKey(provider: provider, placeID: providerID)] {
+                for idx in bucket { consider(idx) }
+            }
+            if let googleID = trimmedNonEmpty(place.googlePlaceId),
+               let bucket = indicesByGoogleID[googleID] {
+                for idx in bucket { consider(idx) }
+            }
+            if !normalizedName.isEmpty,
+               let bucket = indicesByName[normalizedName] {
+                for idx in bucket { consider(idx) }
+            }
+
+            if let index = bestMatch {
+                let merged = result[index].mergingSources(from: place)
+                result[index] = merged
+                register(merged, at: index, normalizedName: merged.name.normalizedVenueIdentity)
+            } else {
+                let index = result.count
+                result.append(place)
+                register(place, at: index, normalizedName: normalizedName)
+            }
+        }
+
+        return result.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }
     }
 
     var savedRecommendedItems: [RecommendedItem] {

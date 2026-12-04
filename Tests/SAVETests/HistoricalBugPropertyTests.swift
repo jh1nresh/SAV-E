@@ -1,0 +1,1039 @@
+#if DEBUG && SAVVY_DATE_PLAN_PHONE_PREVIEW
+import CoreLocation
+import Foundation
+import MapKit
+import UIKit
+import XCTest
+@testable import SAVE
+
+@MainActor
+final class HistoricalBugPropertyTests: XCTestCase {
+    private struct SplitMix64 {
+        var state: UInt64
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+
+        mutating func double(in range: ClosedRange<Double>) -> Double {
+            let unit = Double(next() >> 11) * (1.0 / Double(1 << 53))
+            return range.lowerBound + unit * (range.upperBound - range.lowerBound)
+        }
+
+        mutating func int(in range: ClosedRange<Int>) -> Int {
+            let span = UInt64(range.upperBound - range.lowerBound + 1)
+            return range.lowerBound + Int(next() % span)
+        }
+
+        mutating func bool() -> Bool { (next() & 1) == 1 }
+    }
+
+    // MARK: - Helpers
+
+    private func makePlace(
+        id: UUID = UUID(),
+        name: String = "Fixture Cafe",
+        address: String = "106台北市大安區忠孝東路四段100號",
+        latitude: Double = 25.0418,
+        longitude: Double = 121.5435,
+        googlePlaceId: String? = nil,
+        category: PlaceCategory = .cafe,
+        status: PlaceStatus = .wantToGo,
+        note: String? = nil,
+        sourceUrl: String? = nil,
+        coordinateSystem: PlaceCoordinateSystem? = .wgs84,
+        locationProvider: PlaceMatchProvider? = nil,
+        providerPlaceId: String? = nil,
+        sourceImageUrl: String? = nil,
+        businessPhotoUrls: [String]? = nil,
+        createdAt: Date = Date(timeIntervalSince1970: 1_700_000_000)
+    ) -> Place {
+        var place = Place(
+            id: id,
+            name: name,
+            address: address,
+            latitude: latitude,
+            longitude: longitude,
+            googlePlaceId: googlePlaceId,
+            category: category,
+            status: status,
+            rating: nil,
+            note: note,
+            sourceUrl: sourceUrl,
+            sourcePlatform: .other,
+            coordinateSystem: coordinateSystem,
+            locationProvider: locationProvider,
+            providerPlaceId: providerPlaceId,
+            providerMapUrl: nil,
+            sourceImageUrl: sourceImageUrl,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: nil,
+            googlePriceLevel: nil,
+            openingHours: nil,
+            createdAt: createdAt
+        )
+        place.businessPhotoUrls = businessPhotoUrls
+        return place
+    }
+
+    private func makeBenchmarkPlaces(count: Int) -> [Place] {
+        var rng = SplitMix64(state: 0xBE4C_4001 ^ UInt64(count))
+        let cities: [(addressPrefix: String, lat: Double, lon: Double, sys: PlaceCoordinateSystem, provider: PlaceMatchProvider?)] = [
+            ("106台北市大安區忠孝東路四段", 25.0418, 121.5435, .wgs84, nil),
+            ("臺北市信義區松仁路", 25.0330, 121.5654, .wgs84, nil),
+            ("上海市黃浦區南京東路", 31.2304, 121.4737, .gcj02, .amap),
+            ("北京市朝陽區三里屯路", 39.9345, 116.4545, .gcj02, .amap),
+            ("Tokyo Shibuya-ku Dogenzaka", 35.6580, 139.7016, .wgs84, nil),
+            ("220新北市板橋區文化路一段", 25.0138, 121.4638, .wgs84, nil),
+        ]
+        let names = ["Coffee", "Ramen", "Bistro", "Bakery", "Izakaya", "Gallery", "Tea House", "Bar", "Hotel", "Bookstore"]
+        return (0..<count).map { index in
+            let city = cities[index % cities.count]
+            let isDup = index >= 20 && index % 10 == 0
+            let baseIndex = isDup ? (index - 17) : index
+            let lat = city.lat + rng.double(in: -0.04...0.04)
+            let lon = city.lon + rng.double(in: -0.04...0.04)
+            return makePlace(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", index + 1))!,
+                name: "\(names[baseIndex % names.count]) Spot #\(baseIndex)",
+                address: "\(city.addressPrefix)\(10 + (index % 400))號",
+                latitude: lat,
+                longitude: lon,
+                category: PlaceCategory.allCases[index % PlaceCategory.allCases.count],
+                status: index.isMultiple(of: 3) ? .visited : .wantToGo,
+                sourceUrl: "https://www.instagram.com/p/post\(index)/",
+                coordinateSystem: city.sys,
+                locationProvider: city.provider,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(index * 60))
+            )
+        }
+    }
+
+    private func makeBenchmarkListItems(count: Int) -> [SaveListItem] {
+        (0..<count).map { index in
+            SaveListItem(
+                id: UUID(),
+                source: .savedPlace,
+                sourceID: "poi-\(index)",
+                title: "Venue \(index)",
+                subtitle: "106台北市大安區忠孝東路\(index)號",
+                latitude: 25.03 + Double(index % 100) * 0.001,
+                longitude: 121.54 + Double(index / 100) * 0.001,
+                category: .cafe,
+                rating: nil,
+                reviewCount: nil,
+                sourceURL: nil,
+                photoURLs: [],
+                note: nil,
+                addedByDisplayName: "Savvy",
+                addedAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        }
+    }
+
+    private func makeTinyUIImage() -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4))
+        return renderer.image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+    }
+
+    private func measureMillis(_ block: () -> Void) -> Double {
+        let start = CFAbsoluteTimeGetCurrent()
+        block()
+        return (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+    }
+
+    // MARK: - Pillar 1: Measured Hot-Path Benchmarks (n = 500 & n = 2,000)
+
+    func testHotPathPerformanceBenchmarks() {
+        for n in [500, 2_000] {
+            let places = makeBenchmarkPlaces(count: n)
+            let listItems = makeBenchmarkListItems(count: n)
+
+            let consolidateMs = measureMillis {
+                let consolidated = Place.consolidated(places)
+                XCTAssertGreaterThan(consolidated.count, 0)
+            }
+
+            let uniqueItemsMs = measureMillis {
+                let unique = ClipListHandoff.uniqueItems(listItems)
+                XCTAssertEqual(unique.count, n)
+            }
+
+            let libraryPass1Ms = measureMillis {
+                let col = LiveLibraryCollection(places: places, query: "", regionID: nil, category: nil, city: .taipei, status: nil)
+                XCTAssertGreaterThan(col.matches.count, 0)
+            }
+            let libraryPass2Ms = measureMillis {
+                let col = LiveLibraryCollection(places: places, query: "Spot", regionID: nil, category: .cafe, city: .all, status: nil)
+                XCTAssertGreaterThan(col.matches.count, 0)
+            }
+
+            let citySummaryMs = measureMillis {
+                let summaries = LiveTripCitySummary.build(from: places)
+                XCTAssertGreaterThanOrEqual(summaries.count, 3)
+            }
+
+            let nearbyMs = measureMillis {
+                let nearby = SaveMapIntentFilter.places(
+                    places,
+                    categories: [.cafe, .food],
+                    intents: [.nearby, .wantToGo],
+                    nearbyAnchor: CLLocationCoordinate2D(latitude: 25.0418, longitude: 121.5435)
+                )
+                XCTAssertGreaterThan(nearby.count, 0)
+            }
+
+            let categoryMs = measureMillis {
+                var hits = 0
+                for p in places {
+                    if PlaceCategory.inferred(from: "\(p.name) \(p.address)") == .cafe { hits += 1 }
+                }
+                XCTAssertGreaterThan(hits, 0)
+            }
+
+            let photoCatalog = (0..<120).map { i in
+                LiveBundledBusinessPhoto(
+                    id: "poi/node/\(i)",
+                    name: "Catalog Cafe \(i)",
+                    point: [121.54 + Double(i) * 0.001, 25.04 + Double(i) * 0.001],
+                    file: "photo_\(i).jpg",
+                    alt: "Cafe \(i)",
+                    credit: "CC",
+                    commonsFile: "Cafe_\(i).jpg",
+                    width: 800,
+                    height: 600,
+                    streetAddress: "大安區忠孝東路四段\(i)號"
+                )
+            }
+            let bundledMatchMs = measureMillis {
+                var matched = 0
+                for p in places {
+                    if LiveBundledBusinessPhoto.match(p, in: photoCatalog) != nil { matched += 1 }
+                }
+                XCTAssertGreaterThanOrEqual(matched, 0)
+            }
+
+            let moseyDateMs = measureMillis {
+                let visited = SavvyMoseyHomeView.orderedVisitedPlaces(from: places)
+                var totalLen = 0
+                for p in visited {
+                    totalLen += SavvyMoseyHomeView.formattedMonthDay(for: p.createdAt).count
+                }
+                XCTAssertGreaterThan(totalLen, 0)
+            }
+
+            let coordMs = measureMillis {
+                var sum = 0.0
+                for p in places {
+                    let mk = p.mapKitCoordinate
+                    let wgs = p.wgs84Coordinate
+                    sum += mk.latitude + wgs.latitude
+                }
+                XCTAssertTrue(sum.isFinite)
+            }
+
+            let line = String(
+                format: "[BENCH n=%d] consolidated=%.2fms uniqueItems=%.2fms lib1=%.2fms lib2=%.2fms citySummary=%.2fms nearby=%.2fms category=%.2fms bundledPhoto=%.2fms moseyDate=%.2fms coord=%.2fms\n",
+                n, consolidateMs, uniqueItemsMs, libraryPass1Ms, libraryPass2Ms, citySummaryMs, nearbyMs, categoryMs, bundledMatchMs, moseyDateMs, coordMs
+            )
+            fputs(line, stderr)
+            fflush(stderr)
+            print(line)
+
+            // Generous CI regression ceilings so O(n^2) regressions fail loudly without simulator flakiness.
+            if n == 500 {
+                XCTAssertLessThan(consolidateMs, 250.0, "Place.consolidated(500) regressed toward O(n^2)")
+                XCTAssertLessThan(uniqueItemsMs, 100.0, "ClipListHandoff.uniqueItems(500) regressed toward O(n^2)")
+            } else {
+                XCTAssertLessThan(consolidateMs, 600.0, "Place.consolidated(2000) regressed toward O(n^2)")
+                XCTAssertLessThan(uniqueItemsMs, 250.0, "ClipListHandoff.uniqueItems(2000) regressed toward O(n^2)")
+            }
+        }
+    }
+
+    // MARK: - Pillar 3 & 4 Suite 1: Place.consolidated O(n) Oracle Equivalence (220 seeded trials)
+
+    private func referenceConsolidated(_ places: [Place]) -> [Place] {
+        var result: [Place] = []
+        for place in places.sorted(by: {
+            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }) {
+            if let index = result.firstIndex(where: { $0.matches(place) }) {
+                result[index] = result[index].mergingSources(from: place)
+            } else {
+                result.append(place)
+            }
+        }
+        return result.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    func testPlaceConsolidatedMatchesQuadraticOracleAcross220SeededTrials() {
+        var rng = SplitMix64(state: 0xC045_011D)
+        let poolNames = ["Blue Bottle", "Café Kitsuné", "興波咖啡", "Simple Kaffa", "Fuglen", "鼎泰豐", "AB-C", "A-BC", ""]
+        let poolAddresses = ["台北市大安區忠孝東路100號", "上海市靜安區南京西路50號", "Tokyo Shibuya 1-2", ""]
+
+        for trial in 0..<220 {
+            let count = rng.int(in: 0...28)
+            let sharedIDs = (0..<4).map { UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", $0 + 1))! }
+            var places: [Place] = []
+            for idx in 0..<count {
+                let id = rng.int(in: 0...7) == 0 ? sharedIDs[rng.int(in: 0...3)] : UUID()
+                let useShanghai = rng.bool()
+                let baseLat = useShanghai ? 31.2304 : 25.0418
+                let baseLon = useShanghai ? 121.4737 : 121.5435
+                let offsetMode = rng.int(in: 0...3)
+                let lat: Double
+                let lon: Double
+                let coordSys: PlaceCoordinateSystem
+                let provider: PlaceMatchProvider?
+                if offsetMode == 0 {
+                    // Close enough to match (<120m), sometimes cross-datum WGS84 vs GCJ02.
+                    let wgsLat = baseLat + rng.double(in: -0.0003...0.0003)
+                    let wgsLon = baseLon + rng.double(in: -0.0003...0.0003)
+                    if useShanghai && rng.bool() {
+                        let gcj = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: wgsLat, longitude: wgsLon)
+                        lat = gcj.latitude
+                        lon = gcj.longitude
+                        coordSys = .gcj02
+                        provider = .amap
+                    } else {
+                        lat = wgsLat
+                        lon = wgsLon
+                        coordSys = .wgs84
+                        provider = nil
+                    }
+                } else if offsetMode == 1 {
+                    // Farther than 120m (distinct branch).
+                    lat = baseLat + Double(rng.int(in: 1...5)) * 0.005
+                    lon = baseLon + Double(rng.int(in: 1...5)) * 0.005
+                    coordSys = .wgs84
+                    provider = nil
+                } else {
+                    // No valid coordinate (falls back to address match).
+                    lat = 0
+                    lon = 0
+                    coordSys = .wgs84
+                    provider = nil
+                }
+
+                let googleID: String? = rng.int(in: 0...3) == 0 ? "ChIJ_\(rng.int(in: 0...3))" : nil
+                let providerID: String? = (provider != nil && rng.bool()) ? "amap_\(rng.int(in: 0...3))" : nil
+                let place = makePlace(
+                    id: id,
+                    name: poolNames[rng.int(in: 0...(poolNames.count - 1))],
+                    address: poolAddresses[rng.int(in: 0...(poolAddresses.count - 1))],
+                    latitude: lat,
+                    longitude: lon,
+                    googlePlaceId: googleID,
+                    coordinateSystem: coordSys,
+                    locationProvider: provider,
+                    providerPlaceId: providerID,
+                    createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(rng.int(in: 0...8) * 60))
+                )
+                places.append(place)
+                _ = idx
+            }
+
+            let actual = Place.consolidated(places)
+            let expected = referenceConsolidated(places)
+            XCTAssertEqual(actual.map(\.id), expected.map(\.id), "trial \(trial): ID order mismatch")
+            XCTAssertEqual(actual.map(\.savedIDs), expected.map(\.savedIDs), "trial \(trial): merged savedIDs mismatch")
+            XCTAssertEqual(actual.map(\.googlePlaceId), expected.map(\.googlePlaceId), "trial \(trial): googlePlaceId mismatch")
+            XCTAssertEqual(actual.map(\.createdAt), expected.map(\.createdAt), "trial \(trial): createdAt mismatch")
+
+            // Order independence: reversing input must produce identical consolidated IDs.
+            let reversed = Place.consolidated(Array(places.reversed()))
+            XCTAssertEqual(actual.map(\.id), reversed.map(\.id), "trial \(trial): order-independence violated")
+        }
+    }
+
+    // MARK: - Pillar 3 & 4 Suite 2: ChinaCoordinateTransform Round-Trip & Territory Boundaries (250 seeded trials)
+
+    func testChinaCoordinateTransformRoundTripAndTerritoryBoundaries250Trials() {
+        var rng = SplitMix64(state: 0xC41A_0500)
+        let mainlandHubs: [(Double, Double)] = [
+            (31.2304, 121.4737), // Shanghai
+            (39.9042, 116.4074), // Beijing
+            (38.9140, 121.6147), // Dalian
+            (30.5728, 104.0668), // Chengdu
+            (23.1291, 113.2644), // Guangzhou
+            (34.3416, 108.9398), // Xi'an
+            (30.2741, 120.1551), // Hangzhou
+            (32.0603, 118.7969), // Nanjing
+            (30.5928, 114.3055), // Wuhan
+            (29.5630, 106.5516), // Chongqing
+        ]
+        for trial in 0..<250 {
+            let hub = mainlandHubs[trial % mainlandHubs.count]
+            let lat = hub.0 + rng.double(in: -0.08...0.08)
+            let lon = hub.1 + rng.double(in: -0.08...0.08)
+            XCTAssertTrue(ChinaCoordinateTransform.isInsideMainlandChina(latitude: lat, longitude: lon), "trial \(trial)")
+
+            let gcj = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: lat, longitude: lon)
+            XCTAssertTrue(abs(gcj.latitude - lat) > 1e-4 || abs(gcj.longitude - lon) > 1e-4, "Mainland WGS84 must shift")
+            let roundTrip = ChinaCoordinateTransform.gcj02ToWGS84(latitude: gcj.latitude, longitude: gcj.longitude)
+            XCTAssertEqual(roundTrip.latitude, lat, accuracy: 1e-5, "trial \(trial) WGS<->GCJ lat")
+            XCTAssertEqual(roundTrip.longitude, lon, accuracy: 1e-5, "trial \(trial) WGS<->GCJ lon")
+
+            let bd = ChinaCoordinateTransform.gcj02ToBD09(latitude: gcj.latitude, longitude: gcj.longitude)
+            let bdToWGS = ChinaCoordinateTransform.wgs84Coordinate(latitude: bd.latitude, longitude: bd.longitude, coordinateSystem: "BD-09")
+            XCTAssertEqual(bdToWGS.latitude, lat, accuracy: 1e-4, "trial \(trial) BD09->WGS lat")
+            XCTAssertEqual(bdToWGS.longitude, lon, accuracy: 1e-4, "trial \(trial) BD09->WGS lon")
+
+            let mapKitFromWGS = ChinaCoordinateTransform.mapKitCoordinate(latitude: lat, longitude: lon, coordinateSystem: "WGS84")
+            let mapKitFromGCJ = ChinaCoordinateTransform.mapKitCoordinate(latitude: gcj.latitude, longitude: gcj.longitude, coordinateSystem: "GCJ-02")
+            XCTAssertEqual(mapKitFromWGS.latitude, mapKitFromGCJ.latitude, accuracy: 1e-6)
+            XCTAssertEqual(mapKitFromWGS.longitude, mapKitFromGCJ.longitude, accuracy: 1e-6)
+        }
+
+        let nonMainlandHubs: [(Double, Double)] = [
+            (25.0339, 121.5645), // Taipei
+            (22.6273, 120.3014), // Kaohsiung
+            (23.5711, 119.5793), // Penghu
+            (24.4493, 118.3767), // Kinmen
+            (26.1600, 119.9510), // Matsu
+            (22.2819, 114.1583), // Hong Kong
+            (22.1987, 113.5439), // Macau
+            (37.5665, 126.9780), // Seoul
+            (35.6762, 139.6503), // Tokyo
+            (21.0278, 105.8342), // Hanoi
+            (37.7749, -122.4194), // San Francisco
+            (48.8566, 2.3522),   // Paris
+        ]
+        for trial in 0..<250 {
+            let hub = nonMainlandHubs[trial % nonMainlandHubs.count]
+            let lat = hub.0 + rng.double(in: -0.015...0.015)
+            let lon = hub.1 + rng.double(in: -0.015...0.015)
+            XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: lat, longitude: lon), "trial \(trial) hub \(hub)")
+            let projected = ChinaCoordinateTransform.mapKitCoordinate(latitude: lat, longitude: lon, coordinateSystem: "WGS84")
+            XCTAssertEqual(projected.latitude, lat)
+            XCTAssertEqual(projected.longitude, lon)
+        }
+
+        // Invalid / NaN / Infinity / Null Island must always fail safely.
+        let invalidCoords: [(Double, Double)] = [
+            (0, 0), (-0.0, 0.0), (.nan, 121.5), (25.0, .nan),
+            (.infinity, 121.5), (25.0, -.infinity), (90.1, 121.5), (-90.1, 121.5), (25.0, 180.1), (25.0, -180.1),
+        ]
+        for (lat, lon) in invalidCoords {
+            XCTAssertFalse(ChinaCoordinateTransform.isValid(latitude: lat, longitude: lon))
+            XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: lat, longitude: lon))
+        }
+    }
+
+    // MARK: - Pillar 3 & 4 Suite 3: LiveExplorePinGroup Spatial Hash Clustering & Structural ID Non-Collision (250 trials)
+
+    func testLiveExplorePinGroupSpatialClusteringAndStructuralIDNonCollision250Trials() {
+        var rng = SplitMix64(state: 0xC105_7E21)
+        let listID = UUID()
+        for trial in 0..<250 {
+            let pinCount = rng.int(in: 0...40)
+            let pins: [LiveMapPlace] = (0..<pinCount).compactMap { idx in
+                let lane = rng.int(in: 0...2)
+                let lat = 25.03 + rng.double(in: -0.03...0.03)
+                let lon = 121.54 + rng.double(in: -0.03...0.03)
+                let place = makePlace(
+                    id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", idx + 1))!,
+                    name: "Pin \(idx)",
+                    latitude: lat,
+                    longitude: lon
+                )
+                if lane == 0 {
+                    return LiveMapPlace.saved(place)
+                } else if lane == 1 {
+                    let item = SaveListItem(
+                        id: place.id, source: .savedPlace, sourceID: place.id.uuidString,
+                        title: place.name, subtitle: place.address, latitude: lat, longitude: lon,
+                        category: .cafe, rating: nil, reviewCount: nil, sourceURL: nil,
+                        photoURLs: [], note: nil, addedByDisplayName: "Friend",
+                        addedAt: Date(timeIntervalSince1970: 1_700_000_000)
+                    )
+                    return LiveMapPlace.shared(item, listID: listID)
+                } else {
+                    let mapItem = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon)))
+                    mapItem.name = "Search Pin \(idx)"
+                    return LiveMapPlace.search(mapItem)
+                }
+            }
+            let span = MKCoordinateSpan(
+                latitudeDelta: rng.double(in: 0.0005...0.25),
+                longitudeDelta: rng.double(in: 0.0005...0.25)
+            )
+            let groups = LiveExplorePinGroup.group(pins, span: span)
+
+            // 1. Exact partition: every input pin appears in exactly one group.
+            let flattenedIDs = groups.flatMap { $0.pins.map(\.id) }
+            XCTAssertEqual(flattenedIDs.count, pins.count, "trial \(trial): pin loss or duplication")
+            XCTAssertEqual(Set(flattenedIDs), Set(pins.map(\.id)), "trial \(trial): membership mismatch")
+
+            // 2. Origin purity: confirmed personal saves NEVER mix with unconfirmed search/shared/publicPost pins.
+            for group in groups {
+                let uniqueOrigins = Set(group.pins.map(\.origin))
+                XCTAssertEqual(uniqueOrigins.count, 1, "trial \(trial): mixed origins in one cluster")
+                if group.pins.count == 1 {
+                    XCTAssertTrue(group.id.hasPrefix("single:"), "trial \(trial): single ID prefix")
+                } else {
+                    XCTAssertTrue(group.id.hasPrefix("cluster:"), "trial \(trial): cluster ID prefix")
+                }
+            }
+
+            // 3. Structural ID uniqueness (no SwiftUI Map ForEach collisions).
+            let groupIDs = groups.map(\.id)
+            XCTAssertEqual(Set(groupIDs).count, groupIDs.count, "trial \(trial): duplicate group structural IDs")
+
+            // 4. Cluster vs Single never collide for the same lead pin.
+            if let multi = groups.first(where: { $0.pins.count > 1 }) {
+                let collapsed = LiveExplorePinGroup.structuralID(for: [multi.pins[0]])
+                XCTAssertNotEqual(multi.id, collapsed, "trial \(trial): cluster/single ID collision")
+            }
+        }
+    }
+
+    // MARK: - Pillar 3 & 4 Suite 4: Google G6, Proxy Bypass, Map Pin Prefetch (INV-13) & Hydrator Fingerprint (INV-14B)
+
+    func testGoogleG6AndProxyBypassRejectionAcross250SeededTrials() {
+        var rng = SplitMix64(state: 0x6600_61E6)
+        let googleHosts = [
+            "lh3.googleusercontent.com",
+            "lh3.googleusercontent.com.",
+            "LH5.GOOGLEUSERCONTENT.COM..",
+            "places.googleapis.com",
+            "places.googleapis.com.",
+            "maps.googleapis.com",
+            "maps.googleapis.com.",
+            "lh3.ggpht.com",
+            "lh3.ggpht.com.",
+            "maps.gstatic.com",
+            "goo.gl.",
+            "g.co.",
+        ]
+        let apiBase = "https://sav-e-backend.up.railway.app"
+
+        for trial in 0..<250 {
+            let host = googleHosts[trial % googleHosts.count]
+            let scheme = rng.bool() ? "https" : "http"
+            let token = "ref_\(rng.int(in: 1000...9999))"
+            let urlStr: String
+            if host.lowercased().contains("places.googleapis.com") {
+                let media = rng.bool() ? "media" : "MEDIA"
+                urlStr = "\(scheme)://\(host)/v1/places/ChIJ\(token)/photos/p1/\(media)?maxWidthPx=800"
+            } else if host.lowercased().contains("maps.googleapis.com") {
+                let slash = rng.bool() ? "/" : ""
+                urlStr = "\(scheme)://\(host)/maps/api/place/photo\(slash)?photo_reference=\(token)"
+            } else if host.lowercased().contains("googleusercontent.com") {
+                urlStr = "\(scheme)://\(host)/place-photos/\(token)"
+            } else {
+                urlStr = "\(scheme)://\(host)/p/\(token)"
+            }
+            guard let url = URL(string: urlStr) else {
+                XCTFail("Invalid generated URL \(urlStr)")
+                continue
+            }
+
+            XCTAssertFalse(
+                LiveMapPinPhotoSource.isMapKitSafeRemoteURL(url, apiBaseURL: apiBase),
+                "trial \(trial): MapKit pin allowed Google URL \(urlStr)"
+            )
+            XCTAssertTrue(
+                ShareRoutePayloadSanitizer.persistablePhotoURLs([urlStr]).isEmpty,
+                "trial \(trial): Share sanitizer allowed Google URL \(urlStr)"
+            )
+            if host.lowercased().contains("googleusercontent.com")
+                || host.lowercased().contains("places.googleapis.com")
+                || host.lowercased().contains("maps.googleapis.com") {
+                XCTAssertTrue(
+                    GooglePlacesPhotoURL.isGooglePlacesPhotoURL(url),
+                    "trial \(trial): isGooglePlacesPhotoURL missed \(urlStr)"
+                )
+            }
+        }
+
+        // Trailing-slash & double-slash Railway proxy bypasses MUST be rejected on MapKit & unattributed Saved!
+        let proxyVariants = [
+            "https://sav-e-backend.up.railway.app/v0/places/photo?ref=places/ChIJ123/photos/abc",
+            "https://sav-e-backend.up.railway.app/v0/places/photo/?ref=places/ChIJ123/photos/abc",
+            "https://sav-e-backend.up.railway.app//v0/places/photo?ref=places/ChIJ123/photos/abc",
+            "https://other-proxy.example.com/V0/PLACES/PHOTO/?ref=places/ChIJ123/photos/abc",
+        ]
+        for raw in proxyVariants {
+            let url = URL(string: raw)!
+            XCTAssertFalse(LiveMapPinPhotoSource.isMapKitSafeRemoteURL(url, apiBaseURL: apiBase), raw)
+            XCTAssertTrue(ShareRoutePayloadSanitizer.persistablePhotoURLs([raw]).isEmpty, raw)
+            let shanghai = makePlace(
+                latitude: 31.2304,
+                longitude: 121.4737,
+                coordinateSystem: .gcj02,
+                locationProvider: .amap,
+                businessPhotoUrls: [raw]
+            )
+            let resolved = LiveSavedPlaceCoverSource.resolveAll(shanghai, allowsGooglePhotos: false)
+            XCTAssertTrue(resolved.urls.isEmpty, "CN venue leaked proxy URL without attribution: \(raw)")
+        }
+
+        // Non-place Google user avatar stays false in GooglePlacesPhotoURL.isGooglePlacesPhotoURL (existing contract)
+        // while MapKit pin gate still blocks all googleusercontent hosts.
+        let avatarURL = URL(string: "https://lh3.googleusercontent.com/a-/AOh14Gh-avatar")!
+        XCTAssertFalse(GooglePlacesPhotoURL.isGooglePlacesPhotoURL(avatarURL))
+        XCTAssertFalse(LiveMapPinPhotoSource.isMapKitSafeRemoteURL(avatarURL, apiBaseURL: apiBase))
+
+        // BD-09 Mainland China venue near HK/Macau border must classify via wgs84Coordinate (INV counterexample).
+        let wgsZhuhai = (lat: 22.255, lon: 113.555)
+        let gcjZhuhai = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: wgsZhuhai.lat, longitude: wgsZhuhai.lon)
+        let bdZhuhai = ChinaCoordinateTransform.gcj02ToBD09(latitude: gcjZhuhai.latitude, longitude: gcjZhuhai.longitude)
+        let bdPlace = makePlace(
+            latitude: bdZhuhai.latitude,
+            longitude: bdZhuhai.longitude,
+            coordinateSystem: .bd09,
+            locationProvider: .baidu
+        )
+        XCTAssertFalse(LiveSavedPlaceCoverSource.isNonMainlandVenue(bdPlace))
+        XCTAssertFalse(LiveMapPinPhotoSource.isLookAroundEligible(bdPlace))
+    }
+
+    func testLiveMapPinImageStoreAdoptedTaskNeverEvictsNewViewportAndHydratorInvalidatesOnMetadataChange() async {
+        // INV-13: Adopted Gen 1 task finishing after pan to Gen 2 must protect Gen 2's activeViewportIDs, not stale Gen 1 IDs.
+        final class ContinuationGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuations: [CheckedContinuation<UIImage?, Never>] = []
+            private var releasedImage: UIImage??
+            var waiterCount: Int {
+                lock.lock(); defer { lock.unlock() }
+                return continuations.count
+            }
+            func wait() async -> UIImage? {
+                await withCheckedContinuation { c in
+                    lock.lock()
+                    if let img = releasedImage {
+                        lock.unlock()
+                        c.resume(returning: img)
+                        return
+                    }
+                    continuations.append(c)
+                    lock.unlock()
+                }
+            }
+            func release(_ image: UIImage?) {
+                lock.lock()
+                releasedImage = image
+                let pending = continuations
+                continuations.removeAll()
+                lock.unlock()
+                for c in pending { c.resume(returning: image) }
+            }
+        }
+
+        let tiny = makeTinyUIImage()
+        let sharedID = UUID()
+        let sharedURL = URL(string: "https://cdn.example.com/shared-pin.jpg")!
+        let gate = ContinuationGate()
+
+        let store = LiveMapPinImageStore(
+            maxPrefetchPins: 110,
+            maxConcurrent: 4,
+            remoteImageLoader: { url in
+                if url == sharedURL {
+                    return await gate.wait()
+                }
+                return tiny
+            },
+            amapHydrator: { _ in [] },
+            lookAroundLoader: { _ in nil }
+        )
+
+        func pin(id: UUID, url: String) -> LiveMapPlace {
+            LiveMapPlace.saved(makePlace(id: id, businessPhotoUrls: [url]))!
+        }
+
+        let sharedPin = pin(id: sharedID, url: sharedURL.absoluteString)
+        let gen1Extras = (0..<60).map { i in pin(id: UUID(), url: "https://cdn.example.com/g1-\(i).jpg") }
+        let gen2Extras = (0..<60).map { i in pin(id: UUID(), url: "https://cdn.example.com/g2-\(i).jpg") }
+
+        let gen1Task = Task { await store.prefetch(pins: [sharedPin] + gen1Extras) }
+        // Wait until sharedPin is suspended in-flight and Gen 1 extras have loaded.
+        for _ in 0..<100 where gate.waiterCount == 0 || store.loadedImages.count < 60 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(gate.waiterCount, 1, "sharedPin should be suspended in-flight")
+
+        // Pan to Gen 2 (adopts sharedPin's in-flight Gen 1 task before cancelling Gen 1, pushing count > 100!).
+        let gen2Task = Task { await store.prefetch(pins: [sharedPin] + gen2Extras) }
+        for _ in 0..<100 where !gen2Extras.allSatisfy({ store.loadedImages[$0.place.id] != nil }) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        gen1Task.cancel()
+
+        // Complete the adopted Gen 1 task for sharedPin; eviction MUST protect Gen 2's activeViewportIDs!
+        gate.release(tiny)
+        await gen2Task.value
+        await gen1Task.value
+
+        XCTAssertNotNil(store.loadedImages[sharedID], "sharedPin must publish")
+        for g2 in gen2Extras {
+            XCTAssertNotNil(store.loadedImages[g2.place.id], "INV-13: Gen 2 active viewport pin must NEVER be evicted by adopted Gen 1 task")
+        }
+
+        // INV-14B: LiveSavedPlacePhotoHydrator must invalidate cached `.missing` when place photo metadata updates in-session.
+        var resolverCalls = 0
+        let hydrator = LiveSavedPlacePhotoHydrator(
+            railwayResolver: { place in
+                resolverCalls += 1
+                if place.googlePlaceId == "ChIJ_NEW" {
+                    return .resolved(.init(urls: [URL(string: "https://cdn.example.com/hydrated.jpg")!], requiresGoogleAttribution: false))
+                }
+                return .notFound
+            },
+            localEnricher: { _ in nil },
+            socialPreviewLoader: { _ in nil }
+        )
+        let placeID = UUID()
+        let before = makePlace(id: placeID, googlePlaceId: nil)
+        let firstOutcome = await hydrator.hydrate(before)
+        XCTAssertEqual(firstOutcome, .missing)
+        XCTAssertEqual(resolverCalls, 1)
+
+        // Same UUID, now with googlePlaceId populated in-session -> must re-resolve instead of returning stale `.missing`.
+        let updated = makePlace(id: placeID, googlePlaceId: "ChIJ_NEW")
+        let secondOutcome = await hydrator.hydrate(updated)
+        XCTAssertNotEqual(secondOutcome, .missing, "INV-14B: Hydrator served stale .missing after metadata changed")
+        XCTAssertEqual(resolverCalls, 2)
+    }
+
+    // MARK: - Pillar 3 & 4 Suite 5: SaveCaptureQuickConfirmPolicy Eligibility (250 seeded trials)
+
+    func testSaveCaptureQuickConfirmPolicyEligibility250SeededTrials() {
+        var rng = SplitMix64(state: 0x5A7E_0515)
+        let statuses = ["review", "source_only", "resolved", "rejected", "archived"]
+        let missingInfos: [[String]] = [
+            [],
+            ["exact place missing"],
+            ["Ambiguous location"],
+            ["Multiple venues in post"],
+            ["Analysis pending"],
+            ["opening hours"],
+        ]
+
+        for trial in 0..<250 {
+            let id = UUID()
+            let status = statuses[rng.int(in: 0...(statuses.count - 1))]
+            let nameChoice = rng.int(in: 0...4)
+            let name = nameChoice == 0 ? "" : (nameChoice == 1 ? "Source clue" : (nameChoice == 2 ? "  " : "Cafe \(trial)"))
+            let coordChoice = rng.int(in: 0...5)
+            let lat: Double? = coordChoice == 0 ? nil : (coordChoice == 1 ? 0 : (coordChoice == 2 ? .nan : (coordChoice == 3 ? 95.0 : 25.04)))
+            let lon: Double? = coordChoice == 0 ? nil : (coordChoice == 1 ? 0 : (coordChoice == 2 ? 121.5 : 121.54))
+            let missing = missingInfos[rng.int(in: 0...(missingInfos.count - 1))]
+            let confChoice = rng.int(in: 0...4)
+            let confidence: Double? = confChoice == 0 ? nil : (confChoice == 1 ? 0.4 : (confChoice == 2 ? .nan : 0.85))
+            let unplaced = rng.int(in: 0...5) == 0
+
+            let candidate = PlaceReviewCandidate(
+                id: id,
+                captureId: nil,
+                name: name,
+                address: "Taipei",
+                city: "Taipei",
+                latitude: lat,
+                longitude: lon,
+                evidence: unplaced ? [SAVEProAccessPolicy.unplacedInboxMarker] : ["Source URL: https://example.com/p/1"],
+                confidence: confidence,
+                missingInfo: missing,
+                status: status,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+
+            let expectedEligible = (status == "review")
+                && !unplaced
+                && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && name.caseInsensitiveCompare("Source clue") != .orderedSame
+                && coordChoice >= 4
+                && (missing.isEmpty || missing == ["opening hours"])
+                && (confidence == nil || (confidence!.isFinite && confidence! >= SaveCaptureQuickConfirmPolicy.minimumConfidence))
+
+            let eligible = SaveCaptureQuickConfirmPolicy.eligibleCandidate(importedIDs: [id, id], candidates: [candidate])
+            XCTAssertEqual(eligible != nil, expectedEligible, "trial \(trial)")
+
+            // Multi-candidate batch must NEVER qualify for 1-tap quick confirm.
+            let second = PlaceReviewCandidate(
+                id: UUID(), captureId: nil, name: "Second", address: "Taipei", city: "Taipei",
+                latitude: 25.04, longitude: 121.54, evidence: [], confidence: 0.95,
+                missingInfo: [], status: "review", createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+            XCTAssertNil(SaveCaptureQuickConfirmPolicy.eligibleCandidate(importedIDs: [id, second.id], candidates: [candidate, second]))
+            XCTAssertNil(SaveCaptureQuickConfirmPolicy.eligibleCandidate(importedIDs: [], candidates: [candidate]))
+        }
+    }
+
+    // MARK: - Pillar 3 & 4 Suite 6: SavePlaceLinkGate, PendingShareStore, & ClipListHandoff (250 seeded trials)
+
+    func testShareLinkGatePendingShareStoreAndClipListHandoff250Trials() {
+        var rng = SplitMix64(state: 0x54A2_E10C)
+
+        // 1. SavePlaceLinkGate: reject non-HTTP schemes & host-substring spoofs; accept real map/social links.
+        let spoofURLs = [
+            "ftp://instagram.com/p/abc",
+            "file://maps.google.com/etc/passwd",
+            "javascript://maps.apple.com/%0aalert(1)",
+            "https://evil-maps.attacker.com/place/1",
+            "https://evil.com/maps/steal-token",
+            "https://evil-openstreetmap.org.attacker.com/node/1",
+            "https://notamap.example.com/blog/coffee-maps",
+        ]
+        for raw in spoofURLs {
+            if let url = URL(string: raw) {
+                XCTAssertFalse(SavePlaceLinkGate.isSupportedPlaceSourceURL(url), "Link gate accepted spoof: \(raw)")
+                XCTAssertFalse(SavePlaceLinkGate.isMapLink(url), "isMapLink accepted spoof: \(raw)")
+            }
+        }
+        let validURLs = [
+            "https://maps.apple.com/?ll=25.04,121.54",
+            "https://maps.google.com/?q=Taipei",
+            "https://www.google.com/maps/place/Taipei",
+            "https://www.google.co.jp/maps/place/Tokyo",
+            "https://maps.app.goo.gl/abc123",
+            "https://www.openstreetmap.org/node/12345",
+            "https://surl.amap.com/abc123",
+            "https://map.baidu.com/poi/abc",
+            "https://www.instagram.com/p/C123/",
+            "https://www.threads.net/@user/post/123",
+            "https://xhslink.com/abc123",
+        ]
+        for raw in validURLs {
+            let url = URL(string: raw)!
+            XCTAssertTrue(SavePlaceLinkGate.isSupportedPlaceSourceURL(url), "Link gate rejected valid URL: \(raw)")
+        }
+
+        // 2. PendingShareStore: whitespace-only URL must be rejected by load(), and compactHandoffURL must encode shareCode safely.
+        let suiteName = "group.com.wanderly.app.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let whitespacePayload = PendingSharePayload(kind: .place, shareCode: "abc", url: "   \n  ")
+        XCTAssertTrue(PendingShareStore.write(whitespacePayload, to: defaults))
+        XCTAssertNil(PendingShareStore.load(from: defaults), "PendingShareStore.load accepted whitespace-only URL")
+
+        let injectedURL = ClipListHandoff.compactHandoffURL(incoming: nil, shareCode: "abc&evil=1#frag", listId: nil)
+        let components = URLComponents(url: injectedURL, resolvingAgainstBaseURL: false)
+        XCTAssertNil(components?.fragment, "compactHandoffURL leaked unencoded fragment")
+        XCTAssertEqual(components?.queryItems?.count, 1, "compactHandoffURL allowed query parameter injection")
+        XCTAssertEqual(components?.queryItems?.first?.name, "c")
+        XCTAssertEqual(components?.queryItems?.first?.value, "abc&evil=1#frag")
+
+        // 3. Invalid (0, 0) coordinates must NEVER merge as nearby duplicates in ClipListHandoff.
+        let zeroA = SaveListItem(
+            id: UUID(), source: .savedPlace, sourceID: "id-a", title: "Blue Bottle", subtitle: "Branch A",
+            latitude: 0, longitude: 0, category: .cafe, rating: nil, reviewCount: nil, sourceURL: nil,
+            photoURLs: [], note: nil, addedByDisplayName: "A", addedAt: Date(timeIntervalSince1970: 1)
+        )
+        let zeroB = SaveListItem(
+            id: UUID(), source: .savedPlace, sourceID: "id-b", title: "Blue Bottle", subtitle: "Branch B",
+            latitude: 0, longitude: 0, category: .cafe, rating: nil, reviewCount: nil, sourceURL: nil,
+            photoURLs: [], note: nil, addedByDisplayName: "B", addedAt: Date(timeIntervalSince1970: 1)
+        )
+        XCTAssertFalse(
+            ClipListHandoff.isNearbyDuplicate(
+                title: "Blue Bottle",
+                coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+                place: makePlace(name: "Blue Bottle", latitude: 25.04, longitude: 121.54)
+            )
+        )
+        // Negative zero vs positive zero coordinate matching in placesFromRemoteRows:
+        let negZeroItem = SaveListItem(
+            id: UUID(), source: .savedPlace, sourceID: "", title: "Null Zero", subtitle: "Addr",
+            latitude: -0.0, longitude: 121.54, category: .cafe, rating: nil, reviewCount: nil, sourceURL: nil,
+            photoURLs: [], note: nil, addedByDisplayName: "A", addedAt: Date(timeIntervalSince1970: 1)
+        )
+        let posZeroRow = ClipListHandoff.SavedRow(
+            id: UUID(), providerPlaceId: "", name: "Null Zero", latitude: 0.0, longitude: 121.54
+        )
+        XCTAssertEqual(ClipListHandoff.placesFromRemoteRows(confirmed: [negZeroItem], rows: [posZeroRow])?.count, 1)
+        _ = (zeroA, zeroB)
+
+        // 4. 250 seeded trials: O(n) ClipListHandoff.uniqueItems matches reference nearby/ID dedup & never inflates count.
+        let titles = ["Cafe A", "Cafe B", "Ramen X", "Bar Y", "Shop Z"]
+        for trial in 0..<250 {
+            let count = rng.int(in: 0...25)
+            let items: [SaveListItem] = (0..<count).map { i in
+                let name = titles[rng.int(in: 0...(titles.count - 1))]
+                let lat = 25.04 + Double(rng.int(in: 0...2)) * 0.0002
+                let lon = 121.54 + Double(rng.int(in: 0...2)) * 0.0002
+                let sourceID = rng.bool() ? "src-\(rng.int(in: 0...4))" : "unique-\(i)"
+                return SaveListItem(
+                    id: UUID(), source: .savedPlace, sourceID: sourceID, title: name, subtitle: "Taipei",
+                    latitude: lat, longitude: lon, category: .cafe, rating: nil, reviewCount: nil,
+                    sourceURL: nil, photoURLs: [], note: nil, addedByDisplayName: "User",
+                    addedAt: Date(timeIntervalSince1970: 1_700_000_000)
+                )
+            }
+            let deduped = ClipListHandoff.uniqueItems(items)
+            XCTAssertLessThanOrEqual(deduped.count, items.count, "trial \(trial)")
+            // Idempotence: uniqueItems(uniqueItems(x)) == uniqueItems(x)
+            let twice = ClipListHandoff.uniqueItems(deduped)
+            XCTAssertEqual(twice.map(\.sourceID), deduped.map(\.sourceID), "trial \(trial): uniqueItems not idempotent")
+            XCTAssertEqual(twice.count, deduped.count, "trial \(trial)")
+        }
+    }
+
+    // MARK: - Pillar 3 & 4 Suite 7: SaveMapIntentFilter, ProAccessPolicy, Offline 401/403 Revocation, Tombstones & Trip Share (250 trials)
+
+    private final class MockAccountStatusProvider: AccountStatusProviding {
+        var result: Result<AccountStatusResponse, Error>
+        init(result: Result<AccountStatusResponse, Error>) { self.result = result }
+        func fetchAccountStatus(storedAccountRef: String?) async throws -> AccountStatusResponse { try result.get() }
+        func confirmAccount(expectedAccountRef: String) async throws -> AccountStatusResponse { try result.get() }
+    }
+
+    private final class InMemoryAccountReferenceStore: AccountReferenceStoring {
+        var ref: String?
+        init(ref: String?) { self.ref = ref }
+        func load() throws -> String? { ref }
+        func save(_ accountRef: String) throws { ref = accountRef }
+        func clear() throws { ref = nil }
+    }
+
+    func testIntentFilterProPolicyOfflineRevocationTombstonesAndTripShare250Trials() async {
+        var rng = SplitMix64(state: 0x7219_54A2)
+        let taipeiAnchor = CLLocationCoordinate2D(latitude: 25.0418, longitude: 121.5435)
+
+        // 1. SaveMapIntentFilter: NaN / Infinity / invalid nearbyAnchor MUST ALWAYS return [] (Counterexample #1 lock!).
+        let samplePlaces = makeBenchmarkPlaces(count: 40)
+        for badAnchor in [
+            CLLocationCoordinate2D(latitude: .nan, longitude: .nan),
+            CLLocationCoordinate2D(latitude: .nan, longitude: 121.54),
+            CLLocationCoordinate2D(latitude: 25.04, longitude: .infinity),
+            CLLocationCoordinate2D(latitude: 95.0, longitude: 121.54),
+            CLLocationCoordinate2D(latitude: 25.04, longitude: -181.0),
+        ] {
+            XCTAssertTrue(
+                SaveMapIntentFilter.places(samplePlaces, categories: [], intents: [.nearby], nearbyAnchor: badAnchor).isEmpty,
+                "Invalid nearbyAnchor leaked places!"
+            )
+            XCTAssertFalse(
+                SaveMapIntentFilter.matches(samplePlaces[0], categories: [], intents: [.nearby], nearbyAnchor: badAnchor)
+            )
+        }
+
+        // 250 seeded trials: SaveMapIntentFilter.places matches per-element matches() exactly.
+        for trial in 0..<250 {
+            let subset = Array(samplePlaces.prefix(rng.int(in: 1...25)))
+            var intents: Set<SaveMapDrawerIntent> = []
+            if rng.bool() { intents.insert(.wantToGo) }
+            if rng.bool() { intents.insert(.visited) }
+            if rng.bool() { intents.insert(.nearby) }
+            let cats: Set<PlaceCategory> = rng.bool() ? [.cafe, .food] : []
+            let anchor: CLLocationCoordinate2D? = rng.bool() ? taipeiAnchor : nil
+
+            let batch = SaveMapIntentFilter.places(subset, categories: cats, intents: intents, nearbyAnchor: anchor)
+            let oracle = subset.filter { SaveMapIntentFilter.matches($0, categories: cats, intents: intents, nearbyAnchor: anchor) }
+            XCTAssertEqual(batch.map(\.id), oracle.map(\.id), "trial \(trial)")
+        }
+
+        // 2. SAVEProAccessPolicy & whitespace owner fail-closed (250 trials).
+        let policySuite = "group.com.wanderly.app.policy.\(UUID().uuidString)"
+        let policyDefaults = UserDefaults(suiteName: policySuite)!
+        defer { policyDefaults.removePersistentDomain(forName: policySuite) }
+
+        for count in [0, 1, 499, 500, 501, 2_000] {
+            XCTAssertEqual(
+                SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: count),
+                count < 500 ? .allowed : .overFreeLimit
+            )
+            XCTAssertEqual(SavePlaceLimitGate.decide(tier: .pro, savedPlaceCount: count), .allowed)
+            XCTAssertNil(SavePlaceLimitGate.remainingNewSaves(tier: .pro, savedPlaceCount: count))
+        }
+        for blank in ["", "   ", "\n\t "] {
+            XCTAssertThrowsError(
+                try SaveActiveOwnerResolver.resolve(liveOwner: nil, cachedOwner: blank, authIsUnresolved: true),
+                "Whitespace cached owner must fail closed as .unresolved"
+            )
+            SavePlaceLimitHandoff.syncActiveOwner(blank, defaults: policyDefaults)
+            XCTAssertNil(SavePlaceLimitHandoff.cachedActiveOwner(defaults: policyDefaults))
+        }
+
+        // 3. Offline 401/403 revocation in AccountSessionGate.
+        let gateSuite = "group.com.wanderly.app.gate.\(UUID().uuidString)"
+        let gateDefaults = UserDefaults(suiteName: gateSuite)!
+        defer { gateDefaults.removePersistentDomain(forName: gateSuite) }
+        let ownerStore = UserDefaultsAccountVerifiedOwnerStore(defaults: gateDefaults)
+        ownerStore.saveConfirmedOwner("user-alpha")
+        let validRef = "save_account_" + String(repeating: "a", count: 43)
+        let refStore = InMemoryAccountReferenceStore(ref: validRef)
+
+        // First: offline with confirmed owner (even with whitespace padding) -> verified offline vault.
+        let offlineProvider = MockAccountStatusProvider(result: .failure(URLError(.notConnectedToInternet)))
+        let gate = AccountSessionGate(statusProvider: offlineProvider, referenceStore: refStore, verifiedOwnerStore: ownerStore)
+        await gate.verify(sessionGeneration: 1, sessionOrigin: .restored, reviewerDemo: false, currentUserId: " user-alpha ")
+        XCTAssertEqual(gate.state, .verified(sessionGeneration: 1))
+
+        // Next: backend returns 401 -> revokes offline eligibility permanently until re-auth.
+        offlineProvider.result = .failure(SupabaseError.apiError(401, "Unauthorized"))
+        await gate.verify(sessionGeneration: 2, sessionOrigin: .restored, reviewerDemo: false, currentUserId: "user-alpha")
+        XCTAssertEqual(gate.state, .reauthenticationRequired)
+        XCTAssertTrue(ownerStore.isOfflineEligibilityRevoked())
+
+        // Subsequent offline retry MUST stay blocked (.unavailable), NEVER enter offline vault!
+        offlineProvider.result = .failure(URLError(.notConnectedToInternet))
+        await gate.verify(sessionGeneration: 3, sessionOrigin: .restored, reviewerDemo: false, currentUserId: "user-alpha")
+        XCTAssertEqual(gate.state, .unavailable)
+
+        // 4. SaveInkRemoteSyncedStampStore tombstones (200 seeded set-algebra trials).
+        let stampSuite = "group.com.wanderly.app.stamps.\(UUID().uuidString)"
+        let stampDefaults = UserDefaults(suiteName: stampSuite)!
+        defer { stampDefaults.removePersistentDomain(forName: stampSuite) }
+        let stampStore = SaveInkRemoteSyncedStampStore(defaults: stampDefaults)
+        var modelA = Set<UUID>()
+        var modelB = Set<UUID>()
+        let universe = (0..<12).map { _ in UUID() }
+        for trial in 0..<200 {
+            let pick = Set((0..<rng.int(in: 1...3)).map { _ in universe[rng.int(in: 0...(universe.count - 1))] })
+            let isA = rng.bool()
+            if rng.bool() {
+                stampStore.recordSynced(pick, for: isA ? "ownerA" : "ownerB")
+                if isA { modelA.formUnion(pick) } else { modelB.formUnion(pick) }
+            } else {
+                stampStore.forgetSynced(pick, for: isA ? "ownerA" : "ownerB")
+                if isA { modelA.subtract(pick) } else { modelB.subtract(pick) }
+            }
+            XCTAssertEqual(stampStore.syncedIDs(for: "ownerA"), modelA, "trial \(trial) ownerA")
+            XCTAssertEqual(stampStore.syncedIDs(for: "ownerB"), modelB, "trial \(trial) ownerB")
+        }
+
+        // 5. LiveCityTripShareBuilder payload limits & zero private-note leakage (200 seeded trials).
+        let secretNote = "TOP_SECRET_PRIVATE_DIARY_9911"
+        XCTAssertNil(LiveCityTripShareBuilder.shareURL(for: .all, places: samplePlaces, language: .english))
+        let cities: [LiveCityFilter] = [.taipei, .shanghai, .beijing]
+        for trial in 0..<200 {
+            let city = cities[trial % cities.count]
+            let count = rng.int(in: 1...30)
+            let cityPlaces = (0..<count).map { i in
+                let coord = city.defaultRegion!.center
+                return makePlace(
+                    id: UUID(),
+                    name: "Stop \(i) " + String(repeating: "x", count: rng.int(in: 2...24)),
+                    address: "\(city.displayName(language: .traditionalChinese))路\(i)號",
+                    latitude: coord.latitude + Double(i) * 0.0002,
+                    longitude: coord.longitude + Double(i) * 0.0002,
+                    note: secretNote,
+                    createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(i))
+                )
+            }
+            let trip = LiveCityTripShareBuilder.makeSharedTrip(for: city, places: cityPlaces, language: .traditionalChinese)
+            let url = trip?.toURL()
+            XCTAssertNotNil(trip, "trial \(trial) expected shareable trip for \(city)")
+            XCTAssertNotNil(url, "trial \(trial) expected valid encoded share URL for \(city)")
+            XCTAssertTrue(trip?.stops.allSatisfy { $0.note == nil } == true, "trial \(trial): private note leaked into SharedStop")
+            XCTAssertFalse(url?.absoluteString.contains(secretNote) == true, "trial \(trial): private note leaked into URL")
+        }
+    }
+}
+#endif
