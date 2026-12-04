@@ -1001,6 +1001,41 @@ test("executeAssistantQuery falls back to gemini-2.5-flash with grounding on 404
     assert.equal(noToolsCalls[2]?.hasTools, true);
     assert.equal(noToolsCalls[3]?.hasTools, false);
     assert.match(noToolsCalls[3]?.url ?? "", /models\/gemini-3\.5-flash:generateContent/);
+
+    // When remaining budget (< 500ms) stops trying the next model, upstream_failure telemetry
+    // must attribute the failure to the actually contacted model, not the uncontacted next candidate.
+    const exhaustedTelemetry: Array<{ model: string; outcome: string; upstreamStatus?: number }> = [];
+    const budgetExhaustedRes = await executeAssistantQuery(
+      {
+        query: "上海推薦本幫菜",
+        locale: "zh-Hant",
+        city: "上海",
+        places: [{ id: "cn-1", name: "蘭心餐廳", city: "上海", status: "want_to_go" }],
+      },
+      {
+        env: {
+          GEMINI_API_KEY: secretKey,
+          SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash",
+        },
+        timeoutMs: 100,
+        fetchImpl: async () =>
+          Response.json({ error: { code: 404, status: "NOT_FOUND" } }, { status: 404 }),
+        onTelemetry: (event) => {
+          exhaustedTelemetry.push({
+            model: event.model,
+            outcome: event.outcome,
+            ...(event.upstreamStatus !== undefined ? { upstreamStatus: event.upstreamStatus } : {}),
+          });
+        },
+      },
+    );
+    assert.equal(budgetExhaustedRes.statusCode, 200);
+    if (budgetExhaustedRes.statusCode === 200) {
+      assert.equal(budgetExhaustedRes.body.mode, "fallback");
+    }
+    assert.deepEqual(exhaustedTelemetry, [
+      { model: "gemini-3.5-flash", outcome: "upstream_failure", upstreamStatus: 404 },
+    ]);
   } finally {
     console.warn = origWarn;
   }

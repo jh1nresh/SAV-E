@@ -1058,12 +1058,13 @@ export async function executeAssistantQuery(
 
   for (let i = 0; i < models.length; i += 1) {
     const candidateModel = models[i]!;
-    selectedModel = candidateModel;
-    activeGrounding = initialGrounding;
     const hasNextModel = i + 1 < models.length;
 
     const remainingBeforeModel = deadlineMs - Date.now();
     if (i > 0 && remainingBeforeModel < 500) break;
+
+    selectedModel = candidateModel;
+    activeGrounding = initialGrounding;
 
     try {
       upstream = await sendGeminiRequest(candidateModel, activeGrounding, Math.max(500, remainingBeforeModel));
