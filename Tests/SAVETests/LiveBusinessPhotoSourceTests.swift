@@ -461,45 +461,49 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
 
         // Tier 1: verified non-Google business photo beats social cover & Look Around.
         let tier1Direct = fixture(photos: [amapURL.absoluteString], sourceImage: socialCoverURL.absoluteString)
-        XCTAssertEqual(
-            LiveMapPinPhotoSource.resolve(tier1Direct, apiBaseURL: apiBase),
-            .verifiedBusiness(amapURL)
-        )
+        let resolvedTier1 = LiveMapPinPhotoSource.resolve(tier1Direct, apiBaseURL: apiBase)
+        XCTAssertEqual(resolvedTier1, .verifiedBusiness(amapURL))
+        XCTAssertFalse(resolvedTier1.isPostPreviewImage)
+        XCTAssertFalse(LiveMapPinPhotoSource.bundled(catalogRow()).isPostPreviewImage)
 
         // Tier 1 (hydrated AMap) beats social cover.
         let tier1Hydrated = fixture(photos: [googleURL], sourceImage: socialCoverURL.absoluteString)
-        XCTAssertEqual(
-            LiveMapPinPhotoSource.resolve(tier1Hydrated, hydratedNonGoogleURLs: [hydratedAmapURL], apiBaseURL: apiBase),
-            .verifiedBusiness(hydratedAmapURL)
-        )
+        let resolvedHydrated = LiveMapPinPhotoSource.resolve(tier1Hydrated, hydratedNonGoogleURLs: [hydratedAmapURL], apiBaseURL: apiBase)
+        XCTAssertEqual(resolvedHydrated, .verifiedBusiness(hydratedAmapURL))
+        XCTAssertFalse(resolvedHydrated.isPostPreviewImage)
 
-        // Tier 2: user's saved social cover (IG/Threads/XHS food photo) resolves legally on MapKit when business photos are Google-only.
+        // Tier 2: user's saved social cover (IG/Threads/XHS food photo) resolves legally on MapKit when business photos are Google-only,
+        // and is explicitly distinguished as post-preview imagery (never a verified branch photo).
         let tier2Social = fixture(photos: [googleURL, railwayProxyV1], sourceImage: socialCoverURL.absoluteString)
-        XCTAssertEqual(
-            LiveMapPinPhotoSource.resolve(tier2Social, hydratedNonGoogleURLs: [try XCTUnwrap(URL(string: railwayProxyV1))], apiBaseURL: apiBase),
-            .savedSourceImage(socialCoverURL)
+        let resolvedTier2 = LiveMapPinPhotoSource.resolve(
+            tier2Social,
+            hydratedNonGoogleURLs: [try XCTUnwrap(URL(string: railwayProxyV1))],
+            apiBaseURL: apiBase
         )
+        XCTAssertEqual(resolvedTier2, .savedSourceImage(socialCoverURL))
+        XCTAssertTrue(resolvedTier2.isPostPreviewImage)
 
         // Tier 3: non-Mainland valid coordinate (Taipei) with only Google/proxy URLs falls through to Look Around (NEVER Google!).
         let tier3Taipei = fixture(photos: [googleURL, railwayProxyV1, railwayProxyLegacy], sourceImage: railwayProxyV1)
-        XCTAssertEqual(
-            LiveMapPinPhotoSource.resolve(
-                tier3Taipei,
-                hydratedNonGoogleURLs: [
-                    try XCTUnwrap(URL(string: googleURL)),
-                    try XCTUnwrap(URL(string: railwayProxyV1)),
-                    try XCTUnwrap(URL(string: railwayProxyLegacy))
-                ],
-                apiBaseURL: apiBase
-            ),
-            .lookAroundEligible
+        let resolvedTier3 = LiveMapPinPhotoSource.resolve(
+            tier3Taipei,
+            hydratedNonGoogleURLs: [
+                try XCTUnwrap(URL(string: googleURL)),
+                try XCTUnwrap(URL(string: railwayProxyV1)),
+                try XCTUnwrap(URL(string: railwayProxyLegacy))
+            ],
+            apiBaseURL: apiBase
         )
+        XCTAssertEqual(resolvedTier3, .lookAroundEligible)
+        XCTAssertFalse(resolvedTier3.isPostPreviewImage)
 
         // Tier 4: Mainland China coordinate (Beijing) skips Look Around -> compact category icon.
         var beijingPlace = fixture(photos: [googleURL, railwayProxyV1], sourceImage: googleURL)
         beijingPlace.latitude = 39.9042
         beijingPlace.longitude = 116.4074
-        XCTAssertEqual(LiveMapPinPhotoSource.resolve(beijingPlace, apiBaseURL: apiBase), .categoryIcon)
+        let resolvedTier4 = LiveMapPinPhotoSource.resolve(beijingPlace, apiBaseURL: apiBase)
+        XCTAssertEqual(resolvedTier4, .categoryIcon)
+        XCTAssertFalse(resolvedTier4.isPostPreviewImage)
 
         // Invalid (0, 0) coordinate skips Look Around -> compact category icon.
         var invalidCoordPlace = fixture()

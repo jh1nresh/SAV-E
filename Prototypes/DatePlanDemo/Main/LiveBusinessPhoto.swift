@@ -1176,6 +1176,13 @@ enum LiveMapPinPhotoSource: Equatable {
     case lookAroundEligible
     case categoryIcon
 
+    /// True only for user-saved post/social preview imagery (`place.sourceImageUrl`),
+    /// never for verified business photos or Apple MapKit storefront snapshots.
+    var isPostPreviewImage: Bool {
+        if case .savedSourceImage = self { return true }
+        return false
+    }
+
     static func isMapKitSafeRemoteURL(
         _ url: URL,
         apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
@@ -1405,6 +1412,12 @@ final class LiveMapLookAroundCache {
         }
     }
 
+    private nonisolated final class CancellableSnapshotter: @unchecked Sendable {
+        let raw: MKLookAroundSnapshotter
+        init(_ raw: MKLookAroundSnapshotter) { self.raw = raw }
+        func cancel() { raw.cancel() }
+    }
+
     @MainActor
     static func defaultLoad(_ coordinate: CLLocationCoordinate2D) async -> LoadOutcome {
 #if targetEnvironment(simulator)
@@ -1423,9 +1436,12 @@ final class LiveMapLookAroundCache {
             let options = MKLookAroundSnapshotter.Options()
             options.size = Self.snapshotPixelSize
             options.pointOfInterestFilter = .includingAll
-            let snapshotter = MKLookAroundSnapshotter(scene: scene, options: options)
-            defer { if Task.isCancelled { snapshotter.cancel() } }
-            let snapshot = try await snapshotter.snapshot
+            let box = CancellableSnapshotter(MKLookAroundSnapshotter(scene: scene, options: options))
+            let snapshot: MKLookAroundSnapshotter.Snapshot = try await withTaskCancellationHandler {
+                try await box.raw.snapshot
+            } onCancel: {
+                box.cancel()
+            }
             guard !Task.isCancelled else { return .cancelled }
             return .image(snapshot.image)
         } catch is CancellationError {
@@ -1454,6 +1470,7 @@ struct LiveMapPinPhoto: View {
     let activeIconDiameter: CGFloat
     let selectionSpring: Spring
 
+    @Environment(\.appLanguageSettings) private var language
     @State private var hydratedNonGoogleURLs: [URL] = []
     @State private var lookAroundImage: UIImage?
     @State private var remoteImageFailed = false
@@ -1531,7 +1548,7 @@ struct LiveMapPinPhoto: View {
             } else {
                 compactIconCircle
             }
-        case .verifiedBusiness(let url), .savedSourceImage(let url):
+        case .verifiedBusiness(let url):
             if remoteImageFailed, let fallbackLookAround = currentLookAroundImage {
                 photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
             } else if remoteImageFailed {
@@ -1541,6 +1558,36 @@ struct LiveMapPinPhoto: View {
                     switch phase {
                     case .success(let image):
                         photoCircle(image.resizable().scaledToFill())
+                    case .failure:
+                        if let fallbackLookAround = currentLookAroundImage {
+                            photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
+                        } else {
+                            compactIconCircle
+                                .onAppear {
+                                    if !remoteImageFailed { remoteImageFailed = true }
+                                }
+                        }
+                    case .empty:
+                        if let fallbackLookAround = currentLookAroundImage {
+                            photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
+                        } else {
+                            compactIconCircle
+                        }
+                    @unknown default:
+                        compactIconCircle
+                    }
+                }
+            }
+        case .savedSourceImage(let url):
+            if remoteImageFailed, let fallbackLookAround = currentLookAroundImage {
+                photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
+            } else if remoteImageFailed {
+                compactIconCircle
+            } else {
+                CachedAsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        postPreviewCard(image.resizable().scaledToFill())
                     case .failure:
                         if let fallbackLookAround = currentLookAroundImage {
                             photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
@@ -1590,6 +1637,48 @@ struct LiveMapPinPhoto: View {
             }
             .scaleEffect(isActive ? activePhotoDiameter / photoDiameter : 1, anchor: .bottom)
             .animation(reduceMotion ? nil : .spring(selectionSpring), value: isActive)
+    }
+
+    /// Visually and semantically distinct pin treatment for user-saved post covers
+    /// (`place.sourceImageUrl`): rounded-square frame + compact `link` source badge
+    /// + explicit post-preview VoiceOver label so post imagery is never confused with
+    /// verified branch photos (`AGENTS.md` / `DESIGN.md`).
+    private func postPreviewCard<Content: View>(_ image: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return image
+            .frame(width: photoDiameter, height: photoDiameter)
+            .clipShape(shape)
+            .overlay(
+                shape.stroke(
+                    isActive ? EditsPalette.ink : Color.white,
+                    lineWidth: isActive ? 3 : 2.5
+                )
+            )
+            .overlay(
+                shape.stroke(Color.black.opacity(0.10), lineWidth: 0.5)
+            )
+            .overlay(alignment: .topTrailing) {
+                if showsBookmarkBadge { bookmarkBadge.offset(x: 3, y: -3) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                postPreviewLinkBadge.offset(x: 3, y: 3)
+            }
+            .scaleEffect(isActive ? activePhotoDiameter / photoDiameter : 1, anchor: .bottom)
+            .animation(reduceMotion ? nil : .spring(selectionSpring), value: isActive)
+            .accessibilityLabel(language.localized(
+                english: "Saved post preview",
+                traditionalChinese: "收藏貼文預覽圖"
+            ))
+    }
+
+    private var postPreviewLinkBadge: some View {
+        Image(systemName: "link")
+            .font(.system(size: 7.5, weight: .bold))
+            .foregroundStyle(Color.white)
+            .frame(width: 14, height: 14)
+            .background(EditsPalette.ink, in: Circle())
+            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+            .accessibilityHidden(true)
     }
 
     private var compactIconCircle: some View {
