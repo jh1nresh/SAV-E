@@ -46,6 +46,7 @@ struct LivePlanningMapRoot: View {
     @State private var pendingAssistantPlaceID: UUID?
     @State private var pendingOpenCaptureFromAssistant = false
     @State private var pendingCaptureLinkFromAssistant: String?
+    @State private var discoveryReload = 0
     @State private var camera = MapCameraPosition.region(MKCoordinateRegion(
         center: .init(latitude: 25.04, longitude: 121.54), span: .init(latitudeDelta: 0.07, longitudeDelta: 0.07)))
     @State private var searchRegion = MKCoordinateRegion(center: .init(latitude: 25.04, longitude: 121.54),
@@ -188,7 +189,7 @@ struct LivePlanningMapRoot: View {
         guard isMounted, scenePhase == .active, destination == .map,
               exploreState.wantsDiscovery(hasSelectedList: outing.selectedListID != nil),
               let viewport = discoveryViewport else { return "inactive" }
-        return viewport.queryValue
+        return "\(viewport.queryValue):\(discoveryReload)"
     }
     private var canShowPlan: Bool {
         isMounted && scenePhase == .active && exploreState.showsFriends && sessionIsCurrent && guideAccess.permits(plan: plan, outing: outing)
@@ -898,6 +899,21 @@ struct LivePlanningMapRoot: View {
                           ? copy("Visited", "去過")
                           : (statusFilter == .wantToGo ? copy("Want to go", "想去") : copy("Visit status", "想去・去過")),
                           systemImage: statusFilter == .visited ? "checkmark.circle.fill" : "bookmark")
+                }
+            }
+            if destination == .map && exploreState.wantsDiscovery(hasSelectedList: false) {
+                if discovery.unavailable || discovery.paginationFailed {
+                    Button {
+                        discoveryReload &+= 1
+                    } label: {
+                        Label(copy("Reload posts", "重新載入貼文"), systemImage: "arrow.clockwise")
+                    }
+                } else if discovery.page?.nextCursor != nil {
+                    Button {
+                        Task { await discovery.loadMore() }
+                    } label: {
+                        Label(copy("More posts", "更多貼文"), systemImage: "plus.circle")
+                    }
                 }
             }
             if hasActiveScopeFilters {
