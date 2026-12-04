@@ -1642,4 +1642,59 @@ test("executePlacePhotoResolve pins validated DNS IP on source_og HTTPS connecti
       "https://upload.wikimedia.org/wikipedia/commons/thumb/sydney_central_park.jpg",
     );
   }
+
+  // 4. Live Wikimedia format: accepts thumb.wikimedia.org thumbnails (e.g. Huashan 1914),
+  // rejects rendered .svg.png logos, uses 500m geosearch radius, and sends compliant Wikimedia User-Agent.
+  let capturedGeoUrl = "";
+  let capturedWikiUA = "";
+  const huashanRes = await executePlacePhotoResolve(
+    {
+      name: "華山1914文化創意產業園區",
+      latitude: 25.0441,
+      longitude: 121.5293,
+      mapSafeOnly: true,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      fetchImpl: async (input, init) => {
+        capturedGeoUrl = String(input);
+        const headers = new Headers(init?.headers);
+        capturedWikiUA = headers.get("user-agent") ?? "";
+        return Response.json({
+          query: {
+            pages: {
+              "4474507": {
+                title: "華山1914文化創意產業園區",
+                thumbnail: {
+                  source: "https://thumb.wikimedia.org/wikipedia/zh/thumb/6/6e/Huashan_logo.svg/330px-Huashan_logo.svg.png?utm_source=zh.wikipedia.org",
+                },
+              },
+              "268005": {
+                title: "華山1914文化創意產業園區",
+                thumbnail: {
+                  source: "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/55/Huashan_1914%2C_Syntrend_and_Jinshan_e01_20150701.jpg/330px-Huashan_1914%2C_Syntrend_and_Jinshan_e01_20150701.jpg?utm_source=zh.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+                },
+              },
+            },
+          },
+        });
+      },
+    },
+  );
+  assert.equal(huashanRes.statusCode, 200);
+  if (huashanRes.statusCode === 200) {
+    assert.equal(huashanRes.body.provider, "wikimedia");
+    assert.equal(huashanRes.body.requiresGoogleAttribution, false);
+    assert.match(huashanRes.body.url, /^https:\/\/thumb\.wikimedia\.org\/wikipedia\/commons\/thumb\/5\/55\/Huashan_1914/);
+  }
+  assert.match(capturedGeoUrl, /ggsradius=500/);
+  assert.match(capturedWikiUA, /^SavvyApp\/1\.0 \(https:\/\/savvy\.app;/);
+  assert.equal(
+    normalizeWikimediaThumbnailUrl(
+      "https://thumb.wikimedia.org/wikipedia/zh/thumb/6/6e/Syntrend_logo.svg/330px-Syntrend_logo.svg.png",
+    ),
+    null,
+    "rendered .svg.png Wikimedia logo thumbnails must be rejected",
+  );
 });

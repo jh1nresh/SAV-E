@@ -4,7 +4,9 @@ import { AnalysisControlError, trackAnalysisOperation, type AnalysisOperation } 
 import {
   isGoogleMapsShareUrl,
   isValidGooglePlaceId,
+  MAPS_TOOLS_MAX_BATCH_SIZE,
   resolveMapsUrlsWithMapsTools,
+  resolveNamesWithMapsTools,
   type MapsToolsResolvedPlace,
 } from "./mapsExperienceTools.js";
 import { createHash } from "node:crypto";
@@ -62,6 +64,8 @@ export type SourceSearchCandidate = {
   latitude?: number;
   longitude?: number;
   placeId?: string;
+  googlePlaceId?: string;
+  mapUrl?: string;
   types?: string[];
   semanticSource?: { name: string; branch?: string | null; address: string };
   evidence: string[];
@@ -152,6 +156,7 @@ export type SourceSearchWorkerOptions = {
   semanticAnalyzer?: typeof analyzeSocialCaption;
   videoVenueRecovery?: (sourceURL: string) => Promise<VideoVenueEvidence[]>;
   mapsUrlResolver?: (urls: readonly string[]) => Promise<MapsToolsResolvedPlace[] | null>;
+  mapsNameResolver?: (names: readonly string[]) => Promise<MapsToolsResolvedPlace[] | null>;
   googlePlaceDetailsResolver?: (placeId: string) => Promise<PlacesCorroboration | undefined>;
 };
 
@@ -266,7 +271,10 @@ export async function runSourceSearchRecovery(
   if (result.status === "no_place_evidence") {
     sourceFailure = { kind: "insufficient_source", reason: "no_place_evidence" };
   }
-  const candidates = semanticRecoveryCandidates(result, url.href);
+  const candidates = await enrichCandidatesWithMapsToolsNames(
+    semanticRecoveryCandidates(result, url.href),
+    options,
+  );
   return {
     queries: [], searchResults: [], candidates, mediaEvidence, semanticStatus: result.status, semanticInputKey: result.extractionKey,
     sourceResolution: document?.resolution, errors,
@@ -300,6 +308,75 @@ export function semanticRecoveryCandidates(result: SemanticAnalysisResult, sourc
       `Map identity: ${venue.mapStatus}`,
       ...venue.matches.map(match => `Conflicting map alternative: ${match.name} — ${match.address}`)],
       confidence: 0.45, missingInfo: ["Map identity not verified", "Verified coordinates", "User confirmation before saving as Map Stamp"] }];
+  });
+}
+
+function buildMapsToolsNameQuery(candidate: SourceSearchCandidate): string {
+  const joined = [candidate.name.trim(), candidate.address.trim()].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const chars = Array.from(joined);
+  return chars.length <= 200 ? joined : chars.slice(0, 200).join("").trim();
+}
+
+async function enrichCandidatesWithMapsToolsNames(
+  candidates: SourceSearchCandidate[],
+  options: SourceSearchWorkerOptions,
+): Promise<SourceSearchCandidate[]> {
+  if (candidates.length === 0) return candidates;
+  const queries: string[] = [];
+  const seenQueries = new Set<string>();
+  const queryByIndex = new Map<number, string>();
+
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const candidate = candidates[idx]!;
+    const existingId = candidate.placeId?.trim() || candidate.googlePlaceId?.trim();
+    if (existingId && isValidGooglePlaceId(existingId)) continue;
+    const query = buildMapsToolsNameQuery(candidate);
+    if (!query) continue;
+    queryByIndex.set(idx, query);
+    if (!seenQueries.has(query) && queries.length < MAPS_TOOLS_MAX_BATCH_SIZE) {
+      seenQueries.add(query);
+      queries.push(query);
+    }
+  }
+  if (queries.length === 0) return candidates;
+
+  let resolved: MapsToolsResolvedPlace[] | null = null;
+  try {
+    resolved = await (options.mapsNameResolver ?? resolveNamesWithMapsTools)(queries);
+  } catch (error) {
+    if (error instanceof AnalysisControlError) throw error;
+    resolved = null;
+  }
+  if (!resolved || resolved.length === 0) return candidates;
+
+  const placeIdByQuery = new Map<string, string>();
+  for (const entry of resolved) {
+    const queryKey = entry.input.trim();
+    if (!queryKey || !isValidGooglePlaceId(entry.placeId)) continue;
+    if (!placeIdByQuery.has(queryKey)) {
+      placeIdByQuery.set(queryKey, entry.placeId);
+    }
+  }
+  if (placeIdByQuery.size === 0) return candidates;
+
+  return candidates.map((candidate, idx) => {
+    const existingId = candidate.placeId?.trim() || candidate.googlePlaceId?.trim();
+    if (existingId && isValidGooglePlaceId(existingId)) return candidate;
+    const query = queryByIndex.get(idx);
+    if (!query) return candidate;
+    const placeId = placeIdByQuery.get(query);
+    if (!placeId) return candidate;
+    return {
+      ...candidate,
+      placeId,
+      googlePlaceId: placeId,
+      mapUrl: `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(placeId)}`,
+      evidence: unique([
+        ...candidate.evidence,
+        `Google Place ID: ${placeId}`,
+        "Resolved place identity via Maps Experience Agent Tools",
+      ]),
+    };
   });
 }
 
@@ -452,7 +529,7 @@ export async function runLegacySourceSearchRecovery(
       providerFailure ??= { kind: "provider_failure", stage: "media" };
     }
   }
-  const candidates = await finalizeCandidates(
+  const finalizedCandidates = await finalizeCandidates(
     candidateDrafts,
     {
       sourceMetadata,
@@ -463,6 +540,7 @@ export async function runLegacySourceSearchRecovery(
     },
     errors,
   );
+  const candidates = await enrichCandidatesWithMapsToolsNames(finalizedCandidates, options);
 
   return {
     queries,

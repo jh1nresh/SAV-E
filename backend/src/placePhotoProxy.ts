@@ -304,7 +304,9 @@ const GOOGLE_FORBIDDEN_MAP_HOST_PATTERN =
   /(?:^|\.)(?:google\.[a-z]{2,3}(?:\.[a-z]{2})?|googleapis\.com|googleusercontent\.com|ggpht\.com|gstatic\.com|goo\.gl|g\.co)$/i;
 const PRIVATE_HOSTNAME_SUFFIX_PATTERN = /\.(?:local|internal|localhost|home\.arpa)$/i;
 const WIKIMEDIA_GENERIC_ASSET_PATTERN =
-  /(?:\.svg(?:$|\?)|(?:^|\/)(?:Flag_of_|Map_|Locator_|Nuvola_|Disambig|Question_book|Commons-logo|Wiki_letter|Ambox_))/i;
+  /(?:\.svg(?:\.png)?(?:$|\/|\?)|(?:^|\/)(?:Flag_of_|Map_|Locator_|Nuvola_|Disambig|Question_book|Commons-logo|Wiki_letter|Ambox_))/i;
+const WIKIMEDIA_THUMBNAIL_HOSTS = new Set(["upload.wikimedia.org", "thumb.wikimedia.org"]);
+const WIKIMEDIA_USER_AGENT = "SavvyApp/1.0 (https://savvy.app; contact@savvy.app)";
 const MAP_SAFE_HTML_MAX_BYTES = 64 * 1_024;
 const MAP_SAFE_WIKIMEDIA_JSON_MAX_BYTES = 64 * 1_024;
 const WIKIMEDIA_TITLE_MAX_DISTANCE_METERS = 1_500;
@@ -403,7 +405,7 @@ export function normalizeWikimediaThumbnailUrl(raw: unknown): string | null {
   const safe = normalizeMapSafePublicHttpsUrl(raw);
   if (!safe) return null;
   const parsed = new URL(safe);
-  if (parsed.hostname.toLowerCase() !== "upload.wikimedia.org") return null;
+  if (!WIKIMEDIA_THUMBNAIL_HOSTS.has(parsed.hostname.toLowerCase())) return null;
   if (parsed.pathname.length <= 1 || WIKIMEDIA_GENERIC_ASSET_PATTERN.test(parsed.pathname)) {
     return null;
   }
@@ -841,7 +843,7 @@ async function queryWikipediaThumbnail(
       method: "GET",
       headers: {
         Accept: "application/json",
-        "User-Agent": "SavvyBackend/1.0 (+https://savvy.app)",
+        "User-Agent": WIKIMEDIA_USER_AGENT,
       },
       redirect: "manual",
       signal: AbortSignal.timeout(Math.min(3_500, Math.max(500, remainingMs))),
@@ -928,7 +930,7 @@ async function lookupWikimediaPhoto(
       const geoUrl =
         `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&generator=geosearch`
         + `&ggscoord=${encodeURIComponent(`${wgsCoords.latitude}|${wgsCoords.longitude}`)}`
-        + `&ggsradius=250&ggslimit=5&prop=pageimages&pithumbsize=320&piprop=thumbnail`;
+        + `&ggsradius=500&ggslimit=8&prop=pageimages&pithumbsize=320&piprop=thumbnail`;
       const geoRes = await queryWikipediaThumbnail(geoUrl, request.name, true, fetchImpl, deadlineMs);
       if (geoRes.hadUpstreamError) hadUpstreamError = true;
       if (geoRes.url) return { url: geoRes.url, hadUpstreamError };

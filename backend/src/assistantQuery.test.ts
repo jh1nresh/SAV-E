@@ -387,7 +387,7 @@ test("server.ts registers POST /v0/assistant/query behind auth, rate limiter, an
   assert.match(handler, /Retry-After/);
 });
 
-test("dual-engine geographic router gates Google Maps grounding on supportsGroundingSources=true and disables it for Mainland China", () => {
+test("geographic router gates Google Maps grounding on supportsGroundingSources=true and enables it globally including Mainland China", () => {
   // Older clients omitting supportsGroundingSources (or sending false) MUST NEVER enable Google Maps grounding
   for (const supportsGroundingSources of [undefined, false] as const) {
     const legacyTaipeiReq: AssistantQueryRequest = {
@@ -408,7 +408,7 @@ test("dual-engine geographic router gates Google Maps grounding on supportsGroun
     /supportsGroundingSources/,
   );
 
-  // Mainland China queries (Shanghai / Beijing / Shenzhen / Guangzhou / Chengdu / Hangzhou / CN coords) -> NEVER Google Maps grounding even with supportsGroundingSources=true
+  // Mainland China queries (Shanghai / Beijing / Shenzhen / Guangzhou / Chengdu / Hangzhou) -> ENABLE Google Maps grounding when supportsGroundingSources=true
   for (const city of ["上海", "Beijing", "深圳", "廣州", "成都", "杭州"]) {
     const req: AssistantQueryRequest = {
       query: `推薦 ${city} 不辣的本幫菜`,
@@ -417,22 +417,25 @@ test("dual-engine geographic router gates Google Maps grounding on supportsGroun
       places: [{ id: "cn-1", name: "蘭心餐廳", city, status: "want_to_go" }],
       supportsGroundingSources: true,
     };
-    assert.equal(isMainlandChinaAssistantQuery(req), true, `${city} must route to Mainland China`);
+    assert.equal(isMainlandChinaAssistantQuery(req), true, `${city} still classifies as Mainland China`);
     const cfg = resolveAssistantGroundingConfig(req);
-    assert.equal(cfg.enableGoogleMaps, false, `${city} must NOT enable Google Maps grounding`);
+    assert.equal(cfg.enableGoogleMaps, true, `${city} must enable Google Maps grounding when client opts in`);
+    assert.ok(cfg.latLng !== undefined, `${city} must anchor retrievalConfig.latLng`);
     const payload = buildGeminiAssistantPayload(req, cfg);
-    assert.equal(payload.tools, undefined);
-    assert.equal(payload.toolConfig, undefined);
+    assert.deepEqual(payload.tools, [{ googleMaps: {} }]);
+    assert.deepEqual(payload.toolConfig, { retrievalConfig: { latLng: cfg.latLng } });
   }
 
-  // Mainland China coordinates alone -> disable Google Maps grounding
+  // Mainland China coordinates alone -> enable Google Maps grounding anchored to saved place centroid
   const coordCnReq: AssistantQueryRequest = {
     query: "今晚吃什麼",
     locale: "zh-Hant",
     places: [{ id: "cn-coord", name: "大壺春", latitude: 31.2359, longitude: 121.4867, status: "want_to_go" }],
     supportsGroundingSources: true,
   };
-  assert.equal(resolveAssistantGroundingConfig(coordCnReq).enableGoogleMaps, false);
+  const coordCnCfg = resolveAssistantGroundingConfig(coordCnReq);
+  assert.equal(coordCnCfg.enableGoogleMaps, true);
+  assert.deepEqual(coordCnCfg.latLng, { latitude: 31.2359, longitude: 121.4867 });
 
   // Taipei query with supportsGroundingSources=true (even if activeCity was Shanghai!) -> enables Google Maps grounding anchored to Taipei
   const taipeiReq: AssistantQueryRequest = {
@@ -451,7 +454,7 @@ test("dual-engine geographic router gates Google Maps grounding on supportsGroun
     retrievalConfig: { latLng: { latitude: 25.033, longitude: 121.5654 } },
   });
 
-  // Non-Mainland saved places with coordinates use centroid over static city center
+  // Saved places with coordinates use centroid over static city center
   const tokyoCentroidReq: AssistantQueryRequest = {
     query: "Best coffee near my saved spots in Tokyo",
     locale: "en",
@@ -466,7 +469,7 @@ test("dual-engine geographic router gates Google Maps grounding on supportsGroun
   assert.equal(tokyoCfg.enableGoogleMaps, true);
   assert.deepEqual(tokyoCfg.latLng, { latitude: 35.655, longitude: 139.705 });
 
-  // Hong Kong is non-Mainland -> Google Maps grounding enabled when client opts in
+  // Hong Kong -> Google Maps grounding enabled when client opts in
   const hkCfg = resolveAssistantGroundingConfig({
     query: "香港中環茶餐廳",
     locale: "zh-Hant",
@@ -477,8 +480,7 @@ test("dual-engine geographic router gates Google Maps grounding on supportsGroun
   assert.equal(hkCfg.enableGoogleMaps, true);
   assert.deepEqual(hkCfg.latLng, { latitude: 22.3193, longitude: 114.1694 });
 
-  // South Korea (Seoul, Busan) and western Japan / Okinawa must NOT be misclassified as Mainland China
-  // on generic queries with no active city filter, and their coordinates must anchor the grounding centroid.
+  // South Korea (Seoul, Busan) and western Japan / Okinawa enable Google Maps grounding anchored to saved place coords.
   for (const sample of [
     { id: "kr-seoul-city", name: "Tosokchon", city: "Seoul", latitude: 37.5665, longitude: 126.978 },
     { id: "kr-seoul-coord", name: "Myeongdong Kyoja", city: undefined, latitude: 37.5634, longitude: 126.9856 },
@@ -496,8 +498,8 @@ test("dual-engine geographic router gates Google Maps grounding on supportsGroun
     assert.deepEqual(cfg.latLng, { latitude: sample.latitude, longitude: sample.longitude });
   }
 
-  // Mainland China coordinate-only places (Shanghai, Beijing, Guangzhou, Chengdu) and city-tagged Shenzhen
-  // remain excluded from Google Maps grounding.
+  // Mainland China coordinate-only places (Shanghai, Beijing, Guangzhou, Chengdu, Shenzhen)
+  // also enable Google Maps grounding anchored to their coordinates when client opts in.
   for (const cnPlace of [
     { id: "cn-sh", name: "大壺春", latitude: 31.2359, longitude: 121.4867 },
     { id: "cn-bj", name: "四季民福", latitude: 39.9042, longitude: 116.4074 },
@@ -511,7 +513,8 @@ test("dual-engine geographic router gates Google Maps grounding on supportsGroun
       places: [{ ...cnPlace, status: "want_to_go" }],
       supportsGroundingSources: true,
     });
-    assert.equal(cfg.enableGoogleMaps, false, `${cnPlace.id} must keep Google Maps grounding disabled`);
+    assert.equal(cfg.enableGoogleMaps, true, `${cnPlace.id} must enable Google Maps grounding when opted in`);
+    assert.deepEqual(cfg.latLng, { latitude: cnPlace.latitude, longitude: cnPlace.longitude });
   }
 });
 
