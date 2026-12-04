@@ -451,6 +451,270 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
         XCTAssertEqual(recovered.map(\.absoluteString), ["https://store.is.autonavi.com/showpic/recovered.jpg"])
     }
 
+    func testPlan1MapPinPhotoPriorityTiersAndStrictG6GoogleRejection() throws {
+        let apiBase = "https://save-backend-production.up.railway.app"
+        let amapURL = try XCTUnwrap(URL(string: "https://store.is.autonavi.com/showpic/amap-front.jpg"))
+        let hydratedAmapURL = try XCTUnwrap(URL(string: "https://aos-comment.amap.com/p/hydrated-shop.jpg"))
+        let socialCoverURL = try XCTUnwrap(URL(string: "https://scontent.cdninstagram.com/v/ramen-cover.jpg"))
+        let railwayProxyV1 = "\(apiBase)/v0/places/photo?ref=places/ChIJ_test/photos/ABC123&maxWidth=800"
+        let railwayProxyLegacy = "\(apiBase)/v0/places/photo?ref=legacy:AAAAAAAAAAAA1&maxWidth=800"
+
+        // Tier 1: verified non-Google business photo beats social cover & Look Around.
+        let tier1Direct = fixture(photos: [amapURL.absoluteString], sourceImage: socialCoverURL.absoluteString)
+        let resolvedTier1 = LiveMapPinPhotoSource.resolve(tier1Direct, apiBaseURL: apiBase)
+        XCTAssertEqual(resolvedTier1, .verifiedBusiness(amapURL))
+        XCTAssertFalse(resolvedTier1.isPostPreviewImage)
+        XCTAssertFalse(LiveMapPinPhotoSource.bundled(catalogRow()).isPostPreviewImage)
+
+        // Tier 1 (hydrated AMap) beats social cover.
+        let tier1Hydrated = fixture(photos: [googleURL], sourceImage: socialCoverURL.absoluteString)
+        let resolvedHydrated = LiveMapPinPhotoSource.resolve(tier1Hydrated, hydratedNonGoogleURLs: [hydratedAmapURL], apiBaseURL: apiBase)
+        XCTAssertEqual(resolvedHydrated, .verifiedBusiness(hydratedAmapURL))
+        XCTAssertFalse(resolvedHydrated.isPostPreviewImage)
+
+        // Tier 2: user's saved social cover (IG/Threads/XHS food photo) resolves legally on MapKit when business photos are Google-only,
+        // and is explicitly distinguished as post-preview imagery (never a verified branch photo).
+        let tier2Social = fixture(photos: [googleURL, railwayProxyV1], sourceImage: socialCoverURL.absoluteString)
+        let resolvedTier2 = LiveMapPinPhotoSource.resolve(
+            tier2Social,
+            hydratedNonGoogleURLs: [try XCTUnwrap(URL(string: railwayProxyV1))],
+            apiBaseURL: apiBase
+        )
+        XCTAssertEqual(resolvedTier2, .savedSourceImage(socialCoverURL))
+        XCTAssertTrue(resolvedTier2.isPostPreviewImage)
+
+        // Tier 3: non-Mainland valid coordinate (Taipei) with only Google/proxy URLs falls through to Look Around (NEVER Google!).
+        let tier3Taipei = fixture(photos: [googleURL, railwayProxyV1, railwayProxyLegacy], sourceImage: railwayProxyV1)
+        let resolvedTier3 = LiveMapPinPhotoSource.resolve(
+            tier3Taipei,
+            hydratedNonGoogleURLs: [
+                try XCTUnwrap(URL(string: googleURL)),
+                try XCTUnwrap(URL(string: railwayProxyV1)),
+                try XCTUnwrap(URL(string: railwayProxyLegacy))
+            ],
+            apiBaseURL: apiBase
+        )
+        XCTAssertEqual(resolvedTier3, .lookAroundEligible)
+        XCTAssertFalse(resolvedTier3.isPostPreviewImage)
+
+        // Tier 4: Mainland China coordinate (Beijing) skips Look Around -> compact category icon.
+        var beijingPlace = fixture(photos: [googleURL, railwayProxyV1], sourceImage: googleURL)
+        beijingPlace.latitude = 39.9042
+        beijingPlace.longitude = 116.4074
+        let resolvedTier4 = LiveMapPinPhotoSource.resolve(beijingPlace, apiBaseURL: apiBase)
+        XCTAssertEqual(resolvedTier4, .categoryIcon)
+        XCTAssertFalse(resolvedTier4.isPostPreviewImage)
+
+        // Invalid (0, 0) coordinate skips Look Around -> compact category icon.
+        var invalidCoordPlace = fixture()
+        invalidCoordPlace.latitude = 0
+        invalidCoordPlace.longitude = 0
+        XCTAssertEqual(LiveMapPinPhotoSource.resolve(invalidCoordPlace, apiBaseURL: apiBase), .categoryIcon)
+    }
+
+    func testPlan1MapPinPhotoSourcePropertyInvariantsAcross150RandomizedInputs() {
+        let apiBase = "https://save-backend-production.up.railway.app"
+        var state: UInt64 = 0x51A1_2026_6601
+        func nextInt(_ upper: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int(state % UInt64(upper))
+        }
+        let rawPool = [
+            "https://store.is.autonavi.com/showpic/ok1.jpg",
+            "https://scontent.cdninstagram.com/v/ok2.jpg",
+            googleURL,
+            "https://places.googleapis.com/v1/places/ChIJ123/photos/P1/media",
+            "https://lh3.googleusercontent.com/p/photo-1",
+            "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/P1&maxWidth=800",
+            "https://other.proxy.example/v0/places/photo?ref=legacy:AAAAAAAAAA1&maxWidth=800",
+            "http://store.is.autonavi.com/showpic/insecure.jpg",
+            "https://127.0.0.1/private.jpg",
+            "https://user:pass@store.is.autonavi.com/secret.jpg",
+            ""
+        ]
+        let coords: [(Double, Double, Bool)] = [
+            (25.0330, 121.5654, false), // Taipei (non-Mainland)
+            (35.6762, 139.6503, false), // Tokyo (non-Mainland)
+            (39.9042, 116.4074, true),  // Beijing (Mainland)
+            (31.2304, 121.4737, true),  // Shanghai (Mainland)
+            (0.0, 0.0, true)            // Invalid (not Look Around eligible)
+        ]
+
+        for trial in 0..<150 {
+            let (lat, lon, blocksLookAround) = coords[nextInt(coords.count)]
+            let bizCount = nextInt(4)
+            let biz = (0..<bizCount).map { _ in rawPool[nextInt(rawPool.count)] }
+            let hydrated = (0..<nextInt(3)).compactMap { _ in URL(string: rawPool[nextInt(rawPool.count)]) }
+            let sourceImg = nextInt(2) == 0 ? rawPool[nextInt(rawPool.count)] : nil
+
+            var place = fixture(photos: biz, sourceImage: sourceImg)
+            place.latitude = lat
+            place.longitude = lon
+
+            let resolved = LiveMapPinPhotoSource.resolve(place, hydratedNonGoogleURLs: hydrated, apiBaseURL: apiBase)
+            switch resolved {
+            case .verifiedBusiness(let url), .savedSourceImage(let url):
+                XCTAssertEqual(url.scheme?.lowercased(), "https", "Trial \(trial)")
+                XCTAssertFalse(GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url), "G6 violation on trial \(trial)")
+                XCTAssertFalse(LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBase), "Proxy leak on trial \(trial)")
+                XCTAssertNotEqual(url.path.lowercased(), "/v0/places/photo", "Proxy path leak on trial \(trial)")
+                XCTAssertNil(url.user)
+                XCTAssertNil(url.password)
+            case .lookAroundEligible:
+                XCTAssertFalse(blocksLookAround, "Mainland/invalid coordinate must never trigger Look Around (trial \(trial))")
+            case .bundled, .categoryIcon:
+                break
+            }
+        }
+    }
+
+    func testMapLookAroundCacheSkipsMainlandCachesPositiveNegativeAndBoundsConcurrency() async {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var loadCalls = 0
+        var active = 0
+        var peakConcurrent = 0
+        let sampleImage = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        var outcomes: [String: [LiveMapLookAroundCache.LoadOutcome]] = [:]
+
+        let cache = LiveMapLookAroundCache(
+            maxConcurrent: 3,
+            loader: { coord in
+                loadCalls += 1
+                active += 1
+                peakConcurrent = max(peakConcurrent, active)
+                defer { active -= 1 }
+                try? await Task.sleep(for: .milliseconds(30))
+                let key = LiveMapLookAroundCache.cacheKey(for: coord)
+                if var list = outcomes[key], !list.isEmpty {
+                    let next = list.removeFirst()
+                    outcomes[key] = list
+                    return next
+                }
+                return .image(sampleImage)
+            },
+            nowProvider: { now }
+        )
+
+        // 1) Mainland China & invalid coordinates skip loader completely.
+        let beijing = CLLocationCoordinate2D(latitude: 39.9042, longitude: 116.4074)
+        let shanghai = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
+        let zero = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let nan = CLLocationCoordinate2D(latitude: .nan, longitude: 121.5)
+        for skipped in [beijing, shanghai, zero, nan] {
+            XCTAssertFalse(LiveMapLookAroundCache.isEligibleCoordinate(skipped))
+            let img = await cache.snapshot(for: skipped)
+            XCTAssertNil(img)
+        }
+        XCTAssertEqual(loadCalls, 0)
+
+        // 2) Positive hit is cached in memory and does not re-invoke loader.
+        let taipeiA = CLLocationCoordinate2D(latitude: 25.0330, longitude: 121.5654)
+        let img1 = await cache.snapshot(for: taipeiA)
+        XCTAssertNotNil(img1)
+        XCTAssertNotNil(cache.cachedImage(for: taipeiA))
+        XCTAssertEqual(loadCalls, 1)
+        let img2 = await cache.snapshot(for: taipeiA)
+        XCTAssertNotNil(img2)
+        XCTAssertEqual(loadCalls, 1)
+
+        // 3) 60-minute negative cache on unavailable scene, recovers after 60m.
+        let taipeiMiss = CLLocationCoordinate2D(latitude: 25.0420, longitude: 121.5310)
+        outcomes[LiveMapLookAroundCache.cacheKey(for: taipeiMiss)] = [.unavailable, .image(sampleImage)]
+        let miss1 = await cache.snapshot(for: taipeiMiss)
+        XCTAssertNil(miss1)
+        XCTAssertTrue(cache.isNegativelyCached(for: taipeiMiss))
+        XCTAssertEqual(loadCalls, 2)
+
+        now.addTimeInterval(59 * 60)
+        let miss2 = await cache.snapshot(for: taipeiMiss)
+        XCTAssertNil(miss2)
+        XCTAssertEqual(loadCalls, 2, "Must stay negatively cached for 60 minutes")
+
+        now.addTimeInterval(2 * 60)
+        let recovered = await cache.snapshot(for: taipeiMiss)
+        XCTAssertNotNil(recovered)
+        XCTAssertEqual(loadCalls, 3)
+
+        // 4) Cancelled load must NOT poison the negative cache.
+        let taipeiCancel = CLLocationCoordinate2D(latitude: 25.0510, longitude: 121.5220)
+        outcomes[LiveMapLookAroundCache.cacheKey(for: taipeiCancel)] = [.cancelled, .image(sampleImage)]
+        let cancelled = await cache.snapshot(for: taipeiCancel)
+        XCTAssertNil(cancelled)
+        XCTAssertFalse(cache.isNegativelyCached(for: taipeiCancel))
+        let afterCancel = await cache.snapshot(for: taipeiCancel)
+        XCTAssertNotNil(afterCancel)
+
+        // 5) Bounded concurrency never exceeds maxConcurrent (3).
+        let batchCoords = (0..<8).map { i in
+            CLLocationCoordinate2D(latitude: 25.0600 + Double(i) * 0.002, longitude: 121.5100)
+        }
+        await withTaskGroup(of: UIImage?.self) { group in
+            for coord in batchCoords {
+                group.addTask { await cache.snapshot(for: coord) }
+            }
+            for await img in group {
+                XCTAssertNotNil(img)
+            }
+        }
+        XCTAssertLessThanOrEqual(peakConcurrent, 3, "Look Around concurrency must be bounded to <= 3")
+    }
+
+    func testSavedSurfaceAllowsRailwayProxiedGooglePhotosForNonMainlandVenuesWhileGPSIsCN() throws {
+        let apiBase = "https://save-backend-production.up.railway.app"
+        let v1Google = "https://places.googleapis.com/v1/places/ChIJTaipeiRamen/photos/AUc_ramen_photo_1/media?maxWidthPx=1200"
+        let lh3Google = "https://lh3.googleusercontent.com/p/unproxyable-photo"
+        let amapPhoto = "https://store.is.autonavi.com/showpic/beijing-shop.jpg"
+
+        // Taipei venue (non-Mainland) while phone GPS is in CN (`mapsPlatformAllowed == false`):
+        let taipeiV1 = fixture(photos: [v1Google])
+        XCTAssertTrue(LiveSavedPlaceCoverSource.allowsRailwayProxiedGooglePhotos(
+            for: taipeiV1, mapsPlatformAllowed: false, apiBaseURL: apiBase
+        ))
+        let taipeiCover = LiveSavedPlaceCoverSource.resolveForSavedSurface(
+            taipeiV1, mapsPlatformAllowed: false, apiBaseURL: apiBase
+        )
+        XCTAssertEqual(taipeiCover, .googleBusiness(try XCTUnwrap(URL(string: v1Google))))
+        XCTAssertTrue(taipeiCover.requiresGoogleAttribution)
+
+        let taipeiAll = LiveSavedPlaceCoverSource.resolveAllForSavedSurface(
+            taipeiV1, mapsPlatformAllowed: false, apiBaseURL: apiBase
+        )
+        XCTAssertEqual(taipeiAll.urls.count, 1)
+        XCTAssertTrue(LiveRailwayPlacePhotoClient.isProxyPhotoURL(taipeiAll.urls[0], apiBaseURL: apiBase))
+        XCTAssertTrue(taipeiAll.requiresGoogleAttribution)
+
+        // Unproxyable lh3 URL returns .missing while GPS is CN so Railway hydrator can fetch fresh proxy URLs.
+        let taipeiLH3 = fixture(photos: [lh3Google])
+        XCTAssertEqual(
+            LiveSavedPlaceCoverSource.resolveForSavedSurface(taipeiLH3, mapsPlatformAllowed: false, apiBaseURL: apiBase),
+            .missing
+        )
+
+        // Mainland China venue (Beijing) while GPS is CN: Google photos remain strictly withheld; AMap works.
+        var beijingGoogle = fixture(photos: [v1Google])
+        beijingGoogle.latitude = 39.9042
+        beijingGoogle.longitude = 116.4074
+        XCTAssertFalse(LiveSavedPlaceCoverSource.allowsRailwayProxiedGooglePhotos(
+            for: beijingGoogle, mapsPlatformAllowed: false, apiBaseURL: apiBase
+        ))
+        XCTAssertEqual(
+            LiveSavedPlaceCoverSource.resolveForSavedSurface(beijingGoogle, mapsPlatformAllowed: false, apiBaseURL: apiBase),
+            .missing
+        )
+
+        var beijingAmap = fixture(photos: [amapPhoto])
+        beijingAmap.latitude = 39.9042
+        beijingAmap.longitude = 116.4074
+        let beijingCover = LiveSavedPlaceCoverSource.resolveForSavedSurface(
+            beijingAmap, mapsPlatformAllowed: false, apiBaseURL: apiBase
+        )
+        XCTAssertEqual(beijingCover, .business(.available(try XCTUnwrap(URL(string: amapPhoto)))))
+        XCTAssertFalse(beijingCover.requiresGoogleAttribution)
+    }
+
     private func catalogRow() -> LiveBundledBusinessPhoto {
         LiveBundledBusinessPhoto(id: "poi/node/123", name: "Redacted Business", point: [121.54, 25.03],
                                  file: "fixture.jpg", alt: "Fixture", credit: "Fixture attribution",
