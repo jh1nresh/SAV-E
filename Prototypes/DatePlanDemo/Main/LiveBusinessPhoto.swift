@@ -815,21 +815,26 @@ struct LiveAuthenticatedPhotoView: View {
     @State private var loadedURL: URL?
 
     var body: some View {
-        Group {
-            if let image, loadedURL == url {
-                Image(uiImage: image).resizable().scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .accessibilityLabel(accessibilityLabelText)
-            } else {
-                Image(systemName: fallbackCategory.iconName)
-                    .font(.system(.title2, design: .rounded, weight: .medium))
-                    .foregroundStyle(Color(hex: "6E6E73"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(hex: "F2F2F5"))
-                    .accessibilityLabel(accessibilityLabelText)
+        GeometryReader { proxy in
+            Group {
+                if let image, loadedURL == url {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .accessibilityLabel(accessibilityLabelText)
+                } else {
+                    Image(systemName: fallbackCategory.iconName)
+                        .font(.system(.title2, design: .rounded, weight: .medium))
+                        .foregroundStyle(Color(hex: "6E6E73"))
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .background(Color(hex: "F2F2F5"))
+                        .accessibilityLabel(accessibilityLabelText)
+                }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: url) {
             if let cached = LiveRailwayPlacePhotoClient.cachedProxiedImage(for: url) {
                 image = cached
@@ -857,19 +862,19 @@ struct LiveSavedPlaceCover: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let availableWidth = proxy.size.width
+            let size = proxy.size
             Group {
                 if directSource != .missing {
-                    coverContent(for: directSource, availableWidth: availableWidth)
+                    coverContent(for: directSource, size: size)
                 } else if let hydrated {
                     switch hydrated {
                     case .source(let source):
-                        coverContent(for: source, availableWidth: availableWidth)
+                        coverContent(for: source, size: size)
                     case .proxiedGoogle(let url):
-                        attributedGooglePhoto(url: url, preferProxy: true, availableWidth: availableWidth)
+                        fullBleedGooglePhoto(url: url, preferProxy: true, size: size)
                     case .socialImage(let image):
                         Image(uiImage: image).resizable().scaledToFill()
-                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .frame(width: size.width, height: size.height)
                             .clipped()
                             .accessibilityLabel(language.localized(english: "Original post preview image", traditionalChinese: "原文預覽圖片"))
                     case .missing:
@@ -879,7 +884,8 @@ struct LiveSavedPlaceCover: View {
                     LiveBusinessPhoto(place: place)
                 }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+            .frame(width: size.width, height: size.height)
+            .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: place.id) {
@@ -899,105 +905,104 @@ struct LiveSavedPlaceCover: View {
     }
 
     @ViewBuilder
-    private func attributedGooglePhoto(url: URL, preferProxy: Bool, availableWidth: CGFloat) -> some View {
-        let canDisplay = GooglePlacesPhotoSourceMarkMetrics.canShowGooglePhoto(
-            in: availableWidth,
-            dynamicType: dynamicTypeSize
-        )
-        if canDisplay {
-            let voiceOver = "\(language.localized(english: "Place photo", traditionalChinese: "地點照片")), \(GooglePlacesPhotoSourceMarkMetrics.voiceOverLabel(language: language.language))"
-            let resolvedURL: URL = {
-                if preferProxy { return url }
-                let mustUseProxy = !GoogleMapsPlatformAvailability.isAllowed()
-                    || GooglePlacesService.shared.authorizedPhotoRequest(for: url) == nil
-                if mustUseProxy,
-                   let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url) {
-                    return proxied
-                }
-                return url
-            }()
-            VStack(alignment: .leading, spacing: 0) {
-                // Non-overlaid attribution strip directly above the photo (Google Maps ToS compliant).
-                GooglePlacesPhotoSourceMark(style: .footer)
-                    .padding(.horizontal, 8)
-                    .padding(.trailing, 34)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white)
-                if preferProxy || LiveRailwayPlacePhotoClient.isProxyPhotoURL(
-                    resolvedURL,
-                    apiBaseURL: SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
-                ) {
+    private func fullBleedGooglePhoto(url: URL, preferProxy: Bool, size: CGSize) -> some View {
+        let voiceOver = language.localized(english: "Place photo", traditionalChinese: "地點照片")
+        let resolvedURL: URL = {
+            if preferProxy { return url }
+            let mustUseProxy = !GoogleMapsPlatformAvailability.isAllowed()
+                || GooglePlacesService.shared.authorizedPhotoRequest(for: url) == nil
+            if mustUseProxy,
+               let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url) {
+                return proxied
+            }
+            return url
+        }()
+        if preferProxy || LiveRailwayPlacePhotoClient.isProxyPhotoURL(
+            resolvedURL,
+            apiBaseURL: SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        ) {
+            LiveAuthenticatedPhotoView(
+                url: resolvedURL,
+                fallbackCategory: place.category,
+                accessibilityLabelText: voiceOver
+            )
+            .frame(width: size.width, height: size.height)
+            .clipped()
+        } else {
+            CachedAsyncImage(url: resolvedURL) { phase in
+                if case .success(let image) = phase {
+                    image.resizable().scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
+                        .accessibilityLabel(voiceOver)
+                } else if case .failure = phase,
+                          let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url) {
                     LiveAuthenticatedPhotoView(
-                        url: resolvedURL,
+                        url: proxied,
                         fallbackCategory: place.category,
                         accessibilityLabelText: voiceOver
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: size.width, height: size.height)
                     .clipped()
                 } else {
-                    CachedAsyncImage(url: resolvedURL) { phase in
-                        if case .success(let image) = phase {
-                            image.resizable().scaledToFill()
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .clipped()
-                                .accessibilityLabel(voiceOver)
-                        } else if case .failure = phase,
-                                  let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url) {
-                            LiveAuthenticatedPhotoView(
-                                url: proxied,
-                                fallbackCategory: place.category,
-                                accessibilityLabelText: voiceOver
-                            )
-                        } else {
-                            neutralPlaceholder(
-                                label: language.localized(english: "Loading photo", traditionalChinese: "照片載入中")
-                            )
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
+                    neutralPlaceholder(
+                        label: language.localized(english: "Loading photo", traditionalChinese: "照片載入中")
+                    )
+                    .frame(width: size.width, height: size.height)
                 }
             }
-        } else {
-            neutralPlaceholder(
-                label: language.localized(english: "Place category", traditionalChinese: "地點分類")
-            )
+            .frame(width: size.width, height: size.height)
+            .clipped()
         }
     }
 
     @ViewBuilder
-    private func coverContent(for source: LiveSavedPlaceCoverSource, availableWidth: CGFloat) -> some View {
+    private func coverContent(for source: LiveSavedPlaceCoverSource, size: CGSize) -> some View {
         switch source {
         case .postPreview:
             LiveSocialPostPhoto(originals: LiveReviewedOriginals.matching(place)) {
                 LiveBusinessPhoto(place: place)
             }
+            .frame(width: size.width, height: size.height)
+            .clipped()
         case .googleBusiness(let url):
-            attributedGooglePhoto(url: url, preferProxy: false, availableWidth: availableWidth)
+            fullBleedGooglePhoto(url: url, preferProxy: false, size: size)
         case .savedSource(let url):
             CachedAsyncImage(url: url) { phase in
                 if case .success(let image) = phase {
                     image.resizable().scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
                         .accessibilityLabel(language.localized(english: "Saved source image", traditionalChinese: "收藏來源圖片"))
                 } else {
                     neutralPlaceholder(
                         label: language.localized(english: "Source image unavailable", traditionalChinese: "來源圖片暫時無法顯示")
                     )
+                    .frame(width: size.width, height: size.height)
                 }
             }
+            .frame(width: size.width, height: size.height)
+            .clipped()
         case .business(.available(let url)):
             CachedAsyncImage(url: url) { phase in
                 if case .success(let image) = phase {
                     image.resizable().scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
                         .accessibilityLabel(language.localized(english: "Place photo", traditionalChinese: "地點照片"))
                 } else {
                     neutralPlaceholder(
                         label: language.localized(english: "Photo unavailable", traditionalChinese: "照片暫時無法顯示")
                     )
+                    .frame(width: size.width, height: size.height)
                 }
             }
+            .frame(width: size.width, height: size.height)
+            .clipped()
         default:
             LiveBusinessPhoto(place: place)
+                .frame(width: size.width, height: size.height)
+                .clipped()
         }
     }
 
@@ -1026,12 +1031,18 @@ struct LiveSocialPostPhoto<Fallback: View>: View {
     private func photo(at now: Date) -> some View {
         let candidates = originals.filter { $0.isVisible(at: now) && LiveReviewedOriginals.preview(in: [$0]) != nil }
         let identity = candidates.map(\.id).joined(separator: "|")
-        return Group {
-            if let result, candidates.contains(where: { $0.id == result.id }), phase == .active {
-                Image(uiImage: result.image).resizable().scaledToFill()
-                    .accessibilityLabel(language.localized(english: "Original post preview image", traditionalChinese: "原文預覽圖片"))
-                    .accessibilityIdentifier("live.post.preview." + result.id)
-            } else { fallback() }
+        return GeometryReader { proxy in
+            Group {
+                if let result, candidates.contains(where: { $0.id == result.id }), phase == .active {
+                    Image(uiImage: result.image).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .accessibilityLabel(language.localized(english: "Original post preview image", traditionalChinese: "原文預覽圖片"))
+                        .accessibilityIdentifier("live.post.preview." + result.id)
+                } else { fallback() }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
         .accessibilityElement(children: .contain)
         .allowsHitTesting(false)
@@ -1056,39 +1067,47 @@ struct LiveBusinessPhoto: View {
     init(place: Place) { self.place = place }
 
     var body: some View {
-        Group {
-            switch LiveBusinessPhotoSource.resolve(place) {
-            case .available(let url):
-                CachedAsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                            .accessibilityLabel(copy("Place photo", "地點照片"))
-                    case .failure:
-                        fallback(copy("Photo could not load", "照片暫時無法載入"))
-                    case .empty:
-                        fallback(copy("Loading photo", "照片載入中"))
-                    @unknown default:
-                        fallback(copy("Photo unavailable", "照片暫時無法顯示"))
+        GeometryReader { proxy in
+            Group {
+                switch LiveBusinessPhotoSource.resolve(place) {
+                case .available(let url):
+                    CachedAsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().scaledToFill()
+                                .frame(width: proxy.size.width, height: proxy.size.height)
+                                .clipped()
+                                .accessibilityLabel(copy("Place photo", "地點照片"))
+                        case .failure:
+                            fallback(copy("Photo could not load", "照片暫時無法載入"))
+                        case .empty:
+                            fallback(copy("Loading photo", "照片載入中"))
+                        @unknown default:
+                            fallback(copy("Photo unavailable", "照片暫時無法顯示"))
+                        }
                     }
+                case .bundled(let photo):
+                    if let image = LiveBundledPhotoImage.image(photo) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                            .accessibilityLabel(photo.alt)
+                    } else {
+                        fallback(copy("Photo could not load", "照片暫時無法載入"))
+                    }
+                case .missingMetadata:
+                    fallback(copy("Business photo unavailable", "暫無店家照片"))
+                case .providerRestricted:
+                    fallback(copy("This photo source is unavailable on this map", "此地圖無法顯示這個來源的照片"))
+                case .unsupportedMetadata:
+                    fallback(copy("No supported business photo", "尚無適用的商家照片"))
                 }
-            case .bundled(let photo):
-                if let image = LiveBundledPhotoImage.image(photo) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .accessibilityLabel(photo.alt)
-                } else {
-                    fallback(copy("Photo could not load", "照片暫時無法載入"))
-                }
-            case .missingMetadata:
-                fallback(copy("Business photo unavailable", "暫無店家照片"))
-            case .providerRestricted:
-                fallback(copy("This photo source is unavailable on this map", "此地圖無法顯示這個來源的照片"))
-            case .unsupportedMetadata:
-                fallback(copy("No supported business photo", "尚無適用的商家照片"))
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+            .background(Color(hex: "F3F3F6"))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(hex: "F3F3F6"))
     }
 
     private func fallback(_ status: String) -> some View {

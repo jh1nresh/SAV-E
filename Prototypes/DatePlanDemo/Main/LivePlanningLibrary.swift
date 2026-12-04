@@ -401,6 +401,7 @@ struct LivePlanningLibraryView: View {
                 .aspectRatio(3.0 / 4.0, contentMode: .fit)
                 .overlay {
                     LiveSavedPlaceCover(place: entry.place)
+                        .clipped()
                 }
                 .overlay(alignment: .bottom) {
                     LinearGradient(
