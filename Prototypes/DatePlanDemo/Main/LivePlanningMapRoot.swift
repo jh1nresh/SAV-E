@@ -52,6 +52,7 @@ struct LivePlanningMapRoot: View {
     @State private var searchRegion = MKCoordinateRegion(center: .init(latitude: 25.04, longitude: 121.54),
                                                        span: .init(latitudeDelta: 0.07, longitudeDelta: 0.07))
     @State private var friendsVisitedOnly = false
+    @State private var showsHeatZones = true
     @State private var searchPresented = false
     @StateObject private var mapSearch = LiveMapSearchModel()
     @State private var searchDetent: PresentationDetent = .medium
@@ -717,11 +718,24 @@ struct LivePlanningMapRoot: View {
         selected = resolved
     }
 
+    private var heatZones: [LiveMapHeatZone] {
+        guard showsHeatZones else { return [] }
+        let publicVenues = exploreState.wantsDiscovery(hasSelectedList: false)
+            ? (discovery.page?.venues ?? [])
+            : []
+        let activeSavedPlaces = pins.filter { $0.origin == .saved }.map(\.place)
+        return LiveMapHeatZoneEngine.compute(
+            discoveryVenues: publicVenues,
+            savedPlaces: activeSavedPlaces
+        )
+    }
+
     private var realMap: some View {
         LiveInteractiveMapSurface(
             position: $camera, pins: pins, routes: [], isInteractive: mapCanSelect,
             activePinID: selected?.id, friends: [],
             publicVenues: exploreState.wantsDiscovery(hasSelectedList: false) ? (discovery.page?.venues ?? []) : [],
+            heatZones: heatZones,
             savedVenueKeys: savedVenueKeys,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
             onSelect: selectMapPin,
@@ -900,6 +914,17 @@ struct LivePlanningMapRoot: View {
                           : (statusFilter == .wantToGo ? copy("Want to go", "想去") : copy("Visit status", "想去・去過")),
                           systemImage: statusFilter == .visited ? "checkmark.circle.fill" : "bookmark")
                 }
+            }
+            if destination == .map {
+                Button {
+                    showsHeatZones.toggle()
+                } label: {
+                    Label(
+                        copy("Heat zones", "🔥 熱議區"),
+                        systemImage: showsHeatZones ? "checkmark.circle.fill" : "flame"
+                    )
+                }
+                .accessibilityIdentifier("live.map.heatZones.toggle")
             }
             if destination == .map && exploreState.wantsDiscovery(hasSelectedList: false) {
                 if discovery.unavailable || discovery.paginationFailed {

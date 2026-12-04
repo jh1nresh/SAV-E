@@ -1391,7 +1391,7 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         var request = URLRequest(url: url)
         if isSocialRequest || isAssistantRequest { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.httpMethod = method
-        if isAssistantRequest { request.timeoutInterval = 8 }
+        if isAssistantRequest { request.timeoutInterval = 25 }
         if path.hasPrefix("/v0/analysis") { request.timeoutInterval = path.hasSuffix("/extract-place-clues") ? 90 : 8 }
         // Public video recovery includes a bounded download and frame analysis.
         if path.hasPrefix("/memory/captures/"), path.hasSuffix("/search-recovery") {

@@ -648,4 +648,452 @@ struct LiveMapPlace: Identifiable {
     // Required storage field only; a search result provides no venue creation timestamp.
     private static var unknownCreationDate: Date { Date(timeIntervalSince1970: 0) }
 }
+
+/// District-level trending / hot-area heat zone rendered on the 2D MapKit overview
+/// and used for subtle street-level hot-spot badges.
+struct LiveMapHeatZone: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let latitude: Double
+    let longitude: Double
+    let radiusMeters: CLLocationDistance
+    let discussionCount: Int
+    let placeCount: Int
+    let heatScore: Double
+    let isSocialBacked: Bool
+    let hotPlaceIDs: Set<String>
+
+    var center: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    init(
+        id: String,
+        label: String,
+        center: CLLocationCoordinate2D,
+        radiusMeters: CLLocationDistance,
+        discussionCount: Int,
+        placeCount: Int,
+        heatScore: Double,
+        isSocialBacked: Bool,
+        hotPlaceIDs: Set<String>
+    ) {
+        self.id = id
+        self.label = label
+        self.latitude = center.latitude
+        self.longitude = center.longitude
+        self.radiusMeters = radiusMeters
+        self.discussionCount = discussionCount
+        self.placeCount = placeCount
+        self.heatScore = heatScore
+        self.isSocialBacked = isSocialBacked
+        self.hotPlaceIDs = hotPlaceIDs
+    }
+
+    func subtitle(language: AppLanguage) -> String {
+        if isSocialBacked {
+            return language.localized(english: "Trending", traditionalChinese: "大家在討論")
+        }
+        return language.localized(english: "Hot area", traditionalChinese: "熱門聚集")
+    }
+}
+
+/// Pure O(n) spatial-hash district heat-zone engine.
+///
+/// Primary signal: public social discovery venues weighted by post recency (1.5x within 14d)
+/// and cross-platform consensus (1.35x when >= 2 platforms discuss the venue).
+/// Fallback signal when discovery venues are empty: saved places carrying a social `sourceUrl`
+/// or dense saved neighborhood clusters (>= 2 saved spots in the same ~650m cell), honestly
+/// marked `isSocialBacked = false`.
+enum LiveMapHeatZoneEngine {
+    static let cellMeters: Double = 650.0
+    static let maxZones = 5
+    static let minRadiusMeters: CLLocationDistance = 320.0
+    static let maxRadiusMeters: CLLocationDistance = 850.0
+    static let recencyWindowSeconds: TimeInterval = 14.0 * 86_400.0
+    static let recencyMultiplier: Double = 1.5
+    static let crossPlatformMultiplier: Double = 1.35
+
+    private static let latStepDegrees: Double = cellMeters / 111_320.0
+    private static let nonAdministrativeSuffixes: Set<String> = [
+        "小區", "社區", "園區", "景區", "商區", "特區", "街區", "地區",
+        "校區", "港區", "廠區", "工區", "展區", "片區", "郊區"
+    ]
+    private static let cjkCityDistrictRegex = try! NSRegularExpression(
+        pattern: #"(?:台北市|新北市|桃園市|台中市|台南市|高雄市|基隆市|新竹市|嘉義市|新竹縣|苗栗縣|彰化縣|南投縣|雲林縣|嘉義縣|屏東縣|宜蘭縣|花蓮縣|台東縣|澎湖縣|金門縣|連江縣|上海市|北京市|深圳市|廣州市|成都市|杭州市|南京市|蘇州市|重慶市|天津市|武漢市|西安市|廈門市)([\p{Han}]{1,4}[區鄉鎮])"#
+    )
+    private static let cjkStandaloneDistrictRegex = try! NSRegularExpression(
+        pattern: #"(?:^|[0-9\s,，台灣省中國]+)([\p{Han}]{2,4}[區鄉鎮])"#
+    )
+    private static let englishDistrictRegex = try! NSRegularExpression(
+        pattern: #"\b([A-Za-z][A-Za-z'\-]{1,20}(?:\s+[A-Za-z][A-Za-z'\-]{1,20})?)\s+District\b"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let isoFormatterWithFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoFormatterBasic: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private static let calendarDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static func parsePostDate(publishedAt: String?, publishedOn: String?) -> Date? {
+        if let raw = publishedAt?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            if let date = isoFormatterWithFractional.date(from: raw) ?? isoFormatterBasic.date(from: raw) {
+                return date
+            }
+        }
+        if let raw = publishedOn?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return calendarDayFormatter.date(from: raw)
+        }
+        return nil
+    }
+
+    private struct CellKey: Hashable {
+        let lat: Int
+        let lon: Int
+    }
+
+    private struct Bucket {
+        var weightedLatSum: Double = 0
+        var weightedLonSum: Double = 0
+        var totalWeight: Double = 0
+        var discussionCount: Int = 0
+        var placeCount: Int = 0
+        var hasSocialSourceURL: Bool = false
+        var points: [(lat: Double, lon: Double)] = []
+        var addresses: [String] = []
+        var hotPlaceIDs: Set<String> = []
+    }
+
+    static func compute(
+        discoveryVenues: [LivePublicDiscoveryVenue],
+        savedPlaces: [Place],
+        referenceDate: Date = Date()
+    ) -> [LiveMapHeatZone] {
+        // Pre-index saved places by venue key and spatial cell in O(n) so social-backed
+        // zones also badge matching/co-located saved pins at street zoom.
+        var savedIDsByVenueKey: [LivePublicDiscoveryVenueKey: [String]] = [:]
+        var savedIDsByCell: [CellKey: [String]] = [:]
+        var validSaved: [(place: Place, wgsLat: Double, wgsLon: Double, cell: CellKey)] = []
+        validSaved.reserveCapacity(savedPlaces.count)
+
+        for place in savedPlaces {
+            guard place.hasValidCoordinate, place.isMapKitMappable else { continue }
+            let wgs = place.wgs84Coordinate
+            guard isValidNonZeroCoordinate(latitude: wgs.latitude, longitude: wgs.longitude) else { continue }
+            let cell = cellKey(latitude: wgs.latitude, longitude: wgs.longitude)
+            let savedPinID = "saved:\(place.id.uuidString)"
+            savedIDsByCell[cell, default: []].append(savedPinID)
+            if let key = LivePublicDiscoveryVenueKey(savedPlace: place) {
+                savedIDsByVenueKey[key, default: []].append(savedPinID)
+            }
+            validSaved.append((place, wgs.latitude, wgs.longitude, cell))
+        }
+
+        // Primary signal: public social discovery venues.
+        var socialBuckets: [CellKey: Bucket] = [:]
+        for venue in discoveryVenues {
+            guard !venue.posts.isEmpty else { continue }
+            let wgs = venue.place.wgs84Coordinate
+            guard isValidNonZeroCoordinate(latitude: wgs.latitude, longitude: wgs.longitude) else { continue }
+
+            var score: Double = 0
+            var platforms = Set<String>()
+            for post in venue.posts {
+                let postDate = parsePostDate(publishedAt: post.publishedAt, publishedOn: post.publishedOn)
+                let isRecent: Bool
+                if let postDate {
+                    let age = referenceDate.timeIntervalSince(postDate)
+                    isRecent = age >= 0 && age <= recencyWindowSeconds
+                } else {
+                    isRecent = false
+                }
+                score += isRecent ? recencyMultiplier : 1.0
+                let normalizedPlatform = post.platform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !normalizedPlatform.isEmpty {
+                    platforms.insert(normalizedPlatform)
+                }
+            }
+            if platforms.count >= 2 {
+                score *= crossPlatformMultiplier
+            }
+            guard score.isFinite, score > 0 else { continue }
+
+            let cell = cellKey(latitude: wgs.latitude, longitude: wgs.longitude)
+            var bucket = socialBuckets[cell] ?? Bucket()
+            bucket.weightedLatSum += wgs.latitude * score
+            bucket.weightedLonSum += wgs.longitude * score
+            bucket.totalWeight += score
+            bucket.discussionCount += venue.posts.count
+            bucket.placeCount += 1
+            bucket.points.append((wgs.latitude, wgs.longitude))
+            if !venue.place.address.isEmpty {
+                bucket.addresses.append(venue.place.address)
+            }
+            bucket.hotPlaceIDs.insert("public:\(venue.id)")
+            if let venueKey = LivePublicDiscoveryVenueKey(provider: venue.place.provider, id: venue.place.providerPlaceID),
+               let matchingSaved = savedIDsByVenueKey[venueKey] {
+                bucket.hotPlaceIDs.formUnion(matchingSaved)
+            }
+            if let colocatedSaved = savedIDsByCell[cell] {
+                bucket.hotPlaceIDs.formUnion(colocatedSaved)
+            }
+            socialBuckets[cell] = bucket
+        }
+
+        if !socialBuckets.isEmpty {
+            return finalizeZones(from: socialBuckets, isSocialBacked: true)
+        }
+
+        // Smart fallback when discoveryVenues is empty: group saved places with a social
+        // sourceUrl or dense saved neighborhood clusters (>= 2 spots in the same ~650m cell).
+        var savedBuckets: [CellKey: Bucket] = [:]
+        var savedPlatformsByCell: [CellKey: Set<SourcePlatform>] = [:]
+        for entry in validSaved {
+            let trimmedSource = entry.place.sourceUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let hasSocialURL = !trimmedSource.isEmpty
+            let weight: Double = hasSocialURL ? 1.5 : 1.0
+            var bucket = savedBuckets[entry.cell] ?? Bucket()
+            bucket.weightedLatSum += entry.wgsLat * weight
+            bucket.weightedLonSum += entry.wgsLon * weight
+            bucket.totalWeight += weight
+            bucket.discussionCount += 1
+            bucket.placeCount += 1
+            if hasSocialURL {
+                bucket.hasSocialSourceURL = true
+            }
+            bucket.points.append((entry.wgsLat, entry.wgsLon))
+            if !entry.place.address.isEmpty {
+                bucket.addresses.append(entry.place.address)
+            }
+            bucket.hotPlaceIDs.insert("saved:\(entry.place.id.uuidString)")
+            savedBuckets[entry.cell] = bucket
+
+            if hasSocialURL, entry.place.sourcePlatform != .other {
+                savedPlatformsByCell[entry.cell, default: []].insert(entry.place.sourcePlatform)
+            }
+        }
+
+        var qualifiedSavedBuckets: [CellKey: Bucket] = [:]
+        for (cell, var bucket) in savedBuckets {
+            guard bucket.placeCount >= 2 || bucket.hasSocialSourceURL else { continue }
+            if (savedPlatformsByCell[cell]?.count ?? 0) >= 2 {
+                bucket.totalWeight *= crossPlatformMultiplier
+            }
+            qualifiedSavedBuckets[cell] = bucket
+        }
+
+        return finalizeZones(from: qualifiedSavedBuckets, isSocialBacked: false)
+    }
+
+    static func extractDistrictLabel(
+        from addresses: [String],
+        wgs84Center: CLLocationCoordinate2D
+    ) -> String {
+        var counts: [String: Int] = [:]
+        for raw in addresses {
+            if let district = extractSingleDistrict(from: raw) {
+                counts[district, default: 0] += 1
+            }
+        }
+        if let best = counts.max(by: { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value < rhs.value }
+            return lhs.key > rhs.key
+        }) {
+            return best.key
+        }
+
+        for raw in addresses {
+            if let city = LiveCityFilter.detect(address: raw, coordinate: nil) {
+                return city.displayName(language: .traditionalChinese)
+            }
+        }
+        if let city = LiveCityFilter.detect(address: "", coordinate: wgs84Center) {
+            return city.displayName(language: .traditionalChinese)
+        }
+        return "熱門區"
+    }
+
+    static func extractSingleDistrict(from raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let hasCJKDistrictHint = trimmed.contains("區") || trimmed.contains("区")
+            || trimmed.contains("鄉") || trimmed.contains("乡")
+            || trimmed.contains("鎮") || trimmed.contains("镇")
+        if hasCJKDistrictHint {
+            let traditional = (trimmed.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? trimmed)
+                .replacingOccurrences(of: "臺", with: "台")
+                .replacingOccurrences(of: "区", with: "區")
+                .replacingOccurrences(of: "乡", with: "鄉")
+                .replacingOccurrences(of: "镇", with: "鎮")
+                .replacingOccurrences(of: "海澱區", with: "海淀區")
+            let compact = traditional.components(separatedBy: .whitespacesAndNewlines).joined()
+            let nsRange = NSRange(compact.startIndex..<compact.endIndex, in: compact)
+            if let match = cjkCityDistrictRegex.firstMatch(in: compact, range: nsRange),
+               let range = Range(match.range(at: 1), in: compact) {
+                let candidate = String(compact[range])
+                if !nonAdministrativeSuffixes.contains(where: { candidate.hasSuffix($0) }) {
+                    return candidate
+                }
+            }
+            if let match = cjkStandaloneDistrictRegex.firstMatch(in: compact, range: nsRange),
+               let range = Range(match.range(at: 1), in: compact) {
+                let candidate = String(compact[range])
+                if !nonAdministrativeSuffixes.contains(where: { candidate.hasSuffix($0) }) {
+                    return candidate
+                }
+            }
+        }
+
+        let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        if let match = englishDistrictRegex.firstMatch(in: trimmed, range: nsRange),
+           let range = Range(match.range(at: 1), in: trimmed) {
+            let name = trimmed[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty {
+                return "\(name) District"
+            }
+        }
+        return nil
+    }
+
+    private static func finalizeZones(
+        from buckets: [CellKey: Bucket],
+        isSocialBacked: Bool
+    ) -> [LiveMapHeatZone] {
+        var zones: [LiveMapHeatZone] = []
+        zones.reserveCapacity(buckets.count)
+
+        for (cell, bucket) in buckets {
+            guard bucket.totalWeight.isFinite, bucket.totalWeight > 0, bucket.placeCount > 0 else { continue }
+            let wgsLat = bucket.weightedLatSum / bucket.totalWeight
+            let wgsLon = bucket.weightedLonSum / bucket.totalWeight
+            guard isValidNonZeroCoordinate(latitude: wgsLat, longitude: wgsLon) else { continue }
+
+            let cosLat = max(0.2, cos(wgsLat * .pi / 180.0))
+            var maxSpreadMeters: Double = 0
+            for pt in bucket.points {
+                let dLat = (pt.lat - wgsLat) * 111_320.0
+                let dLon = (pt.lon - wgsLon) * 111_320.0 * cosLat
+                let dist = hypot(dLat, dLon)
+                if dist.isFinite, dist > maxSpreadMeters {
+                    maxSpreadMeters = dist
+                }
+            }
+            let baseByCount = minRadiusMeters + Double(min(bucket.placeCount, 12)) * 35.0
+            let radius = min(maxRadiusMeters, max(minRadiusMeters, max(maxSpreadMeters + 180.0, baseByCount)))
+
+            let wgsCenter = CLLocationCoordinate2D(latitude: wgsLat, longitude: wgsLon)
+            let projected = ChinaCoordinateTransform.mapKitCoordinate(
+                latitude: wgsLat,
+                longitude: wgsLon,
+                coordinateSystem: "WGS84"
+            )
+            let mapKitCenter = CLLocationCoordinate2D(latitude: projected.latitude, longitude: projected.longitude)
+            let label = extractDistrictLabel(from: bucket.addresses, wgs84Center: wgsCenter)
+            let id = "heat:\(isSocialBacked ? "social" : "saved"):\(cell.lat):\(cell.lon)"
+
+            zones.append(LiveMapHeatZone(
+                id: id,
+                label: label,
+                center: mapKitCenter,
+                radiusMeters: radius,
+                discussionCount: bucket.discussionCount,
+                placeCount: bucket.placeCount,
+                heatScore: bucket.totalWeight,
+                isSocialBacked: isSocialBacked,
+                hotPlaceIDs: bucket.hotPlaceIDs
+            ))
+        }
+
+        zones.sort { lhs, rhs in
+            if lhs.heatScore != rhs.heatScore { return lhs.heatScore > rhs.heatScore }
+            if lhs.discussionCount != rhs.discussionCount { return lhs.discussionCount > rhs.discussionCount }
+            if lhs.placeCount != rhs.placeCount { return lhs.placeCount > rhs.placeCount }
+            return lhs.id < rhs.id
+        }
+
+        // Consolidate adjacent overlapping cells (< 1,200m, or same district < 2,400m)
+        // in O(k) (k <= maxZones = 5) so pills never stack on top of each other.
+        var consolidated: [LiveMapHeatZone] = []
+        consolidated.reserveCapacity(maxZones)
+        for candidate in zones {
+            let mergeIndex = consolidated.firstIndex { existing in
+                let dist = approxMeters(from: existing.center, to: candidate.center)
+                if dist < 1_200.0 { return true }
+                if existing.label == candidate.label && candidate.label != "熱門區" && dist < 2_400.0 {
+                    return true
+                }
+                return false
+            }
+            if let idx = mergeIndex {
+                let existing = consolidated[idx]
+                let combinedScore = existing.heatScore + candidate.heatScore
+                let mergedLat = (existing.latitude * existing.heatScore + candidate.latitude * candidate.heatScore) / combinedScore
+                let mergedLon = (existing.longitude * existing.heatScore + candidate.longitude * candidate.heatScore) / combinedScore
+                let mergedCount = existing.placeCount + candidate.placeCount
+                let separation = approxMeters(from: existing.center, to: candidate.center)
+                let mergedRadius = min(
+                    maxRadiusMeters,
+                    max(existing.radiusMeters, max(candidate.radiusMeters, separation * 0.55 + 220.0))
+                )
+                consolidated[idx] = LiveMapHeatZone(
+                    id: existing.id,
+                    label: existing.label,
+                    center: CLLocationCoordinate2D(latitude: mergedLat, longitude: mergedLon),
+                    radiusMeters: mergedRadius,
+                    discussionCount: existing.discussionCount + candidate.discussionCount,
+                    placeCount: mergedCount,
+                    heatScore: combinedScore,
+                    isSocialBacked: existing.isSocialBacked || candidate.isSocialBacked,
+                    hotPlaceIDs: existing.hotPlaceIDs.union(candidate.hotPlaceIDs)
+                )
+            } else if consolidated.count < maxZones {
+                consolidated.append(candidate)
+            }
+        }
+
+        consolidated.sort { lhs, rhs in
+            if lhs.heatScore != rhs.heatScore { return lhs.heatScore > rhs.heatScore }
+            if lhs.discussionCount != rhs.discussionCount { return lhs.discussionCount > rhs.discussionCount }
+            if lhs.placeCount != rhs.placeCount { return lhs.placeCount > rhs.placeCount }
+            return lhs.id < rhs.id
+        }
+        return consolidated
+    }
+
+    private static func approxMeters(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D) -> Double {
+        let midLat = (a.latitude + b.latitude) * 0.5
+        let cosLat = max(0.2, cos(midLat * .pi / 180.0))
+        let dLat = (a.latitude - b.latitude) * 111_320.0
+        let dLon = (a.longitude - b.longitude) * 111_320.0 * cosLat
+        return hypot(dLat, dLon)
+    }
+
+    private static func cellKey(latitude: Double, longitude: Double) -> CellKey {
+        let latBucket = Int(floor(latitude / latStepDegrees))
+        let cosLat = max(0.2, cos(latitude * .pi / 180.0))
+        let lonStep = latStepDegrees / cosLat
+        let lonBucket = Int(floor(longitude / lonStep))
+        return CellKey(lat: latBucket, lon: lonBucket)
+    }
+
+    private static func isValidNonZeroCoordinate(latitude: Double, longitude: Double) -> Bool {
+        ChinaCoordinateTransform.isValid(latitude: latitude, longitude: longitude)
+            && (latitude != 0 || longitude != 0)
+    }
+}
 #endif

@@ -13,6 +13,7 @@ struct LiveInteractiveMapSurface: View {
     let activePinID: String?
     let friends: [LiveFriendMapPlace]
     let publicVenues: [LivePublicDiscoveryVenue]
+    let heatZones: [LiveMapHeatZone]
     let savedVenueKeys: Set<LivePublicDiscoveryVenueKey>
     let ownerSubject: String
     let sessionGeneration: Int
@@ -48,6 +49,7 @@ struct LiveInteractiveMapSurface: View {
 
     init(position: Binding<MapCameraPosition>, pins: [LiveMapPlace], routes: [MKRoute], isInteractive: Bool = true,
          activePinID: String?, friends: [LiveFriendMapPlace] = [], publicVenues: [LivePublicDiscoveryVenue] = [],
+         heatZones: [LiveMapHeatZone] = [],
          savedVenueKeys: Set<LivePublicDiscoveryVenueKey> = [],
          ownerSubject: String, sessionGeneration: Int,
          onSelect: @escaping (LiveMapPlace) -> Void,
@@ -59,6 +61,7 @@ struct LiveInteractiveMapSurface: View {
         self.activePinID = activePinID
         self.friends = friends
         self.publicVenues = publicVenues
+        self.heatZones = heatZones
         self.savedVenueKeys = savedVenueKeys
         self.ownerSubject = ownerSubject
         self.sessionGeneration = sessionGeneration
@@ -72,6 +75,15 @@ struct LiveInteractiveMapSurface: View {
 
     static let detailLabelMaxLatitudeDelta: CLLocationDegrees = 0.015
     static let clusteringSpanMultiplier: Double = 1.45
+    static let heatZoneMinOverviewLatitudeDelta: CLLocationDegrees = 0.022
+    static let heatZoneZoomSpan: CLLocationDegrees = 0.012
+    private static let heatGlowCoral = Color(red: 1.0, green: 77.0 / 255.0, blue: 109.0 / 255.0)
+    private static let heatFlameCoral = Color(red: 1.0, green: 90.0 / 255.0, blue: 121.0 / 255.0)
+
+    static func shouldShowHeatZoneOverlay(visibleSpan: MKCoordinateSpan) -> Bool {
+        guard visibleSpan.latitudeDelta.isFinite, visibleSpan.latitudeDelta > 0 else { return false }
+        return visibleSpan.latitudeDelta > heatZoneMinOverviewLatitudeDelta
+    }
 
     static func shouldShowPinLabel(visibleSpan: MKCoordinateSpan, isActive: Bool) -> Bool {
         if isActive { return true }
@@ -110,7 +122,19 @@ struct LiveInteractiveMapSurface: View {
         )
         let prefetchTaskID = "\(ownerSubject):\(sessionGeneration):"
             + viewportPrefetchPins.map(\.id).joined(separator: "|")
+        let showHeatOverlay = !heatZones.isEmpty && Self.shouldShowHeatZoneOverlay(visibleSpan: visibleSpan)
+        let hotPlaceIDs: Set<String> = heatZones.reduce(into: Set<String>()) { $0.formUnion($1.hotPlaceIDs) }
+        let showPinHeatBadge = !heatZones.isEmpty && !showHeatOverlay
         return Map(position: $position, interactionModes: .all, selection: $selectedFeature) {
+            if showHeatOverlay {
+                ForEach(heatZones) { zone in
+                    MapCircle(center: zone.center, radius: zone.radiusMeters * 1.45)
+                        .foregroundStyle(Self.heatGlowCoral.opacity(0.10))
+                    MapCircle(center: zone.center, radius: zone.radiusMeters)
+                        .foregroundStyle(Self.heatGlowCoral.opacity(0.18))
+                        .stroke(Self.heatGlowCoral.opacity(0.22), lineWidth: 1.25)
+                }
+            }
             ForEach(groups) { entry in
                 let group = entry.group
                 let pin = group.pins[0]
@@ -128,6 +152,7 @@ struct LiveInteractiveMapSurface: View {
                             friends: friendsByPinID[pin.id] ?? [],
                             publicVenue: publicByPinID[pin.id],
                             isRecentTopic: topicPins.contains(pin.id),
+                            isHotSpot: showPinHeatBadge && hotPlaceIDs.contains(pin.id),
                             ownerSubject: ownerSubject,
                             sessionGeneration: sessionGeneration
                         ) {
@@ -135,6 +160,14 @@ struct LiveInteractiveMapSurface: View {
                         }
                     }
                 }.annotationTitles(.hidden)
+            }
+            if showHeatOverlay {
+                ForEach(heatZones) { zone in
+                    Annotation(zone.label, coordinate: zone.center, anchor: .center) {
+                        heatZonePill(zone)
+                    }
+                    .annotationTitles(.hidden)
+                }
             }
             ForEach(Array(routes.enumerated()), id: \.offset) { _, route in
                 MapPolyline(route.polyline).stroke(EditsPalette.ink, lineWidth: 5)
@@ -230,6 +263,55 @@ struct LiveInteractiveMapSurface: View {
     private func invalidateInteraction() {
         pinGroupSelection = nil
         cancelRequest(clearSelection: true)
+    }
+
+    private func heatZonePill(_ zone: LiveMapHeatZone) -> some View {
+        Button {
+            guard isMounted, isInteractive, sessionIsCurrent else { return }
+            cancelRequest(clearSelection: true)
+            let nextRegion = MKCoordinateRegion(
+                center: zone.center,
+                span: MKCoordinateSpan(latitudeDelta: Self.heatZoneZoomSpan, longitudeDelta: Self.heatZoneZoomSpan)
+            )
+            visibleSpan = nextRegion.span
+            visibleRegion = nextRegion
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+                position = .region(nextRegion)
+            }
+            let distance = Self.heatZoneZoomSpan * 111_000 * 2.2
+            cameraDistance = distance
+            onCameraSettled(MapCamera(centerCoordinate: nextRegion.center, distance: distance), nextRegion)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Self.heatFlameCoral)
+                Text(zone.label)
+                    .font(.system(size: 12, weight: .bold))
+                    .lineLimit(1)
+                Text("·")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.65))
+                Text(zone.discussionCount, format: .number)
+                    .font(.system(size: 12, weight: .bold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 11)
+            .frame(minHeight: 30)
+            .background(EditsPalette.ink, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel("\(zone.label), \(zone.subtitle(language: language.language)), \(zone.discussionCount)")
+        .accessibilityHint(copy("Zooms into this hot area", "放大查看這個熱門區域"))
+        .accessibilityIdentifier("live.map.heatZone.\(zone.id)")
     }
 
     private func groupedPin(_ group: LiveExplorePinGroup, hasRecentTopic: Bool) -> some View {
@@ -398,6 +480,7 @@ private struct LiveInteractivePinButton: View {
     let friends: [LiveFriendMapPlace]
     let publicVenue: LivePublicDiscoveryVenue?
     let isRecentTopic: Bool
+    let isHotSpot: Bool
     let ownerSubject: String
     let sessionGeneration: Int
     let onTap: () -> Void
@@ -458,6 +541,16 @@ private struct LiveInteractivePinButton: View {
             .accessibilityHidden(true)
     }
 
+    private var hotSpotMicroBadge: some View {
+        Image(systemName: "flame.fill")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(Color(red: 1.0, green: 90.0 / 255.0, blue: 121.0 / 255.0))
+            .frame(width: 15, height: 15)
+            .background(EditsPalette.ink, in: Circle())
+            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+            .accessibilityHidden(true)
+    }
+
     /// Plan 1 Apple MapKit legal photo pin (100% Google G6 compliant, prefetched at Map viewport level):
     /// 1) Verified non-Google business photo / hydrated AMap photo
     /// 2) User's saved post/social cover (`sourceImageUrl`, distinct rounded-square + `link` badge)
@@ -476,6 +569,11 @@ private struct LiveInteractivePinButton: View {
             activeIconDiameter: Self.activeIconDiameter,
             selectionSpring: Self.selectionSpring
         )
+        .overlay(alignment: .topLeading) {
+            if isHotSpot {
+                hotSpotMicroBadge.offset(x: -2, y: -2)
+            }
+        }
     }
 
     private var pinNamePill: some View {
