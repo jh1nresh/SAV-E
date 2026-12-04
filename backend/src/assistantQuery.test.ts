@@ -364,14 +364,35 @@ test("server.ts registers POST /v0/assistant/query behind auth, rate limiter, an
   assert.match(handler, /Retry-After/);
 });
 
-test("dual-engine geographic router disables Google Maps grounding for Mainland China and enables it with latLng anchors for Taiwan/Japan/HK/Global", () => {
-  // Mainland China queries (Shanghai / Beijing / Shenzhen / Guangzhou / Chengdu / Hangzhou / CN coords) -> NEVER Google Maps grounding
+test("dual-engine geographic router gates Google Maps grounding on supportsGroundingSources=true and disables it for Mainland China", () => {
+  // Older clients omitting supportsGroundingSources (or sending false) MUST NEVER enable Google Maps grounding
+  for (const supportsGroundingSources of [undefined, false] as const) {
+    const legacyTaipeiReq: AssistantQueryRequest = {
+      query: "台北大安區現在還開的拉麵店",
+      locale: "zh-Hant",
+      city: "台北",
+      places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+      ...(supportsGroundingSources !== undefined ? { supportsGroundingSources } : {}),
+    };
+    assert.equal(
+      resolveAssistantGroundingConfig(legacyTaipeiReq).enableGoogleMaps,
+      false,
+      "clients without supportsGroundingSources=true must not enable Google Maps grounding",
+    );
+  }
+  assert.throws(
+    () => normalizeAssistantQueryRequest({ query: "台北拉麵", places: [], supportsGroundingSources: "yes" }),
+    /supportsGroundingSources/,
+  );
+
+  // Mainland China queries (Shanghai / Beijing / Shenzhen / Guangzhou / Chengdu / Hangzhou / CN coords) -> NEVER Google Maps grounding even with supportsGroundingSources=true
   for (const city of ["上海", "Beijing", "深圳", "廣州", "成都", "杭州"]) {
     const req: AssistantQueryRequest = {
       query: `推薦 ${city} 不辣的本幫菜`,
       locale: "zh-Hant",
       city,
       places: [{ id: "cn-1", name: "蘭心餐廳", city, status: "want_to_go" }],
+      supportsGroundingSources: true,
     };
     assert.equal(isMainlandChinaAssistantQuery(req), true, `${city} must route to Mainland China`);
     const cfg = resolveAssistantGroundingConfig(req);
@@ -386,15 +407,17 @@ test("dual-engine geographic router disables Google Maps grounding for Mainland 
     query: "今晚吃什麼",
     locale: "zh-Hant",
     places: [{ id: "cn-coord", name: "大壺春", latitude: 31.2359, longitude: 121.4867, status: "want_to_go" }],
+    supportsGroundingSources: true,
   };
   assert.equal(resolveAssistantGroundingConfig(coordCnReq).enableGoogleMaps, false);
 
-  // Taipei query (even if activeCity was Shanghai!) -> enables Google Maps grounding anchored to Taipei
+  // Taipei query with supportsGroundingSources=true (even if activeCity was Shanghai!) -> enables Google Maps grounding anchored to Taipei
   const taipeiReq: AssistantQueryRequest = {
     query: "台北大安區現在還開的拉麵店",
     locale: "zh-Hant",
     city: "上海",
     places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+    supportsGroundingSources: true,
   };
   const taipeiCfg = resolveAssistantGroundingConfig(taipeiReq);
   assert.equal(taipeiCfg.enableGoogleMaps, true);
@@ -414,30 +437,61 @@ test("dual-engine geographic router disables Google Maps grounding for Mainland 
       { id: "jp-1", name: "Onibus", city: "Tokyo", latitude: 35.644, longitude: 139.699, status: "want_to_go" },
       { id: "jp-2", name: "Koffee Mameya", city: "Tokyo", latitude: 35.666, longitude: 139.711, status: "visited" },
     ],
+    supportsGroundingSources: true,
   };
   const tokyoCfg = resolveAssistantGroundingConfig(tokyoCentroidReq);
   assert.equal(tokyoCfg.enableGoogleMaps, true);
   assert.deepEqual(tokyoCfg.latLng, { latitude: 35.655, longitude: 139.705 });
 
-  // Hong Kong is non-Mainland -> Google Maps grounding enabled
+  // Hong Kong is non-Mainland -> Google Maps grounding enabled when client opts in
   const hkCfg = resolveAssistantGroundingConfig({
     query: "香港中環茶餐廳",
     locale: "zh-Hant",
     city: "香港",
     places: [{ id: "hk-1", name: "蘭芳園", city: "香港", status: "want_to_go" }],
+    supportsGroundingSources: true,
   });
   assert.equal(hkCfg.enableGoogleMaps, true);
   assert.deepEqual(hkCfg.latLng, { latitude: 22.3193, longitude: 114.1694 });
 });
 
-test("executeAssistantQuery attaches googleMaps tools for Taipei, parses validated groundingPlaces (capped at 6), and retries without tools on 400/403", async () => {
-  // 1. Happy path: Taipei query sends googleMaps tool + latLng and returns deduped validated groundingPlaces
+test("executeAssistantQuery attaches googleMaps tools for Taipei when supportsGroundingSources=true, skips for legacy clients, parses groundingPlaces (<=6), and retries without tools on 400/403", async () => {
+  // 0. Legacy client omitting supportsGroundingSources -> NEVER attaches googleMaps tools
+  let legacyPayload: Record<string, unknown> | undefined;
+  const legacyRes = await executeAssistantQuery(
+    {
+      query: "台北推薦咖啡廳",
+      locale: "zh-Hant",
+      city: "台北",
+      places: [{ id: "tw-1", name: "興波咖啡 Simple Kaffa", city: "台北", status: "want_to_go" }],
+    },
+    {
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: async (_input, init) => {
+        legacyPayload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ answer: "推薦興波咖啡。", matchedPlaceIds: ["tw-1"], taxiCard: null }) }],
+              },
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.equal(legacyRes.statusCode, 200);
+  assert.equal(legacyPayload?.tools, undefined, "legacy clients omitting supportsGroundingSources must not attach googleMaps tools");
+
+  // 1. Happy path: Taipei query with supportsGroundingSources=true sends googleMaps tool + latLng and returns deduped validated groundingPlaces
   const sentPayloads: Array<Record<string, unknown>> = [];
   const groundedRes = await executeAssistantQuery(
     {
       query: "台北推薦現在有開的咖啡廳",
       locale: "zh-Hant",
       city: "台北",
+      supportsGroundingSources: true,
       places: [
         { id: "tw-1", name: "興波咖啡 Simple Kaffa", city: "台北", status: "want_to_go" },
       ],
@@ -529,6 +583,7 @@ test("executeAssistantQuery attaches googleMaps tools for Taipei, parses validat
       query: "Taipei breakfast ideas",
       locale: "en",
       city: "Taipei",
+      supportsGroundingSources: true,
       places: [{ id: "tw-2", name: "Fuhang Soy Milk", city: "Taipei", status: "want_to_go" }],
     },
     {
@@ -576,6 +631,7 @@ test("executeAssistantQuery attaches googleMaps tools for Taipei, parses validat
       query: "台北宵夜推薦",
       locale: "zh-Hant",
       city: "台北",
+      supportsGroundingSources: true,
       places: [{ id: "tw-3", name: "林東芳牛肉麵", city: "台北", status: "want_to_go" }],
     },
     {

@@ -28,6 +28,7 @@ export type AssistantQueryRequest = {
   locale: AssistantLocale;
   city?: string;
   places: AssistantPlaceInput[];
+  supportsGroundingSources?: boolean;
 };
 
 export type AssistantTaxiCard = {
@@ -212,7 +213,21 @@ export function normalizeAssistantQueryRequest(raw: unknown): AssistantQueryRequ
     places.push(place);
   }
 
-  return { query, locale, ...(city ? { city } : {}), places };
+  let supportsGroundingSources = false;
+  if (body.supportsGroundingSources !== undefined && body.supportsGroundingSources !== null) {
+    if (typeof body.supportsGroundingSources !== "boolean") {
+      throw new AssistantQueryInputError("supportsGroundingSources must be a boolean");
+    }
+    supportsGroundingSources = body.supportsGroundingSources;
+  }
+
+  return {
+    query,
+    locale,
+    ...(city ? { city } : {}),
+    places,
+    ...(supportsGroundingSources ? { supportsGroundingSources: true } : {}),
+  };
 }
 
 export function extractDetectedUrl(query: string): string | null {
@@ -535,6 +550,11 @@ export function isMainlandChinaAssistantQuery(request: AssistantQueryRequest): b
 export function resolveAssistantGroundingConfig(
   request: AssistantQueryRequest,
 ): AssistantGroundingConfig {
+  // Google Maps grounding terms require clients to render source attribution;
+  // gate strictly on explicit client opt-in so older builds never receive unattributed Maps grounding.
+  if (request.supportsGroundingSources !== true) {
+    return { enableGoogleMaps: false };
+  }
   if (isMainlandChinaAssistantQuery(request)) {
     return { enableGoogleMaps: false };
   }

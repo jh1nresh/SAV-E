@@ -136,10 +136,10 @@ test("resolveMapsUrlsWithMapsTools validates, dedupes, caps at 20, parses placeI
       sentApiKey = new Headers(init?.headers).get("x-goog-api-key");
       sentBody = JSON.parse(String(init?.body ?? "{}")) as { urls?: string[] };
       return Response.json({
-        places: [
-          { url: "https://maps.app.goo.gl/valid0", place: "places/ChIJ_taipei_000" },
-          { url: "https://maps.app.goo.gl/valid1", placeId: "ChIJ_taipei_001" },
-          { url: "https://maps.app.goo.gl/valid2", placeId: "invalid/../../id" }, // rejected
+        entities: [
+          { place: "places/ChIJ_taipei_000" },
+          { place: "places/ChIJ_taipei_001" },
+          { place: "places/invalid/../../id" }, // rejected
         ],
       });
     },
@@ -150,7 +150,7 @@ test("resolveMapsUrlsWithMapsTools validates, dedupes, caps at 20, parses placeI
   assert.equal(sentBody?.urls?.length, MAPS_TOOLS_MAX_BATCH_SIZE);
   assert.deepEqual(resolved, [
     { input: "https://maps.app.goo.gl/valid0", placeId: "ChIJ_taipei_000", resourceName: "places/ChIJ_taipei_000" },
-    { input: "https://maps.app.goo.gl/valid1", placeId: "ChIJ_taipei_001" },
+    { input: "https://maps.app.goo.gl/valid1", placeId: "ChIJ_taipei_001", resourceName: "places/ChIJ_taipei_001" },
   ]);
 
   // Clean null fallback on 403, 404, 302 redirect, and network error
@@ -170,29 +170,31 @@ test("resolveMapsUrlsWithMapsTools validates, dedupes, caps at 20, parses placeI
   assert.equal(networkFail, null);
 });
 
-test("resolveNamesWithMapsTools calls v1:resolveNames with bounded inputs and falls back to null on upstream error", async () => {
+test("resolveNamesWithMapsTools encodes queries[{text}] and parses documented results[{entity:{place}}] with null fallback on upstream error", async () => {
   let sentUrl = "";
-  let sentBody: { names?: string[] } | undefined;
+  let sentBody: { queries?: Array<{ text?: string }> } | undefined;
   const resolved = await resolveNamesWithMapsTools(
     ["阜杭豆漿 台北", "  阜杭豆漿 台北  ", "", "興波咖啡 Simple Kaffa\u0007"],
     {
       env: { GOOGLE_PLACES_API_KEY: "places-key" },
       fetchImpl: async (input, init) => {
         sentUrl = String(input);
-        sentBody = JSON.parse(String(init?.body ?? "{}")) as { names?: string[] };
+        sentBody = JSON.parse(String(init?.body ?? "{}")) as { queries?: Array<{ text?: string }> };
         return Response.json({
-          places: [
-            { name: "阜杭豆漿 台北", placeId: "ChIJ_fuhang_001" },
-            { name: "興波咖啡 Simple Kaffa", place: "places/ChIJ_simple_kaffa" },
+          results: [
+            { entity: { place: "places/ChIJ_fuhang_001" } },
+            { entity: { place: "places/ChIJ_simple_kaffa" } },
           ],
         });
       },
     },
   );
   assert.equal(sentUrl, `${MAPS_TOOLS_BASE_URL}/v1:resolveNames`);
-  assert.deepEqual(sentBody?.names, ["阜杭豆漿 台北", "興波咖啡 Simple Kaffa"]);
+  assert.deepEqual(sentBody, {
+    queries: [{ text: "阜杭豆漿 台北" }, { text: "興波咖啡 Simple Kaffa" }],
+  });
   assert.deepEqual(resolved, [
-    { input: "阜杭豆漿 台北", placeId: "ChIJ_fuhang_001" },
+    { input: "阜杭豆漿 台北", placeId: "ChIJ_fuhang_001", resourceName: "places/ChIJ_fuhang_001" },
     { input: "興波咖啡 Simple Kaffa", placeId: "ChIJ_simple_kaffa", resourceName: "places/ChIJ_simple_kaffa" },
   ]);
 

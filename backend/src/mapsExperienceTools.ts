@@ -127,9 +127,13 @@ function parseResolvedEntries(
 ): MapsToolsResolvedPlace[] {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
   const root = parsed as Record<string, unknown>;
+  // Official Google Maps Tools REST schemas:
+  // - v1:resolveMapsUrls -> { entities: [{ place: "places/ChIJ..." }, ...] }
+  // - v1:resolveNames    -> { results: [{ entity: { place: "places/ChIJ..." } }, ...] }
   const rawList =
-    (Array.isArray(root.places) && root.places)
+    (Array.isArray(root.entities) && root.entities)
     || (Array.isArray(root.results) && root.results)
+    || (Array.isArray(root.places) && root.places)
     || (Array.isArray(root.resolvedPlaces) && root.resolvedPlaces)
     || (Array.isArray(root.resolvedUrls) && root.resolvedUrls)
     || [];
@@ -142,14 +146,26 @@ function parseResolvedEntries(
     const entry = rawList[i];
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const obj = entry as Record<string, unknown>;
+    const entityObj =
+      obj.entity && typeof obj.entity === "object" && !Array.isArray(obj.entity)
+        ? (obj.entity as Record<string, unknown>)
+        : undefined;
 
-    const rawPlace = obj.placeId ?? obj.place_id ?? obj.place ?? obj.id;
+    const rawPlace =
+      entityObj?.place
+      ?? entityObj?.placeId
+      ?? entityObj?.place_id
+      ?? entityObj?.id
+      ?? obj.place
+      ?? obj.placeId
+      ?? obj.place_id
+      ?? obj.id;
     const placeId = extractCanonicalGooglePlaceId(rawPlace);
     if (!placeId) continue;
 
     let matchedInput: string | undefined;
     for (const field of inputFieldNames) {
-      const candidate = obj[field];
+      const candidate = obj[field] ?? entityObj?.[field];
       if (typeof candidate === "string") {
         const trimmed = candidate.trim();
         if (allowedInputs.has(trimmed)) {
@@ -167,7 +183,12 @@ function parseResolvedEntries(
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
 
-    const resourceName = typeof obj.place === "string" && obj.place.startsWith("places/")
+    const rawResource = typeof entityObj?.place === "string"
+      ? entityObj.place
+      : typeof obj.place === "string"
+        ? obj.place
+        : undefined;
+    const resourceName = rawResource?.startsWith("places/")
       ? `places/${placeId}`
       : undefined;
     out.push({
@@ -279,7 +300,7 @@ export async function resolveNamesWithMapsTools(
         "X-Goog-Api-Key": apiKey,
         "User-Agent": "Savvy backend maps-tools/1.0",
       },
-      body: JSON.stringify({ names: validNames }),
+      body: JSON.stringify({ queries: validNames.map((text) => ({ text })) }),
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
