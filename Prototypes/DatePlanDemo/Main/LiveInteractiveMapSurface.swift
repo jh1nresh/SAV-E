@@ -399,10 +399,6 @@ private struct LiveInteractivePinButton: View {
         .accessibilityIdentifier("live.map.pin.\(pin.id)")
     }
 
-    private var hasVerifiedMapPhoto: Bool {
-        LiveBusinessPhotoSource.resolve(pin.place).hasPhoto
-    }
-
     private var accessibilityTitle: String {
         if friends.isEmpty {
             return "\(pin.place.name), \(sourceTitle)"
@@ -428,49 +424,24 @@ private struct LiveInteractivePinButton: View {
             .accessibilityHidden(true)
     }
 
-    /// Smarter Edits map pin:
-    /// - Verified G6-compliant map-safe business photo (`LiveBusinessPhotoSource.hasPhoto`):
-    ///   crisp `40×40pt` circular photo pin (`2.5pt` white border), expanding to `54×54pt` when active.
-    /// - No map-safe photo (e.g. Google-only venue): sleek `30×30pt` monochrome `#111111` circle with crisp
-    ///   white `13pt` category icon and `2pt` white border, expanding to `42×42pt` when active.
-    @ViewBuilder
+    /// Plan 1 Apple MapKit legal photo pin (100% Google G6 compliant):
+    /// 1) Verified non-Google business photo / hydrated AMap photo
+    /// 2) User's saved post/social cover (`sourceImageUrl`)
+    /// 3) Native Apple `MKLookAroundSnapshotter` storefront thumbnail (non-Mainland)
+    /// 4) Sleek `30×30pt` (`42×42pt` active) `#111111` monochrome category circle.
     private var smartPinCircle: some View {
-        if hasVerifiedMapPhoto {
-            LiveBusinessPhoto(place: pin.place)
-                .frame(width: Self.photoDiameter, height: Self.photoDiameter)
-                .clipShape(Circle())
-                .overlay(
-                    Circle().stroke(
-                        isActive ? EditsPalette.ink : Color.white,
-                        lineWidth: isActive ? 3 : 2.5
-                    )
-                )
-                .overlay(
-                    Circle().stroke(Color.black.opacity(0.10), lineWidth: 0.5)
-                )
-                .overlay(alignment: .topTrailing) {
-                    if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
-                }
-                .scaleEffect(isActive ? Self.activePhotoDiameter / Self.photoDiameter : 1, anchor: .bottom)
-                .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
-        } else {
-            Image(systemName: pin.place.category.iconName)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white)
-                .frame(width: Self.compactIconDiameter, height: Self.compactIconDiameter)
-                .background(EditsPalette.ink, in: Circle())
-                .overlay(
-                    Circle().stroke(Color.white, lineWidth: isActive ? 2.5 : 2)
-                )
-                .overlay(
-                    Circle().stroke(isActive ? EditsPalette.ink : Color.black.opacity(0.14), lineWidth: isActive ? 1.5 : 0.5)
-                )
-                .overlay(alignment: .topTrailing) {
-                    if showsOwnedBookmarkBadge { savedBookmarkBadge.offset(x: 3, y: -3) }
-                }
-                .scaleEffect(isActive ? Self.activeIconDiameter / Self.compactIconDiameter : 1, anchor: .bottom)
-                .animation(reduceMotion ? nil : .spring(Self.selectionSpring), value: isActive)
-        }
+        LiveMapPinPhoto(
+            place: pin.place,
+            coordinate: pin.coordinate,
+            isActive: isActive,
+            showsBookmarkBadge: showsOwnedBookmarkBadge,
+            reduceMotion: reduceMotion,
+            photoDiameter: Self.photoDiameter,
+            activePhotoDiameter: Self.activePhotoDiameter,
+            compactIconDiameter: Self.compactIconDiameter,
+            activeIconDiameter: Self.activeIconDiameter,
+            selectionSpring: Self.selectionSpring
+        )
     }
 
     private var pinNamePill: some View {

@@ -2,6 +2,7 @@
 import SwiftUI
 import ImageIO
 import CoreLocation
+import MapKit
 import Darwin
 
 /// A read-only choice from existing business metadata, not a venue lookup or photo verifier.
@@ -79,6 +80,93 @@ enum LiveSavedPlaceCoverSource: Equatable {
         if case .postPreview = self { return true }
         return false
     }
+
+    static func isNonMainlandVenue(_ place: Place) -> Bool {
+        guard place.hasValidCoordinate else { return false }
+        return !ChinaCoordinateTransform.isInsideMainlandChina(
+            latitude: place.latitude,
+            longitude: place.longitude
+        )
+    }
+
+    /// Non-map Saved surfaces (Saved grid, Place Detail) may display Railway-proxied
+    /// Google Places business photos (paired with `GooglePlacesPhotoSourceMark`) for
+    /// non-Mainland venues even while the user's phone GPS is in Mainland China (`CN`).
+    /// Mainland China venues stay strictly non-Google / AMap-only when GPS is in `CN`.
+    static func allowsRailwayProxiedGooglePhotos(
+        for place: Place,
+        mapsPlatformAllowed: Bool = GoogleMapsPlatformAvailability.isAllowed(),
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> Bool {
+        if mapsPlatformAllowed { return true }
+        guard isNonMainlandVenue(place),
+              let base = apiBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !base.isEmpty else { return false }
+        return true
+    }
+
+    static func resolveForSavedSurface(
+        _ place: Place,
+        mapsPlatformAllowed: Bool = GoogleMapsPlatformAvailability.isAllowed(),
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> Self {
+        let direct = resolve(place, allowsGooglePhotos: mapsPlatformAllowed)
+        if direct != .missing { return direct }
+        guard !mapsPlatformAllowed,
+              allowsRailwayProxiedGooglePhotos(
+                for: place,
+                mapsPlatformAllowed: mapsPlatformAllowed,
+                apiBaseURL: apiBaseURL
+              ) else { return .missing }
+        let sourceImage = place.sourceImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let values = (place.businessPhotoUrls ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for value in values {
+            guard value != sourceImage,
+                  let url = URL(string: value),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil,
+                  GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url),
+                  LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL) != nil else { continue }
+            return .googleBusiness(url)
+        }
+        return .missing
+    }
+
+    static func resolveAllForSavedSurface(
+        _ place: Place,
+        mapsPlatformAllowed: Bool = GoogleMapsPlatformAvailability.isAllowed(),
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
+        maxCount: Int = LiveRailwayPlacePhotoClient.maxResolvedPhotos
+    ) -> (urls: [URL], requiresGoogleAttribution: Bool) {
+        if mapsPlatformAllowed {
+            return resolveAll(place, allowsGooglePhotos: true, maxCount: maxCount)
+        }
+        let allowProxied = allowsRailwayProxiedGooglePhotos(
+            for: place,
+            mapsPlatformAllowed: false,
+            apiBaseURL: apiBaseURL
+        )
+        let raw = resolveAll(place, allowsGooglePhotos: allowProxied, maxCount: maxCount)
+        guard allowProxied else { return raw }
+        var filtered: [URL] = []
+        var hasGoogle = false
+        for url in raw.urls {
+            if GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url) {
+                guard let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL) else {
+                    continue
+                }
+                filtered.append(proxied)
+                hasGoogle = true
+            } else {
+                filtered.append(url)
+            }
+        }
+        return (filtered, hasGoogle)
+    }
+
     static func resolve(
         _ place: Place,
         allowsGooglePhotos: Bool = GoogleMapsPlatformAvailability.isAllowed()
@@ -553,20 +641,32 @@ final class LiveSavedPlacePhotoHydrator {
     /// Synchronously returns all verified, deduplicated photo URLs currently known for `place`
     /// (stored metadata + cached Railway/enriched gallery URLs), capped at 6.
     func resolvedPhotoSet(for place: Place) -> (urls: [URL], requiresGoogleAttribution: Bool) {
-        let direct = LiveSavedPlaceCoverSource.resolveAll(place)
+        let direct = LiveSavedPlaceCoverSource.resolveAllForSavedSurface(place)
         let cached = cachedEntry(for: place.id)
+        let allowGoogle = LiveSavedPlaceCoverSource.allowsRailwayProxiedGooglePhotos(for: place)
         var urls: [URL] = []
         var seen = Set<String>()
-        var requiresGoogle = direct.requiresGoogleAttribution || (cached?.requiresGoogleAttribution ?? false)
+        var requiresGoogle = direct.requiresGoogleAttribution
+            || ((cached?.requiresGoogleAttribution ?? false) && allowGoogle)
 
-        for rawURL in direct.urls + (cached?.photoURLs ?? []) {
+        let cachedURLs: [URL] = {
+            guard let cached else { return [] }
+            if cached.requiresGoogleAttribution && !allowGoogle { return [] }
+            return cached.photoURLs
+        }()
+
+        for rawURL in direct.urls + cachedURLs {
             guard urls.count < LiveRailwayPlacePhotoClient.maxResolvedPhotos else { break }
             let isGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(rawURL)
+            if isGoogle && !allowGoogle { continue }
             let url: URL
             if isGoogle,
-               GooglePlacesService.shared.authorizedPhotoRequest(for: rawURL) == nil,
+               (!GoogleMapsPlatformAvailability.isAllowed()
+                || GooglePlacesService.shared.authorizedPhotoRequest(for: rawURL) == nil),
                let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: rawURL) {
                 url = proxied
+            } else if isGoogle && !GoogleMapsPlatformAvailability.isAllowed() {
+                continue
             } else {
                 url = rawURL
             }
@@ -600,14 +700,14 @@ final class LiveSavedPlacePhotoHydrator {
     }
 
     func hydrate(_ place: Place) async -> HydratedCover {
-        let direct = LiveSavedPlaceCoverSource.resolve(place)
+        let direct = LiveSavedPlaceCoverSource.resolveForSavedSurface(place)
         if direct != .missing { return .source(direct) }
         return await runHydration(for: place, allowWhenDirectCoverExists: false)
     }
 
     private func runHydration(for place: Place, allowWhenDirectCoverExists: Bool) async -> HydratedCover {
         if !allowWhenDirectCoverExists {
-            let direct = LiveSavedPlaceCoverSource.resolve(place)
+            let direct = LiveSavedPlaceCoverSource.resolveForSavedSurface(place)
             if direct != .missing { return .source(direct) }
         }
         if let hit = cachedEntry(for: place.id) { return hit.cover }
@@ -623,19 +723,22 @@ final class LiveSavedPlacePhotoHydrator {
 
             let outcome = await railwayResolver(place)
             if case .resolved(let set) = outcome, let primary = set.primaryURL {
-                let cover: HydratedCover = set.requiresGoogleAttribution
-                    ? .proxiedGoogle(primary)
-                    : .source(.business(.available(primary)))
-                cache.setObject(
-                    CacheEntry(cover, photoURLs: set.urls, requiresGoogleAttribution: set.requiresGoogleAttribution, now: nowProvider(), ttl: Self.positiveTTL),
-                    forKey: place.id.uuidString as NSString
-                )
-                return cover
+                let allowedGoogle = LiveSavedPlaceCoverSource.allowsRailwayProxiedGooglePhotos(for: place)
+                if !set.requiresGoogleAttribution || allowedGoogle {
+                    let cover: HydratedCover = set.requiresGoogleAttribution
+                        ? .proxiedGoogle(primary)
+                        : .source(.business(.available(primary)))
+                    cache.setObject(
+                        CacheEntry(cover, photoURLs: set.urls, requiresGoogleAttribution: set.requiresGoogleAttribution, now: nowProvider(), ttl: Self.positiveTTL),
+                        forKey: place.id.uuidString as NSString
+                    )
+                    return cover
+                }
             }
 
             if !Task.isCancelled, let enriched = await localEnricher(place) {
-                let resolved = LiveSavedPlaceCoverSource.resolve(enriched)
-                let allEnriched = LiveSavedPlaceCoverSource.resolveAll(enriched)
+                let resolved = LiveSavedPlaceCoverSource.resolveForSavedSurface(enriched)
+                let allEnriched = LiveSavedPlaceCoverSource.resolveAllForSavedSurface(enriched)
                 if resolved != .missing || !allEnriched.urls.isEmpty {
                     let cover = HydratedCover.source(resolved)
                     cache.setObject(
@@ -715,7 +818,7 @@ struct LiveSavedPlaceCover: View {
     @State private var hydrated: LiveSavedPlacePhotoHydrator.HydratedCover?
 
     private var directSource: LiveSavedPlaceCoverSource {
-        LiveSavedPlaceCoverSource.resolve(place)
+        LiveSavedPlaceCoverSource.resolveForSavedSurface(place)
     }
 
     var body: some View {
@@ -771,7 +874,9 @@ struct LiveSavedPlaceCover: View {
             let voiceOver = "\(language.localized(english: "Place photo", traditionalChinese: "地點照片")), \(GooglePlacesPhotoSourceMarkMetrics.voiceOverLabel(language: language.language))"
             let resolvedURL: URL = {
                 if preferProxy { return url }
-                if GooglePlacesService.shared.authorizedPhotoRequest(for: url) == nil,
+                let mustUseProxy = !GoogleMapsPlatformAvailability.isAllowed()
+                    || GooglePlacesService.shared.authorizedPhotoRequest(for: url) == nil
+                if mustUseProxy,
                    let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url) {
                     return proxied
                 }
@@ -1051,6 +1156,469 @@ private enum LiveBundledPhotoImage {
         cache.totalCostLimit = 12 * 1024 * 1024
         cache.setObject(image, forKey: url as NSURL, cost: cgImage.bytesPerRow * cgImage.height)
         return image
+    }
+}
+
+/// Plan 1 Apple MapKit legal photo-pin resolution (100% Google G6 compliant).
+///
+/// Strictly forbids ALL Google Places photos (both direct Google hosts and Railway
+/// `/v0/places/photo` proxy URLs) on Apple MapKit surfaces.
+/// Resolution priority:
+/// 1. Verified non-Google business photo (`LiveBusinessPhotoSource` bundled or non-Google HTTPS
+///    `businessPhotoUrls`, or hydrated non-Google AMap URLs such as `store.is.autonavi.com`).
+/// 2. User's saved post/social cover (`place.sourceImageUrl`) when non-Google, non-proxy HTTPS.
+/// 3. Native Apple `MKLookAroundSnapshotter` storefront thumbnail for non-Mainland coordinates.
+/// 4. Compact monochrome category icon circle.
+enum LiveMapPinPhotoSource: Equatable {
+    case bundled(LiveBundledBusinessPhoto)
+    case verifiedBusiness(URL)
+    case savedSourceImage(URL)
+    case lookAroundEligible
+    case categoryIcon
+
+    static func isMapKitSafeRemoteURL(
+        _ url: URL,
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil,
+              let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
+        // Defense-in-depth: never allow Railway photo proxy URLs onto Apple MapKit.
+        guard url.path.lowercased() != "/v0/places/photo",
+              !LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL) else {
+            return false
+        }
+        // Strict Google G6 gate: blocks all Google photo domains.
+        guard GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(url) != nil else {
+            return false
+        }
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let labels = host.split(separator: ".")
+        var ipv4 = in_addr()
+        guard labels.count >= 2, !host.contains(":"), !host.contains("["),
+              host.withCString({ inet_aton($0, &ipv4) }) == 0,
+              !["localhost", "local", "internal", "lan", "home", "test", "invalid"]
+                .contains(String(labels.last ?? "")) else { return false }
+        return true
+    }
+
+    static func isLookAroundEligible(_ place: Place) -> Bool {
+        guard place.hasValidCoordinate else { return false }
+        return !ChinaCoordinateTransform.isInsideMainlandChina(
+            latitude: place.latitude,
+            longitude: place.longitude
+        )
+    }
+
+    static func resolve(
+        _ place: Place,
+        hydratedNonGoogleURLs: [URL] = [],
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> Self {
+        // Tier 1a & 1b: Verified non-Google bundled or business photo.
+        switch LiveBusinessPhotoSource.resolve(place) {
+        case .bundled(let photo):
+            return .bundled(photo)
+        case .available(let url) where isMapKitSafeRemoteURL(url, apiBaseURL: apiBaseURL):
+            return .verifiedBusiness(url)
+        default:
+            break
+        }
+
+        // Tier 1c: Hydrated non-Google business photo (e.g. AMap `store.is.autonavi.com`).
+        for url in hydratedNonGoogleURLs where isMapKitSafeRemoteURL(url, apiBaseURL: apiBaseURL) {
+            return .verifiedBusiness(url)
+        }
+
+        // Tier 2: User's saved post/social cover image (IG/Threads/XHS food photo) if map-safe HTTPS.
+        if let raw = place.sourceImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let url = URL(string: raw),
+           isMapKitSafeRemoteURL(url, apiBaseURL: apiBaseURL) {
+            return .savedSourceImage(url)
+        }
+
+        // Tier 3: Native Apple MapKit Look Around thumbnail for non-Mainland coordinates.
+        if isLookAroundEligible(place) {
+            return .lookAroundEligible
+        }
+
+        // Tier 4: Compact monochrome category circle.
+        return .categoryIcon
+    }
+}
+
+/// Bounded concurrency & memory cache for Apple MapKit `MKLookAroundSnapshotter` pin thumbnails.
+/// Skips Mainland China and invalid coordinates, caches up to 80 `120×120px` images, and applies
+/// a 60-minute negative cache on unavailable scenes (without poisoning on task cancellation).
+@MainActor
+final class LiveMapLookAroundCache {
+    static let shared = LiveMapLookAroundCache()
+    static let maxCachedImages = 80
+    static let maxNegativeEntries = 400
+    static let negativeTTL: TimeInterval = 3_600
+    static let snapshotPixelSize = CGSize(width: 120, height: 120)
+
+    enum LoadOutcome: Equatable {
+        case image(UIImage)
+        case unavailable
+        case cancelled
+    }
+
+    private final class InFlight {
+        let task: Task<LoadOutcome, Never>
+        var waiters: Int = 0
+        init(task: Task<LoadOutcome, Never>) { self.task = task }
+    }
+
+    private let imageCache: NSCache<NSString, UIImage>
+    private var negativeExpiries: [String: Date] = [:]
+    private var inFlight: [String: InFlight] = [:]
+    private var activeCount = 0
+    private let maxConcurrent: Int
+    private let loader: @MainActor (CLLocationCoordinate2D) async -> LoadOutcome
+    private let nowProvider: () -> Date
+
+    init(
+        maxConcurrent: Int = 3,
+        loader: @escaping @MainActor (CLLocationCoordinate2D) async -> LoadOutcome = LiveMapLookAroundCache.defaultLoad,
+        nowProvider: @escaping () -> Date = Date.init
+    ) {
+        self.maxConcurrent = max(1, maxConcurrent)
+        self.loader = loader
+        self.nowProvider = nowProvider
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = Self.maxCachedImages
+        cache.totalCostLimit = 12 * 1_024 * 1_024
+        self.imageCache = cache
+    }
+
+    static func isEligibleCoordinate(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        guard ChinaCoordinateTransform.isValid(latitude: coordinate.latitude, longitude: coordinate.longitude) else {
+            return false
+        }
+        return !ChinaCoordinateTransform.isInsideMainlandChina(
+            latitude: coordinate.latitude,
+            longitude: coordinate.longitude
+        )
+    }
+
+    static func cacheKey(for coordinate: CLLocationCoordinate2D) -> String {
+        String(format: "%.4f,%.4f", coordinate.latitude, coordinate.longitude)
+    }
+
+    func cachedImage(for coordinate: CLLocationCoordinate2D) -> UIImage? {
+        guard Self.isEligibleCoordinate(coordinate) else { return nil }
+        return imageCache.object(forKey: Self.cacheKey(for: coordinate) as NSString)
+    }
+
+    func isNegativelyCached(for coordinate: CLLocationCoordinate2D) -> Bool {
+        guard Self.isEligibleCoordinate(coordinate) else { return false }
+        let key = Self.cacheKey(for: coordinate)
+        guard let expiry = negativeExpiries[key] else { return false }
+        if expiry > nowProvider() { return true }
+        negativeExpiries.removeValue(forKey: key)
+        return false
+    }
+
+    func snapshot(for coordinate: CLLocationCoordinate2D) async -> UIImage? {
+        guard Self.isEligibleCoordinate(coordinate) else { return nil }
+        let key = Self.cacheKey(for: coordinate)
+        if let hit = imageCache.object(forKey: key as NSString) { return hit }
+        if isNegativelyCached(for: coordinate) { return nil }
+
+        let entry: InFlight
+        if let existing = inFlight[key] {
+            entry = existing
+        } else {
+            let task = Task<LoadOutcome, Never> { @MainActor [weak self] in
+                guard let self else { return .cancelled }
+                while self.activeCount >= self.maxConcurrent {
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return .cancelled }
+                }
+                guard !Task.isCancelled else { return .cancelled }
+                self.activeCount += 1
+                defer { self.activeCount -= 1 }
+
+                let outcome = await self.loader(coordinate)
+                switch outcome {
+                case .image(let img):
+                    let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? (120 * 120 * 4)
+                    self.imageCache.setObject(img, forKey: key as NSString, cost: cost)
+                    self.negativeExpiries.removeValue(forKey: key)
+                case .unavailable:
+                    if !Task.isCancelled {
+                        self.recordNegativeMiss(for: key)
+                    }
+                case .cancelled:
+                    break
+                }
+                return outcome
+            }
+            entry = InFlight(task: task)
+            inFlight[key] = entry
+        }
+
+        final class WaiterRelease: @unchecked Sendable {
+            private var released = false
+            @MainActor
+            func release(in cache: LiveMapLookAroundCache?, key: String, entry: InFlight, cancelIfEmpty: Bool) {
+                guard !released else { return }
+                released = true
+                guard let cache, let current = cache.inFlight[key], current === entry else { return }
+                current.waiters = max(0, current.waiters - 1)
+                if current.waiters == 0 {
+                    if cancelIfEmpty { current.task.cancel() }
+                    cache.inFlight.removeValue(forKey: key)
+                }
+            }
+        }
+
+        entry.waiters += 1
+        let releaseToken = WaiterRelease()
+        let outcome = await withTaskCancellationHandler {
+            await entry.task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                releaseToken.release(in: self, key: key, entry: entry, cancelIfEmpty: true)
+            }
+        }
+
+        releaseToken.release(in: self, key: key, entry: entry, cancelIfEmpty: false)
+
+        guard !Task.isCancelled else { return nil }
+        if case .image(let img) = outcome { return img }
+        return nil
+    }
+
+    private func recordNegativeMiss(for key: String) {
+        let now = nowProvider()
+        negativeExpiries[key] = now.addingTimeInterval(Self.negativeTTL)
+        if negativeExpiries.count > Self.maxNegativeEntries {
+            negativeExpiries = negativeExpiries.filter { $0.value > now }
+            if negativeExpiries.count > Self.maxNegativeEntries {
+                let overflow = negativeExpiries.count - Self.maxNegativeEntries
+                for staleKey in negativeExpiries.sorted(by: { $0.value < $1.value }).prefix(overflow).map(\.key) {
+                    negativeExpiries.removeValue(forKey: staleKey)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    static func defaultLoad(_ coordinate: CLLocationCoordinate2D) async -> LoadOutcome {
+#if targetEnvironment(simulator)
+        if LivePlanningReviewFixture.isRequested { return .unavailable }
+#endif
+        guard !Task.isCancelled else { return .cancelled }
+        let request = MKLookAroundSceneRequest(coordinate: coordinate)
+        do {
+            let scene: MKLookAroundScene? = try await withTaskCancellationHandler {
+                try await request.scene
+            } onCancel: {
+                request.cancel()
+            }
+            guard !Task.isCancelled else { return .cancelled }
+            guard let scene else { return .unavailable }
+            let options = MKLookAroundSnapshotter.Options()
+            options.size = Self.snapshotPixelSize
+            options.pointOfInterestFilter = .includingAll
+            let snapshotter = MKLookAroundSnapshotter(scene: scene, options: options)
+            defer { if Task.isCancelled { snapshotter.cancel() } }
+            let snapshot = try await snapshotter.snapshot
+            guard !Task.isCancelled else { return .cancelled }
+            return .image(snapshot.image)
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            return Task.isCancelled ? .cancelled : .unavailable
+        }
+    }
+}
+
+/// Zero-layout-shift MapKit pin visual adhering strictly to Plan 1 legal photo tiers:
+/// 1) Verified non-Google business photo / hydrated AMap photo
+/// 2) User's saved post/social cover (`sourceImageUrl`)
+/// 3) Native Apple `MKLookAroundSnapshotter` storefront thumbnail (non-Mainland)
+/// 4) Compact `#111111` monochrome category icon circle.
+@MainActor
+struct LiveMapPinPhoto: View {
+    let place: Place
+    let coordinate: CLLocationCoordinate2D
+    let isActive: Bool
+    let showsBookmarkBadge: Bool
+    let reduceMotion: Bool
+    let photoDiameter: CGFloat
+    let activePhotoDiameter: CGFloat
+    let compactIconDiameter: CGFloat
+    let activeIconDiameter: CGFloat
+    let selectionSpring: Spring
+
+    @State private var hydratedNonGoogleURLs: [URL] = []
+    @State private var lookAroundImage: UIImage?
+    @State private var remoteImageFailed = false
+
+    private var cachedHydratedNonGoogleURLs: [URL] {
+        let set = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: place)
+        guard !set.requiresGoogleAttribution else { return [] }
+        return set.urls.filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0) }
+    }
+
+    private var activeHydratedURLs: [URL] {
+        hydratedNonGoogleURLs.isEmpty ? cachedHydratedNonGoogleURLs : hydratedNonGoogleURLs
+    }
+
+    private var resolvedSource: LiveMapPinPhotoSource {
+        LiveMapPinPhotoSource.resolve(place, hydratedNonGoogleURLs: activeHydratedURLs)
+    }
+
+    private var currentLookAroundImage: UIImage? {
+        lookAroundImage ?? LiveMapLookAroundCache.shared.cachedImage(for: coordinate)
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            pinContent
+        }
+        // Fixed 40×40pt bottom-aligned box ensures zero layout shift between 30pt icon and 40pt photo.
+        .frame(width: photoDiameter, height: photoDiameter, alignment: .bottom)
+        .task(id: "\(place.id.uuidString):\(remoteImageFailed)") {
+            let isMainland = place.hasValidCoordinate
+                && ChinaCoordinateTransform.isInsideMainlandChina(
+                    latitude: place.latitude,
+                    longitude: place.longitude
+                )
+
+            // Hydrate Mainland China pins via Railway AMap resolver when no non-Google photo is cached yet.
+            if isMainland {
+                let current = cachedHydratedNonGoogleURLs
+                if current.isEmpty {
+                    _ = await LiveSavedPlacePhotoHydrator.shared.resolveIfNeeded(for: place)
+                    guard !Task.isCancelled else { return }
+                    let updated = cachedHydratedNonGoogleURLs
+                    if !updated.isEmpty {
+                        hydratedNonGoogleURLs = updated
+                    }
+                } else if hydratedNonGoogleURLs.isEmpty {
+                    hydratedNonGoogleURLs = current
+                }
+                return
+            }
+
+            // Non-Mainland pins: load native Apple Look Around thumbnail when eligible or if social cover failed.
+            let source = LiveMapPinPhotoSource.resolve(place, hydratedNonGoogleURLs: activeHydratedURLs)
+            let needsLookAround = (source == .lookAroundEligible)
+                || (remoteImageFailed && LiveMapPinPhotoSource.isLookAroundEligible(place))
+            guard needsLookAround else { return }
+            if let cached = LiveMapLookAroundCache.shared.cachedImage(for: coordinate) {
+                lookAroundImage = cached
+                return
+            }
+            let image = await LiveMapLookAroundCache.shared.snapshot(for: coordinate)
+            guard !Task.isCancelled else { return }
+            if let image {
+                lookAroundImage = image
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pinContent: some View {
+        switch resolvedSource {
+        case .bundled(let photo):
+            if let image = LiveBundledPhotoImage.image(photo) {
+                photoCircle(Image(uiImage: image).resizable().scaledToFill())
+            } else {
+                compactIconCircle
+            }
+        case .verifiedBusiness(let url), .savedSourceImage(let url):
+            if remoteImageFailed, let fallbackLookAround = currentLookAroundImage {
+                photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
+            } else if remoteImageFailed {
+                compactIconCircle
+            } else {
+                CachedAsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        photoCircle(image.resizable().scaledToFill())
+                    case .failure:
+                        if let fallbackLookAround = currentLookAroundImage {
+                            photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
+                        } else {
+                            compactIconCircle
+                                .onAppear {
+                                    if !remoteImageFailed { remoteImageFailed = true }
+                                }
+                        }
+                    case .empty:
+                        if let fallbackLookAround = currentLookAroundImage {
+                            photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
+                        } else {
+                            compactIconCircle
+                        }
+                    @unknown default:
+                        compactIconCircle
+                    }
+                }
+            }
+        case .lookAroundEligible:
+            if let image = currentLookAroundImage {
+                photoCircle(Image(uiImage: image).resizable().scaledToFill())
+            } else {
+                compactIconCircle
+            }
+        case .categoryIcon:
+            compactIconCircle
+        }
+    }
+
+    private func photoCircle<Content: View>(_ image: Content) -> some View {
+        image
+            .frame(width: photoDiameter, height: photoDiameter)
+            .clipShape(Circle())
+            .overlay(
+                Circle().stroke(
+                    isActive ? EditsPalette.ink : Color.white,
+                    lineWidth: isActive ? 3 : 2.5
+                )
+            )
+            .overlay(
+                Circle().stroke(Color.black.opacity(0.10), lineWidth: 0.5)
+            )
+            .overlay(alignment: .topTrailing) {
+                if showsBookmarkBadge { bookmarkBadge.offset(x: 3, y: -3) }
+            }
+            .scaleEffect(isActive ? activePhotoDiameter / photoDiameter : 1, anchor: .bottom)
+            .animation(reduceMotion ? nil : .spring(selectionSpring), value: isActive)
+    }
+
+    private var compactIconCircle: some View {
+        Image(systemName: place.category.iconName)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(width: compactIconDiameter, height: compactIconDiameter)
+            .background(EditsPalette.ink, in: Circle())
+            .overlay(
+                Circle().stroke(Color.white, lineWidth: isActive ? 2.5 : 2)
+            )
+            .overlay(
+                Circle().stroke(isActive ? EditsPalette.ink : Color.black.opacity(0.14), lineWidth: isActive ? 1.5 : 0.5)
+            )
+            .overlay(alignment: .topTrailing) {
+                if showsBookmarkBadge { bookmarkBadge.offset(x: 3, y: -3) }
+            }
+            .scaleEffect(isActive ? activeIconDiameter / compactIconDiameter : 1, anchor: .bottom)
+            .animation(reduceMotion ? nil : .spring(selectionSpring), value: isActive)
+    }
+
+    private var bookmarkBadge: some View {
+        Image(systemName: "bookmark.fill")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(Color.white)
+            .padding(4)
+            .background(EditsPalette.ink, in: Circle())
+            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+            .accessibilityHidden(true)
     }
 }
 #endif
