@@ -1,4 +1,5 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
+import Combine
 import SwiftUI
 import ImageIO
 import CoreLocation
@@ -1452,15 +1453,387 @@ final class LiveMapLookAroundCache {
     }
 }
 
-/// Zero-layout-shift MapKit pin visual adhering strictly to Plan 1 legal photo tiers:
-/// 1) Verified non-Google business photo / hydrated AMap photo
-/// 2) User's saved post/social cover (`sourceImageUrl`)
-/// 3) Native Apple `MKLookAroundSnapshotter` storefront thumbnail (non-Mainland)
-/// 4) Compact `#111111` monochrome category icon circle.
+/// Viewport-level map pin thumbnail prefetcher & in-memory cache (`@MainActor ObservableObject`).
+///
+/// Lifted out of SwiftUI `Map` `Annotation` so `MKAnnotationView` immediately receives decoded
+/// `UIImage` values as external inputs the moment visible pins appear on pan/zoom (no tap needed).
+/// Strictly enforces Plan 1 Google G6 boundaries: ZERO Google domains and ZERO `/v0/places/photo`
+/// proxy URLs are ever fetched or published for MapKit pins.
+@MainActor
+final class LiveMapPinImageStore: ObservableObject {
+    static let maxPrefetchPins = 24
+    static let maxConcurrentFetches = 4
+    static let maxCachedThumbnails = 100
+    nonisolated static let thumbnailMaxPixelSize = 120
+    nonisolated static let maximumDownloadBytes = 4 * 1_024 * 1_024
+    static let remoteFailureTTL: TimeInterval = 300
+
+    struct LoadedPinVisual: Equatable {
+        let image: UIImage
+        let isPostPreview: Bool
+        let version: Int
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.version == rhs.version
+                && lhs.isPostPreview == rhs.isPostPreview
+                && lhs.image === rhs.image
+        }
+    }
+
+    @Published private(set) var loadedImages: [UUID: LoadedPinVisual] = [:]
+
+    private let thumbnailCache: NSCache<NSString, UIImage>
+    private var postPreviewFlags: [String: Bool] = [:]
+    private var remoteFailureExpiries: [String: Date] = [:]
+    private var inFlightPlaceIDs: Set<UUID> = []
+    private var pendingPinsByID: [UUID: LiveMapPlace] = [:]
+    private var nextVersion = 1
+    private let maxPrefetchPins: Int
+    private let maxConcurrent: Int
+    private let apiBaseURL: String?
+    private let bundledImageLoader: @MainActor (LiveBundledBusinessPhoto) -> UIImage?
+    private let remoteImageLoader: @Sendable (URL) async -> UIImage?
+    private let amapHydrator: @MainActor (Place) async -> [URL]
+    private let lookAroundLoader: @MainActor (CLLocationCoordinate2D) async -> UIImage?
+    private let nowProvider: () -> Date
+
+    init(
+        maxPrefetchPins: Int = LiveMapPinImageStore.maxPrefetchPins,
+        maxConcurrent: Int = LiveMapPinImageStore.maxConcurrentFetches,
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
+        bundledImageLoader: @escaping @MainActor (LiveBundledBusinessPhoto) -> UIImage? = { photo in
+            LiveBundledPhotoImage.image(photo)
+        },
+        remoteImageLoader: @escaping @Sendable (URL) async -> UIImage? = LiveMapPinImageStore.defaultRemoteImageLoader,
+        amapHydrator: @escaping @MainActor (Place) async -> [URL] = LiveMapPinImageStore.defaultAmapHydrator,
+        lookAroundLoader: @escaping @MainActor (CLLocationCoordinate2D) async -> UIImage? = { coord in
+            await LiveMapLookAroundCache.shared.snapshot(for: coord)
+        },
+        nowProvider: @escaping () -> Date = Date.init
+    ) {
+        self.maxPrefetchPins = max(1, maxPrefetchPins)
+        self.maxConcurrent = max(1, maxConcurrent)
+        self.apiBaseURL = apiBaseURL
+        self.bundledImageLoader = bundledImageLoader
+        self.remoteImageLoader = remoteImageLoader
+        self.amapHydrator = amapHydrator
+        self.lookAroundLoader = lookAroundLoader
+        self.nowProvider = nowProvider
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = Self.maxCachedThumbnails
+        cache.totalCostLimit = 8 * 1_024 * 1_024
+        self.thumbnailCache = cache
+    }
+
+    /// Prioritizes up to `limit` unclustered single pins within the active viewport (1.25× padded),
+    /// ordered nearest-to-center first so the exact visible pins load immediately on pan/zoom.
+    static func selectViewportPins(
+        from singlePins: [LiveMapPlace],
+        visibleRegion: MKCoordinateRegion?,
+        limit: Int = LiveMapPinImageStore.maxPrefetchPins
+    ) -> [LiveMapPlace] {
+        guard limit > 0, !singlePins.isEmpty else { return [] }
+        var seen = Set<UUID>()
+        let unique = singlePins.filter { seen.insert($0.place.id).inserted }
+        guard let region = visibleRegion,
+              region.center.latitude.isFinite, region.center.longitude.isFinite,
+              region.span.latitudeDelta.isFinite, region.span.latitudeDelta > 0,
+              region.span.longitudeDelta.isFinite, region.span.longitudeDelta > 0 else {
+            return Array(unique.prefix(limit))
+        }
+        let halfLat = (region.span.latitudeDelta * 0.5) * 1.25
+        let halfLon = (region.span.longitudeDelta * 0.5) * 1.25
+        func lonDelta(_ a: Double, _ b: Double) -> Double {
+            let diff = abs(a - b)
+            return min(diff, 360.0 - diff)
+        }
+        let inViewport = unique.filter { pin in
+            abs(pin.coordinate.latitude - region.center.latitude) <= halfLat
+                && lonDelta(pin.coordinate.longitude, region.center.longitude) <= halfLon
+        }
+        let sorted = inViewport.sorted { lhs, rhs in
+            let dl = pow(lhs.coordinate.latitude - region.center.latitude, 2)
+                + pow(lonDelta(lhs.coordinate.longitude, region.center.longitude), 2)
+            let dr = pow(rhs.coordinate.latitude - region.center.latitude, 2)
+                + pow(lonDelta(rhs.coordinate.longitude, region.center.longitude), 2)
+            if dl != dr { return dl < dr }
+            return lhs.id < rhs.id
+        }
+        return Array(sorted.prefix(limit))
+    }
+
+    /// Synchronous read used inside `Annotation`: returns published visual or instant bundled image.
+    func visual(for pin: LiveMapPlace) -> LoadedPinVisual? {
+        if let existing = loadedImages[pin.place.id] {
+            return existing
+        }
+        let key = pin.place.id.uuidString
+        if let cached = thumbnailCache.object(forKey: key as NSString) {
+            return LoadedPinVisual(image: cached, isPostPreview: postPreviewFlags[key] ?? false, version: 0)
+        }
+        if case .bundled(let photo) = LiveMapPinPhotoSource.resolve(pin.place, apiBaseURL: apiBaseURL),
+           let image = bundledImageLoader(photo) {
+            return LoadedPinVisual(image: image, isPostPreview: false, version: 0)
+        }
+        return nil
+    }
+
+    func reset() {
+        loadedImages.removeAll()
+        thumbnailCache.removeAllObjects()
+        postPreviewFlags.removeAll()
+        remoteFailureExpiries.removeAll()
+        inFlightPlaceIDs.removeAll()
+        pendingPinsByID.removeAll()
+    }
+
+    /// Prefetches thumbnails for up to `maxPrefetchPins` visible single pins with bounded concurrency
+    /// (`maxConcurrent`). Cancels cleanly when the caller's SwiftUI `.task(id:)` cancels on pan/zoom.
+    func prefetch(pins: [LiveMapPlace]) async {
+        var seen = Set<UUID>()
+        let targets = pins.filter { seen.insert($0.place.id).inserted }.prefix(maxPrefetchPins)
+        guard !targets.isEmpty else { return }
+
+        var pending: [LiveMapPlace] = []
+        for pin in targets {
+            let placeID = pin.place.id
+            if loadedImages[placeID] != nil { continue }
+            let key = placeID.uuidString
+            if let cached = thumbnailCache.object(forKey: key as NSString) {
+                publish(image: cached, isPostPreview: postPreviewFlags[key] ?? false, for: placeID)
+                continue
+            }
+            if case .bundled(let photo) = LiveMapPinPhotoSource.resolve(pin.place, apiBaseURL: apiBaseURL),
+               let image = bundledImageLoader(photo) {
+                cacheAndPublish(image: image, isPostPreview: false, for: placeID)
+                continue
+            }
+            if !inFlightPlaceIDs.contains(placeID) {
+                pending.append(pin)
+            }
+        }
+
+        guard !pending.isEmpty, !Task.isCancelled else { return }
+
+        let targetIDs = Set(targets.map(\.place.id))
+        let pendingIDs = pending.map(\.place.id)
+        for pin in pending {
+            pendingPinsByID[pin.place.id] = pin
+        }
+        defer {
+            for id in pendingIDs where !inFlightPlaceIDs.contains(id) {
+                pendingPinsByID.removeValue(forKey: id)
+            }
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            var index = 0
+            let initialBatch = min(maxConcurrent, pendingIDs.count)
+            for _ in 0..<initialBatch {
+                let placeID = pendingIDs[index]
+                index += 1
+                inFlightPlaceIDs.insert(placeID)
+                group.addTask {
+                    await self.loadAndPublish(placeID: placeID, keepIDs: targetIDs)
+                }
+            }
+            while await group.next() != nil {
+                guard !Task.isCancelled, index < pendingIDs.count else { continue }
+                let placeID = pendingIDs[index]
+                index += 1
+                inFlightPlaceIDs.insert(placeID)
+                group.addTask {
+                    await self.loadAndPublish(placeID: placeID, keepIDs: targetIDs)
+                }
+            }
+        }
+    }
+
+    private func loadAndPublish(placeID: UUID, keepIDs: Set<UUID>) async {
+        defer {
+            inFlightPlaceIDs.remove(placeID)
+            pendingPinsByID.removeValue(forKey: placeID)
+        }
+        guard !Task.isCancelled, let pin = pendingPinsByID[placeID] else { return }
+
+        let place = pin.place
+        let isMainland = place.hasValidCoordinate
+            && ChinaCoordinateTransform.isInsideMainlandChina(
+                latitude: place.latitude,
+                longitude: place.longitude
+            )
+
+        // Tier 1a & 1b: Direct non-Google bundled or verified business photo.
+        switch LiveMapPinPhotoSource.resolve(place, apiBaseURL: apiBaseURL) {
+        case .bundled(let photo):
+            if let image = bundledImageLoader(photo) {
+                cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
+                return
+            }
+        case .verifiedBusiness(let url):
+            if let image = await loadRemoteIfNotRecentlyFailed(url) {
+                guard !Task.isCancelled else { return }
+                cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
+                return
+            }
+        default:
+            break
+        }
+
+        guard !Task.isCancelled else { return }
+
+        // Tier 1c: Mainland China AMap hydration (strictly non-Google, non-proxy).
+        if isMainland {
+            let hydratedURLs = await amapHydrator(place)
+                .filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0, apiBaseURL: apiBaseURL) }
+            guard !Task.isCancelled else { return }
+            for url in hydratedURLs {
+                if let image = await loadRemoteIfNotRecentlyFailed(url) {
+                    guard !Task.isCancelled else { return }
+                    cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
+                    return
+                }
+                guard !Task.isCancelled else { return }
+            }
+        }
+
+        // Tier 2: User's saved post/social cover (`place.sourceImageUrl`) if map-safe non-Google HTTPS.
+        if let rawSource = place.sourceImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawSource.isEmpty,
+           let sourceURL = URL(string: rawSource),
+           LiveMapPinPhotoSource.isMapKitSafeRemoteURL(sourceURL, apiBaseURL: apiBaseURL) {
+            if let image = await loadRemoteIfNotRecentlyFailed(sourceURL) {
+                guard !Task.isCancelled else { return }
+                cacheAndPublish(image: image, isPostPreview: true, for: placeID, keepIDs: keepIDs)
+                return
+            }
+            guard !Task.isCancelled else { return }
+        }
+
+        // Tier 3: Native Apple MapKit Look Around thumbnail for non-Mainland coordinates.
+        if LiveMapPinPhotoSource.isLookAroundEligible(place) {
+            if let image = await lookAroundLoader(pin.coordinate) {
+                guard !Task.isCancelled else { return }
+                cacheAndPublish(image: image, isPostPreview: false, for: placeID, keepIDs: keepIDs)
+                return
+            }
+        }
+    }
+
+    private func loadRemoteIfNotRecentlyFailed(_ url: URL) async -> UIImage? {
+        guard LiveMapPinPhotoSource.isMapKitSafeRemoteURL(url, apiBaseURL: apiBaseURL) else { return nil }
+        let key = url.absoluteString
+        if let expiry = remoteFailureExpiries[key] {
+            if expiry > nowProvider() { return nil }
+            remoteFailureExpiries.removeValue(forKey: key)
+        }
+        let image = await remoteImageLoader(url)
+        if let image {
+            remoteFailureExpiries.removeValue(forKey: key)
+            return image
+        }
+        if !Task.isCancelled {
+            recordRemoteFailure(for: key)
+        }
+        return nil
+    }
+
+    private func recordRemoteFailure(for key: String) {
+        let now = nowProvider()
+        remoteFailureExpiries[key] = now.addingTimeInterval(Self.remoteFailureTTL)
+        if remoteFailureExpiries.count > 200 {
+            remoteFailureExpiries = remoteFailureExpiries.filter { $0.value > now }
+        }
+    }
+
+    private func cacheAndPublish(image: UIImage, isPostPreview: Bool, for placeID: UUID, keepIDs: Set<UUID> = []) {
+        let key = placeID.uuidString
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? (Self.thumbnailMaxPixelSize * Self.thumbnailMaxPixelSize * 4)
+        thumbnailCache.setObject(image, forKey: key as NSString, cost: cost)
+        postPreviewFlags[key] = isPostPreview
+        publish(image: image, isPostPreview: isPostPreview, for: placeID, keepIDs: keepIDs)
+    }
+
+    private func publish(image: UIImage, isPostPreview: Bool, for placeID: UUID, keepIDs: Set<UUID> = []) {
+        let version = nextVersion
+        nextVersion &+= 1
+        loadedImages[placeID] = LoadedPinVisual(image: image, isPostPreview: isPostPreview, version: version)
+        if loadedImages.count > Self.maxCachedThumbnails {
+            let overflow = loadedImages.count - Self.maxCachedThumbnails
+            let evictable = loadedImages
+                .filter { $0.key != placeID && !keepIDs.contains($0.key) }
+                .sorted { $0.value.version < $1.value.version }
+                .prefix(overflow)
+                .map(\.key)
+            for staleID in evictable {
+                loadedImages.removeValue(forKey: staleID)
+            }
+        }
+    }
+
+    nonisolated static func decodeThumbnail(
+        from data: Data,
+        maxPixelSize: Int = LiveMapPinImageStore.thumbnailMaxPixelSize
+    ) -> UIImage? {
+        guard !data.isEmpty, data.count <= maximumDownloadBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(32, maxPixelSize)
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    nonisolated static func defaultRemoteImageLoader(_ url: URL) async -> UIImage? {
+        let isAllowed: Bool = await MainActor.run {
+#if targetEnvironment(simulator)
+            if LivePlanningReviewFixture.isRequested { return false }
+#endif
+            return LiveMapPinPhotoSource.isMapKitSafeRemoteURL(url)
+        }
+        guard !Task.isCancelled, isAllowed else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 8
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard !Task.isCancelled,
+                  let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  data.count <= maximumDownloadBytes else { return nil }
+            return await Task.detached(priority: .utility) {
+                decodeThumbnail(from: data)
+            }.value
+        } catch {
+            return nil
+        }
+    }
+
+    @MainActor
+    static func defaultAmapHydrator(_ place: Place) async -> [URL] {
+        let initial = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: place)
+        if !initial.requiresGoogleAttribution {
+            let safe = initial.urls.filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0) }
+            if !safe.isEmpty { return safe }
+        }
+        _ = await LiveSavedPlacePhotoHydrator.shared.resolveIfNeeded(for: place)
+        guard !Task.isCancelled else { return [] }
+        let updated = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: place)
+        guard !updated.requiresGoogleAttribution else { return [] }
+        return updated.urls.filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0) }
+    }
+}
+
+/// Pure, synchronous, zero-layout-shift MapKit pin visual rendered inside `Annotation`.
+/// All photo downloading, AMap hydration, and `UIImage` decoding happen in `LiveMapPinImageStore`
+/// at the `LiveInteractiveMapSurface` level so `MKAnnotationView` updates immediately on pan/zoom.
 @MainActor
 struct LiveMapPinPhoto: View {
-    let place: Place
-    let coordinate: CLLocationCoordinate2D
+    let category: PlaceCategory
+    let visual: LiveMapPinImageStore.LoadedPinVisual?
     let isActive: Bool
     let showsBookmarkBadge: Bool
     let reduceMotion: Bool
@@ -1471,152 +1844,22 @@ struct LiveMapPinPhoto: View {
     let selectionSpring: Spring
 
     @Environment(\.appLanguageSettings) private var language
-    @State private var hydratedNonGoogleURLs: [URL] = []
-    @State private var lookAroundImage: UIImage?
-    @State private var remoteImageFailed = false
-
-    private var cachedHydratedNonGoogleURLs: [URL] {
-        let set = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: place)
-        guard !set.requiresGoogleAttribution else { return [] }
-        return set.urls.filter { LiveMapPinPhotoSource.isMapKitSafeRemoteURL($0) }
-    }
-
-    private var activeHydratedURLs: [URL] {
-        hydratedNonGoogleURLs.isEmpty ? cachedHydratedNonGoogleURLs : hydratedNonGoogleURLs
-    }
-
-    private var resolvedSource: LiveMapPinPhotoSource {
-        LiveMapPinPhotoSource.resolve(place, hydratedNonGoogleURLs: activeHydratedURLs)
-    }
-
-    private var currentLookAroundImage: UIImage? {
-        lookAroundImage ?? LiveMapLookAroundCache.shared.cachedImage(for: coordinate)
-    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            pinContent
+            if let visual {
+                if visual.isPostPreview {
+                    postPreviewCard(Image(uiImage: visual.image).resizable().scaledToFill())
+                } else {
+                    photoCircle(Image(uiImage: visual.image).resizable().scaledToFill())
+                }
+            } else {
+                compactIconCircle
+            }
         }
         // Fixed 40×40pt bottom-aligned box ensures zero layout shift between 30pt icon and 40pt photo.
         .frame(width: photoDiameter, height: photoDiameter, alignment: .bottom)
-        .task(id: "\(place.id.uuidString):\(remoteImageFailed)") {
-            let isMainland = place.hasValidCoordinate
-                && ChinaCoordinateTransform.isInsideMainlandChina(
-                    latitude: place.latitude,
-                    longitude: place.longitude
-                )
-
-            // Hydrate Mainland China pins via Railway AMap resolver when no non-Google photo is cached yet.
-            if isMainland {
-                let current = cachedHydratedNonGoogleURLs
-                if current.isEmpty {
-                    _ = await LiveSavedPlacePhotoHydrator.shared.resolveIfNeeded(for: place)
-                    guard !Task.isCancelled else { return }
-                    let updated = cachedHydratedNonGoogleURLs
-                    if !updated.isEmpty {
-                        hydratedNonGoogleURLs = updated
-                    }
-                } else if hydratedNonGoogleURLs.isEmpty {
-                    hydratedNonGoogleURLs = current
-                }
-                return
-            }
-
-            // Non-Mainland pins: load native Apple Look Around thumbnail when eligible or if social cover failed.
-            let source = LiveMapPinPhotoSource.resolve(place, hydratedNonGoogleURLs: activeHydratedURLs)
-            let needsLookAround = (source == .lookAroundEligible)
-                || (remoteImageFailed && LiveMapPinPhotoSource.isLookAroundEligible(place))
-            guard needsLookAround else { return }
-            if let cached = LiveMapLookAroundCache.shared.cachedImage(for: coordinate) {
-                lookAroundImage = cached
-                return
-            }
-            let image = await LiveMapLookAroundCache.shared.snapshot(for: coordinate)
-            guard !Task.isCancelled else { return }
-            if let image {
-                lookAroundImage = image
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var pinContent: some View {
-        switch resolvedSource {
-        case .bundled(let photo):
-            if let image = LiveBundledPhotoImage.image(photo) {
-                photoCircle(Image(uiImage: image).resizable().scaledToFill())
-            } else {
-                compactIconCircle
-            }
-        case .verifiedBusiness(let url):
-            if remoteImageFailed, let fallbackLookAround = currentLookAroundImage {
-                photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
-            } else if remoteImageFailed {
-                compactIconCircle
-            } else {
-                CachedAsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        photoCircle(image.resizable().scaledToFill())
-                    case .failure:
-                        if let fallbackLookAround = currentLookAroundImage {
-                            photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
-                        } else {
-                            compactIconCircle
-                                .onAppear {
-                                    if !remoteImageFailed { remoteImageFailed = true }
-                                }
-                        }
-                    case .empty:
-                        if let fallbackLookAround = currentLookAroundImage {
-                            photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
-                        } else {
-                            compactIconCircle
-                        }
-                    @unknown default:
-                        compactIconCircle
-                    }
-                }
-            }
-        case .savedSourceImage(let url):
-            if remoteImageFailed, let fallbackLookAround = currentLookAroundImage {
-                photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
-            } else if remoteImageFailed {
-                compactIconCircle
-            } else {
-                CachedAsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        postPreviewCard(image.resizable().scaledToFill())
-                    case .failure:
-                        if let fallbackLookAround = currentLookAroundImage {
-                            photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
-                        } else {
-                            compactIconCircle
-                                .onAppear {
-                                    if !remoteImageFailed { remoteImageFailed = true }
-                                }
-                        }
-                    case .empty:
-                        if let fallbackLookAround = currentLookAroundImage {
-                            photoCircle(Image(uiImage: fallbackLookAround).resizable().scaledToFill())
-                        } else {
-                            compactIconCircle
-                        }
-                    @unknown default:
-                        compactIconCircle
-                    }
-                }
-            }
-        case .lookAroundEligible:
-            if let image = currentLookAroundImage {
-                photoCircle(Image(uiImage: image).resizable().scaledToFill())
-            } else {
-                compactIconCircle
-            }
-        case .categoryIcon:
-            compactIconCircle
-        }
+        .id(visual?.version ?? 0)
     }
 
     private func photoCircle<Content: View>(_ image: Content) -> some View {
@@ -1682,7 +1925,7 @@ struct LiveMapPinPhoto: View {
     }
 
     private var compactIconCircle: some View {
-        Image(systemName: place.category.iconName)
+        Image(systemName: category.iconName)
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Color.white)
             .frame(width: compactIconDiameter, height: compactIconDiameter)

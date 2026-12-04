@@ -715,6 +715,148 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
         XCTAssertFalse(beijingCover.requiresGoogleAttribution)
     }
 
+    func testMapPinImageStorePrefetchesAMapSocialAndLookAroundFallbackWithoutSelectionAndBlocksGoogle() async throws {
+        let apiBase = "https://save-backend-production.up.railway.app"
+        let amapImage = UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10)).image { ctx in
+            UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+        }
+        let socialImage = UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10)).image { ctx in
+            UIColor.blue.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+        }
+        let lookAroundImage = UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10)).image { ctx in
+            UIColor.green.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+        }
+
+        let amapURL = try XCTUnwrap(URL(string: "https://store.is.autonavi.com/showpic/beijing-hotpot.jpg"))
+        let socialURL = try XCTUnwrap(URL(string: "https://scontent.cdninstagram.com/v/taipei-ramen.jpg"))
+        let expiredSocialURL = try XCTUnwrap(URL(string: "https://scontent.cdninstagram.com/v/expired-404.jpg"))
+        let proxyURL = "\(apiBase)/v0/places/photo?ref=places/ChIJ123/photos/abc&maxWidth=800"
+
+        var fetchedURLs: [URL] = []
+        var lookAroundCoords: [CLLocationCoordinate2D] = []
+
+        let store = LiveMapPinImageStore(
+            apiBaseURL: apiBase,
+            remoteImageLoader: { url in
+                await MainActor.run { fetchedURLs.append(url) }
+                if url == amapURL { return amapImage }
+                if url == socialURL { return socialImage }
+                if url == expiredSocialURL { return nil }
+                return nil
+            },
+            amapHydrator: { place in
+                // Even if hydrator erroneously returns a Google proxy URL alongside AMap, G6 filter rejects it.
+                [URL(string: proxyURL)!, amapURL]
+            },
+            lookAroundLoader: { coord in
+                lookAroundCoords.append(coord)
+                return lookAroundImage
+            }
+        )
+
+        // 1) Mainland China pin with no direct businessPhotoUrls -> hydrates AMap & populates loadedImages without tap.
+        var beijing = fixture(id: UUID(), photos: [googleURL, proxyURL], sourceImage: nil)
+        beijing.latitude = 39.9042
+        beijing.longitude = 116.4074
+        let beijingPin = try XCTUnwrap(LiveMapPlace.saved(beijing))
+
+        // 2) Taipei pin with map-safe social cover + Google business photo -> renders post-preview (`isPostPreview == true`).
+        var taipeiSocial = fixture(id: UUID(), photos: [googleURL, proxyURL], sourceImage: socialURL.absoluteString)
+        taipeiSocial.latitude = 25.0330
+        taipeiSocial.longitude = 121.5654
+        let taipeiSocialPin = try XCTUnwrap(LiveMapPlace.saved(taipeiSocial))
+
+        // 3) Taipei pin with expired social cover -> falls back cleanly to Apple Look Around (`isPostPreview == false`).
+        var taipeiExpired = fixture(id: UUID(), photos: [googleURL], sourceImage: expiredSocialURL.absoluteString)
+        taipeiExpired.latitude = 25.0418
+        taipeiExpired.longitude = 121.5350
+        let taipeiExpiredPin = try XCTUnwrap(LiveMapPlace.saved(taipeiExpired))
+
+        XCTAssertTrue(store.loadedImages.isEmpty)
+        await store.prefetch(pins: [beijingPin, taipeiSocialPin, taipeiExpiredPin])
+
+        let beijingVisual = try XCTUnwrap(store.loadedImages[beijing.id])
+        XCTAssertTrue(beijingVisual.image === amapImage)
+        XCTAssertFalse(beijingVisual.isPostPreview)
+        XCTAssertGreaterThan(beijingVisual.version, 0)
+
+        let socialVisual = try XCTUnwrap(store.loadedImages[taipeiSocial.id])
+        XCTAssertTrue(socialVisual.image === socialImage)
+        XCTAssertTrue(socialVisual.isPostPreview)
+
+        let lookAroundVisual = try XCTUnwrap(store.loadedImages[taipeiExpired.id])
+        XCTAssertTrue(lookAroundVisual.image === lookAroundImage)
+        XCTAssertFalse(lookAroundVisual.isPostPreview)
+
+        // Strict G6 verification: remote loader NEVER touched Google or Railway proxy URLs.
+        for url in fetchedURLs {
+            XCTAssertFalse(GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url))
+            XCTAssertFalse(LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBase))
+            XCTAssertNotEqual(url.path.lowercased(), "/v0/places/photo")
+        }
+        // Look Around only fired for the Taipei pin whose social cover failed (never Beijing).
+        XCTAssertEqual(lookAroundCoords.count, 1)
+    }
+
+    func testMapPinImageStoreRespectsViewportCap24Concurrency4AndThumbnailDecode() async throws {
+        let sampleImage = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 240, height: 240))
+        }
+        let pngData = try XCTUnwrap(sampleImage.pngData())
+        let decoded = try XCTUnwrap(LiveMapPinImageStore.decodeThumbnail(from: pngData, maxPixelSize: 120))
+        XCTAssertLessThanOrEqual(max(decoded.size.width * decoded.scale, decoded.size.height * decoded.scale), 120.5)
+
+        // 30 Taipei pins + 10 Beijing pins; viewport centered on Taipei must select strictly 24 Taipei pins nearest center.
+        let taipeiPins: [LiveMapPlace] = (0..<30).compactMap { i in
+            var p = fixture(id: UUID(), photos: ["https://store.is.autonavi.com/showpic/t-\(i).jpg"])
+            p.latitude = 25.0330 + Double(i) * 0.0008
+            p.longitude = 121.5654
+            return LiveMapPlace.saved(p)
+        }
+        let beijingPins: [LiveMapPlace] = (0..<10).compactMap { i in
+            var p = fixture(id: UUID(), photos: ["https://store.is.autonavi.com/showpic/b-\(i).jpg"])
+            p.latitude = 39.9042 + Double(i) * 0.001
+            p.longitude = 116.4074
+            return LiveMapPlace.saved(p)
+        }
+        let taipeiRegion = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: 25.0330, longitude: 121.5654),
+            span: MKCoordinateSpan(latitudeDelta: 0.06, longitudeDelta: 0.06)
+        )
+        let selected = LiveMapPinImageStore.selectViewportPins(
+            from: beijingPins + taipeiPins,
+            visibleRegion: taipeiRegion
+        )
+        XCTAssertEqual(selected.count, LiveMapPinImageStore.maxPrefetchPins)
+        XCTAssertEqual(selected.first?.place.id, taipeiPins[0].place.id, "Nearest pin to viewport center must prefetch first")
+        XCTAssertTrue(selected.allSatisfy { !ChinaCoordinateTransform.isInsideMainlandChina(latitude: $0.place.latitude, longitude: $0.place.longitude) })
+
+        // Verify concurrency cap <= 4 and prefetch cap <= 24 across 30 pins.
+        var active = 0
+        var peakConcurrent = 0
+        var totalLoads = 0
+        let store = LiveMapPinImageStore(
+            maxPrefetchPins: 24,
+            maxConcurrent: 4,
+            remoteImageLoader: { _ in
+                await MainActor.run {
+                    active += 1
+                    totalLoads += 1
+                    peakConcurrent = max(peakConcurrent, active)
+                }
+                try? await Task.sleep(for: .milliseconds(25))
+                await MainActor.run { active -= 1 }
+                return decoded
+            }
+        )
+
+        await store.prefetch(pins: taipeiPins)
+        XCTAssertEqual(totalLoads, 24)
+        XCTAssertEqual(store.loadedImages.count, 24)
+        XCTAssertLessThanOrEqual(peakConcurrent, 4, "Pin thumbnail concurrency must stay bounded at <= 4")
+    }
+
     private func catalogRow() -> LiveBundledBusinessPhoto {
         LiveBundledBusinessPhoto(id: "poi/node/123", name: "Redacted Business", point: [121.54, 25.03],
                                  file: "fixture.jpg", alt: "Fixture", credit: "Fixture attribution",
@@ -722,8 +864,9 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
                                  streetAddress: "Fixture Street 1")
     }
 
-    private func fixture(photos: [String]? = nil, sourceImage: String? = nil) -> Place {
-        Place(id: UUID(uuidString: "44444444-4444-4444-8444-444444444444")!,
+    private func fixture(id: UUID = UUID(uuidString: "44444444-4444-4444-8444-444444444444")!,
+                         photos: [String]? = nil, sourceImage: String? = nil) -> Place {
+        Place(id: id,
               name: "Redacted Business", address: "Fixture Street 1", latitude: 25.03, longitude: 121.54,
               googlePlaceId: nil, category: .cafe, status: .wantToGo, rating: nil, note: nil,
               sourceUrl: nil, sourcePlatform: .other, coordinateSystem: .wgs84,
