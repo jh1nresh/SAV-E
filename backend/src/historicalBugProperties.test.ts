@@ -34,6 +34,8 @@ import {
   executePlacePhotoProxy,
   executePlacePhotoResolve,
   isInsideMainlandChinaCoords,
+  normalizeMapSafePublicHttpsUrl,
+  normalizeWikimediaThumbnailUrl,
 } from "./placePhotoProxy.js";
 import {
   PublicDiscoveryError,
@@ -999,4 +1001,116 @@ test("property: INV-04 (Google Mainland GCJ-02/WGS-84 photo parity), INV-05 (cro
   assert.equal(failReleased, true);
   assert.equal(failSql[0], "begin");
   assert.equal(failSql.at(-1), "rollback");
+});
+
+// ============================================================================
+// 9. Map-Safe Pin Photo G6 & SSRF Property Invariant (200+ Seeded Trials)
+// ============================================================================
+
+test("property: mapSafeOnly URL validators and resolver NEVER emit Google/proxy/SSRF/private URLs across 200+ adversarial trials", async () => {
+  const rng = mulberry32(202612049);
+  const forbiddenUrls = [
+    "https://lh3.googleusercontent.com/p/photo.jpg",
+    "https://places.googleapis.com/v1/places/ChIJ123/photos/p1/media",
+    "https://maps.googleapis.com/maps/api/place/photo?photo_reference=abc",
+    "https://maps.google.com/?cid=123",
+    "https://maps.app.goo.gl/short1",
+    "https://encrypted-tbn0.gstatic.com/images?q=tbn:123",
+    "https://geo0.ggpht.com/cbk?panoid=123",
+    "https://api.savvy.example/v0/places/photo?ref=places/a/photos/b",
+    "http://cdn.example/insecure.jpg",
+    "https://user:pass@cdn.example/a.jpg",
+    "https://cdn.example:8443/a.jpg",
+    "https://127.0.0.1/a.jpg",
+    "https://169.254.169.254/latest/meta-data",
+    "https://10.0.0.5/internal.jpg",
+    "https://[::1]/a.jpg",
+    "https://[::ffff:127.0.0.1]/a.jpg",
+    "https://localhost/a.jpg",
+    "https://printer.local/a.jpg",
+    "https://metadata.internal/a.jpg",
+    "https://intranet/a.jpg",
+    "https://cdn.example/a.jpg\r\nX-Injected: 1",
+    "javascript:alert(1)",
+  ];
+  for (let i = 0; i < 200; i += 1) {
+    const candidate = forbiddenUrls[i % forbiddenUrls.length]!;
+    assert.equal(
+      normalizeMapSafePublicHttpsUrl(candidate, "https://api.savvy.example"),
+      null,
+      `normalizeMapSafePublicHttpsUrl must reject ${candidate}`,
+    );
+    assert.equal(
+      normalizeWikimediaThumbnailUrl(candidate),
+      null,
+      `normalizeWikimediaThumbnailUrl must reject ${candidate}`,
+    );
+  }
+
+  // Non-upload.wikimedia.org or generic SVG/flag Wikimedia URLs must always be rejected.
+  const badWikiUrls = [
+    "https://en.wikipedia.org/wiki/File:Taipei_101.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/a/ab/Flag_of_Taiwan.svg",
+    "https://upload.wikimedia.org/wikipedia/commons/a/ab/Map_locator.png",
+    "https://upload.wikimedia.org/wikipedia/commons/a/ab/Logo.svg",
+    "https://evil.example/upload.wikimedia.org/a.jpg",
+  ];
+  for (const bad of badWikiUrls) {
+    assert.equal(normalizeWikimediaThumbnailUrl(bad), null, `bad Wikimedia URL must be rejected: ${bad}`);
+  }
+
+  // Randomized 50-trial resolver sweep confirming mapSafeOnly=true NEVER returns requiresGoogleAttribution=true
+  // or any Google/proxy URL, even when GOOGLE_PLACES_API_KEY is configured and upstream returns adversarial og:image/wiki URLs.
+  for (let trial = 0; trial < 50; trial += 1) {
+    const injectBad = rng() < 0.5;
+    const ogImg = injectBad
+      ? forbiddenUrls[trial % forbiddenUrls.length]!
+      : `https://blog.example/photos/spot_${trial}.jpg`;
+    const res = await executePlacePhotoResolve(
+      {
+        name: `Taipei Spot ${trial}`,
+        latitude: 25.03 + (trial % 5) * 0.002,
+        longitude: 121.56 + (trial % 5) * 0.002,
+        mapSafeOnly: true,
+        sourceUrl: `https://blog.example/post/${trial}`,
+      },
+      {
+        publicOrigin: "https://api.savvy.example",
+        env: { GOOGLE_PLACES_API_KEY: "google-key" },
+        fetchImpl: async (input) => {
+          const url = String(input);
+          assert.ok(!url.includes("googleapis.com"), "mapSafeOnly must never hit Google Places");
+          if (url.includes("blog.example")) {
+            return new Response(`<meta property="og:image" content="${ogImg}">`, {
+              status: 200,
+              headers: { "content-type": "text/html" },
+            });
+          }
+          return Response.json({
+            query: {
+              pages: {
+                "1": {
+                  title: `Taipei Spot ${trial}`,
+                  thumbnail: {
+                    source: injectBad
+                      ? badWikiUrls[trial % badWikiUrls.length]
+                      : `https://upload.wikimedia.org/wikipedia/commons/thumb/spot_${trial}.jpg`,
+                  },
+                },
+              },
+            },
+          });
+        },
+      },
+    );
+    if (res.statusCode === 200) {
+      assert.equal(res.body.requiresGoogleAttribution, false);
+      assert.notEqual(res.body.provider, "google_places");
+      for (const u of res.body.photoUrls) {
+        assert.ok(normalizeMapSafePublicHttpsUrl(u, "https://api.savvy.example") !== null);
+      }
+    } else {
+      assert.equal(res.statusCode, 404);
+    }
+  }
 });

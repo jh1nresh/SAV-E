@@ -7,8 +7,11 @@ import {
   createPlacePhotoResolveRateLimiter,
   executePlacePhotoProxy,
   executePlacePhotoResolve,
+  extractOpenGraphImageCandidates,
   isInsideMainlandChinaCoords,
   isValidGooglePhotoRef,
+  normalizeMapSafePublicHttpsUrl,
+  normalizeWikimediaThumbnailUrl,
   PLACE_PHOTO_MAX_WIDTH,
   PLACE_PHOTO_MIN_WIDTH,
   PlacePhotoResolveCache,
@@ -1244,4 +1247,212 @@ test("executePlacePhotoResolve rejects distant AMap branches (>300m) on name-onl
     assert.equal(localMatch.body.provider, "amap");
     assert.equal(localMatch.body.url, "https://store.is.autonavi.com/showpic/shanghai-local.jpg");
   }
+});
+
+test("executePlacePhotoResolve mapSafeOnly=true enforces G6 (never calls Google), isolates cache, extracts safe source_og, and resolves Wikimedia thumbnails", async () => {
+  // 0. Validation: non-boolean mapSafeOnly returns 400.
+  const invalidFlag = await executePlacePhotoResolve(
+    { name: "台北101", mapSafeOnly: "yes" },
+    { publicOrigin: "https://api.savvy.example", env: {} },
+  );
+  assert.equal(invalidFlag.statusCode, 400);
+
+  // 1. STRICT G6 + Cache Isolation: mapSafeOnly=true NEVER calls Google even when GOOGLE_PLACES_API_KEY is set,
+  // and shares cache safely with mapSafeOnly=false (Place Detail still gets Google Places photos).
+  const sharedCache = new PlacePhotoResolveCache();
+  let googleCallsDuringMapSafe = 0;
+  let googleCallsDuringFull = 0;
+
+  const mapSafeMiss = await executePlacePhotoResolve(
+    {
+      name: "Simple Kaffa",
+      address: "Zhongxiao East Rd, Taipei",
+      latitude: 25.0439,
+      longitude: 121.5293,
+      mapSafeOnly: true,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      cache: sharedCache,
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("googleapis.com")) {
+          googleCallsDuringMapSafe += 1;
+          return Response.json({
+            places: [{ id: "ChIJ_sk", location: { latitude: 25.0439, longitude: 121.5293 }, photos: [{ name: "places/ChIJ_sk/photos/p1" }] }],
+          });
+        }
+        // Wikipedia returns empty pages
+        return Response.json({ query: { pages: { "-1": { missing: "" } } } });
+      },
+    },
+  );
+  assert.equal(googleCallsDuringMapSafe, 0, "mapSafeOnly=true must NEVER call Google Places");
+  assert.equal(mapSafeMiss.statusCode, 404, "mapSafeOnly=true returns 404 cleanly on miss (never 503)");
+
+  // Same place with mapSafeOnly=false (Place Detail) MUST NOT hit the negative mapSafeOnly cache and MUST return Google photo.
+  const fullDetailHit = await executePlacePhotoResolve(
+    {
+      name: "Simple Kaffa",
+      address: "Zhongxiao East Rd, Taipei",
+      latitude: 25.0439,
+      longitude: 121.5293,
+      mapSafeOnly: false,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      cache: sharedCache,
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("places:searchText")) {
+          googleCallsDuringFull += 1;
+          return Response.json({
+            places: [{ id: "ChIJ_sk", location: { latitude: 25.0439, longitude: 121.5293 }, photos: [{ name: "places/ChIJ_sk/photos/p1" }] }],
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(googleCallsDuringFull, 1);
+  assert.equal(fullDetailHit.statusCode, 200);
+  if (fullDetailHit.statusCode === 200) {
+    assert.equal(fullDetailHit.body.provider, "google_places");
+    assert.equal(fullDetailHit.body.requiresGoogleAttribution, true);
+  }
+
+  // 2. source_og: extracts safe public HTTPS og:image (resolving relative URL + decoding &amp;),
+  // cancels stream after 64 KiB cap, and rejects Google CDN / private IP / DNS-private og:image URLs.
+  let overshotStreamCancelled = false;
+  let sawManualRedirect = false;
+  const ogSuccess = await executePlacePhotoResolve(
+    {
+      name: "興波咖啡",
+      latitude: 25.0439,
+      longitude: 121.5293,
+      mapSafeOnly: true,
+      sourceUrl: "https://foodblog.example/posts/simple-kaffa",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        assert.ok(!url.includes("googleapis.com"), "mapSafeOnly must never hit Google APIs");
+        sawManualRedirect = init?.redirect === "manual";
+        const headHtml =
+          '<html><head>'
+          + '<meta property="og:image" content="https://lh3.googleusercontent.com/blocked-google.jpg" />'
+          + '<meta name="twitter:image" content="/media/kaffa.jpg?w=640&amp;q=80" />'
+          + "</head><body>";
+        let sent = 0;
+        const stream = new ReadableStream({
+          pull(controller) {
+            if (sent === 0) {
+              sent += 1;
+              controller.enqueue(new TextEncoder().encode(headHtml));
+            } else {
+              sent += 1;
+              controller.enqueue(new Uint8Array(32 * 1024).fill(65));
+            }
+          },
+          cancel() {
+            overshotStreamCancelled = true;
+          },
+        });
+        return new Response(stream, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+      },
+    },
+  );
+  assert.equal(sawManualRedirect, true);
+  assert.equal(overshotStreamCancelled, true, "source_og must cancel HTML stream after 64 KiB prefix");
+  assert.equal(ogSuccess.statusCode, 200);
+  if (ogSuccess.statusCode === 200) {
+    assert.equal(ogSuccess.body.provider, "source_og");
+    assert.equal(ogSuccess.body.requiresGoogleAttribution, false);
+    assert.equal(ogSuccess.body.url, "https://foodblog.example/media/kaffa.jpg?w=640&q=80");
+  }
+
+  // source_og MUST block DNS resolution to private/loopback IP BEFORE fetchImpl is ever called.
+  let fetchedBlockedSource = false;
+  const ssrfBlocked = await executePlacePhotoResolve(
+    {
+      name: "Secret Spot",
+      mapSafeOnly: true,
+      sourceUrl: "https://rebind.example/post",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      lookupImpl: async () => [{ address: "169.254.169.254" }],
+      fetchImpl: async (input) => {
+        if (String(input).includes("rebind.example")) {
+          fetchedBlockedSource = true;
+        }
+        return Response.json({ query: { pages: { "-1": { missing: "" } } } });
+      },
+    },
+  );
+  assert.equal(fetchedBlockedSource, false, "source_og must never fetch host resolving to private/metadata IP");
+  assert.equal(ssrfBlocked.statusCode, 404);
+
+  // 3. Wikimedia: geosearch rejects unrelated nearby page, matches similar title, and resolves upload.wikimedia.org thumbnail.
+  const wikiCalls: string[] = [];
+  const wikiSuccess = await executePlacePhotoResolve(
+    {
+      name: "台北101",
+      latitude: 25.033964,
+      longitude: 121.564468,
+      mapSafeOnly: true,
+      sourceUrl: "https://maps.google.com/?cid=12345", // Google sourceUrl must be skipped in mapSafeOnly
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        wikiCalls.push(url);
+        assert.ok(!url.includes("maps.google.com") && !url.includes("googleapis.com"), "must never fetch Google URLs in mapSafeOnly");
+        if (url.includes("zh.wikipedia.org") && url.includes("generator=geosearch")) {
+          return Response.json({
+            query: {
+              pages: {
+                "10": {
+                  title: "信義計畫區", // unrelated title -> must NOT match 台北101
+                  thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/xinyi.jpg" },
+                },
+                "20": {
+                  title: "台北101",
+                  thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/taipei101.jpg/320px-taipei101.jpg" },
+                },
+              },
+            },
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(wikiSuccess.statusCode, 200);
+  if (wikiSuccess.statusCode === 200) {
+    assert.equal(wikiSuccess.body.provider, "wikimedia");
+    assert.equal(wikiSuccess.body.requiresGoogleAttribution, false);
+    assert.equal(wikiSuccess.body.attribution, "Wikimedia Commons");
+    assert.equal(
+      wikiSuccess.body.url,
+      "https://upload.wikimedia.org/wikipedia/commons/thumb/taipei101.jpg/320px-taipei101.jpg",
+    );
+  }
+  assert.equal(wikiCalls.length, 1);
+
+  // Helper sanity checks
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://api.savvy.example/v0/places/photo?ref=abc", "https://api.savvy.example"), null);
+  assert.equal(normalizeWikimediaThumbnailUrl("https://upload.wikimedia.org/wikipedia/commons/Flag_of_Taiwan.svg"), null);
+  assert.deepEqual(
+    extractOpenGraphImageCandidates('<meta content="https://cdn.example/a.jpg" property="og:image">'),
+    ["https://cdn.example/a.jpg"],
+  );
 });

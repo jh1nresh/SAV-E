@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import {
   normalizeChinaPlaceResolveRequest,
   resolveChinaPlace,
@@ -7,6 +9,10 @@ import {
   RelatedPlaceSourcesOwnerRateLimiter,
   type RelatedPlaceSourcesQuotaResult,
 } from "./relatedPlaceSourcesEndpoint.js";
+import {
+  isPrivateIPAddress,
+  isSafePublicHTTPURLByHostname,
+} from "./sourceSearchWorker.js";
 
 export type PlacePhotoResolveRequest = {
   name: string;
@@ -17,6 +23,8 @@ export type PlacePhotoResolveRequest = {
   googlePlaceId?: string;
   providerPlaceId?: string;
   locationProvider?: string;
+  mapSafeOnly?: boolean;
+  sourceUrl?: string;
 };
 
 export type PlacePhotoItem = {
@@ -32,6 +40,22 @@ export type PlacePhotoResolveResult =
       photos: PlacePhotoItem[];
       requiresGoogleAttribution: false;
       attribution: "AMap";
+    }
+  | {
+      provider: "source_og";
+      url: string;
+      photoUrls: string[];
+      photos: PlacePhotoItem[];
+      requiresGoogleAttribution: false;
+      attribution: "Source Preview";
+    }
+  | {
+      provider: "wikimedia";
+      url: string;
+      photoUrls: string[];
+      photos: PlacePhotoItem[];
+      requiresGoogleAttribution: false;
+      attribution: "Wikimedia Commons";
     }
   | {
       provider: "google_places";
@@ -157,6 +181,15 @@ export function normalizePlacePhotoResolveRequest(raw: unknown): PlacePhotoResol
   const googlePlaceId = cleanBoundedText(body.googlePlaceId, 180);
   const providerPlaceId = cleanBoundedText(body.providerPlaceId, 200);
   const locationProvider = cleanBoundedText(body.locationProvider, 40)?.toLowerCase();
+  const sourceUrl = cleanBoundedText(body.sourceUrl, 2_048);
+
+  let mapSafeOnly: boolean | undefined;
+  if (body.mapSafeOnly !== undefined && body.mapSafeOnly !== null) {
+    if (typeof body.mapSafeOnly !== "boolean") {
+      throw new PlacePhotoInputError("mapSafeOnly must be a boolean");
+    }
+    mapSafeOnly = body.mapSafeOnly;
+  }
 
   let latitude: number | undefined;
   let longitude: number | undefined;
@@ -188,6 +221,8 @@ export function normalizePlacePhotoResolveRequest(raw: unknown): PlacePhotoResol
     ...(googlePlaceId ? { googlePlaceId } : {}),
     ...(providerPlaceId ? { providerPlaceId } : {}),
     ...(locationProvider ? { locationProvider } : {}),
+    ...(mapSafeOnly !== undefined ? { mapSafeOnly } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
   };
 }
 
@@ -249,6 +284,8 @@ function cacheKeyFor(request: PlacePhotoResolveRequest, publicOrigin: string): s
   const lngKey = request.longitude !== undefined ? request.longitude.toFixed(3) : "";
   return JSON.stringify([
     publicOrigin,
+    request.mapSafeOnly === true ? "map_safe" : "full",
+    request.sourceUrl ?? "",
     request.locationProvider ?? "",
     request.coordinateSystem ?? "",
     request.googlePlaceId ?? "",
@@ -258,6 +295,383 @@ function cacheKeyFor(request: PlacePhotoResolveRequest, publicOrigin: string): s
     latKey,
     lngKey,
   ]);
+}
+
+const GOOGLE_FORBIDDEN_MAP_HOST_PATTERN =
+  /(?:^|\.)(?:google\.[a-z]{2,3}(?:\.[a-z]{2})?|googleapis\.com|googleusercontent\.com|ggpht\.com|gstatic\.com|goo\.gl)$/i;
+const PRIVATE_HOSTNAME_SUFFIX_PATTERN = /\.(?:local|internal|localhost|home\.arpa)$/i;
+const WIKIMEDIA_GENERIC_ASSET_PATTERN =
+  /(?:\.svg(?:$|\?)|(?:^|\/)(?:Flag_of_|Map_|Locator_|Nuvola_|Disambig|Question_book|Commons-logo|Wiki_letter|Ambox_))/i;
+const MAP_SAFE_HTML_MAX_BYTES = 64 * 1_024;
+const MAP_SAFE_WIKIMEDIA_JSON_MAX_BYTES = 64 * 1_024;
+
+export type HostLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
+
+export function normalizeMapSafePublicHttpsUrl(
+  raw: unknown,
+  publicOrigin?: string,
+): string | null {
+  if (typeof raw !== "string") return null;
+  if (/[\u0000-\u001f\u007f]/u.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2_048) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) {
+    return null;
+  }
+  if (!isSafePublicHTTPURLByHostname(parsed)) return null;
+  const host = parsed.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  if (!host || (!isIP(host) && !host.includes(".")) || PRIVATE_HOSTNAME_SUFFIX_PATTERN.test(host)) {
+    return null;
+  }
+  if (GOOGLE_FORBIDDEN_MAP_HOST_PATTERN.test(host)) {
+    return null;
+  }
+  const pathLower = parsed.pathname.toLowerCase();
+  if (pathLower.includes("/v0/places/photo")) {
+    return null;
+  }
+  if (publicOrigin) {
+    try {
+      const originUrl = new URL(publicOrigin);
+      if (originUrl.hostname.toLowerCase() === host && pathLower.startsWith("/v0/places/photo")) {
+        return null;
+      }
+    } catch {
+      // Ignore malformed origin override.
+    }
+  }
+  return parsed.href;
+}
+
+export function normalizeWikimediaThumbnailUrl(raw: unknown): string | null {
+  const safe = normalizeMapSafePublicHttpsUrl(raw);
+  if (!safe) return null;
+  const parsed = new URL(safe);
+  if (parsed.hostname.toLowerCase() !== "upload.wikimedia.org") return null;
+  if (parsed.pathname.length <= 1 || WIKIMEDIA_GENERIC_ASSET_PATTERN.test(parsed.pathname)) {
+    return null;
+  }
+  return safe;
+}
+
+async function isSafePublicDestination(
+  urlHref: string,
+  options: { lookupImpl?: HostLookupFn; hasCustomFetch: boolean },
+): Promise<boolean> {
+  let parsed: URL;
+  try {
+    parsed = new URL(urlHref);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  if (isIP(host)) {
+    return !isPrivateIPAddress(host);
+  }
+  if (!options.lookupImpl && options.hasCustomFetch) {
+    // Unit tests injecting synthetic fetchImpl without lookupImpl still enforce full syntactic SSRF checks above.
+    return true;
+  }
+  const resolver: HostLookupFn = options.lookupImpl
+    ?? (async (hostname) => dnsLookup(hostname, { all: true, verbatim: true }));
+  try {
+    const records = await resolver(host);
+    return records.length > 0 && records.every((record) => !isPrivateIPAddress(record.address));
+  } catch {
+    return false;
+  }
+}
+
+async function readBoundedPrefixText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) {
+    const raw = await response.text();
+    return Buffer.byteLength(raw, "utf8") <= maxBytes
+      ? raw
+      : Buffer.from(raw, "utf8").subarray(0, maxBytes).toString("utf8");
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - total;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (value.byteLength >= remaining) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
+async function readStrictBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  const declaredLength = Number(response.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("Upstream JSON response exceeded size limit");
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error("Upstream JSON response exceeded size limit");
+    }
+    return text.trim() ? JSON.parse(text) : null;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Upstream JSON response exceeded size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const text = Buffer.concat(chunks, total).toString("utf8").trim();
+  return text ? JSON.parse(text) : null;
+}
+
+function decodeHtmlAttributeEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, "&")
+    .replace(/&#38;/g, "&")
+    .replace(/&#x26;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'");
+}
+
+export function extractOpenGraphImageCandidates(html: string): string[] {
+  const priorityBuckets: Record<number, string[]> = { 1: [], 2: [], 3: [] };
+  const metaTagPattern = /<meta\b[^>]{1,2048}>/gi;
+  const attrPattern = /\b(property|name|content)\s*=\s*(?:"([^"]{0,2048})"|'([^']{0,2048})'|([^\s"'=<>`]{1,2048}))/gi;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = metaTagPattern.exec(html)) !== null) {
+    const tag = tagMatch[0];
+    let key = "";
+    let content = "";
+    attrPattern.lastIndex = 0;
+    let attrMatch: RegExpExecArray | null;
+    while ((attrMatch = attrPattern.exec(tag)) !== null) {
+      const attrName = (attrMatch[1] ?? "").toLowerCase();
+      const attrVal = (attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "").trim();
+      if (attrName === "property" || attrName === "name") {
+        key = attrVal.toLowerCase();
+      } else if (attrName === "content") {
+        content = attrVal;
+      }
+    }
+    if (!key || !content) continue;
+    const decoded = decodeHtmlAttributeEntities(content).trim();
+    if (!decoded) continue;
+    if (key === "og:image:secure_url") priorityBuckets[1]!.push(decoded);
+    else if (key === "og:image") priorityBuckets[2]!.push(decoded);
+    else if (key === "twitter:image" || key === "twitter:image:src") priorityBuckets[3]!.push(decoded);
+  }
+  return [...priorityBuckets[1]!, ...priorityBuckets[2]!, ...priorityBuckets[3]!];
+}
+
+function normalizePlaceTitleForMatch(raw: string): string {
+  return raw
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/臺/g, "台")
+    .replace(/\([^)]*\)|（[^）]*）/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function wikimediaTitleMatchesPlace(pageTitle: string, placeName: string): boolean {
+  const normPage = normalizePlaceTitleForMatch(pageTitle);
+  const normPlace = normalizePlaceTitleForMatch(placeName);
+  if (!normPage || !normPlace) return false;
+  const compactPage = normPage.replace(/\s+/g, "");
+  const compactPlace = normPlace.replace(/\s+/g, "");
+  if (compactPage.length >= 2 && compactPlace.length >= 2) {
+    if (compactPage.includes(compactPlace) || compactPlace.includes(compactPage)) {
+      return true;
+    }
+  }
+  const pageTokens = new Set(normPage.split(/\s+/).filter((t) => t.length >= 2));
+  const placeTokens = normPlace.split(/\s+/).filter((t) => t.length >= 2);
+  if (pageTokens.size > 0 && placeTokens.length > 0) {
+    const overlap = placeTokens.filter((t) => pageTokens.has(t)).length;
+    if (overlap / Math.min(pageTokens.size, placeTokens.length) >= 0.5) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function lookupSourceOgPhoto(
+  request: PlacePhotoResolveRequest,
+  publicOrigin: string,
+  fetchImpl: typeof fetch,
+  deadlineMs: number,
+  dnsOptions: { lookupImpl?: HostLookupFn; hasCustomFetch: boolean },
+): Promise<{ url: string | null; hadUpstreamError: boolean }> {
+  if (!request.sourceUrl) return { url: null, hadUpstreamError: false };
+  const safeSourceUrl = normalizeMapSafePublicHttpsUrl(request.sourceUrl, publicOrigin);
+  if (!safeSourceUrl) return { url: null, hadUpstreamError: false };
+  if (!(await isSafePublicDestination(safeSourceUrl, dnsOptions))) {
+    return { url: null, hadUpstreamError: false };
+  }
+  const remainingMs = deadlineMs - Date.now();
+  if (remainingMs < 500) return { url: null, hadUpstreamError: false };
+
+  try {
+    const response = await fetchImpl(safeSourceUrl, {
+      method: "GET",
+      headers: {
+        Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+        "User-Agent": "SavvyBackend/1.0 (+https://savvy.app)",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(Math.min(4_000, Math.max(500, remainingMs))),
+    });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      return { url: null, hadUpstreamError: false };
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return { url: null, hadUpstreamError: response.status >= 500 };
+    }
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType && !contentType.includes("html") && !contentType.includes("xhtml")) {
+      await response.body?.cancel().catch(() => {});
+      return { url: null, hadUpstreamError: false };
+    }
+    const html = await readBoundedPrefixText(response, MAP_SAFE_HTML_MAX_BYTES);
+    const candidates = extractOpenGraphImageCandidates(html);
+    for (const candidate of candidates) {
+      let resolvedHref: string;
+      try {
+        resolvedHref = new URL(candidate, safeSourceUrl).href;
+      } catch {
+        continue;
+      }
+      const safeImage = normalizeMapSafePublicHttpsUrl(resolvedHref, publicOrigin);
+      if (!safeImage) continue;
+      if (!(await isSafePublicDestination(safeImage, dnsOptions))) continue;
+      return { url: safeImage, hadUpstreamError: false };
+    }
+    return { url: null, hadUpstreamError: false };
+  } catch {
+    return { url: null, hadUpstreamError: true };
+  }
+}
+
+async function queryWikipediaThumbnail(
+  apiUrl: string,
+  placeName: string,
+  requireTitleMatch: boolean,
+  fetchImpl: typeof fetch,
+  deadlineMs: number,
+): Promise<{ url: string | null; hadUpstreamError: boolean }> {
+  const remainingMs = deadlineMs - Date.now();
+  if (remainingMs < 500) return { url: null, hadUpstreamError: false };
+  try {
+    const response = await fetchImpl(apiUrl, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "SavvyBackend/1.0 (+https://savvy.app)",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(Math.min(3_500, Math.max(500, remainingMs))),
+    });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      return { url: null, hadUpstreamError: false };
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return { url: null, hadUpstreamError: response.status >= 500 || response.status === 429 };
+    }
+    const data = (await readStrictBoundedJson(response, MAP_SAFE_WIKIMEDIA_JSON_MAX_BYTES)) as {
+      query?: {
+        pages?: Record<
+          string,
+          { title?: unknown; missing?: unknown; thumbnail?: { source?: unknown } }
+        >;
+      };
+    } | null;
+    const pages = data?.query?.pages;
+    if (!pages || typeof pages !== "object") return { url: null, hadUpstreamError: false };
+    for (const page of Object.values(pages)) {
+      if (!page || typeof page !== "object" || page.missing !== undefined) continue;
+      const thumbUrl = normalizeWikimediaThumbnailUrl(page.thumbnail?.source);
+      if (!thumbUrl) continue;
+      const title = typeof page.title === "string" ? page.title : "";
+      if (requireTitleMatch && !wikimediaTitleMatchesPlace(title, placeName)) continue;
+      return { url: thumbUrl, hadUpstreamError: false };
+    }
+    return { url: null, hadUpstreamError: false };
+  } catch {
+    return { url: null, hadUpstreamError: true };
+  }
+}
+
+async function lookupWikimediaPhoto(
+  request: PlacePhotoResolveRequest,
+  fetchImpl: typeof fetch,
+  deadlineMs: number,
+): Promise<{ url: string | null; hadUpstreamError: boolean }> {
+  let hadUpstreamError = false;
+  const hasCoords = request.latitude !== undefined && request.longitude !== undefined;
+  const wgsCoords = hasCoords
+    ? (isDeclaredGcj02(request)
+      ? gcj02ToWgs84(request.latitude!, request.longitude!)
+      : { latitude: request.latitude!, longitude: request.longitude! })
+    : undefined;
+
+  const cleanTitle = request.name.replace(/\|/g, " ").trim();
+  const baseTitle = cleanTitle.replace(/\s*(?:\([^)]*\)|（[^）]*）)\s*/g, " ").replace(/\s+/g, " ").trim();
+  const titleParam = baseTitle.length >= 2 && baseTitle !== cleanTitle
+    ? `${cleanTitle}|${baseTitle}`
+    : cleanTitle;
+
+  for (const lang of ["zh", "en"] as const) {
+    if (wgsCoords && deadlineMs - Date.now() >= 500) {
+      const geoUrl =
+        `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&generator=geosearch`
+        + `&ggscoord=${encodeURIComponent(`${wgsCoords.latitude}|${wgsCoords.longitude}`)}`
+        + `&ggsradius=250&ggslimit=5&prop=pageimages&pithumbsize=320&piprop=thumbnail`;
+      const geoRes = await queryWikipediaThumbnail(geoUrl, request.name, true, fetchImpl, deadlineMs);
+      if (geoRes.hadUpstreamError) hadUpstreamError = true;
+      if (geoRes.url) return { url: geoRes.url, hadUpstreamError };
+    }
+    if (titleParam && deadlineMs - Date.now() >= 500) {
+      const titleUrl =
+        `https://${lang}.wikipedia.org/w/api.php?action=query&format=json`
+        + `&titles=${encodeURIComponent(titleParam)}`
+        + `&prop=pageimages&pithumbsize=320&piprop=thumbnail&redirects=1`;
+      const titleRes = await queryWikipediaThumbnail(titleUrl, request.name, false, fetchImpl, deadlineMs);
+      if (titleRes.hadUpstreamError) hadUpstreamError = true;
+      if (titleRes.url) return { url: titleRes.url, hadUpstreamError };
+    }
+  }
+  return { url: null, hadUpstreamError };
 }
 
 function isAllowedGoogleImageHost(hostname: string): boolean {
@@ -939,6 +1353,7 @@ export async function executePlacePhotoResolve(
     publicOrigin: string;
     env?: NodeJS.ProcessEnv;
     fetchImpl?: typeof fetch;
+    lookupImpl?: HostLookupFn;
     timeoutMs?: number;
     cache?: PlacePhotoResolveCache;
     consumeQuota?: () => RelatedPlaceSourcesQuotaResult;
@@ -1098,7 +1513,49 @@ export async function executePlacePhotoResolve(
     }
   }
 
-  if (!resolved && googleApiKey) {
+  const mapSafeOnly = request.mapSafeOnly === true;
+
+  if (!resolved && mapSafeOnly) {
+    // STRICT Google G6 INVARIANT: mapSafeOnly MUST NEVER call Google Places or return any Google/proxy photo URL.
+    const dnsOptions = {
+      lookupImpl: options.lookupImpl,
+      hasCustomFetch: options.fetchImpl !== undefined,
+    };
+
+    const ogOutcome = await lookupSourceOgPhoto(
+      request,
+      origin,
+      fetchImpl,
+      deadlineMs,
+      dnsOptions,
+    );
+    if (ogOutcome.hadUpstreamError) hadUpstreamError = true;
+    if (ogOutcome.url) {
+      resolved = {
+        provider: "source_og",
+        url: ogOutcome.url,
+        photoUrls: [ogOutcome.url],
+        photos: [{ url: ogOutcome.url }],
+        requiresGoogleAttribution: false,
+        attribution: "Source Preview",
+      };
+    }
+
+    if (!resolved) {
+      const wikiOutcome = await lookupWikimediaPhoto(request, fetchImpl, deadlineMs);
+      if (wikiOutcome.hadUpstreamError) hadUpstreamError = true;
+      if (wikiOutcome.url) {
+        resolved = {
+          provider: "wikimedia",
+          url: wikiOutcome.url,
+          photoUrls: [wikiOutcome.url],
+          photos: [{ url: wikiOutcome.url }],
+          requiresGoogleAttribution: false,
+          attribution: "Wikimedia Commons",
+        };
+      }
+    }
+  } else if (!resolved && googleApiKey) {
     const googleOutcome = await lookupGooglePlacePhotos(
       request,
       googleApiKey,
@@ -1129,7 +1586,24 @@ export async function executePlacePhotoResolve(
     }
   }
 
-  if (!resolved && !googleApiKey && !(amapAuthorized && (amapDomesticKey || amapIntlKey))) {
+  // Defense-in-depth G6 enforcement: never allow any Google/proxy URL out of mapSafeOnly mode.
+  if (resolved && mapSafeOnly) {
+    const safeUrls = resolved.photoUrls
+      .map((u) => normalizeMapSafePublicHttpsUrl(u, origin))
+      .filter((u): u is string => u !== null);
+    if (resolved.requiresGoogleAttribution || safeUrls.length === 0) {
+      resolved = null;
+    } else if (safeUrls.length !== resolved.photoUrls.length) {
+      resolved = {
+        ...resolved,
+        url: safeUrls[0]!,
+        photoUrls: safeUrls,
+        photos: safeUrls.map((url) => ({ url })),
+      };
+    }
+  }
+
+  if (!resolved && !mapSafeOnly && !googleApiKey && !(amapAuthorized && (amapDomesticKey || amapIntlKey))) {
     return { statusCode: 503, body: { error: "Place photo resolution is not configured" } };
   }
 

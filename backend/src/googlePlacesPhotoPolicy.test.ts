@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -10,6 +10,7 @@ const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 function walkFiles(relativeDir: string, extensions: Set<string>): string[] {
   const abs = join(repoRoot, relativeDir);
+  if (!existsSync(abs)) return [];
   return readdirSync(abs, { recursive: true, encoding: "utf8" })
     .filter((name) => extensions.has(extname(name).toLowerCase()))
     .map((name) => join(relativeDir, name));
