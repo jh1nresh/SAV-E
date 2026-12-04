@@ -38,6 +38,10 @@ struct ParsedPlace {
     var dishes: [String]
     var priceRange: String?
     var googlePlaceId: String? = nil
+    var coordinateSystem: String? = nil
+    var locationProvider: String? = nil
+    var providerPlaceId: String? = nil
+    var providerMapUrl: String? = nil
 }
 
 private enum SaveTheme {
@@ -366,6 +370,10 @@ private struct PendingSharedPlace: Codable {
     var sourceURL: String?
     var sourceText: String?
     var savedAt: Date
+    var coordinateSystem: String? = nil
+    var locationProvider: String? = nil
+    var providerPlaceId: String? = nil
+    var providerMapUrl: String? = nil
 }
 
 private struct ShareMetadata {
@@ -1565,7 +1573,11 @@ struct ShareExtensionView: View {
                         address: candidate.address, category: candidate.category,
                         latitude: candidate.latitude!, longitude: candidate.longitude!,
                         dishes: [], sourceURL: sourceURL,
-                        sourceText: socialCaption.isEmpty ? nil : socialCaption, savedAt: Date())
+                        sourceText: socialCaption.isEmpty ? nil : socialCaption, savedAt: Date(),
+                        coordinateSystem: candidate.coordinateSystem,
+                        locationProvider: candidate.locationProvider,
+                        providerPlaceId: candidate.providerPlaceId,
+                        providerMapUrl: candidate.providerMapUrl)
                     guard let url = appGroupFileURL(named: SAVEProductionConfig.pendingPlacesFileName),
                           appendPendingItems([place], to: url, as: PendingSharedPlace.self) else {
                         throw CocoaError(.fileWriteUnknown)
@@ -3794,6 +3806,9 @@ struct ShareExtensionView: View {
             return
         }
 
+        let chinaFallbackMatch: SharedMapLinkMatch? = place.coordinateSystem == nil
+            ? SharedChinaMapLinkParser.match(from: sharedURL.isEmpty ? sharedText : sharedURL)
+            : nil
         let pendingPlace = PendingSharedPlace(
             ownerSubject: shareOwnerSubject,
             googlePlaceId: place.googlePlaceId,
@@ -3806,7 +3821,11 @@ struct ShareExtensionView: View {
             priceRange: place.priceRange,
             sourceURL: sharedURL.isEmpty ? nil : sharedURL,
             sourceText: sharedText.isEmpty ? nil : sharedText,
-            savedAt: Date()
+            savedAt: Date(),
+            coordinateSystem: place.coordinateSystem ?? chinaFallbackMatch?.coordinateSystem.rawValue,
+            locationProvider: place.locationProvider ?? chinaFallbackMatch?.provider.rawValue,
+            providerPlaceId: place.providerPlaceId ?? (chinaFallbackMatch?.id.isEmpty == false ? chinaFallbackMatch?.id : nil),
+            providerMapUrl: place.providerMapUrl ?? (chinaFallbackMatch != nil && !sharedURL.isEmpty ? sharedURL : nil)
         )
 
         guard let fileURL = appGroupFileURL(named: SAVEProductionConfig.pendingPlacesFileName) else {

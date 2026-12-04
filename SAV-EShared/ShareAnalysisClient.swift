@@ -172,6 +172,10 @@ struct ShareAnalysisCandidate: Decodable, Sendable {
     var evidence: [String]
     var confidence: Double
     var missingInfo: [String]
+    var coordinateSystem: String? = nil
+    var locationProvider: String? = nil
+    var providerPlaceId: String? = nil
+    var providerMapUrl: String? = nil
 
     var isVerified: Bool {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

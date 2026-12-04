@@ -367,18 +367,12 @@ final class AccountSessionGate: ObservableObject {
               sessionOrigin == .restored,
               let storedAccountRef,
               AccountGatePolicy.isValidAccountRef(storedAccountRef),
-              Self.isOfflineOrTimeoutError(error) else {
+              Self.isOfflineOrTimeoutError(error),
+              let normalizedUserId = currentUserId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !normalizedUserId.isEmpty,
+              let confirmedOwner = verifiedOwnerStore.confirmedOwner(),
+              confirmedOwner == normalizedUserId else {
             return false
-        }
-        if let normalizedUserId = currentUserId?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !normalizedUserId.isEmpty {
-            if let confirmedOwner = verifiedOwnerStore.confirmedOwner() {
-                return confirmedOwner == normalizedUserId
-            }
-            if let unverifiedOwner = verifiedOwnerStore.unverifiedInteractiveOwner(),
-               unverifiedOwner == normalizedUserId {
-                return false
-            }
         }
         return true
     }

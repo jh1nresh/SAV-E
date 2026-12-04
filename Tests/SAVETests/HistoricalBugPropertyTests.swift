@@ -1035,5 +1035,111 @@ final class HistoricalBugPropertyTests: XCTestCase {
             XCTAssertFalse(url?.absoluteString.contains(secretNote) == true, "trial \(trial): private note leaked into URL")
         }
     }
+
+    // MARK: - Pillar 4 Suite 8: INV-12A Share Extension PendingSharedPlace China Datum Round-Trip & Legacy Decode
+
+    func testPendingSharedPlacePreservesChinaDatumAndDecodesLegacyJSON() throws {
+        let wgsShanghai = (lat: 31.2304, lon: 121.4737)
+        let gcjShanghai = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: wgsShanghai.lat, longitude: wgsShanghai.lon)
+        let bdShanghai = ChinaCoordinateTransform.gcj02ToBD09(latitude: gcjShanghai.latitude, longitude: gcjShanghai.longitude)
+
+        // 1. AMap GCJ-02 PendingSharedPlace round-trips through JSON & Place.from(_:) with zero ~500m MapKit double shift.
+        let pendingAmap = PendingSharedPlace(
+            ownerSubject: "did:privy:cn-user",
+            googlePlaceId: nil,
+            name: "Peet's Coffee 上海東湖路店",
+            address: "上海市徐匯區東湖路9號",
+            category: "cafe",
+            latitude: gcjShanghai.latitude,
+            longitude: gcjShanghai.longitude,
+            dishes: ["Flat White"],
+            priceRange: "¥45",
+            sourceURL: "https://uri.amap.com/marker?position=\(gcjShanghai.longitude),\(gcjShanghai.latitude)",
+            sourceText: nil,
+            savedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            coordinateSystem: "GCJ-02",
+            locationProvider: "amap",
+            providerPlaceId: "B0FFAMAP01",
+            providerMapUrl: "https://uri.amap.com/marker?position=\(gcjShanghai.longitude),\(gcjShanghai.latitude)"
+        )
+        let encodedAmap = try JSONEncoder().encode(pendingAmap)
+        let decodedAmap = try JSONDecoder().decode(PendingSharedPlace.self, from: encodedAmap)
+        let importedAmap = Place.from(decodedAmap)
+
+        XCTAssertEqual(importedAmap.coordinateSystem, .gcj02)
+        XCTAssertEqual(importedAmap.locationProvider, .amap)
+        XCTAssertEqual(importedAmap.providerPlaceId, "B0FFAMAP01")
+        XCTAssertEqual(importedAmap.providerMapUrl, pendingAmap.providerMapUrl)
+        XCTAssertTrue(importedAmap.isMapKitMappable)
+        // MapKit coordinate in Mainland China MUST stay at GCJ-02 (no double WGS84->GCJ02 shift!).
+        XCTAssertEqual(importedAmap.mapKitCoordinate.latitude, gcjShanghai.latitude, accuracy: 1e-6)
+        XCTAssertEqual(importedAmap.mapKitCoordinate.longitude, gcjShanghai.longitude, accuracy: 1e-6)
+        // And WGS-84 projection matches the true WGS-84 coordinate AND deduplicates against an existing WGS-84 place!
+        XCTAssertEqual(importedAmap.wgs84Coordinate.latitude, wgsShanghai.lat, accuracy: 1e-5)
+        XCTAssertEqual(importedAmap.wgs84Coordinate.longitude, wgsShanghai.lon, accuracy: 1e-5)
+        let existingWGS = makePlace(
+            name: "Peet's Coffee 上海東湖路店",
+            address: "上海市徐匯區東湖路9號",
+            latitude: wgsShanghai.lat,
+            longitude: wgsShanghai.lon,
+            coordinateSystem: .wgs84
+        )
+        XCTAssertTrue(existingWGS.matches(importedAmap), "INV-12A: GCJ-02 Share Extension import must dedup against WGS-84 saved place")
+        XCTAssertEqual(Place.consolidated([existingWGS, importedAmap]).count, 1)
+
+        // 2. Baidu BD-09 PendingSharedPlace round-trips cleanly.
+        let pendingBaidu = PendingSharedPlace(
+            ownerSubject: "did:privy:cn-user",
+            googlePlaceId: nil,
+            name: "Manner Coffee",
+            address: "上海市靜安區南陽路205號",
+            category: "cafe",
+            latitude: bdShanghai.latitude,
+            longitude: bdShanghai.longitude,
+            dishes: [],
+            priceRange: nil,
+            sourceURL: "https://map.baidu.com/poi/bd123",
+            sourceText: nil,
+            savedAt: Date(timeIntervalSince1970: 1_700_000_100),
+            coordinateSystem: "BD-09",
+            locationProvider: "baidu",
+            providerPlaceId: "bd123",
+            providerMapUrl: "https://map.baidu.com/poi/bd123"
+        )
+        let importedBaidu = Place.from(try JSONDecoder().decode(PendingSharedPlace.self, from: try JSONEncoder().encode(pendingBaidu)))
+        XCTAssertEqual(importedBaidu.coordinateSystem, .bd09)
+        XCTAssertEqual(importedBaidu.locationProvider, .baidu)
+        XCTAssertEqual(importedBaidu.providerPlaceId, "bd123")
+        XCTAssertTrue(importedBaidu.isMapKitMappable)
+        XCTAssertEqual(importedBaidu.mapKitCoordinate.latitude, gcjShanghai.latitude, accuracy: 1e-4)
+        XCTAssertEqual(importedBaidu.mapKitCoordinate.longitude, gcjShanghai.longitude, accuracy: 1e-4)
+
+        // 3. Backward compatibility: legacy on-disk pending-places.json WITHOUT the 4 new fields still decodes cleanly!
+        let legacyJSON = """
+        {
+          "ownerSubject": "did:privy:legacy",
+          "googlePlaceId": "ChIJLegacy123",
+          "name": "Simple Kaffa",
+          "address": "100台北市中正區忠孝東路二段27號",
+          "category": "cafe",
+          "latitude": 25.0439,
+          "longitude": 121.5296,
+          "dishes": ["Geisha"],
+          "priceRange": "$$",
+          "sourceURL": "https://www.instagram.com/p/legacy/",
+          "sourceText": null,
+          "savedAt": 720000000
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(PendingSharedPlace.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decodedLegacy.coordinateSystem)
+        XCTAssertNil(decodedLegacy.locationProvider)
+        XCTAssertNil(decodedLegacy.providerPlaceId)
+        XCTAssertNil(decodedLegacy.providerMapUrl)
+        let legacyPlace = Place.from(decodedLegacy)
+        XCTAssertEqual(legacyPlace.resolvedCoordinateSystem, .wgs84)
+        XCTAssertEqual(legacyPlace.googlePlaceId, "ChIJLegacy123")
+        XCTAssertTrue(legacyPlace.isMapKitMappable)
+    }
 }
 #endif

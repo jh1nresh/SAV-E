@@ -460,6 +460,55 @@ final class AccountSessionGateTests: XCTestCase {
         XCTAssertEqual(onlineRecoveryGate.state, .verified(sessionGeneration: 51))
         XCTAssertFalse(ownerStore.isOfflineEligibilityRevoked())
     }
+
+    func testRestoredOfflineFailsClosedWhenConfirmedOwnerMissingOrUserIdOmitted() async {
+        // INV-02: Missing confirmedOwner on a restored offline launch must NEVER fall through to `.verified`.
+        let unconfirmedGate = AccountSessionGate(
+            statusProvider: StubAccountStatusProvider(error: URLError(.notConnectedToInternet)),
+            referenceStore: InMemoryAccountReferenceStore(value: firstRef),
+            verifiedOwnerStore: InMemoryAccountVerifiedOwnerStore(confirmed: nil, unverifiedInteractive: nil)
+        )
+        await unconfirmedGate.verify(
+            sessionGeneration: 60,
+            sessionOrigin: .restored,
+            reviewerDemo: false,
+            currentUserId: "did:privy:unconfirmed-user"
+        )
+        XCTAssertEqual(unconfirmedGate.state, .unavailable)
+
+        // INV-02: Different unverifiedInteractiveOwner with nil confirmedOwner must still fail closed.
+        let mismatchedUnverifiedGate = AccountSessionGate(
+            statusProvider: StubAccountStatusProvider(error: URLError(.notConnectedToInternet)),
+            referenceStore: InMemoryAccountReferenceStore(value: firstRef),
+            verifiedOwnerStore: InMemoryAccountVerifiedOwnerStore(
+                confirmed: nil,
+                unverifiedInteractive: "did:privy:user-a"
+            )
+        )
+        await mismatchedUnverifiedGate.verify(
+            sessionGeneration: 61,
+            sessionOrigin: .restored,
+            reviewerDemo: false,
+            currentUserId: "did:privy:user-b"
+        )
+        XCTAssertEqual(mismatchedUnverifiedGate.state, .unavailable)
+
+        // INV-02: Omitted / blank currentUserId must fail closed even when a confirmedOwner exists.
+        for omittedUserId in [nil, "", "   "] as [String?] {
+            let omittedGate = AccountSessionGate(
+                statusProvider: StubAccountStatusProvider(error: URLError(.notConnectedToInternet)),
+                referenceStore: InMemoryAccountReferenceStore(value: firstRef),
+                verifiedOwnerStore: InMemoryAccountVerifiedOwnerStore(confirmed: "did:privy:user-a")
+            )
+            await omittedGate.verify(
+                sessionGeneration: 62,
+                sessionOrigin: .restored,
+                reviewerDemo: false,
+                currentUserId: omittedUserId
+            )
+            XCTAssertEqual(omittedGate.state, .unavailable, "Omitted/blank userId must not enter offline vault")
+        }
+    }
 }
 
 private final class StubAccountStatusProvider: AccountStatusProviding {
