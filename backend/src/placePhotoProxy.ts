@@ -434,13 +434,14 @@ function googleCandidateDistanceMeters(
   request: PlacePhotoResolveRequest,
   candidateLat: number,
   candidateLng: number,
+  candidateDatum: "google_ambiguous" | "wgs84" = "google_ambiguous",
 ): number {
   const reqLat = request.latitude!;
   const reqLng = request.longitude!;
   if (isDeclaredGcj02(request)) {
     const wgs = gcj02ToWgs84(reqLat, reqLng);
     const wgsDist = haversineDistanceMeters(wgs.latitude, wgs.longitude, candidateLat, candidateLng);
-    if (isInsideMainlandChinaCoords(candidateLat, candidateLng)) {
+    if (candidateDatum === "google_ambiguous" && isInsideMainlandChinaCoords(candidateLat, candidateLng)) {
       // Google Places returns GCJ-02 for many Mainland China POIs and WGS-84 for others.
       // Compare both common datums so an exact Mainland GCJ-02 match is never rejected by the ~480m shift.
       const gcjDist = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
@@ -450,13 +451,18 @@ function googleCandidateDistanceMeters(
   }
   const rawDistance = haversineDistanceMeters(reqLat, reqLng, candidateLat, candidateLng);
   if (isInsideMainlandChinaCoords(reqLat, reqLng)) {
+    const reqWgs = gcj02ToWgs84(reqLat, reqLng);
+    const reqConvertedDist = haversineDistanceMeters(reqWgs.latitude, reqWgs.longitude, candidateLat, candidateLng);
+    if (candidateDatum === "wgs84") {
+      // Candidate is already known to be WGS-84 (e.g. AMap match normalized in pickAmapPhotos).
+      // Only allow GCJ-02->WGS-84 conversion on an unlabelled request; never shift a known WGS-84 candidate.
+      return isDeclaredWgs84(request) ? rawDistance : Math.min(rawDistance, reqConvertedDist);
+    }
     // Inside Mainland China, either an unlabelled request or a Google Places candidate may be in GCJ-02.
     // Normalize across both datums so exact WGS-84 <-> GCJ-02 pairs match within 300m while distant branches fail.
-    const reqWgs = gcj02ToWgs84(reqLat, reqLng);
     const candWgs = isInsideMainlandChinaCoords(candidateLat, candidateLng)
       ? gcj02ToWgs84(candidateLat, candidateLng)
       : { latitude: candidateLat, longitude: candidateLng };
-    const reqConvertedDist = haversineDistanceMeters(reqWgs.latitude, reqWgs.longitude, candidateLat, candidateLng);
     const candConvertedDist = haversineDistanceMeters(reqLat, reqLng, candWgs.latitude, candWgs.longitude);
     return isDeclaredWgs84(request)
       ? Math.min(rawDistance, candConvertedDist)
@@ -1007,6 +1013,7 @@ export async function executePlacePhotoResolve(
           request,
           matchWgs.latitude,
           matchWgs.longitude,
+          "wgs84",
         );
         if (distance <= PLACE_PHOTO_CANDIDATE_MAX_DISTANCE_METERS && (!best || distance < best.distance)) {
           best = { photoUrls: match.photoUrls, distance };

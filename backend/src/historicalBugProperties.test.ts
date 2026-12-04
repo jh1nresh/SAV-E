@@ -817,6 +817,43 @@ test("property: INV-04 (Google Mainland GCJ-02/WGS-84 photo parity), INV-05 (cro
     }
   }
 
+  // Known-datum AMap regression (PRRT_kwDOTYZUp86_lHPT): an explicit WGS84 Shanghai request MUST reject
+  // a known WGS84 international AMap candidate ~480m away (never treat a known WGS84 AMap match as GCJ-02).
+  const amapShiftedReject = await executePlacePhotoResolve(
+    {
+      name: "大壺春",
+      latitude: shanghaiWgs.lat,
+      longitude: shanghaiWgs.lng,
+      coordinateSystem: "WGS84",
+      locationProvider: "amap",
+    },
+    {
+      publicOrigin: "https://api.example",
+      env: {
+        AMAP_USAGE_AUTHORIZED: "true",
+        AMAP_INTERNATIONAL_WEB_SERVICE_KEY: "intl-key",
+      },
+      fetchImpl: async () =>
+        Response.json({
+          status: "1",
+          pois: [
+            {
+              id: "B00155SHIFTED",
+              name: "大壺春（另一家分店）",
+              address: "上海市",
+              location: `${shanghaiGcj.longitude},${shanghaiGcj.latitude}`,
+              photos: [{ url: "https://store.is.autonavi.com/showpic/shifted_wrong_branch" }],
+            },
+          ],
+        }),
+    },
+  );
+  assert.equal(
+    amapShiftedReject.statusCode,
+    404,
+    "explicit WGS84 request must reject a known WGS84 international AMap branch ~480m away",
+  );
+
   // INV-05: Cross-datum Mainland China consolidation across 200 random Mainland venues:
   // WGS84 and GCJ-02 representations of the exact same venue MUST consolidate into 1 canonical place,
   // while two distinct venues with identical raw numbers (~480m apart across datums) MUST stay separate.
