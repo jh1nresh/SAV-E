@@ -16,6 +16,7 @@ import {
   isMainlandChinaAssistantQuery,
   normalizeAssistantQueryRequest,
   resolveAssistantGeminiModel,
+  resolveAssistantGeminiModels,
   resolveAssistantGroundingConfig,
   sanitizeAssistantModelOutput,
   type AssistantPlaceInput,
@@ -161,6 +162,18 @@ test("resolveAssistantGeminiModel prefers first SAVE_GEMINI_PROXY_MODELS entry a
   assert.equal(resolveAssistantGeminiModel({ SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash" }), "gemini-3.5-flash");
   assert.equal(resolveAssistantGeminiModel({}), "gemini-2.5-flash");
   assert.equal(resolveAssistantGeminiModel({ SAVE_GEMINI_PROXY_MODELS: " , " }), "gemini-2.5-flash");
+  assert.deepEqual(
+    resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "gemini-1.5-flash,gemini-3.5-flash,gemini-3.5-flash" }),
+    ["gemini-3.5-flash", "gemini-2.5-flash"],
+  );
+  assert.deepEqual(
+    resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "gemini-1.5-pro,gemini-1.5-flash-8b" }),
+    ["gemini-2.5-flash"],
+  );
+  assert.deepEqual(
+    resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "m1,m2,m3,m4,m5" }),
+    ["m1", "m2", "m3", "gemini-2.5-flash"],
+  );
 });
 
 test("executeAssistantQuery uses Gemini response, strips hallucinated IDs, and returns grounded taxiCard + detectedUrl", async () => {
@@ -740,5 +753,171 @@ test("property: extractGroundingPlacesFromGeminiResponse strictly enforces Googl
         assert.match(item.placeId, /^[A-Za-z0-9_-]{1,180}$/);
       }
     }
+  }
+});
+
+test("executeAssistantQuery falls back to gemini-2.5-flash with grounding on 404/429 and emits metadata-only warnings", async () => {
+  const warnings: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args);
+  };
+  try {
+    const requestedUrls: string[] = [];
+    const requestedBodies: Array<Record<string, unknown>> = [];
+    const telemetry: Array<{ model: string; outcome: string }> = [];
+
+    const secretKey = "SUPER_SECRET_GEMINI_KEY_999";
+    const secretQuery = "台北大安區現在還開的拉麵店 PRIVATE_QUERY_TOKEN";
+
+    const res = await executeAssistantQuery(
+      {
+        query: secretQuery,
+        locale: "zh-Hant",
+        city: "台北",
+        supportsGroundingSources: true,
+        places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+      },
+      {
+        env: {
+          GEMINI_API_KEY: secretKey,
+          SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash",
+        },
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          requestedUrls.push(url);
+          requestedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+          if (url.includes("models/gemini-3.5-flash:generateContent")) {
+            return Response.json(
+              {
+                error: {
+                  code: 404,
+                  status: "NOT_FOUND",
+                  message: `models/gemini-3.5-flash is not found for ${secretQuery} with ${secretKey}`,
+                },
+              },
+              { status: 404 },
+            );
+          }
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { thought: true, text: "Internal thinking about ramen places in Da'an." },
+                    {
+                      text: JSON.stringify({
+                        answer: "推薦勝王拉麵，位於台北中山區，另外幫你附上大安區營業中的拉麵。",
+                        matchedPlaceIds: ["tw-1"],
+                        taxiCard: null,
+                      }),
+                    },
+                  ],
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    {
+                      maps: {
+                        title: "勝王拉麵",
+                        uri: "https://maps.google.com/?cid=888",
+                        placeId: "places/ChIJ_shengwang",
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+        onTelemetry: (event) => {
+          telemetry.push({ model: event.model, outcome: event.outcome });
+        },
+      },
+    );
+
+    assert.equal(res.statusCode, 200);
+    if (res.statusCode === 200) {
+      assert.equal(res.body.mode, "gemini");
+      assert.equal(res.body.model, "gemini-2.5-flash");
+      assert.deepEqual(res.body.matchedPlaceIds, ["tw-1"]);
+      assert.deepEqual(res.body.groundingPlaces, [
+        { title: "勝王拉麵", uri: "https://maps.google.com/?cid=888", placeId: "ChIJ_shengwang" },
+      ]);
+    }
+    assert.equal(requestedUrls.length, 2);
+    assert.match(requestedUrls[0] ?? "", /models\/gemini-3\.5-flash:generateContent/);
+    assert.match(requestedUrls[1] ?? "", /models\/gemini-2\.5-flash:generateContent/);
+    // Google Maps grounding MUST remain enabled when falling back from a 404 model to gemini-2.5-flash.
+    assert.deepEqual(requestedBodies[0]?.tools, [{ googleMaps: {} }]);
+    assert.deepEqual(requestedBodies[1]?.tools, [{ googleMaps: {} }]);
+    assert.deepEqual(telemetry, [{ model: "gemini-2.5-flash", outcome: "success" }]);
+
+    // Verify metadata-only warning log with zero leakage of secrets, query text, or raw error message.
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.[0], "[assistant] gemini_upstream_error");
+    assert.deepEqual(warnings[0]?.[1], {
+      model: "gemini-3.5-flash",
+      status: 404,
+      grounding: true,
+      errorCode: "NOT_FOUND",
+    });
+    const serializedWarnings = JSON.stringify(warnings);
+    assert.ok(!serializedWarnings.includes(secretKey), "warnings must never log API keys");
+    assert.ok(!serializedWarnings.includes("PRIVATE_QUERY_TOKEN"), "warnings must never log query text");
+
+    // Non-grounding Mainland China query also falls back on 429 from configured model to gemini-2.5-flash.
+    warnings.length = 0;
+    const cnRes = await executeAssistantQuery(
+      {
+        query: "上海推薦本幫菜",
+        locale: "zh-Hant",
+        city: "上海",
+        places: [{ id: "cn-1", name: "蘭心餐廳", city: "上海", status: "want_to_go" }],
+      },
+      {
+        env: {
+          GEMINI_API_KEY: secretKey,
+          SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash",
+        },
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.includes("models/gemini-3.5-flash:generateContent")) {
+            return Response.json(
+              { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota exceeded" } },
+              { status: 429 },
+            );
+          }
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: JSON.stringify({ answer: "推薦蘭心餐廳。", matchedPlaceIds: ["cn-1"], taxiCard: null }) },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      },
+    );
+    assert.equal(cnRes.statusCode, 200);
+    if (cnRes.statusCode === 200) {
+      assert.equal(cnRes.body.mode, "gemini");
+      assert.equal(cnRes.body.model, "gemini-2.5-flash");
+      assert.deepEqual(cnRes.body.matchedPlaceIds, ["cn-1"]);
+    }
+    assert.equal(warnings.length, 1);
+    assert.deepEqual(warnings[0], [
+      "[assistant] gemini_upstream_error",
+      {
+        model: "gemini-3.5-flash",
+        status: 429,
+        grounding: false,
+        errorCode: "RESOURCE_EXHAUSTED",
+      },
+    ]);
+  } finally {
+    console.warn = origWarn;
   }
 });
