@@ -1333,7 +1333,6 @@ final class MapViewModel: ObservableObject {
     private func localConfirmedPlaces(markCollectionReady: Bool = false) -> [Place] {
         do {
             let confirmed = try saveLocalVaultService.confirmedPlaces(
-                limit: 500,
                 belongingTo: authService.currentUserId
             )
             if markCollectionReady { savedCollectionLoaded = true }
