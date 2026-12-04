@@ -162,11 +162,8 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(map.contains("places = mergeRemotePlaces(remotePlaces, withLocalPlaces: localConfirmedPlaces())"))
 
         let clip = try source(at: "SAV-EClip/ClipContentView.swift")
-        let imessage = try source(at: "SAV-EiMessage/MessagesViewController.swift")
         XCTAssertFalse(clip.contains("savePlace("))
-        XCTAssertFalse(imessage.contains("savePlace("))
         XCTAssertFalse(clip.contains("assertNewSavedPlaceAllowed"))
-        XCTAssertFalse(imessage.contains("assertNewSavedPlaceAllowed"))
     }
 
     func testFreeCapE4ScreenshotFixturesStayOnDebugLaunchArgs() throws {
@@ -4921,107 +4918,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         )
     }
 
-    /// D3 / P1 4344606407: iMessage cannot link SAV-EShared; keep the same owner rule.
-    func testIMessageVaultReadFiltersByCachedOwnerBeforeLimit() throws {
-        let reader = try source(at: "SAV-EiMessage/MessagesVaultReader.swift")
-        XCTAssertTrue(reader.contains("let ownerSubject: String?"))
-        XCTAssertTrue(reader.contains("cachedOwnerKey = \"save.cachedActiveOwnerSubject\""))
-        XCTAssertTrue(reader.contains("belongsToActiveAccount($0.ownerSubject, currentUserId: currentOwner)"))
-        XCTAssertTrue(reader.contains("return ownerSubject == currentUserId"))
-        XCTAssertTrue(reader.contains("return ownerSubject == nil"))
-        let filterRange = try XCTUnwrap(reader.range(of: "belongsToActiveAccount($0.ownerSubject, currentUserId: currentOwner)"))
-        let limitRange = try XCTUnwrap(reader.range(of: ".prefix(limit)"))
-        XCTAssertLessThan(
-            filterRange.lowerBound,
-            limitRange.lowerBound,
-            "owner filter must run before prefix so B is not truncated by A's newer stamps"
-        )
-        let policy = try source(at: "SAV-EShared/SAVEProAccessPolicy.swift")
-        XCTAssertTrue(policy.contains("cachedOwnerKey = \"save.cachedActiveOwnerSubject\""))
-        XCTAssertTrue(policy.contains("func syncActiveOwner"))
-        let auth = try source(at: "SAV-E/Services/PrivyAuthService.swift")
-        XCTAssertTrue(auth.contains("SavePlaceLimitHandoff.syncActiveOwner(userId)"))
-        XCTAssertTrue(auth.contains("SavePlaceLimitHandoff.syncActiveOwner(nil)"))
-    }
-
-    /// P1 4365848914: owner captured before the coordinated read must be revalidated.
-    func testIMessageReaderDiscardsStaleOwnerAfterCoordinatedRead() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("save-memory-records.json")
-        let aID = UUID()
-        let bID = UUID()
-        let rows: [[String: Any]] = [
-            [
-                "id": aID.uuidString,
-                "state": "confirmed_place",
-                "title": "A Private Cafe",
-                "latitude": 25.0,
-                "longitude": 121.0,
-                "ownerSubject": "account-a",
-            ],
-            [
-                "id": bID.uuidString,
-                "state": "confirmed_place",
-                "title": "B Public Park",
-                "latitude": 25.1,
-                "longitude": 121.1,
-                "ownerSubject": "account-b",
-            ],
-        ]
-        try JSONSerialization.data(withJSONObject: rows).write(to: url, options: .atomic)
-
-        let stableA = MessagesVaultReader.confirmedPlaces(
-            vaultURL: url,
-            currentOwner: "account-a",
-            ownerProvider: { "account-a" }
-        )
-        XCTAssertEqual(stableA.map(\.id), [aID])
-
-        let switched = MessagesVaultReader.confirmedPlaces(
-            vaultURL: url,
-            currentOwner: "account-a",
-            ownerProvider: { "account-b" }
-        )
-        XCTAssertFalse(
-            switched.contains { $0.id == aID },
-            "A's private Map Stamps must not return after the owner switches to B"
-        )
-        XCTAssertEqual(switched.map(\.id), [bID])
-
-        var ownerReads = 0
-        let discarded = MessagesVaultReader.confirmedPlaces(
-            vaultURL: url,
-            currentOwner: "account-a",
-            ownerProvider: {
-                ownerReads += 1
-                return ownerReads == 1 ? "account-b" : "account-c"
-            }
-        )
-        XCTAssertTrue(discarded.isEmpty, "a second owner mismatch must discard rather than return A")
-        XCTAssertFalse(discarded.contains { $0.id == aID })
-
-        let reader = try source(at: "SAV-EiMessage/MessagesVaultReader.swift")
-        XCTAssertTrue(reader.contains("ownerProvider"))
-        XCTAssertTrue(reader.contains("cachedActiveOwner()"))
-        XCTAssertTrue(reader.contains("ownerProvider: cachedActiveOwner"))
-        let picker = try source(at: "SAV-EiMessage/MessagesViewController.swift")
-        XCTAssertTrue(picker.contains("MessagesVaultReader.confirmedPlaceRead()"))
-        XCTAssertTrue(
-            picker.contains("try MessagesVaultReader.revalidate(\n                    expectedOwner: read.owner,\n                    currentOwner: MessagesVaultReader.cachedActiveOwner()"),
-            "presentPicker must not render a snapshot whose owner no longer matches"
-        )
-        XCTAssertTrue(
-            picker.contains("insertCard(for: place, owner: owner)"),
-            "picker rows stay bound to the owner captured at read time"
-        )
-        XCTAssertTrue(
-            picker.contains("try MessagesVaultReader.revalidate(\n                    expectedOwner: owner,\n                    currentOwner: MessagesVaultReader.cachedActiveOwner()"),
-            "tap and insert must revalidate the owner after the render-time guard"
-        )
-    }
-
     func testActiveOwnerResolverUsesCacheWhileUnresolvedAndFailsClosedWithoutOne() throws {
         let cached = try SaveActiveOwnerResolver.resolve(
             liveOwner: nil,
@@ -5065,8 +4961,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         )
         XCTAssertThrowsError(try cached.revalidate(currentOwner: "did:privy:b", currentGeneration: 3))
         XCTAssertThrowsError(try live.revalidate(currentOwner: "did:privy:b", currentGeneration: 3))
-        XCTAssertNoThrow(try MessagesVaultReader.revalidate(expectedOwner: "did:privy:a", currentOwner: "did:privy:a"))
-        XCTAssertThrowsError(try MessagesVaultReader.revalidate(expectedOwner: "did:privy:a", currentOwner: "did:privy:b"))
         let policy = try source(at: "SAV-EShared/SAVEProAccessPolicy.swift")
         XCTAssertTrue(
             policy.contains("return SaveActiveOwnerSnapshot(ownerSubject: cached, generation: nil)"),
@@ -7564,14 +7458,12 @@ final class SAVEProductionConfigTests: XCTestCase {
     func testAppleFacingDisplayNamesUseSavvyWithoutChangingIdentifiers() throws {
         let mainInfo = try plistTemplate(at: "SAV-E/Info.plist")
         let shareInfo = try plistTemplate(at: "SAV-EShareExtension/Info.plist")
-        let messageInfo = try plistTemplate(at: "SAV-EiMessage/Info.plist")
         let projectSpec = try source(at: "project.yml")
         let brandHeader = try source(at: "Prototypes/AtlasPostcard/Legacy/Sources/Components.swift")
         let storeKit = try source(at: "SAV-E/Resources/SAVEPro.storekit")
 
         XCTAssertEqual(mainInfo["CFBundleDisplayName"] as? String, "Savvy")
         XCTAssertEqual(shareInfo["CFBundleDisplayName"] as? String, "Savvy")
-        XCTAssertEqual(messageInfo["CFBundleDisplayName"] as? String, "Savvy")
         XCTAssertTrue(projectSpec.contains("INFOPLIST_KEY_CFBundleDisplayName: Savvy"))
         XCTAssertTrue(brandHeader.contains("Text(\"Savvy\")"))
         XCTAssertTrue(storeKit.contains("Savvy Pro Annual"))

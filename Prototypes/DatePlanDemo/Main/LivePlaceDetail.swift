@@ -746,7 +746,8 @@ struct LiveCreatorCatalog: Decodable {
     let entries: [Entry]
 
     static let shared: Self = {
-        guard let file = Bundle.main.url(forResource: "CreatorPlaceSources", withExtension: "json", subdirectory: "PocketCity"),
+        guard let file = Bundle.main.url(forResource: "CreatorPlaceSources", withExtension: "json")
+                ?? Bundle.main.url(forResource: "CreatorPlaceSources", withExtension: "json", subdirectory: "PocketCity"),
               let data = try? Data(contentsOf: file), data.count <= 2_000_000,
               let value = try? JSONDecoder().decode(Self.self, from: data), value.valid else {
             return Self(schemaVersion: 1, scope: "local_creator_preview", creator: "zeke_6973", entries: [])

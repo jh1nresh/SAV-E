@@ -1,6 +1,10 @@
 #if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW
 import Foundation
 
+enum PocketCityPresentation: Equatable {
+    enum Weather: String, CaseIterable { case day, cloudy, drizzle, rain }
+}
+
 actor PocketCityForecast {
     static let shared = PocketCityForecast()
 

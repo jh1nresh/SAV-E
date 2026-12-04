@@ -1127,10 +1127,10 @@ struct LiveBundledBusinessPhoto: Decodable, Equatable {
     }
     var fileURL: URL? {
         guard file.range(of: #"^[A-Za-z0-9_-]+\.jpg$"#, options: .regularExpression) != nil else { return nil }
-        return Bundle.main.url(forResource: file, withExtension: nil, subdirectory: "PocketCity/assets/place-photos")
+        return Bundle.main.url(forResource: file, withExtension: nil, subdirectory: "BundledVenuePhotos")
     }
     static let catalog: [Self] = {
-        guard let url = Bundle.main.url(forResource: "place-photo-data", withExtension: "js", subdirectory: "PocketCity"),
+        guard let url = Bundle.main.url(forResource: "place-photo-data", withExtension: "js", subdirectory: "BundledVenuePhotos"),
               let module = try? String(contentsOf: url, encoding: .utf8) else { return [] }
         return decode(module)
     }()
