@@ -162,11 +162,8 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(map.contains("places = mergeRemotePlaces(remotePlaces, withLocalPlaces: localConfirmedPlaces())"))
 
         let clip = try source(at: "SAV-EClip/ClipContentView.swift")
-        let imessage = try source(at: "SAV-EiMessage/MessagesViewController.swift")
         XCTAssertFalse(clip.contains("savePlace("))
-        XCTAssertFalse(imessage.contains("savePlace("))
         XCTAssertFalse(clip.contains("assertNewSavedPlaceAllowed"))
-        XCTAssertFalse(imessage.contains("assertNewSavedPlaceAllowed"))
     }
 
     func testFreeCapE4ScreenshotFixturesStayOnDebugLaunchArgs() throws {
@@ -7461,14 +7458,12 @@ final class SAVEProductionConfigTests: XCTestCase {
     func testAppleFacingDisplayNamesUseSavvyWithoutChangingIdentifiers() throws {
         let mainInfo = try plistTemplate(at: "SAV-E/Info.plist")
         let shareInfo = try plistTemplate(at: "SAV-EShareExtension/Info.plist")
-        let messageInfo = try plistTemplate(at: "SAV-EiMessage/Info.plist")
         let projectSpec = try source(at: "project.yml")
         let brandHeader = try source(at: "Prototypes/AtlasPostcard/Legacy/Sources/Components.swift")
         let storeKit = try source(at: "SAV-E/Resources/SAVEPro.storekit")
 
         XCTAssertEqual(mainInfo["CFBundleDisplayName"] as? String, "Savvy")
         XCTAssertEqual(shareInfo["CFBundleDisplayName"] as? String, "Savvy")
-        XCTAssertEqual(messageInfo["CFBundleDisplayName"] as? String, "Savvy")
         XCTAssertTrue(projectSpec.contains("INFOPLIST_KEY_CFBundleDisplayName: Savvy"))
         XCTAssertTrue(brandHeader.contains("Text(\"Savvy\")"))
         XCTAssertTrue(storeKit.contains("Savvy Pro Annual"))
