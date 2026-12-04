@@ -1083,6 +1083,28 @@ enum LiveMapHeatZoneEngine {
         return hypot(dLat, dLon)
     }
 
+    /// Suppresses grouped cluster pills (`🔖 N`) that would visually stack on top of an
+    /// active district heat-zone pill (`🔥 大安區 · N`) at overview zoom.
+    /// Single pins (`group.pins.count == 1`) are never suppressed by this rule.
+    static func shouldSuppressClusterPill(
+        group: LiveExplorePinGroup,
+        heatZones: [LiveMapHeatZone]
+    ) -> Bool {
+        guard group.pins.count > 1, !heatZones.isEmpty else { return false }
+        let groupPinIDs = Set(group.pins.map(\.id))
+        for zone in heatZones {
+            let threshold = max(zone.radiusMeters * 1.15, 650.0)
+            let distance = approxMeters(from: group.center, to: zone.center)
+            if distance.isFinite && distance <= threshold {
+                return true
+            }
+            if !zone.hotPlaceIDs.isDisjoint(with: groupPinIDs) {
+                return true
+            }
+        }
+        return false
+    }
+
     private static func cellKey(latitude: Double, longitude: Double) -> CellKey {
         let latBucket = Int(floor(latitude / latStepDegrees))
         let cosLat = max(0.2, cos(latitude * .pi / 180.0))
@@ -1094,6 +1116,65 @@ enum LiveMapHeatZoneEngine {
     private static func isValidNonZeroCoordinate(latitude: Double, longitude: Double) -> Bool {
         ChinaCoordinateTransform.isValid(latitude: latitude, longitude: longitude)
             && (latitude != 0 || longitude != 0)
+    }
+}
+
+/// Compact quick-scope filter integrated inside `LiveInteractiveMapSurface` (`全部 / 想去 / 🔥 熱議`).
+enum LiveMapQuickScope: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case all
+    case wantToGo
+    case hot
+
+    var id: String { rawValue }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .all:
+            return language.localized(english: "All", traditionalChinese: "全部")
+        case .wantToGo:
+            return language.localized(english: "Want to go", traditionalChinese: "想去")
+        case .hot:
+            return language.localized(english: "Trending", traditionalChinese: "🔥 熱議")
+        }
+    }
+
+    func filter(
+        pins: [LiveMapPlace],
+        heatZones: [LiveMapHeatZone],
+        topicPinIDs: Set<String> = []
+    ) -> [LiveMapPlace] {
+        switch self {
+        case .all:
+            return pins
+        case .wantToGo:
+            return pins.filter { pin in
+                switch pin.origin {
+                case .saved:
+                    return pin.place.status == .wantToGo
+                case .search:
+                    return true
+                case .shared, .publicPost:
+                    return false
+                }
+            }
+        case .hot:
+            let hotIDs: Set<String> = heatZones.reduce(into: topicPinIDs) { $0.formUnion($1.hotPlaceIDs) }
+            return pins.filter { pin in
+                pin.origin == .publicPost || hotIDs.contains(pin.id)
+            }
+        }
+    }
+
+    func filterHeatZones(
+        _ heatZones: [LiveMapHeatZone],
+        visiblePinIDs: Set<String>
+    ) -> [LiveMapHeatZone] {
+        switch self {
+        case .all, .hot:
+            return heatZones
+        case .wantToGo:
+            return heatZones.filter { !$0.hotPlaceIDs.isDisjoint(with: visiblePinIDs) }
+        }
     }
 }
 #endif
