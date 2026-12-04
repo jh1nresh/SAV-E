@@ -93,4 +93,23 @@ final class OnboardingSampleClueTests: XCTestCase {
         let chineseSample = OnboardingView.sampleClue(language: .traditionalChinese)
         XCTAssertNil(OnboardingView.clueWorthKeeping(rawClue: chineseSample, language: .english))
     }
+
+    @MainActor
+    func testCutoutWordSwapCopyAndReduceMotionFreeze() {
+        let zh = OnboardingCutoutWordSwap.pairs(language: .traditionalChinese)
+        XCTAssertEqual(zh.map(\.struck), ["截圖", "連結", "貼文"])
+        XCTAssertEqual(zh.map(\.replacement), ["好店", "地圖", "旅程"])
+
+        let en = OnboardingCutoutWordSwap.pairs(language: .english)
+        XCTAssertEqual(en.map(\.struck), ["screenshot", "link", "post"])
+        XCTAssertEqual(en.map(\.replacement), ["spot", "café", "trip"])
+
+        // Normal motion wraps modulo count; Reduce Motion freezes deterministically on index 0.
+        XCTAssertEqual(OnboardingCutoutWordSwap.nextIndex(after: 0, count: 3, reduceMotion: false), 1)
+        XCTAssertEqual(OnboardingCutoutWordSwap.nextIndex(after: 1, count: 3, reduceMotion: false), 2)
+        XCTAssertEqual(OnboardingCutoutWordSwap.nextIndex(after: 2, count: 3, reduceMotion: false), 0)
+        XCTAssertEqual(OnboardingCutoutWordSwap.nextIndex(after: 0, count: 3, reduceMotion: true), 0)
+        XCTAssertEqual(OnboardingCutoutWordSwap.nextIndex(after: 2, count: 3, reduceMotion: true), 0)
+        XCTAssertEqual(OnboardingCutoutWordSwap.nextIndex(after: 0, count: 0, reduceMotion: false), 0)
+    }
 }

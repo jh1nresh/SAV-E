@@ -226,7 +226,7 @@ struct LiveInteractiveMapSurface: View {
             cancelRequest(clearSelection: true)
             if let nextRegion = group.zoomRegion(currentSpan: visibleSpan) {
                 visibleSpan = nextRegion.span
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
                     position = .region(nextRegion)
                 }
                 let distance = max(nextRegion.span.latitudeDelta, nextRegion.span.longitudeDelta) * 111_000 * 2.2
