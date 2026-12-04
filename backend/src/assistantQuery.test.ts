@@ -453,6 +453,43 @@ test("dual-engine geographic router gates Google Maps grounding on supportsGroun
   });
   assert.equal(hkCfg.enableGoogleMaps, true);
   assert.deepEqual(hkCfg.latLng, { latitude: 22.3193, longitude: 114.1694 });
+
+  // South Korea (Seoul, Busan) and western Japan / Okinawa must NOT be misclassified as Mainland China
+  // on generic queries with no active city filter, and their coordinates must anchor the grounding centroid.
+  for (const sample of [
+    { id: "kr-seoul-city", name: "Tosokchon", city: "Seoul", latitude: 37.5665, longitude: 126.978 },
+    { id: "kr-seoul-coord", name: "Myeongdong Kyoja", city: undefined, latitude: 37.5634, longitude: 126.9856 },
+    { id: "kr-busan", name: "Haeundae Galbi", city: undefined, latitude: 35.1796, longitude: 129.0756 },
+    { id: "jp-fukuoka", name: "ShinShin Ramen", city: undefined, latitude: 33.5902, longitude: 130.4017 },
+    { id: "jp-okinawa", name: "Danbo Ramen", city: undefined, latitude: 26.2124, longitude: 127.6809 },
+  ]) {
+    const cfg = resolveAssistantGroundingConfig({
+      query: "What is open now?",
+      locale: "en",
+      places: [{ id: sample.id, name: sample.name, ...(sample.city ? { city: sample.city } : {}), latitude: sample.latitude, longitude: sample.longitude, status: "want_to_go" }],
+      supportsGroundingSources: true,
+    });
+    assert.equal(cfg.enableGoogleMaps, true, `${sample.id} must enable Google Maps grounding`);
+    assert.deepEqual(cfg.latLng, { latitude: sample.latitude, longitude: sample.longitude });
+  }
+
+  // Mainland China coordinate-only places (Shanghai, Beijing, Guangzhou, Chengdu) and city-tagged Shenzhen
+  // remain excluded from Google Maps grounding.
+  for (const cnPlace of [
+    { id: "cn-sh", name: "大壺春", latitude: 31.2359, longitude: 121.4867 },
+    { id: "cn-bj", name: "四季民福", latitude: 39.9042, longitude: 116.4074 },
+    { id: "cn-gz", name: "點都德", latitude: 23.1291, longitude: 113.2644 },
+    { id: "cn-cd", name: "陳麻婆豆腐", latitude: 30.5728, longitude: 104.0668 },
+    { id: "cn-sz", name: "八合里", city: "深圳", latitude: 22.5431, longitude: 114.0579 },
+  ]) {
+    const cfg = resolveAssistantGroundingConfig({
+      query: "What is open now?",
+      locale: "en",
+      places: [{ ...cnPlace, status: "want_to_go" }],
+      supportsGroundingSources: true,
+    });
+    assert.equal(cfg.enableGoogleMaps, false, `${cnPlace.id} must keep Google Maps grounding disabled`);
+  }
 });
 
 test("executeAssistantQuery attaches googleMaps tools for Taipei when supportsGroundingSources=true, skips for legacy clients, parses groundingPlaces (<=6), and retries without tools on 400/403", async () => {

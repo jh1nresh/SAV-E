@@ -490,14 +490,30 @@ function findNonMainlandCityAnchor(text: string | undefined): {
   return NON_MAINLAND_CITY_ANCHORS.find((entry) => entry.pattern.test(text));
 }
 
-function isMainlandChinaPlace(place: AssistantPlaceInput): boolean {
-  if (place.latitude !== undefined && place.longitude !== undefined) {
-    return isInsideMainlandChinaCoords(place.latitude, place.longitude);
+export function isInsideMainlandChinaAssistantCoords(latitude: number, longitude: number): boolean {
+  if (!isInsideMainlandChinaCoords(latitude, longitude)) return false;
+  // Exclude South Korea (incl. Jeju), Western Japan / Kyushu / Honshu, and Okinawa / Ryukyu
+  // which fall inside the coarse Mainland China outer bounding box.
+  if (
+    (latitude >= 33.0 && latitude <= 38.7 && longitude >= 124.5 && longitude <= 131.5)
+    || (latitude >= 30.0 && latitude <= 38.7 && longitude >= 128.5 && longitude <= 136.0)
+    || (latitude >= 24.0 && latitude <= 29.0 && longitude >= 122.8 && longitude <= 131.5)
+  ) {
+    return false;
   }
+  return true;
+}
+
+function isMainlandChinaPlace(place: AssistantPlaceInput): boolean {
   const locationText = [place.city, place.address].filter(Boolean).join(" ");
-  if (!locationText) return false;
-  if (findNonMainlandCityAnchor(locationText)) return false;
-  return MAINLAND_CHINA_CITY_PATTERN.test(locationText);
+  if (locationText) {
+    if (findNonMainlandCityAnchor(locationText)) return false;
+    if (MAINLAND_CHINA_CITY_PATTERN.test(locationText)) return true;
+  }
+  if (place.latitude !== undefined && place.longitude !== undefined) {
+    return isInsideMainlandChinaAssistantCoords(place.latitude, place.longitude);
+  }
+  return false;
 }
 
 function computeNonMainlandCentroid(places: readonly AssistantPlaceInput[]): AssistantLatLng | undefined {
@@ -506,7 +522,7 @@ function computeNonMainlandCentroid(places: readonly AssistantPlaceInput[]): Ass
   let count = 0;
   for (const place of places) {
     if (place.latitude === undefined || place.longitude === undefined) continue;
-    if (isInsideMainlandChinaCoords(place.latitude, place.longitude)) continue;
+    if (isMainlandChinaPlace(place)) continue;
     sumLat += place.latitude;
     sumLng += place.longitude;
     count += 1;
