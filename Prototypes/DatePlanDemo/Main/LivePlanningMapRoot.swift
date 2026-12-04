@@ -1064,13 +1064,15 @@ struct LivePlanningMapRoot: View {
         navigate(to: .saved)
     }
 
-    // Refined icon-only Edits floating frosted-white 4-tab capsule: Trips / Saved / Explore / Memory.
+    static let bottomTabOrder: [DemoDestination] = [.mosey, .saved, .map, .trips]
+
+    // Refined icon-only Edits floating frosted-white 4-tab capsule: Memory / Saved / Explore / Trips.
     private var bottomTabPill: some View {
         let tabs: [(DemoDestination, String, String, String)] = [
-            (.trips, copy("Trips", "旅程"), "square.grid.2x2", "square.grid.2x2.fill"),
+            (.mosey, copy("Memory", "紀錄"), "book.closed", "book.closed.fill"),
             (.saved, copy("Saved", "收藏"), "bookmark", "bookmark.fill"),
-            (.map, copy("Explore", "探索"), "map", "map.fill"),
-            (.mosey, copy("Memory", "紀錄"), "chart.bar", "chart.bar.fill"),
+            (.map, copy("Explore", "地圖"), "map", "map.fill"),
+            (.trips, copy("Trips", "旅程"), "suitcase", "suitcase.fill"),
         ]
         return HStack(spacing: 2) {
             ForEach(tabs, id: \.0) { tab, title, icon, selectedIcon in

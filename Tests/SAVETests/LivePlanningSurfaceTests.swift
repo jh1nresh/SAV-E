@@ -1000,8 +1000,129 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testBottomTabOrderAndSavedCoverFullBleedGeometry() throws {
+        XCTAssertEqual(LivePlanningMapRoot.bottomTabOrder, [.mosey, .saved, .map, .trips])
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let mapRootSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        let tabPillStart = try XCTUnwrap(mapRootSource.range(of: "private var bottomTabPill: some View"))
+        let tabPillSlice = String(mapRootSource[tabPillStart.lowerBound...])
+        let idxMosey = try XCTUnwrap(tabPillSlice.range(of: "\"book.closed\""))
+        let idxSaved = try XCTUnwrap(tabPillSlice.range(of: "\"bookmark\""))
+        let idxMap = try XCTUnwrap(tabPillSlice.range(of: "\"map\""))
+        let idxTrips = try XCTUnwrap(tabPillSlice.range(of: "\"suitcase\""))
+        XCTAssertLessThan(idxMosey.lowerBound, idxSaved.lowerBound)
+        XCTAssertLessThan(idxSaved.lowerBound, idxMap.lowerBound)
+        XCTAssertLessThan(idxMap.lowerBound, idxTrips.lowerBound)
+
+        let businessPhotoSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LiveBusinessPhoto.swift"),
+            encoding: .utf8
+        )
+        let coverStart = try XCTUnwrap(businessPhotoSource.range(of: "struct LiveSavedPlaceCover: View"))
+        let coverEnd = try XCTUnwrap(businessPhotoSource.range(of: "struct LiveSocialPostPhoto", range: coverStart.upperBound..<businessPhotoSource.endIndex))
+        let coverSlice = String(businessPhotoSource[coverStart.lowerBound..<coverEnd.lowerBound])
+        XCTAssertFalse(coverSlice.contains("GooglePlacesPhotoSourceMark("), "Saved Grid cards must not render per-card Google Maps attribution strips")
+        XCTAssertTrue(coverSlice.contains(".frame(width: size.width, height: size.height)"), "Saved cover images must lock strictly to card geometry")
+        XCTAssertTrue(coverSlice.contains(".clipped()"))
+
+        let detailSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlaceDetail.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(detailSource.contains("GooglePlacesPhotoSourceMark(style: .footer)"), "Place Detail must keep Google Maps attribution")
+    }
+
+    func testSavedGridWithLandscapePhotosAndReorderedTabBarRendersCleanly() async throws {
+        func makeLandscapeImage(top: UIColor, bottom: UIColor, accent: UIColor) -> UIImage {
+            let size = CGSize(width: 960, height: 540) // Wide 16:9 landscape to stress 3:4 full-bleed crop
+            return UIGraphicsImageRenderer(size: size).image { ctx in
+                let cg = ctx.cgContext
+                let colors = [top.cgColor, bottom.cgColor] as CFArray
+                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                    cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+                }
+                accent.withAlphaComponent(0.85).setFill()
+                cg.fillEllipse(in: CGRect(x: 260, y: 110, width: 440, height: 320))
+                UIColor.white.withAlphaComponent(0.28).setFill()
+                cg.fill(CGRect(x: 0, y: 380, width: size.width, height: 160))
+            }
+        }
+
+        let specs: [(name: String, address: String, cat: PlaceCategory, visited: Bool, top: UIColor, bottom: UIColor, accent: UIColor)] = [
+            ("Fika Fika Cafe", "台北市中山區伊通街33號", .cafe, false,
+             UIColor(red: 0.85, green: 0.64, blue: 0.45, alpha: 1), UIColor(red: 0.34, green: 0.21, blue: 0.14, alpha: 1), UIColor(red: 0.96, green: 0.88, blue: 0.74, alpha: 1)),
+            ("阿城鵝肉 吉林店", "台北市中山區吉林路105號", .food, true,
+             UIColor(red: 0.78, green: 0.36, blue: 0.24, alpha: 1), UIColor(red: 0.28, green: 0.12, blue: 0.10, alpha: 1), UIColor(red: 0.98, green: 0.78, blue: 0.42, alpha: 1)),
+            ("Simple Kaffa 興波咖啡", "台北市中正區忠孝東路二段27號", .cafe, true,
+             UIColor(red: 0.26, green: 0.38, blue: 0.32, alpha: 1), UIColor(red: 0.12, green: 0.16, blue: 0.14, alpha: 1), UIColor(red: 0.86, green: 0.74, blue: 0.56, alpha: 1)),
+            ("Draft Land Taipei", "台北市大安區忠孝東路四段248巷2號", .bar, false,
+             UIColor(red: 0.22, green: 0.28, blue: 0.46, alpha: 1), UIColor(red: 0.08, green: 0.10, blue: 0.18, alpha: 1), UIColor(red: 0.92, green: 0.48, blue: 0.34, alpha: 1)),
+            ("好丘信義店", "台北市信義區松勤街54號", .food, false,
+             UIColor(red: 0.62, green: 0.72, blue: 0.52, alpha: 1), UIColor(red: 0.22, green: 0.30, blue: 0.20, alpha: 1), UIColor(red: 0.95, green: 0.90, blue: 0.76, alpha: 1)),
+            ("華山1914文化創意產業園區", "台北市中正區八德路一段1號", .attraction, false,
+             UIColor(red: 0.48, green: 0.56, blue: 0.68, alpha: 1), UIColor(red: 0.18, green: 0.22, blue: 0.28, alpha: 1), UIColor(red: 0.90, green: 0.84, blue: 0.72, alpha: 1)),
+        ]
+
+        var seededPlaces: [Place] = []
+        for (index, item) in specs.enumerated() {
+            let url = try XCTUnwrap(URL(string: "https://cdn.savvy.example/landscape-proof-\(index).jpg"))
+            CachedImageStore.shared.store(makeLandscapeImage(top: item.top, bottom: item.bottom, accent: item.accent), for: url)
+            var place = Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8216-%012d", index + 1))!,
+                name: item.name, address: item.address,
+                latitude: 25.04 + Double(index) * 0.004, longitude: 121.53 + Double(index) * 0.005,
+                googlePlaceId: nil, category: item.cat,
+                status: item.visited ? .visited : .wantToGo,
+                rating: nil, note: nil, sourceUrl: nil, sourcePlatform: .other,
+                coordinateSystem: .wgs84, sourceImageUrl: nil, extractedDishes: nil,
+                priceRange: nil, recommender: nil, googleRating: 4.6,
+                googlePriceLevel: nil, openingHours: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(index * 60))
+            )
+            place.businessPhotoUrls = [url.absoluteString]
+            seededPlaces.append(place)
+        }
+
+        let vaultURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("saved-grid-proof-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: vaultURL) }
+        let mapVM = MapViewModel(
+            saveLocalVaultService: SaveLocalVaultService(overrideVaultURL: vaultURL),
+            usesRemotePersistence: false
+        )
+        mapVM.places = seededPlaces
+        let now = Date()
+        let rawPage = try LivePublicDiscoveryModelTests.page(now: now)
+        let deps = LivePlanningDependencies(
+            outing: LiveOutingModel(ownerSubject: "component-fixture", sessionGeneration: 0, backend: PublicGuideComponentBackend(), sessionIsCurrent: { true }),
+            plan: LiveRoutePlan(ownerSubject: "component-fixture", sessionGeneration: 0, makeDirections: { _ in GuideComponentDirections() }, sessionIsCurrent: { true }),
+            discovery: LivePublicDiscoveryModel(backend: DiscoveryComponentBackend(page: rawPage), sessionIsCurrent: { true }, now: { now }),
+            sessionIsCurrent: { true }
+        )
+
+        try await recordComponent("saved-grid-and-tab-order", fullBleed: true) {
+            LivePlanningMapRoot(
+                mapVM: mapVM,
+                ownerSubject: "component-fixture",
+                sessionGeneration: 0,
+                onOpenSaved: { _ in },
+                onOpenAccount: {},
+                onCapture: {},
+                dependencies: deps
+            )
+        }
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
+        fullBleed: Bool = false,
         beforeCapture: (@MainActor () async throws -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) async throws {
@@ -1029,7 +1150,11 @@ final class LivePlanningSurfaceTests: XCTestCase {
         ] {
             let root = ZStack {
                 DateTheme.canvas.ignoresSafeArea()
-                content().padding(16)
+                if fullBleed {
+                    content()
+                } else {
+                    content().padding(16)
+                }
             }
             .frame(width: size.width, height: size.height)
             .environment(\.appLanguageSettings, language)
@@ -1057,7 +1182,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             // Yield to UIKit/SwiftUI so TextField and the lazy collection actually mount.
             let settleDelay: UInt64 = name == "map-heat-zones"
                 ? 2_500_000_000
-                : (["place-detail", "friends-map"].contains(name) ? 1_000_000_000 : 150_000_000)
+                : (["place-detail", "friends-map", "saved-grid-and-tab-order"].contains(name) ? 800_000_000 : 150_000_000)
             try await Task.sleep(nanoseconds: settleDelay)
             try await beforeCapture?()
             host.view.setNeedsLayout()
