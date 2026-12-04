@@ -16,6 +16,7 @@ import {
   isMainlandChinaAssistantQuery,
   normalizeAssistantQueryRequest,
   resolveAssistantGeminiModel,
+  resolveAssistantGeminiModels,
   resolveAssistantGroundingConfig,
   sanitizeAssistantModelOutput,
   type AssistantPlaceInput,
@@ -157,10 +158,31 @@ test("normalizeAssistantQueryRequest enforces strict payload bounds and normaliz
   assert.equal(normalized.places[1]?.status, "visited");
 });
 
-test("resolveAssistantGeminiModel prefers first SAVE_GEMINI_PROXY_MODELS entry and falls back to gemini-2.5-flash", () => {
+test("resolveAssistantGeminiModel prioritizes Gemini 3 defaults, strips models/ prefix, and falls back to gemini-2.5-flash", () => {
   assert.equal(resolveAssistantGeminiModel({ SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash" }), "gemini-3.5-flash");
-  assert.equal(resolveAssistantGeminiModel({}), "gemini-2.5-flash");
-  assert.equal(resolveAssistantGeminiModel({ SAVE_GEMINI_PROXY_MODELS: " , " }), "gemini-2.5-flash");
+  assert.equal(resolveAssistantGeminiModel({}), "gemini-3.5-flash");
+  assert.equal(resolveAssistantGeminiModel({ SAVE_GEMINI_PROXY_MODELS: " , " }), "gemini-3.5-flash");
+  assert.deepEqual(resolveAssistantGeminiModels({}), [
+    "gemini-3.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash",
+  ]);
+  assert.deepEqual(
+    resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "gemini-1.5-flash,models/gemini-3.5-flash,gemini-3.5-flash" }),
+    ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"],
+  );
+  assert.deepEqual(
+    resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "models/gemini-3-pro-preview" }),
+    ["gemini-3-pro-preview", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"],
+  );
+  assert.deepEqual(
+    resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "gemini-1.5-pro,gemini-1.5-flash-8b" }),
+    ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"],
+  );
+  assert.deepEqual(
+    resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "m1,m2,m3,m4,m5" }),
+    ["m1", "m2", "m3", "gemini-2.5-flash"],
+  );
 });
 
 test("executeAssistantQuery uses Gemini response, strips hallucinated IDs, and returns grounded taxiCard + detectedUrl", async () => {
@@ -613,7 +635,7 @@ test("executeAssistantQuery attaches googleMaps tools for Taipei when supportsGr
     retrievalConfig: { latLng: { latitude: 25.033, longitude: 121.5654 } },
   });
 
-  // 2. Resilient retry: Gemini returns 400/403 when tools are attached -> retries ONCE without tools and succeeds!
+  // 2. Resilient retry: Gemini returns 400 across models when tools are attached -> retries without tools on final fallback and succeeds!
   const retryPayloads: Array<Record<string, unknown>> = [];
   const retryRes = await executeAssistantQuery(
     {
@@ -651,13 +673,16 @@ test("executeAssistantQuery attaches googleMaps tools for Taipei when supportsGr
       },
     },
   );
-  assert.equal(retryPayloads.length, 2);
+  assert.equal(retryPayloads.length, 4);
   assert.deepEqual(retryPayloads[0]?.tools, [{ googleMaps: {} }]);
-  assert.equal(retryPayloads[1]?.tools, undefined);
-  assert.equal(retryPayloads[1]?.toolConfig, undefined);
+  assert.deepEqual(retryPayloads[1]?.tools, [{ googleMaps: {} }]);
+  assert.deepEqual(retryPayloads[2]?.tools, [{ googleMaps: {} }]);
+  assert.equal(retryPayloads[3]?.tools, undefined);
+  assert.equal(retryPayloads[3]?.toolConfig, undefined);
   assert.equal(retryRes.statusCode, 200);
   if (retryRes.statusCode === 200) {
     assert.equal(retryRes.body.mode, "gemini");
+    assert.equal(retryRes.body.model, "gemini-3.5-flash");
     assert.deepEqual(retryRes.body.matchedPlaceIds, ["tw-2"]);
     assert.equal(retryRes.body.groundingPlaces, undefined);
   }
@@ -740,5 +765,278 @@ test("property: extractGroundingPlacesFromGeminiResponse strictly enforces Googl
         assert.match(item.placeId, /^[A-Za-z0-9_-]{1,180}$/);
       }
     }
+  }
+});
+
+test("executeAssistantQuery falls back to gemini-2.5-flash with grounding on 404/429 and emits metadata-only warnings", async () => {
+  const warnings: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args);
+  };
+  try {
+    const requestedUrls: string[] = [];
+    const requestedBodies: Array<Record<string, unknown>> = [];
+    const telemetry: Array<{ model: string; outcome: string }> = [];
+
+    const secretKey = "SUPER_SECRET_GEMINI_KEY_999";
+    const secretQuery = "台北大安區現在還開的拉麵店 PRIVATE_QUERY_TOKEN";
+
+    const res = await executeAssistantQuery(
+      {
+        query: secretQuery,
+        locale: "zh-Hant",
+        city: "台北",
+        supportsGroundingSources: true,
+        places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+      },
+      {
+        env: {
+          GEMINI_API_KEY: secretKey,
+          SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash",
+        },
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          requestedUrls.push(url);
+          requestedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+          if (url.includes("models/gemini-3.5-flash:generateContent")) {
+            return Response.json(
+              {
+                error: {
+                  code: 404,
+                  status: "NOT_FOUND",
+                  message: `models/gemini-3.5-flash is not found for ${secretQuery} with ${secretKey}`,
+                },
+              },
+              { status: 404 },
+            );
+          }
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { thought: true, text: "Internal thinking about ramen places in Da'an." },
+                    {
+                      text: JSON.stringify({
+                        answer: "推薦勝王拉麵，位於台北中山區，另外幫你附上大安區營業中的拉麵。",
+                        matchedPlaceIds: ["tw-1"],
+                        taxiCard: null,
+                      }),
+                    },
+                  ],
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    {
+                      maps: {
+                        title: "勝王拉麵",
+                        uri: "https://maps.google.com/?cid=888",
+                        placeId: "places/ChIJ_shengwang",
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+        onTelemetry: (event) => {
+          telemetry.push({ model: event.model, outcome: event.outcome });
+        },
+      },
+    );
+
+    assert.equal(res.statusCode, 200);
+    if (res.statusCode === 200) {
+      assert.equal(res.body.mode, "gemini");
+      assert.equal(res.body.model, "gemini-2.5-flash");
+      assert.deepEqual(res.body.matchedPlaceIds, ["tw-1"]);
+      assert.deepEqual(res.body.groundingPlaces, [
+        { title: "勝王拉麵", uri: "https://maps.google.com/?cid=888", placeId: "ChIJ_shengwang" },
+      ]);
+    }
+    assert.equal(requestedUrls.length, 2);
+    assert.match(requestedUrls[0] ?? "", /models\/gemini-3\.5-flash:generateContent/);
+    assert.match(requestedUrls[1] ?? "", /models\/gemini-2\.5-flash:generateContent/);
+    // Google Maps grounding MUST remain enabled when falling back from a 404 model to gemini-2.5-flash.
+    assert.deepEqual(requestedBodies[0]?.tools, [{ googleMaps: {} }]);
+    assert.deepEqual(requestedBodies[1]?.tools, [{ googleMaps: {} }]);
+    assert.deepEqual(telemetry, [{ model: "gemini-2.5-flash", outcome: "success" }]);
+
+    // Verify metadata-only warning log with zero leakage of secrets, query text, or raw error message.
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.[0], "[assistant] gemini_upstream_error");
+    assert.deepEqual(warnings[0]?.[1], {
+      model: "gemini-3.5-flash",
+      status: 404,
+      grounding: true,
+      errorCode: "NOT_FOUND",
+    });
+    const serializedWarnings = JSON.stringify(warnings);
+    assert.ok(!serializedWarnings.includes(secretKey), "warnings must never log API keys");
+    assert.ok(!serializedWarnings.includes("PRIVATE_QUERY_TOKEN"), "warnings must never log query text");
+
+    // Non-grounding Mainland China query falls back across gemini-3.5-flash (404) -> gemini-3-flash-preview (429) -> gemini-2.5-flash (200).
+    warnings.length = 0;
+    const cnRes = await executeAssistantQuery(
+      {
+        query: "上海推薦本幫菜",
+        locale: "zh-Hant",
+        city: "上海",
+        places: [{ id: "cn-1", name: "蘭心餐廳", city: "上海", status: "want_to_go" }],
+      },
+      {
+        env: {
+          GEMINI_API_KEY: secretKey,
+          SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash",
+        },
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.includes("models/gemini-3.5-flash:generateContent")) {
+            return Response.json(
+              { error: { code: 404, status: "NOT_FOUND", message: "not found" } },
+              { status: 404 },
+            );
+          }
+          if (url.includes("models/gemini-3-flash-preview:generateContent")) {
+            return Response.json(
+              { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota exceeded" } },
+              { status: 429 },
+            );
+          }
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: JSON.stringify({ answer: "推薦蘭心餐廳。", matchedPlaceIds: ["cn-1"], taxiCard: null }) },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      },
+    );
+    assert.equal(cnRes.statusCode, 200);
+    if (cnRes.statusCode === 200) {
+      assert.equal(cnRes.body.mode, "gemini");
+      assert.equal(cnRes.body.model, "gemini-2.5-flash");
+      assert.deepEqual(cnRes.body.matchedPlaceIds, ["cn-1"]);
+    }
+    assert.equal(warnings.length, 2);
+    assert.deepEqual(warnings[0], [
+      "[assistant] gemini_upstream_error",
+      {
+        model: "gemini-3.5-flash",
+        status: 404,
+        grounding: false,
+        errorCode: "NOT_FOUND",
+      },
+    ]);
+    assert.deepEqual(warnings[1], [
+      "[assistant] gemini_upstream_error",
+      {
+        model: "gemini-3-flash-preview",
+        status: 429,
+        grounding: false,
+        errorCode: "RESOURCE_EXHAUSTED",
+      },
+    ]);
+
+    // When configured model rejects googleMaps tools with 400 AND fallback models fail (404/429),
+    // preserve a final no-tools retry on the earliest viable model that rejected tools.
+    const noToolsCalls: Array<{ url: string; hasTools: boolean }> = [];
+    const preservedRetryRes = await executeAssistantQuery(
+      {
+        query: "Taipei coffee near Da'an",
+        locale: "en",
+        city: "Taipei",
+        supportsGroundingSources: true,
+        places: [{ id: "tw-1", name: "Simple Kaffa", city: "Taipei", status: "want_to_go" }],
+      },
+      {
+        env: {
+          GEMINI_API_KEY: secretKey,
+          SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash",
+        },
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          const hasTools = Boolean(body.tools);
+          noToolsCalls.push({ url, hasTools });
+          if (url.includes("models/gemini-3.5-flash:generateContent") && hasTools) {
+            return Response.json({ error: { code: 400, status: "INVALID_ARGUMENT" } }, { status: 400 });
+          }
+          if (url.includes("models/gemini-2.5-flash:generateContent")) {
+            return Response.json({ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+          }
+          if (url.includes("models/gemini-3-flash-preview:generateContent")) {
+            return Response.json({ error: { code: 404, status: "NOT_FOUND" } }, { status: 404 });
+          }
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: JSON.stringify({ answer: "Try Simple Kaffa.", matchedPlaceIds: ["tw-1"], taxiCard: null }) },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      },
+    );
+    assert.equal(preservedRetryRes.statusCode, 200);
+    if (preservedRetryRes.statusCode === 200) {
+      assert.equal(preservedRetryRes.body.mode, "gemini");
+      assert.equal(preservedRetryRes.body.model, "gemini-3.5-flash");
+      assert.deepEqual(preservedRetryRes.body.matchedPlaceIds, ["tw-1"]);
+    }
+    assert.equal(noToolsCalls.length, 4);
+    assert.equal(noToolsCalls[0]?.hasTools, true);
+    assert.equal(noToolsCalls[1]?.hasTools, true);
+    assert.equal(noToolsCalls[2]?.hasTools, true);
+    assert.equal(noToolsCalls[3]?.hasTools, false);
+    assert.match(noToolsCalls[3]?.url ?? "", /models\/gemini-3\.5-flash:generateContent/);
+
+    // When remaining budget (< 500ms) stops trying the next model, upstream_failure telemetry
+    // must attribute the failure to the actually contacted model, not the uncontacted next candidate.
+    const exhaustedTelemetry: Array<{ model: string; outcome: string; upstreamStatus?: number }> = [];
+    const budgetExhaustedRes = await executeAssistantQuery(
+      {
+        query: "上海推薦本幫菜",
+        locale: "zh-Hant",
+        city: "上海",
+        places: [{ id: "cn-1", name: "蘭心餐廳", city: "上海", status: "want_to_go" }],
+      },
+      {
+        env: {
+          GEMINI_API_KEY: secretKey,
+          SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash",
+        },
+        timeoutMs: 100,
+        fetchImpl: async () =>
+          Response.json({ error: { code: 404, status: "NOT_FOUND" } }, { status: 404 }),
+        onTelemetry: (event) => {
+          exhaustedTelemetry.push({
+            model: event.model,
+            outcome: event.outcome,
+            ...(event.upstreamStatus !== undefined ? { upstreamStatus: event.upstreamStatus } : {}),
+          });
+        },
+      },
+    );
+    assert.equal(budgetExhaustedRes.statusCode, 200);
+    if (budgetExhaustedRes.statusCode === 200) {
+      assert.equal(budgetExhaustedRes.body.mode, "fallback");
+    }
+    assert.deepEqual(exhaustedTelemetry, [
+      { model: "gemini-3.5-flash", outcome: "upstream_failure", upstreamStatus: 404 },
+    ]);
+  } finally {
+    console.warn = origWarn;
   }
 });
