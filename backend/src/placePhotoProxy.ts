@@ -1,4 +1,7 @@
+import type { LookupAddress } from "node:dns";
 import { lookup as dnsLookup } from "node:dns/promises";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } from "node:https";
 import { isIP } from "node:net";
 import {
   normalizeChinaPlaceResolveRequest,
@@ -298,14 +301,51 @@ function cacheKeyFor(request: PlacePhotoResolveRequest, publicOrigin: string): s
 }
 
 const GOOGLE_FORBIDDEN_MAP_HOST_PATTERN =
-  /(?:^|\.)(?:google\.[a-z]{2,3}(?:\.[a-z]{2})?|googleapis\.com|googleusercontent\.com|ggpht\.com|gstatic\.com|goo\.gl)$/i;
+  /(?:^|\.)(?:google\.[a-z]{2,3}(?:\.[a-z]{2})?|googleapis\.com|googleusercontent\.com|ggpht\.com|gstatic\.com|goo\.gl|g\.co)$/i;
 const PRIVATE_HOSTNAME_SUFFIX_PATTERN = /\.(?:local|internal|localhost|home\.arpa)$/i;
 const WIKIMEDIA_GENERIC_ASSET_PATTERN =
   /(?:\.svg(?:$|\?)|(?:^|\/)(?:Flag_of_|Map_|Locator_|Nuvola_|Disambig|Question_book|Commons-logo|Wiki_letter|Ambox_))/i;
 const MAP_SAFE_HTML_MAX_BYTES = 64 * 1_024;
 const MAP_SAFE_WIKIMEDIA_JSON_MAX_BYTES = 64 * 1_024;
+const WIKIMEDIA_TITLE_MAX_DISTANCE_METERS = 1_500;
 
 export type HostLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
+export type PinnedHttpsRequestFn = (
+  options: HttpsRequestOptions,
+  callback: (res: IncomingMessage) => void,
+) => ClientRequest;
+
+type ResolvedPublicAddress = {
+  host: string;
+  address: string;
+  family: 4 | 6;
+};
+
+function normalizeHostname(url: URL): string {
+  return url.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.+$/, "");
+}
+
+function containsPlacesPhotoProxyPath(pathname: string): boolean {
+  const segments: string[] = [];
+  for (const rawSegment of pathname.split("/")) {
+    if (!rawSegment) continue;
+    let decoded = rawSegment;
+    try {
+      decoded = decodeURIComponent(rawSegment);
+    } catch {
+      // Keep malformed percent-escape literal.
+    }
+    for (const part of decoded.toLowerCase().split("/")) {
+      if (part) segments.push(part);
+    }
+  }
+  for (let i = 0; i <= segments.length - 3; i += 1) {
+    if (segments[i] === "v0" && segments[i + 1] === "places" && segments[i + 2] === "photo") {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function normalizeMapSafePublicHttpsUrl(
   raw: unknown,
@@ -325,21 +365,31 @@ export function normalizeMapSafePublicHttpsUrl(
     return null;
   }
   if (!isSafePublicHTTPURLByHostname(parsed)) return null;
-  const host = parsed.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
-  if (!host || (!isIP(host) && !host.includes(".")) || PRIVATE_HOSTNAME_SUFFIX_PATTERN.test(host)) {
+  const host = normalizeHostname(parsed);
+  if (
+    !host
+    || host === "localhost"
+    || host.startsWith(".")
+    || host.includes("..")
+    || PRIVATE_HOSTNAME_SUFFIX_PATTERN.test(host)
+  ) {
+    return null;
+  }
+  if (host.includes(":") || isIP(host) !== 0) {
+    if (isPrivateIPAddress(host)) return null;
+  } else if (!host.includes(".")) {
     return null;
   }
   if (GOOGLE_FORBIDDEN_MAP_HOST_PATTERN.test(host)) {
     return null;
   }
-  const pathLower = parsed.pathname.toLowerCase();
-  if (pathLower.includes("/v0/places/photo")) {
+  if (containsPlacesPhotoProxyPath(parsed.pathname)) {
     return null;
   }
   if (publicOrigin) {
     try {
       const originUrl = new URL(publicOrigin);
-      if (originUrl.hostname.toLowerCase() === host && pathLower.startsWith("/v0/places/photo")) {
+      if (normalizeHostname(originUrl) === host && containsPlacesPhotoProxyPath(parsed.pathname)) {
         return null;
       }
     } catch {
@@ -360,32 +410,198 @@ export function normalizeWikimediaThumbnailUrl(raw: unknown): string | null {
   return safe;
 }
 
-async function isSafePublicDestination(
+async function resolveSafePublicAddress(
   urlHref: string,
   options: { lookupImpl?: HostLookupFn; hasCustomFetch: boolean },
-): Promise<boolean> {
+): Promise<ResolvedPublicAddress | null> {
   let parsed: URL;
   try {
     parsed = new URL(urlHref);
   } catch {
-    return false;
+    return null;
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
-  if (isIP(host)) {
-    return !isPrivateIPAddress(host);
+  const host = normalizeHostname(parsed);
+  if (
+    !host
+    || host === "localhost"
+    || host.startsWith(".")
+    || host.includes("..")
+    || PRIVATE_HOSTNAME_SUFFIX_PATTERN.test(host)
+  ) {
+    return null;
+  }
+  const ipFamily = isIP(host);
+  if (host.includes(":") || ipFamily !== 0) {
+    if ((ipFamily !== 4 && ipFamily !== 6) || isPrivateIPAddress(host)) return null;
+    return { host, address: host, family: ipFamily };
   }
   if (!options.lookupImpl && options.hasCustomFetch) {
     // Unit tests injecting synthetic fetchImpl without lookupImpl still enforce full syntactic SSRF checks above.
-    return true;
+    return { host, address: host, family: 4 };
   }
   const resolver: HostLookupFn = options.lookupImpl
     ?? (async (hostname) => dnsLookup(hostname, { all: true, verbatim: true }));
   try {
     const records = await resolver(host);
-    return records.length > 0 && records.every((record) => !isPrivateIPAddress(record.address));
+    if (records.length === 0) return null;
+    let firstValid: { address: string; family: 4 | 6 } | null = null;
+    for (const record of records) {
+      const addr = record.address.trim().replace(/^\[/, "").replace(/\]$/, "");
+      const family = isIP(addr);
+      if ((family !== 4 && family !== 6) || isPrivateIPAddress(addr)) {
+        return null;
+      }
+      if (!firstValid) {
+        firstValid = { address: addr, family };
+      }
+    }
+    return firstValid ? { host, ...firstValid } : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+type SourceHtmlFetchOutcome =
+  | { kind: "html"; html: string }
+  | { kind: "skip"; hadUpstreamError: boolean };
+
+function fetchPinnedSourceHtml(
+  urlHref: string,
+  pinned: ResolvedPublicAddress,
+  timeoutMs: number,
+  requestImpl: PinnedHttpsRequestFn = httpsRequest,
+): Promise<SourceHtmlFetchOutcome> {
+  const parsed = new URL(urlHref);
+  return new Promise<SourceHtmlFetchOutcome>((resolve) => {
+    let settled = false;
+    let req: ClientRequest | undefined;
+    let activeRes: IncomingMessage | undefined;
+
+    const finish = (outcome: SourceHtmlFetchOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadlineTimer);
+      resolve(outcome);
+    };
+
+    const deadlineTimer = setTimeout(() => {
+      activeRes?.destroy();
+      req?.destroy();
+      finish({ kind: "skip", hadUpstreamError: true });
+    }, timeoutMs);
+
+    const pinnedLookup: NonNullable<HttpsRequestOptions["lookup"]> = (
+      _hostname,
+      lookupOptions,
+      callback,
+    ) => {
+      if (typeof lookupOptions === "function") {
+        (lookupOptions as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+          null,
+          pinned.address,
+          pinned.family,
+        );
+        return;
+      }
+      if (lookupOptions && typeof lookupOptions === "object" && lookupOptions.all) {
+        (callback as (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void)(
+          null,
+          [{ address: pinned.address, family: pinned.family }],
+        );
+        return;
+      }
+      (callback as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+        null,
+        pinned.address,
+        pinned.family,
+      );
+    };
+
+    const hostHeader = isIP(pinned.host) === 6 ? `[${pinned.host}]` : pinned.host;
+    const reqOptions: HttpsRequestOptions = {
+      protocol: "https:",
+      hostname: pinned.host,
+      port: 443,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: "GET",
+      headers: {
+        Host: hostHeader,
+        Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+        "User-Agent": "SavvyBackend/1.0 (+https://savvy.app)",
+      },
+      ...(isIP(pinned.host) === 0 ? { servername: pinned.host } : {}),
+      lookup: pinnedLookup,
+      agent: false,
+      timeout: timeoutMs,
+    };
+
+    try {
+      req = requestImpl(reqOptions, (res) => {
+        activeRes = res;
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          res.destroy();
+          finish({ kind: "skip", hadUpstreamError: false });
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.destroy();
+          finish({ kind: "skip", hadUpstreamError: status >= 500 });
+          return;
+        }
+        const rawCt = res.headers["content-type"];
+        const contentType = (Array.isArray(rawCt) ? rawCt.join("; ") : (rawCt ?? "")).toLowerCase();
+        if (contentType && !contentType.includes("html") && !contentType.includes("xhtml")) {
+          res.destroy();
+          finish({ kind: "skip", hadUpstreamError: false });
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer | string) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+          const remaining = MAP_SAFE_HTML_MAX_BYTES - total;
+          if (remaining <= 0) {
+            res.destroy();
+            return;
+          }
+          const slice = buf.byteLength > remaining ? buf.subarray(0, remaining) : buf;
+          chunks.push(slice);
+          total += slice.byteLength;
+          if (total >= MAP_SAFE_HTML_MAX_BYTES) {
+            res.destroy();
+            finish({ kind: "html", html: Buffer.concat(chunks, total).toString("utf8") });
+          }
+        });
+        res.on("end", () => {
+          finish({ kind: "html", html: Buffer.concat(chunks, total).toString("utf8") });
+        });
+        res.on("close", () => {
+          if (!settled) {
+            finish({ kind: "skip", hadUpstreamError: true });
+          }
+        });
+        res.on("error", () => {
+          finish({ kind: "skip", hadUpstreamError: true });
+        });
+      });
+    } catch {
+      finish({ kind: "skip", hadUpstreamError: true });
+      return;
+    }
+
+    req.on("timeout", () => {
+      activeRes?.destroy();
+      req?.destroy();
+      finish({ kind: "skip", hadUpstreamError: true });
+    });
+    req.on("error", () => {
+      finish({ kind: "skip", hadUpstreamError: true });
+    });
+    req.end();
+  });
 }
 
 async function readBoundedPrefixText(response: Response, maxBytes: number): Promise<string> {
@@ -527,59 +743,88 @@ async function lookupSourceOgPhoto(
   publicOrigin: string,
   fetchImpl: typeof fetch,
   deadlineMs: number,
-  dnsOptions: { lookupImpl?: HostLookupFn; hasCustomFetch: boolean },
+  dnsOptions: {
+    lookupImpl?: HostLookupFn;
+    httpsRequestImpl?: PinnedHttpsRequestFn;
+    hasCustomFetch: boolean;
+  },
 ): Promise<{ url: string | null; hadUpstreamError: boolean }> {
   if (!request.sourceUrl) return { url: null, hadUpstreamError: false };
   const safeSourceUrl = normalizeMapSafePublicHttpsUrl(request.sourceUrl, publicOrigin);
   if (!safeSourceUrl) return { url: null, hadUpstreamError: false };
-  if (!(await isSafePublicDestination(safeSourceUrl, dnsOptions))) {
+  const pinnedSource = await resolveSafePublicAddress(safeSourceUrl, dnsOptions);
+  if (!pinnedSource) {
     return { url: null, hadUpstreamError: false };
   }
   const remainingMs = deadlineMs - Date.now();
   if (remainingMs < 500) return { url: null, hadUpstreamError: false };
+  const requestTimeoutMs = Math.min(4_000, Math.max(500, remainingMs));
 
-  try {
-    const response = await fetchImpl(safeSourceUrl, {
-      method: "GET",
-      headers: {
-        Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
-        "User-Agent": "SavvyBackend/1.0 (+https://savvy.app)",
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(Math.min(4_000, Math.max(500, remainingMs))),
-    });
-    if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel().catch(() => {});
-      return { url: null, hadUpstreamError: false };
+  let html: string;
+  if (dnsOptions.httpsRequestImpl || !dnsOptions.hasCustomFetch) {
+    // Pin TCP socket directly to the pre-validated IP address with TLS SNI/cert verification
+    // on pinnedSource.host so DNS rebinding cannot redirect the connection to a private IP.
+    const pinnedOutcome = await fetchPinnedSourceHtml(
+      safeSourceUrl,
+      pinnedSource,
+      requestTimeoutMs,
+      dnsOptions.httpsRequestImpl ?? httpsRequest,
+    );
+    if (pinnedOutcome.kind !== "html") {
+      return { url: null, hadUpstreamError: pinnedOutcome.hadUpstreamError };
     }
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      return { url: null, hadUpstreamError: response.status >= 500 };
-    }
-    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-    if (contentType && !contentType.includes("html") && !contentType.includes("xhtml")) {
-      await response.body?.cancel().catch(() => {});
-      return { url: null, hadUpstreamError: false };
-    }
-    const html = await readBoundedPrefixText(response, MAP_SAFE_HTML_MAX_BYTES);
-    const candidates = extractOpenGraphImageCandidates(html);
-    for (const candidate of candidates) {
-      let resolvedHref: string;
-      try {
-        resolvedHref = new URL(candidate, safeSourceUrl).href;
-      } catch {
-        continue;
+    html = pinnedOutcome.html;
+  } else {
+    try {
+      const response = await fetchImpl(safeSourceUrl, {
+        method: "GET",
+        headers: {
+          Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+          "User-Agent": "SavvyBackend/1.0 (+https://savvy.app)",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(requestTimeoutMs),
+      });
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => {});
+        return { url: null, hadUpstreamError: false };
       }
-      const safeImage = normalizeMapSafePublicHttpsUrl(resolvedHref, publicOrigin);
-      if (!safeImage) continue;
-      if (!(await isSafePublicDestination(safeImage, dnsOptions))) continue;
-      return { url: safeImage, hadUpstreamError: false };
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        return { url: null, hadUpstreamError: response.status >= 500 };
+      }
+      const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+      if (contentType && !contentType.includes("html") && !contentType.includes("xhtml")) {
+        await response.body?.cancel().catch(() => {});
+        return { url: null, hadUpstreamError: false };
+      }
+      html = await readBoundedPrefixText(response, MAP_SAFE_HTML_MAX_BYTES);
+    } catch {
+      return { url: null, hadUpstreamError: true };
     }
-    return { url: null, hadUpstreamError: false };
-  } catch {
-    return { url: null, hadUpstreamError: true };
   }
+
+  const candidates = extractOpenGraphImageCandidates(html);
+  for (const candidate of candidates) {
+    let resolvedHref: string;
+    try {
+      resolvedHref = new URL(candidate, safeSourceUrl).href;
+    } catch {
+      continue;
+    }
+    const safeImage = normalizeMapSafePublicHttpsUrl(resolvedHref, publicOrigin);
+    if (!safeImage) continue;
+    if (!(await resolveSafePublicAddress(safeImage, dnsOptions))) continue;
+    return { url: safeImage, hadUpstreamError: false };
+  }
+  return { url: null, hadUpstreamError: false };
 }
+
+type WikipediaCoordBound = {
+  latitude: number;
+  longitude: number;
+  maxDistanceMeters: number;
+};
 
 async function queryWikipediaThumbnail(
   apiUrl: string,
@@ -587,6 +832,7 @@ async function queryWikipediaThumbnail(
   requireTitleMatch: boolean,
   fetchImpl: typeof fetch,
   deadlineMs: number,
+  expectedCoords?: WikipediaCoordBound,
 ): Promise<{ url: string | null; hadUpstreamError: boolean }> {
   const remainingMs = deadlineMs - Date.now();
   if (remainingMs < 500) return { url: null, hadUpstreamError: false };
@@ -612,7 +858,12 @@ async function queryWikipediaThumbnail(
       query?: {
         pages?: Record<
           string,
-          { title?: unknown; missing?: unknown; thumbnail?: { source?: unknown } }
+          {
+            title?: unknown;
+            missing?: unknown;
+            thumbnail?: { source?: unknown };
+            coordinates?: Array<{ lat?: unknown; lon?: unknown; globe?: unknown }>;
+          }
         >;
       };
     } | null;
@@ -624,6 +875,27 @@ async function queryWikipediaThumbnail(
       if (!thumbUrl) continue;
       const title = typeof page.title === "string" ? page.title : "";
       if (requireTitleMatch && !wikimediaTitleMatchesPlace(title, placeName)) continue;
+      if (expectedCoords) {
+        const coords = Array.isArray(page.coordinates) ? page.coordinates : [];
+        const earthCoord = coords.find(
+          (entry) =>
+            entry
+            && typeof entry === "object"
+            && (entry.globe === undefined || entry.globe === "earth")
+            && typeof entry.lat === "number"
+            && Number.isFinite(entry.lat)
+            && typeof entry.lon === "number"
+            && Number.isFinite(entry.lon),
+        );
+        if (!earthCoord) continue;
+        const distance = haversineDistanceMeters(
+          expectedCoords.latitude,
+          expectedCoords.longitude,
+          earthCoord.lat as number,
+          earthCoord.lon as number,
+        );
+        if (distance > expectedCoords.maxDistanceMeters) continue;
+      }
       return { url: thumbUrl, hadUpstreamError: false };
     }
     return { url: null, hadUpstreamError: false };
@@ -662,11 +934,25 @@ async function lookupWikimediaPhoto(
       if (geoRes.url) return { url: geoRes.url, hadUpstreamError };
     }
     if (titleParam && deadlineMs - Date.now() >= 500) {
+      const prop = wgsCoords ? "pageimages%7Ccoordinates&colimit=1" : "pageimages";
       const titleUrl =
         `https://${lang}.wikipedia.org/w/api.php?action=query&format=json`
         + `&titles=${encodeURIComponent(titleParam)}`
-        + `&prop=pageimages&pithumbsize=320&piprop=thumbnail&redirects=1`;
-      const titleRes = await queryWikipediaThumbnail(titleUrl, request.name, false, fetchImpl, deadlineMs);
+        + `&prop=${prop}&pithumbsize=320&piprop=thumbnail&redirects=1`;
+      const titleRes = await queryWikipediaThumbnail(
+        titleUrl,
+        request.name,
+        false,
+        fetchImpl,
+        deadlineMs,
+        wgsCoords
+          ? {
+              latitude: wgsCoords.latitude,
+              longitude: wgsCoords.longitude,
+              maxDistanceMeters: WIKIMEDIA_TITLE_MAX_DISTANCE_METERS,
+            }
+          : undefined,
+      );
       if (titleRes.hadUpstreamError) hadUpstreamError = true;
       if (titleRes.url) return { url: titleRes.url, hadUpstreamError };
     }
@@ -1354,6 +1640,7 @@ export async function executePlacePhotoResolve(
     env?: NodeJS.ProcessEnv;
     fetchImpl?: typeof fetch;
     lookupImpl?: HostLookupFn;
+    httpsRequestImpl?: PinnedHttpsRequestFn;
     timeoutMs?: number;
     cache?: PlacePhotoResolveCache;
     consumeQuota?: () => RelatedPlaceSourcesQuotaResult;
@@ -1519,6 +1806,7 @@ export async function executePlacePhotoResolve(
     // STRICT Google G6 INVARIANT: mapSafeOnly MUST NEVER call Google Places or return any Google/proxy photo URL.
     const dnsOptions = {
       lookupImpl: options.lookupImpl,
+      httpsRequestImpl: options.httpsRequestImpl,
       hasCustomFetch: options.fetchImpl !== undefined,
     };
 

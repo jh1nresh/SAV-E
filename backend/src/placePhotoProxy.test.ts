@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import test from "node:test";
 import {
   clampPhotoMaxWidth,
@@ -1450,9 +1452,194 @@ test("executePlacePhotoResolve mapSafeOnly=true enforces G6 (never calls Google)
 
   // Helper sanity checks
   assert.equal(normalizeMapSafePublicHttpsUrl("https://api.savvy.example/v0/places/photo?ref=abc", "https://api.savvy.example"), null);
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://api.savvy.example//v0//places//photo?ref=abc", "https://api.savvy.example"), null);
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://lh3.googleusercontent.com./photo.jpg"), null);
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://g.co/kgs/abc"), null);
+  assert.equal(normalizeMapSafePublicHttpsUrl("https://localhost./a.jpg"), null);
   assert.equal(normalizeWikimediaThumbnailUrl("https://upload.wikimedia.org/wikipedia/commons/Flag_of_Taiwan.svg"), null);
   assert.deepEqual(
     extractOpenGraphImageCandidates('<meta content="https://cdn.example/a.jpg" property="og:image">'),
     ["https://cdn.example/a.jpg"],
   );
+});
+
+test("executePlacePhotoResolve pins validated DNS IP on source_og HTTPS connection (blocks DNS rebinding) and validates Wikimedia title-lookup coordinates", async () => {
+  // 1. DNS rebinding defense: lookupImpl returns public IP once, then 127.0.0.1 on any second lookup for rebind.example.
+  // The pinned httpsRequestImpl path MUST connect using the pre-validated IP (93.184.216.34) with TLS servername=rebind.example
+  // without issuing a second DNS lookup for rebind.example, and destroy the stream at the 64 KiB cap.
+  let rebindLookups = 0;
+  let capturedServername: string | undefined;
+  let capturedHostHeader: string | string[] | undefined;
+  let capturedSingleIp: string | undefined;
+  let capturedSingleFamily: number | undefined;
+  let capturedAllIps: Array<{ address: string; family: number }> | undefined;
+  let streamDestroyedAtCap = false;
+
+  const pinnedRes = await executePlacePhotoResolve(
+    {
+      name: "Rebind Guarded Cafe",
+      mapSafeOnly: true,
+      sourceUrl: "https://rebind.example/posts/cafe",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      lookupImpl: async (hostname) => {
+        if (hostname === "rebind.example") {
+          rebindLookups += 1;
+          return rebindLookups === 1 ? [{ address: "93.184.216.34" }] : [{ address: "127.0.0.1" }];
+        }
+        if (hostname === "cdn.public.example") {
+          return [{ address: "93.184.216.35" }];
+        }
+        return [];
+      },
+      httpsRequestImpl: (reqOptions, callback) => {
+        capturedServername = reqOptions.servername;
+        capturedHostHeader = reqOptions.headers && !Array.isArray(reqOptions.headers)
+          ? ((reqOptions.headers as Record<string, string | string[] | number | undefined>).Host as string | string[] | undefined)
+          : undefined;
+        assert.equal(reqOptions.agent, false, "pinned source_og request must not reuse pooled sockets");
+        assert.equal(typeof reqOptions.lookup, "function", "pinned source_og request must inject pinned lookup");
+        reqOptions.lookup!("rebind.example", { all: false }, (_err, address, family) => {
+          capturedSingleIp = typeof address === "string" ? address : undefined;
+          capturedSingleFamily = family;
+        });
+        reqOptions.lookup!("rebind.example", { all: true }, (_err, addresses) => {
+          capturedAllIps = Array.isArray(addresses) ? addresses : undefined;
+        });
+
+        const req = new EventEmitter() as ClientRequest;
+        req.destroy = () => req;
+        req.end = (() => {
+          queueMicrotask(() => {
+            const res = new EventEmitter() as IncomingMessage;
+            res.statusCode = 200;
+            res.headers = { "content-type": "text/html; charset=utf-8" };
+            res.destroy = () => {
+              streamDestroyedAtCap = true;
+              return res;
+            };
+            callback(res);
+            res.emit(
+              "data",
+              Buffer.from('<html><head><meta property="og:image" content="https://cdn.public.example/safe.jpg" /></head>'),
+            );
+            res.emit("data", Buffer.alloc(70 * 1_024, 65));
+          });
+          return req;
+        }) as ClientRequest["end"];
+        return req;
+      },
+    },
+  );
+
+  assert.equal(pinnedRes.statusCode, 200);
+  if (pinnedRes.statusCode === 200) {
+    assert.equal(pinnedRes.body.provider, "source_og");
+    assert.equal(pinnedRes.body.url, "https://cdn.public.example/safe.jpg");
+  }
+  assert.equal(rebindLookups, 1, "source host must be resolved only once and pinned to the connection");
+  assert.equal(capturedServername, "rebind.example", "TLS SNI/cert verification must stay on original hostname");
+  assert.equal(capturedHostHeader, "rebind.example");
+  assert.equal(capturedSingleIp, "93.184.216.34");
+  assert.equal(capturedSingleFamily, 4);
+  assert.deepEqual(capturedAllIps, [{ address: "93.184.216.34", family: 4 }]);
+  assert.equal(streamDestroyedAtCap, true, "pinned HTTPS stream must be destroyed at 64 KiB cap");
+
+  // 2. Wikimedia title-lookup coordinate validation:
+  // "Central Park" requested in Sydney (-33.8845, 151.2005) MUST reject the New York Central Park article (40.7829, -73.9654),
+  // AND reject articles lacking coordinates when request supplies coordinates.
+  const seenTitleUrls: string[] = [];
+  const wrongCityWiki = await executePlacePhotoResolve(
+    {
+      name: "Central Park",
+      latitude: -33.8845,
+      longitude: 151.2005,
+      mapSafeOnly: true,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("generator=geosearch")) {
+          return Response.json({ query: { pages: {} } });
+        }
+        seenTitleUrls.push(url);
+        if (url.includes("en.wikipedia.org")) {
+          return Response.json({
+            query: {
+              pages: {
+                "1": {
+                  title: "Central Park",
+                  coordinates: [{ lat: 40.7829, lon: -73.9654, globe: "earth" }],
+                  thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/nyc_central_park.jpg" },
+                },
+              },
+            },
+          });
+        }
+        // zh.wikipedia.org returns an unlocated article (no coordinates)
+        return Response.json({
+          query: {
+            pages: {
+              "2": {
+                title: "Central Park",
+                thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/unlocated.jpg" },
+              },
+            },
+          },
+        });
+      },
+    },
+  );
+  assert.equal(wrongCityWiki.statusCode, 404, "title-lookup must reject distant-city and unlocated Wikipedia articles when coords are provided");
+  assert.ok(seenTitleUrls.length >= 2);
+  assert.ok(
+    seenTitleUrls.every((u) => u.includes("prop=pageimages%7Ccoordinates") && u.includes("colimit=1")),
+    "title-lookup must request coordinates when request has coordinates",
+  );
+
+  // 3. Wikimedia title-lookup ACCEPTS an article whose coordinates are within 1,500m (~400m away when 250m geosearch missed).
+  const nearbyTitleWiki = await executePlacePhotoResolve(
+    {
+      name: "Central Park",
+      latitude: -33.8845,
+      longitude: 151.2005,
+      mapSafeOnly: true,
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: {},
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("generator=geosearch")) {
+          return Response.json({ query: { pages: {} } });
+        }
+        if (url.includes("en.wikipedia.org")) {
+          return Response.json({
+            query: {
+              pages: {
+                "3": {
+                  title: "Central Park, Sydney",
+                  coordinates: [{ lat: -33.8881, lon: 151.2005, globe: "earth" }], // ~400m south
+                  thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/thumb/sydney_central_park.jpg" },
+                },
+              },
+            },
+          });
+        }
+        return Response.json({ query: { pages: { "-1": { missing: "" } } } });
+      },
+    },
+  );
+  assert.equal(nearbyTitleWiki.statusCode, 200);
+  if (nearbyTitleWiki.statusCode === 200) {
+    assert.equal(nearbyTitleWiki.body.provider, "wikimedia");
+    assert.equal(
+      nearbyTitleWiki.body.url,
+      "https://upload.wikimedia.org/wikipedia/commons/thumb/sydney_central_park.jpg",
+    );
+  }
 });
