@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   ASSISTANT_ANSWER_MAX_CHARS,
+  ASSISTANT_GEMINI_TIMEOUT_MS,
   ASSISTANT_MAX_GROUNDING_PLACES,
   ASSISTANT_MAX_MATCHED_PLACE_IDS,
   ASSISTANT_MAX_PLACES,
@@ -1036,6 +1037,203 @@ test("executeAssistantQuery falls back to gemini-2.5-flash with grounding on 404
     assert.deepEqual(exhaustedTelemetry, [
       { model: "gemini-3.5-flash", outcome: "upstream_failure", upstreamStatus: 404 },
     ]);
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test("ASSISTANT_GEMINI_TIMEOUT_MS is 20s, thinkingConfig defaults to budget 0 with 400 strip-and-retry, and 402 advances model fallback", async () => {
+  assert.equal(ASSISTANT_GEMINI_TIMEOUT_MS, 20_000);
+
+  const defaultPayload = buildGeminiAssistantPayload(
+    {
+      query: "台北拉麵",
+      locale: "zh-Hant",
+      city: "台北",
+      supportsGroundingSources: true,
+      places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+    },
+    { enableGoogleMaps: true, latLng: { latitude: 25.033, longitude: 121.5654 } },
+  );
+  assert.deepEqual(
+    (defaultPayload.generationConfig as Record<string, unknown>)?.thinkingConfig,
+    { thinkingBudget: 0 },
+  );
+
+  const noThinkingPayload = buildGeminiAssistantPayload(
+    {
+      query: "台北拉麵",
+      locale: "zh-Hant",
+      city: "台北",
+      supportsGroundingSources: true,
+      places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+    },
+    { enableGoogleMaps: true, latLng: { latitude: 25.033, longitude: 121.5654 } },
+    { disableThinking: false },
+  );
+  assert.equal(
+    (noThinkingPayload.generationConfig as Record<string, unknown>)?.thinkingConfig,
+    undefined,
+  );
+
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    // 1. Model rejects thinkingConfig with 400 while googleMaps grounding is enabled -> strips thinkingConfig,
+    // retries the SAME model with googleMaps tools preserved, and succeeds with groundingPlaces.
+    const thinkingRetryBodies: Array<Record<string, unknown>> = [];
+    const thinkingRetryUrls: string[] = [];
+    const thinkingRetryRes = await executeAssistantQuery(
+      {
+        query: "台北大安區現在還開的拉麵店",
+        locale: "zh-Hant",
+        city: "台北",
+        supportsGroundingSources: true,
+        places: [{ id: "tw-1", name: "勝王拉麵", city: "台北", status: "want_to_go" }],
+      },
+      {
+        env: { GEMINI_API_KEY: "test-key", SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash" },
+        fetchImpl: async (input, init) => {
+          thinkingRetryUrls.push(String(input));
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          thinkingRetryBodies.push(body);
+          const genCfg = body.generationConfig as Record<string, unknown> | undefined;
+          if (genCfg?.thinkingConfig) {
+            return Response.json(
+              { error: { code: 400, status: "INVALID_ARGUMENT", message: "Budget 0 is invalid; thinkingBudget cannot be disabled" } },
+              { status: 400 },
+            );
+          }
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: JSON.stringify({ answer: "推薦勝王拉麵。", matchedPlaceIds: ["tw-1"], taxiCard: null }) },
+                  ],
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    { maps: { title: "勝王拉麵", uri: "https://maps.google.com/?cid=777", placeId: "places/ChIJ_sw" } },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      },
+    );
+    assert.equal(thinkingRetryRes.statusCode, 200);
+    if (thinkingRetryRes.statusCode === 200) {
+      assert.equal(thinkingRetryRes.body.mode, "gemini");
+      assert.equal(thinkingRetryRes.body.model, "gemini-3.5-flash");
+      assert.deepEqual(thinkingRetryRes.body.groundingPlaces, [
+        { title: "勝王拉麵", uri: "https://maps.google.com/?cid=777", placeId: "ChIJ_sw" },
+      ]);
+    }
+    assert.equal(thinkingRetryUrls.length, 2);
+    assert.match(thinkingRetryUrls[0] ?? "", /models\/gemini-3\.5-flash:generateContent/);
+    assert.match(thinkingRetryUrls[1] ?? "", /models\/gemini-3\.5-flash:generateContent/);
+    assert.deepEqual(
+      (thinkingRetryBodies[0]?.generationConfig as Record<string, unknown>)?.thinkingConfig,
+      { thinkingBudget: 0 },
+    );
+    assert.equal(
+      (thinkingRetryBodies[1]?.generationConfig as Record<string, unknown>)?.thinkingConfig,
+      undefined,
+    );
+    assert.deepEqual(thinkingRetryBodies[1]?.tools, [{ googleMaps: {} }]);
+
+    // 2. Non-grounding Mainland China query also strips thinkingConfig on 400 and retries same model cleanly.
+    const cnThinkingBodies: Array<Record<string, unknown>> = [];
+    const cnThinkingRes = await executeAssistantQuery(
+      {
+        query: "上海推薦本幫菜",
+        locale: "zh-Hant",
+        city: "上海",
+        places: [{ id: "cn-1", name: "蘭心餐廳", city: "上海", status: "want_to_go" }],
+      },
+      {
+        env: { GEMINI_API_KEY: "test-key", SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash" },
+        fetchImpl: async (_input, init) => {
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          cnThinkingBodies.push(body);
+          if ((body.generationConfig as Record<string, unknown> | undefined)?.thinkingConfig) {
+            return Response.json({ error: { code: 400, status: "INVALID_ARGUMENT" } }, { status: 400 });
+          }
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: JSON.stringify({ answer: "推薦蘭心餐廳。", matchedPlaceIds: ["cn-1"], taxiCard: null }) },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      },
+    );
+    assert.equal(cnThinkingRes.statusCode, 200);
+    if (cnThinkingRes.statusCode === 200) {
+      assert.equal(cnThinkingRes.body.mode, "gemini");
+      assert.equal(cnThinkingRes.body.model, "gemini-3.5-flash");
+    }
+    assert.equal(cnThinkingBodies.length, 2);
+    assert.equal((cnThinkingBodies[1]?.generationConfig as Record<string, unknown>)?.thinkingConfig, undefined);
+
+    // 3. HTTP 402 billing/quota gate on higher-tier model advances to next candidate model with grounding preserved.
+    const billingFallbackUrls: string[] = [];
+    const billingFallbackRes = await executeAssistantQuery(
+      {
+        query: "台北推薦咖啡廳",
+        locale: "zh-Hant",
+        city: "台北",
+        supportsGroundingSources: true,
+        places: [{ id: "tw-2", name: "興波咖啡", city: "台北", status: "want_to_go" }],
+      },
+      {
+        env: { GEMINI_API_KEY: "test-key" },
+        fetchImpl: async (input) => {
+          const url = String(input);
+          billingFallbackUrls.push(url);
+          if (url.includes("models/gemini-3.5-flash:generateContent")) {
+            return Response.json(
+              { error: { code: 402, status: "RESOURCE_EXHAUSTED", message: "billing required" } },
+              { status: 402 },
+            );
+          }
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: JSON.stringify({ answer: "推薦興波咖啡。", matchedPlaceIds: ["tw-2"], taxiCard: null }) },
+                  ],
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    { maps: { title: "興波咖啡", uri: "https://maps.google.com/?cid=555", placeId: "places/ChIJ_sk" } },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      },
+    );
+    assert.equal(billingFallbackRes.statusCode, 200);
+    if (billingFallbackRes.statusCode === 200) {
+      assert.equal(billingFallbackRes.body.mode, "gemini");
+      assert.equal(billingFallbackRes.body.model, "gemini-3-flash-preview");
+      assert.deepEqual(billingFallbackRes.body.groundingPlaces, [
+        { title: "興波咖啡", uri: "https://maps.google.com/?cid=555", placeId: "ChIJ_sk" },
+      ]);
+    }
+    assert.equal(billingFallbackUrls.length, 2);
+    assert.match(billingFallbackUrls[0] ?? "", /models\/gemini-3\.5-flash:generateContent/);
+    assert.match(billingFallbackUrls[1] ?? "", /models\/gemini-3-flash-preview:generateContent/);
   } finally {
     console.warn = origWarn;
   }
