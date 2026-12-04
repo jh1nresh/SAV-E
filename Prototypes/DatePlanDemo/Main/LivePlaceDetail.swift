@@ -25,7 +25,6 @@ struct LivePlaceDetail: View {
     @StateObject private var information: LivePlaceInformationModel
     @StateObject private var websitePhoto: LiveBusinessWebsitePhotoModel
     @State private var nativeCardPresented = false
-    @State private var reloadGeneration = 0
     @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
     @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
     @State private var isHydratingCover = false
@@ -57,7 +56,7 @@ struct LivePlaceDetail: View {
 
     var body: some View {
         fallbackCard
-            .task(id: "\(pin.id):\(reloadGeneration)") { await loadInformation() }
+            .task(id: pin.id) { await loadInformation() }
             .onDisappear { information.cancel(); websitePhoto.cancel() }
             .sheet(isPresented: $nativeCardPresented) {
                 if #available(iOS 18.0, *), let item = information.item {
@@ -90,18 +89,6 @@ struct LivePlaceDetail: View {
                             .font(.subheadline).foregroundStyle(EditsPalette.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("live.place.saveError")
-                    }
-                    if let error = information.error {
-                        HStack {
-                            Text(error.message(language: language.language))
-                                .font(.caption).foregroundStyle(EditsPalette.muted)
-                            Spacer(minLength: 8)
-                            Button(copy("Retry", "重試")) {
-                                reloadGeneration &+= 1
-                            }
-                            .font(.caption.weight(.semibold))
-                            .frame(minHeight: 36)
-                        }
                     }
                     if let creator = LiveCreatorCatalog.shared.match(pin.place) {
                         LiveCreatorSourceSection(entry: creator)
@@ -929,14 +916,41 @@ enum LivePlaceDetailGallery {
         return LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL)
     }
 
+    /// Whether Google-attributed / Railway-proxied business photos may be rendered
+    /// for `place` in Place Detail.
+    ///
+    /// When the traveler is in Mainland China (`platformAllowsGoogle == false`),
+    /// Mainland China venues stay strictly AMap/non-Google only, whereas saved or
+    /// viewed venues outside Mainland China (e.g., Taipei, Tokyo, global) may still
+    /// render Railway-proxied Google business photos with required `Google Maps`
+    /// attribution.
+    static func allowsGoogleBusinessPhotos(
+        for place: Place,
+        platformAllowsGoogle: Bool = GoogleMapsPlatformAvailability.isAllowed()
+    ) -> Bool {
+        if platformAllowsGoogle { return true }
+        guard place.hasValidCoordinate else { return false }
+        let wgs = place.wgs84Coordinate
+        return !ChinaCoordinateTransform.isInsideMainlandChina(
+            latitude: wgs.latitude,
+            longitude: wgs.longitude
+        )
+    }
+
     static func resolveItems(
         for place: Place,
         hydrated: LiveSavedPlacePhotoHydrator.HydratedCover?,
         extraPhotoURLs: [(url: URL, requiresGoogleAttribution: Bool)] = [],
-        allowsGooglePhotos: Bool = GoogleMapsPlatformAvailability.isAllowed(),
+        allowsGooglePhotos: Bool? = nil,
+        platformAllowsGoogle: Bool = GoogleMapsPlatformAvailability.isAllowed(),
         hasDirectGoogleKey: Bool? = nil,
         apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
     ) -> [PhotoItem] {
+        let effectiveAllowsGooglePhotos = allowsGooglePhotos ?? allowsGoogleBusinessPhotos(
+            for: place,
+            platformAllowsGoogle: platformAllowsGoogle
+        )
+        let allowDirectGoogle = allowsGooglePhotos ?? platformAllowsGoogle
         var items: [PhotoItem] = []
         var seen = Set<String>()
 
@@ -958,15 +972,17 @@ enum LivePlaceDetailGallery {
                   let host = url.host, !host.isEmpty,
                   url.user == nil, url.password == nil else { continue }
             if GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url) {
-                guard allowsGooglePhotos else { continue }
-                let canDirect = hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: url) != nil)
-                if !canDirect, let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL) {
+                guard effectiveAllowsGooglePhotos else { continue }
+                let canDirect = allowDirectGoogle && (hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: url) != nil))
+                if canDirect {
+                    append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: true))
+                } else if let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL) {
                     append(PhotoItem(id: proxied.absoluteString, kind: .proxied(proxied), requiresGoogleAttribution: true))
-                } else {
+                } else if allowDirectGoogle {
                     append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: true))
                 }
             } else if LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL) {
-                guard allowsGooglePhotos else { continue }
+                guard effectiveAllowsGooglePhotos else { continue }
                 append(PhotoItem(id: url.absoluteString, kind: .proxied(url), requiresGoogleAttribution: true))
             } else {
                 append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: false))
@@ -983,14 +999,19 @@ enum LivePlaceDetailGallery {
             let isDirectGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(extra.url)
             let needsGoogle = extra.requiresGoogleAttribution || isProxy || isDirectGoogle
             if needsGoogle {
-                guard allowsGooglePhotos else { continue }
+                guard effectiveAllowsGooglePhotos else { continue }
                 if isDirectGoogle {
-                    let canDirect = hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: extra.url) != nil)
-                    if !canDirect, let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: extra.url, apiBaseURL: apiBaseURL) {
+                    let canDirect = allowDirectGoogle && (hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: extra.url) != nil))
+                    if canDirect {
+                        append(PhotoItem(id: extra.url.absoluteString, kind: .remote(extra.url), requiresGoogleAttribution: true))
+                    } else if let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: extra.url, apiBaseURL: apiBaseURL) {
                         append(PhotoItem(id: proxied.absoluteString, kind: .proxied(proxied), requiresGoogleAttribution: true))
-                        continue
+                    } else if allowDirectGoogle {
+                        append(PhotoItem(id: extra.url.absoluteString, kind: .remote(extra.url), requiresGoogleAttribution: true))
                     }
+                    continue
                 }
+                if !isProxy && !allowDirectGoogle { continue }
                 append(PhotoItem(id: extra.url.absoluteString,
                                  kind: isProxy ? .proxied(extra.url) : .remote(extra.url),
                                  requiresGoogleAttribution: true))
@@ -1006,16 +1027,18 @@ enum LivePlaceDetailGallery {
             case .source(.business(.available(let url))):
                 append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: false))
             case .source(.googleBusiness(let url)):
-                if allowsGooglePhotos {
-                    let canDirect = hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: url) != nil)
-                    if !canDirect, let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL) {
+                if effectiveAllowsGooglePhotos {
+                    let canDirect = allowDirectGoogle && (hasDirectGoogleKey ?? (GooglePlacesService.shared.authorizedPhotoRequest(for: url) != nil))
+                    if canDirect {
+                        append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: true))
+                    } else if let proxied = LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL) {
                         append(PhotoItem(id: proxied.absoluteString, kind: .proxied(proxied), requiresGoogleAttribution: true))
-                    } else {
+                    } else if allowDirectGoogle {
                         append(PhotoItem(id: url.absoluteString, kind: .remote(url), requiresGoogleAttribution: true))
                     }
                 }
             case .proxiedGoogle(let url):
-                if allowsGooglePhotos {
+                if effectiveAllowsGooglePhotos {
                     append(PhotoItem(id: url.absoluteString, kind: .proxied(url), requiresGoogleAttribution: true))
                 }
             case .source(.savedSource), .socialImage, .source(.postPreview), .source(.missing), .source(.business), .missing:

@@ -46,7 +46,6 @@ struct LivePlanningMapRoot: View {
     @State private var pendingAssistantPlaceID: UUID?
     @State private var pendingOpenCaptureFromAssistant = false
     @State private var pendingCaptureLinkFromAssistant: String?
-    @State private var discoveryReload = 0
     @State private var camera = MapCameraPosition.region(MKCoordinateRegion(
         center: .init(latitude: 25.04, longitude: 121.54), span: .init(latitudeDelta: 0.07, longitudeDelta: 0.07)))
     @State private var searchRegion = MKCoordinateRegion(center: .init(latitude: 25.04, longitude: 121.54),
@@ -189,7 +188,7 @@ struct LivePlanningMapRoot: View {
         guard isMounted, scenePhase == .active, destination == .map,
               exploreState.wantsDiscovery(hasSelectedList: outing.selectedListID != nil),
               let viewport = discoveryViewport else { return "inactive" }
-        return "\(viewport.queryValue):\(discoveryReload)"
+        return viewport.queryValue
     }
     private var canShowPlan: Bool {
         isMounted && scenePhase == .active && exploreState.showsFriends && sessionIsCurrent && guideAccess.permits(plan: plan, outing: outing)
@@ -1068,38 +1067,6 @@ struct LivePlanningMapRoot: View {
         withAnimation(pageAnimation) { destination = value }
     }
 
-    private var layerControl: some View {
-        let savedOnlyBinding = Binding(
-            get: { exploreState.savedOnly },
-            set: { exploreState.setSavedOnly($0) }
-        )
-        return Menu {
-            Toggle(isOn: savedOnlyBinding) {
-                Label(copy("Saved only", "只看收藏"), systemImage: "bookmark.fill")
-            }.accessibilityIdentifier("live.mode.personal")
-            if exploreState.wantsDiscovery(hasSelectedList: false) {
-                if discovery.unavailable || discovery.paginationFailed {
-                    Button(copy("Reload posts", "重新載入貼文")) { discoveryReload &+= 1 }
-                } else if discovery.page?.nextCursor != nil {
-                    Button(copy("More posts", "更多貼文")) { Task { await discovery.loadMore() } }
-                }
-            }
-        } label: {
-            Image(systemName: "square.3.layers.3d")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(EditsPalette.ink)
-                .frame(width: 40, height: 40)
-                .background(Color.white.opacity(0.94), in: Circle())
-                .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
-                .contentShape(Circle())
-        }
-        .accessibilityLabel(copy("Map layers", "地圖圖層"))
-        .accessibilityValue(exploreState.savedOnly ? copy("Saved only", "只看收藏") : copy("Explore", "探索"))
-        .accessibilityIdentifier("live.map.layers")
-        .menuOrder(.fixed)
-    }
-
     private var mapControls: some View {
         VStack(spacing: 8) {
             Button {
@@ -1120,7 +1087,6 @@ struct LivePlanningMapRoot: View {
             .accessibilityLabel(copy("Search map", "搜尋地圖"))
             .accessibilityIdentifier("live.search")
 
-            layerControl
             LiveMapLocationControl(position: $camera, ownerSubject: ownerSubject,
                                    sessionGeneration: sessionGeneration)
         }
