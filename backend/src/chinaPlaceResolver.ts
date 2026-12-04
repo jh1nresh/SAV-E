@@ -190,13 +190,23 @@ async function requestAmapMatches(
       const response = await (config.fetcher ?? fetch)(url, {
         method: "GET",
         headers: { accept: "application/json" },
+        redirect: "manual",
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error("Place provider unavailable");
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error("Place provider redirect rejected");
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error("Place provider unavailable");
+      }
       const declaredLength = Number(response.headers.get("content-length") ?? 0);
-      if (declaredLength > maxResponseBytes) throw new Error("Place response too large");
-      const text = await response.text();
-      if (Buffer.byteLength(text, "utf8") > maxResponseBytes) throw new Error("Place response too large");
+      if (Number.isFinite(declaredLength) && declaredLength > maxResponseBytes) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error("Place response too large");
+      }
+      const text = await readBoundedResponseText(response, maxResponseBytes);
       const body = JSON.parse(text) as AmapResponse;
       if (body.status !== "1" || !Array.isArray(body.pois)) throw new Error("Place provider unavailable");
       const parsed = body.pois
@@ -338,12 +348,42 @@ export function normalizeAmapPhotoUrls(rawPhotos: unknown): string[] {
   return urls;
 }
 
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error("Place response too large");
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Place response too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
 function parseLocation(value: unknown): { latitude: number; longitude: number } | undefined {
   if (typeof value !== "string") return undefined;
   const [longitudeValue, latitudeValue, ...rest] = value.split(",");
   if (rest.length > 0) return undefined;
-  const longitude = Number(longitudeValue);
-  const latitude = Number(latitudeValue);
+  const lonRaw = longitudeValue?.trim() ?? "";
+  const latRaw = latitudeValue?.trim() ?? "";
+  if (!lonRaw || !latRaw) return undefined;
+  const longitude = Number(lonRaw);
+  const latitude = Number(latRaw);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return undefined;
   if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return undefined;
   if (latitude === 0 && longitude === 0) return undefined;

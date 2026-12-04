@@ -412,6 +412,7 @@ create table if not exists places (
 );
 
 create index if not exists idx_places_user_id on places(user_id);
+create index if not exists idx_places_user_created_id on places(user_id, created_at, id);
 create index if not exists idx_places_category on places(category);
 create index if not exists idx_places_lat_lng on places(latitude, longitude);
 create index if not exists idx_places_status on places(user_id, status);
@@ -2102,6 +2103,8 @@ create unique index if not exists idx_canonical_places_amap_id
     on canonical_places(amap_id) where amap_id is not null;
 create index if not exists idx_canonical_places_city_provider
     on canonical_places(city, provider);
+create index if not exists idx_canonical_places_lat_lng
+    on canonical_places(latitude, longitude) where latitude is not null and longitude is not null;
 
 drop trigger if exists update_canonical_places_updated_at on canonical_places;
 create trigger update_canonical_places_updated_at before update on canonical_places
