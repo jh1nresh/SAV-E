@@ -281,6 +281,7 @@ function toCalendarDay(value: unknown): string | undefined {
 function clampText(value: unknown, maxChars: number): string {
   if (typeof value !== "string") return "";
   const clean = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "").trim();
+  if (clean.length <= maxChars) return clean;
   const chars = Array.from(clean);
   return chars.length <= maxChars ? clean : chars.slice(0, maxChars).join("");
 }
@@ -496,27 +497,19 @@ export async function listDatabasePublicDiscoveryPosts(
 
   for (const group of postsById.values()) {
     const first = group[0]!;
-    const firstSignature = JSON.stringify([
-      first.sourceURL,
-      first.authorName,
-      first.authorHandle,
-      first.publishedAt,
-      first.publishedOn,
-    ]);
-    const canBeMultiVenue =
-      group.length > 1
-      && group.every(
+    let canBeMultiVenue = false;
+    if (group.length > 1) {
+      canBeMultiVenue = group.every(
         (item) =>
           item.locationEvidence === "reviewed_match"
           && isPublicDiscoveryVenueID(item.place.providerPlaceID)
-          && JSON.stringify([
-            item.sourceURL,
-            item.authorName,
-            item.authorHandle,
-            item.publishedAt,
-            item.publishedOn,
-          ]) === firstSignature,
+          && item.sourceURL === first.sourceURL
+          && item.authorName === first.authorName
+          && item.authorHandle === first.authorHandle
+          && item.publishedAt === first.publishedAt
+          && item.publishedOn === first.publishedOn,
       );
+    }
 
     const candidates = canBeMultiVenue ? group : [first];
     for (const candidate of candidates) {

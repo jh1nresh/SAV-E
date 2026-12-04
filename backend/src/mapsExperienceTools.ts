@@ -96,6 +96,7 @@ function normalizePlaceNameInput(raw: unknown): string | null {
 async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
   const declaredLength = Number(response.headers.get("content-length") ?? 0);
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await response.body?.cancel().catch(() => {});
     throw new Error("Maps Tools response exceeded size limit");
   }
   if (!response.body) return null;
@@ -109,6 +110,7 @@ async function readBoundedJson(response: Response, maxBytes: number): Promise<un
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
         throw new Error("Maps Tools response exceeded size limit");
       }
       chunks.push(value);

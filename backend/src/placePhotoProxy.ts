@@ -218,6 +218,9 @@ export function clampPhotoMaxWidth(raw: string | null | undefined): number {
 }
 
 export function isInsideMainlandChinaCoords(latitude: number, longitude: number): boolean {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return false;
+  }
   if (latitude < 18.1 || latitude > 53.6 || longitude < 73.4 || longitude > 135.1) {
     return false;
   }
@@ -1005,6 +1008,8 @@ export async function executePlacePhotoResolve(
     };
 
     const runAmapPass = async (queryText: string): Promise<string[]> => {
+      const remainingFirstMs = deadlineMs - Date.now();
+      if (remainingFirstMs < 500) return [];
       const chinaReq = normalizeChinaPlaceResolveRequest({
         query: queryText,
         provider: "china",
@@ -1017,14 +1022,16 @@ export async function executePlacePhotoResolve(
         internationalApiKey: amapIntlKey,
         domesticApiKey: amapDomesticKey,
         fetcher: fetchImpl,
-        timeoutMs,
+        timeoutMs: Math.min(timeoutMs, Math.max(500, remainingFirstMs)),
       });
       let photoUrls = pickAmapPhotos(firstPass.matches);
 
       // If international AMap returned matches with empty photoUrls, resolveChinaPlace
       // stops before querying domestic AMap (v5 show_fields=photos). Retry domestic directly.
+      const remainingDomesticMs = deadlineMs - Date.now();
       if (
         photoUrls.length === 0
+        && remainingDomesticMs >= 500
         && amapIntlKey
         && amapDomesticKey
         && firstPass.matches.length > 0
@@ -1034,7 +1041,7 @@ export async function executePlacePhotoResolve(
           usageAuthorized: true,
           domesticApiKey: amapDomesticKey,
           fetcher: fetchImpl,
-          timeoutMs,
+          timeoutMs: Math.min(timeoutMs, Math.max(500, remainingDomesticMs)),
         });
         photoUrls = pickAmapPhotos(domesticPass.matches);
       }
@@ -1042,8 +1049,17 @@ export async function executePlacePhotoResolve(
     };
 
     try {
-      const queryWithAddress = [request.name, request.address].filter(Boolean).join(" ").slice(0, 80);
-      const nameOnlyQuery = request.name.slice(0, 80);
+      const clampQuery = (value: string, maxUtf16Units: number): string => {
+        if (value.length <= maxUtf16Units) return value;
+        let end = maxUtf16Units;
+        const lastCode = value.charCodeAt(end - 1);
+        if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+          end -= 1;
+        }
+        return value.slice(0, end).trim();
+      };
+      const queryWithAddress = clampQuery([request.name, request.address].filter(Boolean).join(" "), 80);
+      const nameOnlyQuery = clampQuery(request.name, 80);
       const hasCoords = request.latitude !== undefined && request.longitude !== undefined;
       let photoUrls = await runAmapPass(queryWithAddress);
       if (photoUrls.length === 0 && hasCoords && request.address && nameOnlyQuery !== queryWithAddress) {
@@ -1192,6 +1208,7 @@ export async function executePlacePhotoProxy(
     }
 
     if (upstream.status >= 300 && upstream.status < 400) {
+      await upstream.body?.cancel().catch(() => {});
       const location = upstream.headers.get("location");
       if (!location || hop === 2) {
         return { statusCode: 502, body: { error: "Photo redirect rejected" } };
@@ -1214,7 +1231,9 @@ export async function executePlacePhotoProxy(
       const nextHost = nextUrl.hostname.toLowerCase();
       // Never forward Google API keys (header or query param) to redirected googleusercontent/ggpht CDN hosts.
       if (nextHost !== "places.googleapis.com" && nextHost !== "maps.googleapis.com") {
-        nextUrl.searchParams.delete("key");
+        for (const paramKey of [...nextUrl.searchParams.keys()]) {
+          if (paramKey.toLowerCase() === "key") nextUrl.searchParams.delete(paramKey);
+        }
       }
       currentUrl = nextUrl.href;
       sendApiKeyHeader = nextHost === "places.googleapis.com";
@@ -1222,14 +1241,17 @@ export async function executePlacePhotoProxy(
     }
 
     if (upstream.status === 404) {
+      await upstream.body?.cancel().catch(() => {});
       return { statusCode: 404, body: { error: "Photo not found" } };
     }
     if (!upstream.ok) {
+      await upstream.body?.cancel().catch(() => {});
       return { statusCode: 502, body: { error: "Upstream photo unavailable" } };
     }
 
     const rawContentType = (upstream.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     if (!ALLOWED_IMAGE_MIME_TYPES.has(rawContentType)) {
+      await upstream.body?.cancel().catch(() => {});
       return { statusCode: 502, body: { error: "Upstream response is not a supported image" } };
     }
 

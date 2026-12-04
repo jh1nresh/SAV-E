@@ -49,6 +49,32 @@ function sourcePlaceIds(place: {
   return ids;
 }
 
+function parseCoordinateNumber(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function parseFiniteCoordPair(latitude: unknown, longitude: unknown): [number, number] | undefined {
+  const lat = parseCoordinateNumber(latitude);
+  const lng = parseCoordinateNumber(longitude);
+  if (lat === undefined || lng === undefined) return undefined;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
+  if (lat === 0 && lng === 0) return undefined;
+  return [lat, lng];
+}
+
+function normalizedClipName(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : String(value ?? "").trim().toLowerCase();
+}
+
 export function clipListPlaceIdentities(place: {
   id?: unknown;
   name?: unknown;
@@ -68,11 +94,10 @@ export function clipListPlaceIdentities(place: {
     keys.push(`g:${lower}`);
     keys.push(`p:${lower}`);
   }
-  const name = String(place.name ?? "").trim().toLowerCase();
-  const lat = Number(place.latitude);
-  const lng = Number(place.longitude);
-  if (name && Number.isFinite(lat) && Number.isFinite(lng)) {
-    keys.push(`n:${name}|${lat.toFixed(4)}|${lng.toFixed(4)}`);
+  const name = normalizedClipName(place.name);
+  const coords = parseFiniteCoordPair(place.latitude, place.longitude);
+  if (name && coords) {
+    keys.push(`n:${name}|${coords[0].toFixed(4)}|${coords[1].toFixed(4)}`);
   }
   return keys;
 }
@@ -83,9 +108,16 @@ export function existingPlaceMatchingClipIdentity(
 ): Record<string, unknown> | undefined {
   const incomingKeys = new Set(clipListPlaceIdentities(incoming));
   if (incomingKeys.size === 0) return undefined;
+  const incomingName = normalizedClipName(incoming.name);
+  const incomingCoords = incomingName ? parseFiniteCoordPair(incoming.latitude, incoming.longitude) : undefined;
   for (const row of existingPlaces) {
     if (clipListPlaceIdentities(row).some((key) => incomingKeys.has(key))) return row;
-    if (clipListPlacesAreNearbyDuplicate(incoming, row)) return row;
+    if (incomingCoords && normalizedClipName(row.name) === incomingName) {
+      const rowCoords = parseFiniteCoordPair(row.latitude, row.longitude);
+      if (rowCoords && haversineMeters(incomingCoords[0], incomingCoords[1], rowCoords[0], rowCoords[1]) < CLIP_LIST_NEARBY_DUPLICATE_METERS) {
+        return row;
+      }
+    }
   }
   return undefined;
 }
@@ -94,15 +126,13 @@ export function clipListPlacesAreNearbyDuplicate(
   left: { name?: unknown; latitude?: unknown; longitude?: unknown },
   right: { name?: unknown; latitude?: unknown; longitude?: unknown },
 ): boolean {
-  const leftName = String(left.name ?? "").trim().toLowerCase();
-  const rightName = String(right.name ?? "").trim().toLowerCase();
-  if (!leftName || leftName !== rightName) return false;
-  const lat1 = Number(left.latitude);
-  const lng1 = Number(left.longitude);
-  const lat2 = Number(right.latitude);
-  const lng2 = Number(right.longitude);
-  if (![lat1, lng1, lat2, lng2].every(Number.isFinite)) return false;
-  return haversineMeters(lat1, lng1, lat2, lng2) < CLIP_LIST_NEARBY_DUPLICATE_METERS;
+  const leftName = normalizedClipName(left.name);
+  if (!leftName || leftName !== normalizedClipName(right.name)) return false;
+  const leftCoords = parseFiniteCoordPair(left.latitude, left.longitude);
+  if (!leftCoords) return false;
+  const rightCoords = parseFiniteCoordPair(right.latitude, right.longitude);
+  if (!rightCoords) return false;
+  return haversineMeters(leftCoords[0], leftCoords[1], rightCoords[0], rightCoords[1]) < CLIP_LIST_NEARBY_DUPLICATE_METERS;
 }
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -180,36 +210,73 @@ export function promoteGooglePlaceId(place: Record<string, unknown>): Record<str
 /// Collapse transitive duplicates (A↔B↔C) into one retained item.
 export function uniqueClipListItems(items: unknown[]): Record<string, unknown>[] {
   const indexByKey = new Map<string, number>();
+  const indicesByName = new Map<string, number[]>();
   let unique: Record<string, unknown>[] = [];
+  const addNameIndex = (name: string, index: number): void => {
+    if (!name) return;
+    const bucket = indicesByName.get(name);
+    if (bucket) {
+      if (!bucket.includes(index)) bucket.push(index);
+    } else {
+      indicesByName.set(name, [index]);
+    }
+  };
   for (const raw of items) {
     if (!isPlaceObject(raw)) continue;
     const keys = clipListPlaceIdentities(raw);
     if (keys.length === 0) continue;
-    const matched = [...new Set([
-      ...keys.map((key) => indexByKey.get(key)).filter((index): index is number => index !== undefined),
-      ...unique.flatMap((item, index) => clipListPlacesAreNearbyDuplicate(item, raw) ? [index] : []),
-    ])].sort((left, right) => left - right);
-    if (matched.length === 0) {
+    const matchedSet = new Set<number>();
+    for (const key of keys) {
+      const idx = indexByKey.get(key);
+      if (idx !== undefined) matchedSet.add(idx);
+    }
+    const rawName = normalizedClipName(raw.name);
+    const rawCoords = rawName ? parseFiniteCoordPair(raw.latitude, raw.longitude) : undefined;
+    if (rawCoords) {
+      const sameNameIndices = indicesByName.get(rawName);
+      if (sameNameIndices) {
+        for (const index of sameNameIndices) {
+          if (matchedSet.has(index)) continue;
+          const itemCoords = parseFiniteCoordPair(unique[index]!.latitude, unique[index]!.longitude);
+          if (itemCoords && haversineMeters(itemCoords[0], itemCoords[1], rawCoords[0], rawCoords[1]) < CLIP_LIST_NEARBY_DUPLICATE_METERS) {
+            matchedSet.add(index);
+          }
+        }
+      }
+    }
+    if (matchedSet.size === 0) {
       const index = unique.length;
-      unique.push(promoteGooglePlaceId({ ...raw }));
+      const promoted = promoteGooglePlaceId({ ...raw });
+      unique.push(promoted);
       for (const key of keys) indexByKey.set(key, index);
+      if (rawCoords) addNameIndex(rawName, index);
       continue;
     }
-    const keep = matched[0];
-    let merged = mergeClipListPlace(unique[keep], raw);
-    for (const other of matched.slice(1)) {
-      merged = mergeClipListPlace(merged, unique[other]);
+    const matched = [...matchedSet].sort((left, right) => left - right);
+    const keep = matched[0]!;
+    let merged = mergeClipListPlace(unique[keep]!, raw);
+    for (let m = 1; m < matched.length; m += 1) {
+      merged = mergeClipListPlace(merged, unique[matched[m]!]!);
     }
     unique[keep] = merged;
     if (matched.length === 1) {
       for (const key of clipListPlaceIdentities(merged)) indexByKey.set(key, keep);
+      const mergedName = normalizedClipName(merged.name);
+      if (mergedName && parseFiniteCoordPair(merged.latitude, merged.longitude)) {
+        addNameIndex(mergedName, keep);
+      }
       continue;
     }
     const remove = new Set(matched.slice(1));
     unique = unique.filter((_, index) => !remove.has(index));
     indexByKey.clear();
+    indicesByName.clear();
     unique.forEach((item, index) => {
       for (const key of clipListPlaceIdentities(item)) indexByKey.set(key, index);
+      const name = normalizedClipName(item.name);
+      if (name && parseFiniteCoordPair(item.latitude, item.longitude)) {
+        addNameIndex(name, index);
+      }
     });
   }
   return unique;
@@ -228,25 +295,56 @@ export function planClipListSave(input: {
   const limit = input.savedPlaceCount === undefined ? null : (input.limit ?? FREE_LIST_SAVE_LIMIT);
   const existing = new Set(input.existingIdentities);
   const rowByKey = new Map<string, Record<string, unknown>>();
+  const existingByName = new Map<string, Array<{ row: Record<string, unknown>; coords: [number, number] }>>();
   for (const row of input.existingPlaces ?? []) {
     for (const key of clipListPlaceIdentities(row)) {
       if (!rowByKey.has(key)) rowByKey.set(key, row);
+    }
+    const name = normalizedClipName(row.name);
+    const coords = name ? parseFiniteCoordPair(row.latitude, row.longitude) : undefined;
+    if (name && coords) {
+      const bucket = existingByName.get(name);
+      if (bucket) bucket.push({ row, coords });
+      else existingByName.set(name, [{ row, coords }]);
     }
   }
   const countable = input.items.filter((raw) => isPlaceObject(raw) && clipListPlaceIdentities(raw).length > 0);
   const unique = uniqueClipListItems(input.items);
   let alreadySaved = Math.max(0, countable.length - unique.length);
   const alreadyExisting: Record<string, unknown>[] = [];
+  const alreadyExistingSet = new Set<Record<string, unknown>>();
   const novel: Record<string, unknown>[] = [];
 
   for (const raw of unique) {
     const identities = clipListPlaceIdentities(raw);
-    const nearbyExisting = (input.existingPlaces ?? []).find((row) => clipListPlacesAreNearbyDuplicate(raw, row));
-    if (identities.some((key) => existing.has(key)) || nearbyExisting) {
+    let hasExistingKey = false;
+    let matched: Record<string, unknown> | undefined;
+    for (const key of identities) {
+      if (existing.has(key)) hasExistingKey = true;
+      if (!matched) matched = rowByKey.get(key);
+    }
+    let nearbyExisting: Record<string, unknown> | undefined;
+    if (!hasExistingKey || !matched) {
+      const name = normalizedClipName(raw.name);
+      const coords = name ? parseFiniteCoordPair(raw.latitude, raw.longitude) : undefined;
+      if (coords) {
+        const candidates = existingByName.get(name);
+        if (candidates) {
+          for (const candidate of candidates) {
+            if (haversineMeters(coords[0], coords[1], candidate.coords[0], candidate.coords[1]) < CLIP_LIST_NEARBY_DUPLICATE_METERS) {
+              nearbyExisting = candidate.row;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (hasExistingKey || nearbyExisting) {
       alreadySaved += 1;
-      const matched = identities.map((key) => rowByKey.get(key)).find(Boolean) ?? nearbyExisting;
-      if (matched && !alreadyExisting.includes(matched)) {
-        alreadyExisting.push(matched);
+      const resolvedMatch = matched ?? nearbyExisting;
+      if (resolvedMatch && !alreadyExistingSet.has(resolvedMatch)) {
+        alreadyExistingSet.add(resolvedMatch);
+        alreadyExisting.push(resolvedMatch);
       }
       continue;
     }
@@ -293,10 +391,11 @@ export function clipListSavedIdentity(row: Record<string, unknown>): ClipListSav
   if (typeof row.name === "string" && row.name.trim()) {
     identity.name = row.name;
   }
-  const lat = Number(row.latitude);
-  const lng = Number(row.longitude);
-  if (Number.isFinite(lat)) identity.latitude = lat;
-  if (Number.isFinite(lng)) identity.longitude = lng;
+  const coords = parseFiniteCoordPair(row.latitude, row.longitude);
+  if (coords) {
+    identity.latitude = coords[0];
+    identity.longitude = coords[1];
+  }
   if (typeof row.category === "string" && row.category.trim()) {
     identity.category = row.category;
   }
