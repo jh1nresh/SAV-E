@@ -706,6 +706,287 @@ final class LivePlanningSurfaceTests: XCTestCase {
         let extreme = LiveInteractiveMapSurface.clusteringSpan(for: MKCoordinateSpan(latitudeDelta: 170, longitudeDelta: 340))
         XCTAssertLessThanOrEqual(extreme.latitudeDelta, 180.0)
         XCTAssertLessThanOrEqual(extreme.longitudeDelta, 360.0)
+
+        // Heat zone overview threshold: shown above 0.022, hidden at street zoom <= 0.022 or NaN.
+        XCTAssertTrue(LiveInteractiveMapSurface.shouldShowHeatZoneOverlay(visibleSpan: citySpan))
+        XCTAssertTrue(LiveInteractiveMapSurface.shouldShowHeatZoneOverlay(visibleSpan: districtSpan))
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowHeatZoneOverlay(visibleSpan: MKCoordinateSpan(latitudeDelta: 0.022, longitudeDelta: 0.022)))
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowHeatZoneOverlay(visibleSpan: streetSpan))
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowHeatZoneOverlay(visibleSpan: MKCoordinateSpan(latitudeDelta: .nan, longitudeDelta: 0.05)))
+    }
+
+    func testMapHeatZoneEngineScoringDistrictsPerformanceAndPropertyInvariants() throws {
+        // 1. District extraction across Taipei, Shanghai, Beijing, English, and non-administrative exclusions.
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "106台灣台北市大安區永康街1號"), "大安區")
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "臺北市中山區中山北路二段20巷"), "中山區")
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "台北市信義區松壽路11號"), "信義區")
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "中国上海市黄浦区南京西路100号"), "黃浦區")
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "上海市静安区愚园路18号"), "靜安區")
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "北京市朝阳区三里屯路19号"), "朝陽區")
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "北京市东城区南锣鼓巷8号"), "東城區")
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "北京市海淀区中关村大街1号"), "海淀區")
+        XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "Da'an District, Taipei"), "Da'an District")
+        XCTAssertNil(LiveMapHeatZoneEngine.extractSingleDistrict(from: "陽光小區3棟"))
+        XCTAssertNil(LiveMapHeatZoneEngine.extractSingleDistrict(from: "松菸文創園區"))
+
+        // 2. Empty & invalid coordinates fail safely without crashing.
+        var badNaN = fixtures[0]
+        badNaN.latitude = .nan
+        var badZero = fixtures[1]
+        badZero.latitude = 0
+        badZero.longitude = 0
+        var badRange = fixtures[2]
+        badRange.latitude = 120
+        XCTAssertTrue(LiveMapHeatZoneEngine.compute(discoveryVenues: [], savedPlaces: [badNaN, badZero, badRange]).isEmpty)
+        XCTAssertTrue(LiveMapHeatZoneEngine.compute(discoveryVenues: [], savedPlaces: []).isEmpty)
+
+        // 3. Primary social discovery weighting: recency (1.5x within 14d) + cross-platform bonus (1.35x >= 2 platforms).
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let recentISO = ISO8601DateFormatter().string(from: now.addingTimeInterval(-3 * 86_400))
+        let staleISO = ISO8601DateFormatter().string(from: now.addingTimeInterval(-40 * 86_400))
+
+        func makePost(id: String, platform: String, publishedAt: String, name: String, address: String, lat: Double, lon: Double, placeID: String) -> LivePublicDiscoveryPost {
+            LivePublicDiscoveryPost(
+                id: id,
+                platform: platform,
+                sourceURL: "https://www.threads.com/@foodie/post/\(id)",
+                authorName: "Foodie",
+                authorHandle: "foodie_\(id)",
+                title: "很好吃推薦 \(name)",
+                publishedAt: publishedAt,
+                verifiedAt: publishedAt,
+                visibility: "public",
+                locationEvidence: "author_location_tag",
+                cover: nil,
+                place: LivePublicDiscoveryPlace(
+                    provider: "google_places",
+                    providerPlaceID: placeID,
+                    name: name,
+                    address: address,
+                    latitude: lat,
+                    longitude: lon,
+                    coordinateSystem: "WGS84",
+                    category: "food"
+                )
+            )
+        }
+
+        let daanRecentThreads = makePost(id: "d1", platform: "threads", publishedAt: recentISO, name: "大安拉麵", address: "台北市大安區永康街10號", lat: 25.0330, lon: 121.5295, placeID: "ChIJ_Daan1")
+        let daanRecentIG = makePost(id: "d2", platform: "instagram", publishedAt: recentISO, name: "大安拉麵", address: "台北市大安區永康街10號", lat: 25.0330, lon: 121.5295, placeID: "ChIJ_Daan1")
+        let xinyiStale1 = makePost(id: "x1", platform: "threads", publishedAt: staleISO, name: "信義咖啡", address: "台北市信義區松壽路20號", lat: 25.0360, lon: 121.5670, placeID: "ChIJ_Xinyi1")
+        let xinyiStale2 = makePost(id: "x2", platform: "threads", publishedAt: staleISO, name: "信義咖啡", address: "台北市信義區松壽路20號", lat: 25.0360, lon: 121.5670, placeID: "ChIJ_Xinyi1")
+
+        let daanVenue = LivePublicDiscoveryVenue(id: daanRecentThreads.place.identity, place: daanRecentThreads.place, posts: [daanRecentThreads, daanRecentIG])
+        let xinyiVenue = LivePublicDiscoveryVenue(id: xinyiStale1.place.identity, place: xinyiStale1.place, posts: [xinyiStale1, xinyiStale2])
+
+        var savedDaan = fixtures[0]
+        savedDaan.latitude = 25.0330
+        savedDaan.longitude = 121.5295
+        savedDaan.address = "台北市大安區永康街10號"
+
+        let forward = LiveMapHeatZoneEngine.compute(discoveryVenues: [xinyiVenue, daanVenue], savedPlaces: [savedDaan], referenceDate: now)
+        let reversed = LiveMapHeatZoneEngine.compute(discoveryVenues: [daanVenue, xinyiVenue], savedPlaces: [savedDaan], referenceDate: now)
+        XCTAssertEqual(forward, reversed, "Heat zone computation must be deterministic regardless of input order")
+        XCTAssertEqual(forward.count, 2)
+        XCTAssertEqual(forward[0].label, "大安區")
+        XCTAssertTrue(forward[0].isSocialBacked)
+        XCTAssertEqual(forward[0].subtitle(language: .traditionalChinese), "大家在討論")
+        XCTAssertEqual(forward[0].subtitle(language: .english), "Trending")
+        // Da'an: (1.5 + 1.5) * 1.35 = 4.05 > Xinyi: (1.0 + 1.0) * 1.0 = 2.0
+        XCTAssertEqual(forward[0].heatScore, 4.05, accuracy: 0.001)
+        XCTAssertEqual(forward[1].heatScore, 2.0, accuracy: 0.001)
+        XCTAssertTrue(forward[0].hotPlaceIDs.contains("public:\(daanVenue.id)"))
+        XCTAssertTrue(forward[0].hotPlaceIDs.contains("saved:\(savedDaan.id.uuidString)"))
+
+        func makePlace(
+            id: UUID = UUID(),
+            name: String,
+            address: String,
+            lat: Double,
+            lon: Double,
+            category: PlaceCategory = .cafe,
+            sourceUrl: String? = nil,
+            sourcePlatform: SourcePlatform = .other
+        ) -> Place {
+            Place(
+                id: id,
+                name: name,
+                address: address,
+                latitude: lat,
+                longitude: lon,
+                googlePlaceId: nil,
+                category: category,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: sourceUrl,
+                sourcePlatform: sourcePlatform,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        }
+
+        // 4. Smart saved fallback when discoveryVenues is empty -> isSocialBacked == false.
+        let savedCluster: [Place] = (0..<3).map { i in
+            let url: String? = i == 0 ? "https://www.instagram.com/p/zhongshan/" : nil
+            let platform: SourcePlatform = i == 0 ? .instagram : .other
+            return makePlace(
+                id: UUID(uuidString: "00000000-0000-4000-8000-00000000010\(i)")!,
+                name: "中山店 \(i)",
+                address: "台北市中山區南京西路\(10 + i)號",
+                lat: 25.0525 + Double(i) * 0.0004,
+                lon: 121.5205 + Double(i) * 0.0003,
+                sourceUrl: url,
+                sourcePlatform: platform
+            )
+        }
+        let fallbackZones = LiveMapHeatZoneEngine.compute(discoveryVenues: [], savedPlaces: savedCluster, referenceDate: now)
+        XCTAssertEqual(fallbackZones.count, 1)
+        XCTAssertEqual(fallbackZones[0].label, "中山區")
+        XCTAssertFalse(fallbackZones[0].isSocialBacked)
+        XCTAssertEqual(fallbackZones[0].subtitle(language: .traditionalChinese), "熱門聚集")
+        XCTAssertEqual(fallbackZones[0].subtitle(language: .english), "Hot area")
+        XCTAssertEqual(fallbackZones[0].placeCount, 3)
+
+        // 5. O(n) 500-place performance check.
+        let districts = [
+            ("台北市大安區復興南路", 25.0330, 121.5435),
+            ("台北市中山區林森北路", 25.0540, 121.5250),
+            ("台北市信義區松高路", 25.0385, 121.5665),
+            ("上海市黃浦區淮海中路", 31.2240, 121.4730),
+            ("上海市靜安區南京西路", 31.2280, 121.4480),
+            ("北京市朝陽區三里屯路", 39.9340, 116.4540)
+        ]
+        let largeCorpus: [Place] = (0..<500).map { i in
+            let d = districts[i % districts.count]
+            let isSocial = i.isMultiple(of: 2)
+            let url: String? = isSocial ? "https://www.threads.com/@u/post/\(i)" : nil
+            let platform: SourcePlatform = isSocial ? .threads : .other
+            return makePlace(
+                name: "店家 \(i)",
+                address: "\(d.0)\(i + 1)號",
+                lat: d.1 + Double(i % 7) * 0.0003,
+                lon: d.2 + Double((i / 7) % 7) * 0.0003,
+                sourceUrl: url,
+                sourcePlatform: platform
+            )
+        }
+        let started = CFAbsoluteTimeGetCurrent()
+        let perfZones = LiveMapHeatZoneEngine.compute(discoveryVenues: [], savedPlaces: largeCorpus, referenceDate: now)
+        let elapsed = CFAbsoluteTimeGetCurrent() - started
+        XCTAssertLessThan(elapsed, 0.5, "500-place heat zone computation must remain fast O(n), took \(elapsed)s")
+        XCTAssertEqual(perfZones.count, LiveMapHeatZoneEngine.maxZones)
+
+        // 6. 100-trial seeded property test verifying cap, sorting, radius bounds, and non-empty labels/IDs.
+        var rng: UInt64 = 0x5A77_2140
+        func nextUnit() -> Double {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            return Double((rng >> 11) & 0x1F_FFFF) / Double(0x1F_FFFF)
+        }
+        for _ in 0..<100 {
+            let count = Int(nextUnit() * 35)
+            let sample: [Place] = (0..<count).map { idx in
+                let d = districts[idx % districts.count]
+                let hasSource = nextUnit() > 0.4
+                let addr = nextUnit() > 0.2 ? "\(d.0)\(idx)號" : ""
+                let url: String? = hasSource ? "https://www.instagram.com/p/item\(idx)" : nil
+                let platform: SourcePlatform = hasSource ? .instagram : .other
+                return makePlace(
+                    name: "隨機店 \(idx)",
+                    address: addr,
+                    lat: d.1 + (nextUnit() - 0.5) * 0.04,
+                    lon: d.2 + (nextUnit() - 0.5) * 0.04,
+                    sourceUrl: url,
+                    sourcePlatform: platform
+                )
+            }
+            let result = LiveMapHeatZoneEngine.compute(discoveryVenues: [], savedPlaces: sample, referenceDate: now)
+            XCTAssertLessThanOrEqual(result.count, LiveMapHeatZoneEngine.maxZones)
+            for (i, zone) in result.enumerated() {
+                XCTAssertFalse(zone.label.isEmpty)
+                XCTAssertFalse(zone.hotPlaceIDs.isEmpty)
+                XCTAssertGreaterThanOrEqual(zone.placeCount, 1)
+                XCTAssertGreaterThanOrEqual(zone.discussionCount, 1)
+                XCTAssertGreaterThanOrEqual(zone.radiusMeters, LiveMapHeatZoneEngine.minRadiusMeters)
+                XCTAssertLessThanOrEqual(zone.radiusMeters, LiveMapHeatZoneEngine.maxRadiusMeters)
+                XCTAssertTrue(zone.center.latitude.isFinite && zone.center.longitude.isFinite)
+                if i > 0 {
+                    XCTAssertGreaterThanOrEqual(result[i - 1].heatScore, zone.heatScore)
+                }
+            }
+        }
+    }
+
+    func testMapHeatZonesOverviewComponentLightAndDark() async throws {
+        let spots: [(String, String, Double, Double, PlaceCategory)] = [
+            ("醇一拉麵 總店", "台北市大安區市民大道四段123號", 25.0445, 121.5515, .food),
+            ("永康牛肉麵", "台北市大安區金山南路二段31巷", 25.0328, 121.5290, .food),
+            ("Rufous Coffee", "台北市大安區復興南路二段339號", 25.0258, 121.5435, .cafe),
+            ("大安咖啡館", "台北市大安區復興南路二段310號", 25.0270, 121.5438, .cafe),
+            ("大安甜點鋪", "台北市大安區永康街14巷", 25.0334, 121.5298, .cafe),
+            ("中山赤峰咖啡", "台北市中山區赤峰街17巷", 25.0545, 121.5200, .cafe),
+            ("中山拉麵", "台北市中山區中山北路二段20巷", 25.0536, 121.5218, .food),
+            ("中山書店", "台北市中山區南京西路25巷", 25.0530, 121.5208, .shopping),
+            ("信義微風餐酒", "台北市信義區松壽路11號", 25.0362, 121.5673, .bar),
+            ("Onns Shisha Bar", "台北市信義區忠孝東路四段553巷", 25.0418, 121.5635, .bar),
+            ("信義威秀咖啡", "台北市信義區松壽路20號", 25.0358, 121.5670, .cafe)
+        ]
+        let savedPlaces: [Place] = spots.enumerated().map { idx, s in
+            Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8000-0000000002%02d", idx))!,
+                name: s.0,
+                address: s.1,
+                latitude: s.2,
+                longitude: s.3,
+                googlePlaceId: nil,
+                category: s.4,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: "https://www.threads.com/@taipei/post/\(idx)",
+                sourcePlatform: idx.isMultiple(of: 2) ? .threads : .instagram,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        }
+        let pins = savedPlaces.compactMap(LiveMapPlace.saved)
+        let zones = LiveMapHeatZoneEngine.compute(discoveryVenues: [], savedPlaces: savedPlaces)
+        XCTAssertGreaterThanOrEqual(zones.count, 3)
+
+        let taipeiOverview = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: 25.0420, longitude: 121.5450),
+            span: MKCoordinateSpan(latitudeDelta: 0.082, longitudeDelta: 0.082)
+        )
+        try await recordComponent("map-heat-zones") {
+            LiveInteractiveMapSurface(
+                position: .constant(.region(taipeiOverview)),
+                pins: pins,
+                routes: [],
+                activePinID: nil,
+                friends: [],
+                publicVenues: [],
+                heatZones: zones,
+                ownerSubject: "component-fixture",
+                sessionGeneration: 0,
+                onSelect: { _ in XCTFail("Rendering must not select a pin") },
+                onCameraSettled: { _, _ in }
+            )
+            .ignoresSafeArea()
+        }
     }
 
     func testFriendsMapComponentLightAndDark() async throws {
@@ -784,7 +1065,10 @@ final class LivePlanningSurfaceTests: XCTestCase {
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()
             // Yield to UIKit/SwiftUI so TextField and the lazy collection actually mount.
-            try await Task.sleep(nanoseconds: ["place-detail", "friends-map"].contains(name) ? 1_000_000_000 : 150_000_000)
+            let settleDelay: UInt64 = name == "map-heat-zones"
+                ? 2_500_000_000
+                : (["place-detail", "friends-map"].contains(name) ? 1_000_000_000 : 150_000_000)
+            try await Task.sleep(nanoseconds: settleDelay)
             try await beforeCapture?()
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()
