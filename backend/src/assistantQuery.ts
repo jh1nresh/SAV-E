@@ -1,4 +1,9 @@
 import {
+  extractCanonicalGooglePlaceId,
+  normalizeGoogleMapsUrl,
+} from "./mapsExperienceTools.js";
+import { isInsideMainlandChinaCoords } from "./placePhotoProxy.js";
+import {
   RelatedPlaceSourcesOwnerRateLimiter,
   type RelatedPlaceSourcesQuotaResult,
 } from "./relatedPlaceSourcesEndpoint.js";
@@ -14,6 +19,8 @@ export type AssistantPlaceInput = {
   category?: string;
   status: AssistantPlaceStatus;
   note?: string;
+  latitude?: number;
+  longitude?: number;
 };
 
 export type AssistantQueryRequest = {
@@ -29,11 +36,28 @@ export type AssistantTaxiCard = {
   localAddress: string;
 };
 
+export type AssistantGroundingPlace = {
+  title: string;
+  uri: string;
+  placeId?: string;
+};
+
+export type AssistantLatLng = {
+  latitude: number;
+  longitude: number;
+};
+
+export type AssistantGroundingConfig = {
+  enableGoogleMaps: boolean;
+  latLng?: AssistantLatLng;
+};
+
 export type AssistantQueryResponse = {
   answer: string;
   matchedPlaceIds: string[];
   detectedUrl: string | null;
   taxiCard: AssistantTaxiCard | null;
+  groundingPlaces?: AssistantGroundingPlace[];
   mode: "gemini" | "fallback";
   model?: string;
 };
@@ -43,6 +67,7 @@ export const ASSISTANT_QUERY_MAX_CHARS = 600;
 export const ASSISTANT_ANSWER_MAX_CHARS = 600;
 export const ASSISTANT_MAX_PLACES = 200;
 export const ASSISTANT_MAX_MATCHED_PLACE_IDS = 12;
+export const ASSISTANT_MAX_GROUNDING_PLACES = 6;
 export const ASSISTANT_GEMINI_TIMEOUT_MS = 8_000;
 export const ASSISTANT_GEMINI_RESPONSE_MAX_BYTES = 256 * 1_024;
 
@@ -170,6 +195,20 @@ export function normalizeAssistantQueryRequest(raw: unknown): AssistantQueryRequ
     if (placeCity !== undefined) place.city = placeCity;
     if (category !== undefined) place.category = category;
     if (note !== undefined) place.note = note;
+    if (
+      typeof obj.latitude === "number"
+      && typeof obj.longitude === "number"
+      && Number.isFinite(obj.latitude)
+      && Number.isFinite(obj.longitude)
+      && obj.latitude >= -90
+      && obj.latitude <= 90
+      && obj.longitude >= -180
+      && obj.longitude <= 180
+      && !(obj.latitude === 0 && obj.longitude === 0)
+    ) {
+      place.latitude = obj.latitude;
+      place.longitude = obj.longitude;
+    }
     places.push(place);
   }
 
@@ -389,10 +428,217 @@ export function buildFallbackAssistantResponse(
   };
 }
 
+const MAINLAND_CHINA_CITY_PATTERN =
+  /(上海|北京|深圳|廣州|广州|成都|杭州|南京|蘇州|苏州|重慶|重庆|西安|武漢|武汉|廈門|厦门|長沙|长沙|青島|青岛|天津|大連|大连|昆明|三亞|三亚|哈爾濱|哈尔滨|珠海|福州|無錫|无锡|寧波|宁波|中國大陸|中国大陆|大陸|大陆|\bshanghai\b|\bbeijing\b|\bshenzhen\b|\bguangzhou\b|\bchengdu\b|\bhangzhou\b|\bnanjing\b|\bsuzhou\b|\bchongqing\b|\bxi'?an\b|\bwuhan\b|\bxiamen\b|\bchangsha\b|\bqingdao\b|\btianjin\b|\bdalian\b|\bkunming\b|\bsanya\b|\bharbin\b|\bzhuhai\b|\bfuzhou\b|\bmainland\s+china\b)/iu;
+
+const NON_MAINLAND_CITY_ANCHORS: ReadonlyArray<{
+  pattern: RegExp;
+  canonicalKey: string;
+  latLng: AssistantLatLng;
+}> = [
+  { pattern: /(台北|臺北|\btaipei\b)/iu, canonicalKey: "taipei", latLng: { latitude: 25.0330, longitude: 121.5654 } },
+  { pattern: /(新北|\bnew\s+taipei\b)/iu, canonicalKey: "new_taipei", latLng: { latitude: 25.0120, longitude: 121.4657 } },
+  { pattern: /(台中|臺中|\btaichung\b)/iu, canonicalKey: "taichung", latLng: { latitude: 24.1477, longitude: 120.6736 } },
+  { pattern: /(台南|臺南|\btainan\b)/iu, canonicalKey: "tainan", latLng: { latitude: 22.9997, longitude: 120.2270 } },
+  { pattern: /(高雄|\bkaohsiung\b)/iu, canonicalKey: "kaohsiung", latLng: { latitude: 22.6273, longitude: 120.3014 } },
+  { pattern: /(桃園|桃园|\btaoyuan\b)/iu, canonicalKey: "taoyuan", latLng: { latitude: 24.9936, longitude: 121.3010 } },
+  { pattern: /(新竹|\bhsinchu\b)/iu, canonicalKey: "hsinchu", latLng: { latitude: 24.8138, longitude: 120.9675 } },
+  { pattern: /(花蓮|花莲|\bhualien\b)/iu, canonicalKey: "hualien", latLng: { latitude: 23.9872, longitude: 121.6015 } },
+  { pattern: /(宜蘭|宜兰|\byilan\b)/iu, canonicalKey: "yilan", latLng: { latitude: 24.7570, longitude: 121.7533 } },
+  { pattern: /(基隆|\bkeelung\b)/iu, canonicalKey: "keelung", latLng: { latitude: 25.1276, longitude: 121.7392 } },
+  { pattern: /(台灣|臺灣|台湾|\btaiwan\b)/iu, canonicalKey: "taiwan", latLng: { latitude: 25.0330, longitude: 121.5654 } },
+  { pattern: /(東京|东京|\btokyo\b)/iu, canonicalKey: "tokyo", latLng: { latitude: 35.6762, longitude: 139.6503 } },
+  { pattern: /(大阪|\bosaka\b)/iu, canonicalKey: "osaka", latLng: { latitude: 34.6937, longitude: 135.5023 } },
+  { pattern: /(京都|\bkyoto\b)/iu, canonicalKey: "kyoto", latLng: { latitude: 35.0116, longitude: 135.7681 } },
+  { pattern: /(福岡|福冈|\bfukuoka\b)/iu, canonicalKey: "fukuoka", latLng: { latitude: 33.5902, longitude: 130.4017 } },
+  { pattern: /(札幌|\bsapporo\b)/iu, canonicalKey: "sapporo", latLng: { latitude: 43.0618, longitude: 141.3545 } },
+  { pattern: /(沖繩|冲绳|\bokinawa\b)/iu, canonicalKey: "okinawa", latLng: { latitude: 26.2124, longitude: 127.6809 } },
+  { pattern: /(首爾|首尔|\bseoul\b)/iu, canonicalKey: "seoul", latLng: { latitude: 37.5665, longitude: 126.9780 } },
+  { pattern: /(釜山|\bbusan\b)/iu, canonicalKey: "busan", latLng: { latitude: 35.1796, longitude: 129.0756 } },
+  { pattern: /(香港|\bhong\s*kong\b)/iu, canonicalKey: "hong_kong", latLng: { latitude: 22.3193, longitude: 114.1694 } },
+  { pattern: /(澳門|澳门|\bmacau\b|\bmacao\b)/iu, canonicalKey: "macau", latLng: { latitude: 22.1987, longitude: 113.5439 } },
+  { pattern: /(新加坡|\bsingapore\b)/iu, canonicalKey: "singapore", latLng: { latitude: 1.3521, longitude: 103.8198 } },
+  { pattern: /(曼谷|\bbangkok\b)/iu, canonicalKey: "bangkok", latLng: { latitude: 13.7563, longitude: 100.5018 } },
+  { pattern: /(倫敦|伦敦|\blondon\b)/iu, canonicalKey: "london", latLng: { latitude: 51.5074, longitude: -0.1278 } },
+  { pattern: /(巴黎|\bparis\b)/iu, canonicalKey: "paris", latLng: { latitude: 48.8566, longitude: 2.3522 } },
+  { pattern: /(紐約|纽约|\bnew\s+york\b|\bnyc\b)/iu, canonicalKey: "new_york", latLng: { latitude: 40.7128, longitude: -74.0060 } },
+  { pattern: /(舊金山|旧金山|\bsan\s+francisco\b)/iu, canonicalKey: "san_francisco", latLng: { latitude: 37.7749, longitude: -122.4194 } },
+  { pattern: /(洛杉磯|洛杉矶|\blos\s+angeles\b)/iu, canonicalKey: "los_angeles", latLng: { latitude: 34.0522, longitude: -118.2437 } },
+];
+
+function findNonMainlandCityAnchor(text: string | undefined): {
+  pattern: RegExp;
+  canonicalKey: string;
+  latLng: AssistantLatLng;
+} | undefined {
+  if (!text) return undefined;
+  return NON_MAINLAND_CITY_ANCHORS.find((entry) => entry.pattern.test(text));
+}
+
+function isMainlandChinaPlace(place: AssistantPlaceInput): boolean {
+  if (place.latitude !== undefined && place.longitude !== undefined) {
+    return isInsideMainlandChinaCoords(place.latitude, place.longitude);
+  }
+  const locationText = [place.city, place.address].filter(Boolean).join(" ");
+  if (!locationText) return false;
+  if (findNonMainlandCityAnchor(locationText)) return false;
+  return MAINLAND_CHINA_CITY_PATTERN.test(locationText);
+}
+
+function computeNonMainlandCentroid(places: readonly AssistantPlaceInput[]): AssistantLatLng | undefined {
+  let sumLat = 0;
+  let sumLng = 0;
+  let count = 0;
+  for (const place of places) {
+    if (place.latitude === undefined || place.longitude === undefined) continue;
+    if (isInsideMainlandChinaCoords(place.latitude, place.longitude)) continue;
+    sumLat += place.latitude;
+    sumLng += place.longitude;
+    count += 1;
+  }
+  if (count === 0) return undefined;
+  return {
+    latitude: Number((sumLat / count).toFixed(6)),
+    longitude: Number((sumLng / count).toFixed(6)),
+  };
+}
+
+export function isMainlandChinaAssistantQuery(request: AssistantQueryRequest): boolean {
+  const queryHasMainland = MAINLAND_CHINA_CITY_PATTERN.test(request.query);
+  const queryNonMainland = findNonMainlandCityAnchor(request.query);
+  if (queryHasMainland && !queryNonMainland) return true;
+  if (queryNonMainland && !queryHasMainland) return false;
+
+  if (request.city) {
+    const cityNonMainland = findNonMainlandCityAnchor(request.city);
+    if (MAINLAND_CHINA_CITY_PATTERN.test(request.city) && !cityNonMainland) return true;
+    if (cityNonMainland) return false;
+  }
+
+  let mainlandCount = 0;
+  let nonMainlandCount = 0;
+  for (const place of request.places) {
+    if (isMainlandChinaPlace(place)) {
+      mainlandCount += 1;
+    } else if (
+      (place.latitude !== undefined && place.longitude !== undefined)
+      || Boolean(findNonMainlandCityAnchor([place.city, place.address].filter(Boolean).join(" ")))
+    ) {
+      nonMainlandCount += 1;
+    }
+  }
+  if (mainlandCount > 0 && nonMainlandCount === 0) return true;
+  if (mainlandCount > nonMainlandCount) return true;
+  return false;
+}
+
+export function resolveAssistantGroundingConfig(
+  request: AssistantQueryRequest,
+): AssistantGroundingConfig {
+  if (isMainlandChinaAssistantQuery(request)) {
+    return { enableGoogleMaps: false };
+  }
+
+  const queryAnchor = findNonMainlandCityAnchor(request.query);
+  if (queryAnchor) {
+    const matchingPlaces = request.places.filter((place) =>
+      queryAnchor.pattern.test([place.city, place.address, place.name].filter(Boolean).join(" ")),
+    );
+    return {
+      enableGoogleMaps: true,
+      latLng: computeNonMainlandCentroid(matchingPlaces) ?? queryAnchor.latLng,
+    };
+  }
+
+  if (request.city) {
+    const cityAnchor = findNonMainlandCityAnchor(request.city);
+    const cityLower = request.city.toLowerCase();
+    const matchingPlaces = request.places.filter((place) =>
+      (place.city && place.city.toLowerCase().includes(cityLower))
+      || (cityAnchor !== undefined && cityAnchor.pattern.test([place.city, place.address].filter(Boolean).join(" "))),
+    );
+    const latLng = computeNonMainlandCentroid(matchingPlaces) ?? cityAnchor?.latLng;
+    return {
+      enableGoogleMaps: true,
+      ...(latLng ? { latLng } : {}),
+    };
+  }
+
+  const overallCentroid = computeNonMainlandCentroid(request.places);
+  if (overallCentroid) {
+    return { enableGoogleMaps: true, latLng: overallCentroid };
+  }
+
+  // Infer anchor from the most common non-Mainland saved place city when coordinates are absent.
+  const counts = new Map<string, { count: number; latLng: AssistantLatLng }>();
+  for (const place of request.places) {
+    const anchor = findNonMainlandCityAnchor([place.city, place.address].filter(Boolean).join(" "));
+    if (!anchor) continue;
+    const entry = counts.get(anchor.canonicalKey);
+    if (entry) entry.count += 1;
+    else counts.set(anchor.canonicalKey, { count: 1, latLng: anchor.latLng });
+  }
+  let topLatLng: AssistantLatLng | undefined;
+  let topCount = 0;
+  for (const entry of counts.values()) {
+    if (entry.count > topCount) {
+      topCount = entry.count;
+      topLatLng = entry.latLng;
+    }
+  }
+  return {
+    enableGoogleMaps: true,
+    ...(topLatLng ? { latLng: topLatLng } : {}),
+  };
+}
+
+export function sanitizeGroundingPlaces(rawPlaces: unknown): AssistantGroundingPlace[] {
+  if (!Array.isArray(rawPlaces)) return [];
+  const out: AssistantGroundingPlace[] = [];
+  const seenKeys = new Set<string>();
+  for (const item of rawPlaces) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const title = optionalStringField(obj.title, 160);
+    const uri = normalizeGoogleMapsUrl(obj.uri);
+    if (!title || !uri) continue;
+    const placeId = extractCanonicalGooglePlaceId(obj.placeId) ?? undefined;
+    const dedupKey = placeId ? `pid:${placeId}` : `uri:${uri}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+    out.push({ title, uri, ...(placeId ? { placeId } : {}) });
+    if (out.length >= ASSISTANT_MAX_GROUNDING_PLACES) break;
+  }
+  return out;
+}
+
+export function extractGroundingPlacesFromGeminiResponse(outer: unknown): AssistantGroundingPlace[] {
+  if (!outer || typeof outer !== "object" || Array.isArray(outer)) return [];
+  const root = outer as {
+    candidates?: Array<{
+      groundingMetadata?: {
+        groundingChunks?: Array<{
+          maps?: { title?: unknown; uri?: unknown; placeId?: unknown };
+        }>;
+      };
+    }>;
+  };
+  const chunks = root.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return [];
+  const mapEntries: Array<{ title?: unknown; uri?: unknown; placeId?: unknown }> = [];
+  for (const chunk of chunks) {
+    if (chunk?.maps && typeof chunk.maps === "object") {
+      mapEntries.push(chunk.maps);
+    }
+  }
+  return sanitizeGroundingPlaces(mapEntries);
+}
+
 export function sanitizeAssistantModelOutput(
   parsed: unknown,
   request: AssistantQueryRequest,
   model: string,
+  groundingPlaces: readonly AssistantGroundingPlace[] = [],
 ): AssistantQueryResponse | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const raw = parsed as Record<string, unknown>;
@@ -442,32 +688,49 @@ export function sanitizeAssistantModelOutput(
     }
   }
 
+  const sanitizedGrounding = sanitizeGroundingPlaces(groundingPlaces);
+
   return {
     answer,
     matchedPlaceIds,
     detectedUrl: extractDetectedUrl(request.query),
     taxiCard,
+    ...(sanitizedGrounding.length > 0 ? { groundingPlaces: sanitizedGrounding } : {}),
     mode: "gemini",
     model,
   };
 }
 
-function buildGeminiAssistantPayload(request: AssistantQueryRequest): Record<string, unknown> {
+export function buildGeminiAssistantPayload(
+  request: AssistantQueryRequest,
+  grounding: AssistantGroundingConfig = { enableGoogleMaps: false },
+): Record<string, unknown> {
   const languageHint = request.locale === "en"
     ? "Respond concisely in English (<= 550 characters)."
     : "Respond concisely in Traditional Chinese (繁體中文, <= 550 characters).";
 
-  const systemText = [
-    "You are Savvy AI, a grounded travel-list assistant.",
-    "STRICT GROUNDING RULES:",
-    "1. You may ONLY recommend, mention, or return places that exist in the provided saved_places array, referenced by their exact `id`.",
-    "2. NEVER invent venue names, addresses, branches, phone numbers, or coordinates outside saved_places.",
-    "3. Answer situational questions (who/elders/kids/vibe/spicy/city/category/want_to_go vs visited/route order among saved places/driver taxi card).",
-    "4. If no saved place matches, say so honestly and return matchedPlaceIds: [].",
-    "5. Only populate `taxiCard` when the user asks for a driver/taxi/address card; its `placeId` MUST come from saved_places.",
-    languageHint,
-    "Return strict JSON matching: {\"answer\": string, \"matchedPlaceIds\": string[], \"taxiCard\": {\"placeId\": string, \"localName\": string, \"localAddress\": string} | null}.",
-  ].join("\n");
+  const systemText = grounding.enableGoogleMaps
+    ? [
+        "You are Savvy AI, a travel-list assistant combining the user's saved_places vault with live Google Maps grounding.",
+        "GROUNDING RULES:",
+        "1. Prioritize relevant venues from saved_places first and reference them in matchedPlaceIds using ONLY exact `id` values from saved_places.",
+        "2. Use Google Maps grounding to enrich saved places with live opening hours, review highlights, standout dishes, and relevant nearby recommendations when helpful.",
+        "3. NEVER invent fake IDs in matchedPlaceIds or taxiCard.placeId; every ID in matchedPlaceIds and taxiCard MUST exist in saved_places.",
+        "4. Only populate `taxiCard` when the user asks for a driver/taxi/address card; its `placeId` MUST come from saved_places.",
+        languageHint,
+        "Return strict raw JSON (no markdown fences) matching: {\"answer\": string, \"matchedPlaceIds\": string[], \"taxiCard\": {\"placeId\": string, \"localName\": string, \"localAddress\": string} | null}.",
+      ].join("\n")
+    : [
+        "You are Savvy AI, a grounded travel-list assistant.",
+        "STRICT GROUNDING RULES:",
+        "1. You may ONLY recommend, mention, or return places that exist in the provided saved_places array, referenced by their exact `id`.",
+        "2. NEVER invent venue names, addresses, branches, phone numbers, or coordinates outside saved_places.",
+        "3. Answer situational questions (who/elders/kids/vibe/spicy/city/category/want_to_go vs visited/route order among saved places/driver taxi card).",
+        "4. If no saved place matches, say so honestly and return matchedPlaceIds: [].",
+        "5. Only populate `taxiCard` when the user asks for a driver/taxi/address card; its `placeId` MUST come from saved_places.",
+        languageHint,
+        "Return strict JSON matching: {\"answer\": string, \"matchedPlaceIds\": string[], \"taxiCard\": {\"placeId\": string, \"localName\": string, \"localAddress\": string} | null}.",
+      ].join("\n");
 
   const userPayload = {
     query: request.query,
@@ -484,31 +747,79 @@ function buildGeminiAssistantPayload(request: AssistantQueryRequest): Record<str
     })),
   };
 
-  return {
+  const payload: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: systemText }] },
     contents: [{ role: "user", parts: [{ text: JSON.stringify(userPayload) }] }],
     generationConfig: {
       temperature: 0.2,
       maxOutputTokens: 512,
       candidateCount: 1,
-      responseMimeType: "application/json",
+      // Gemini v1beta rejects responseMimeType: "application/json" combined with googleMaps tools on some model revisions.
+      ...(grounding.enableGoogleMaps ? {} : { responseMimeType: "application/json" }),
     },
   };
+
+  if (grounding.enableGoogleMaps) {
+    payload.tools = [{ googleMaps: {} }];
+    if (grounding.latLng) {
+      payload.toolConfig = {
+        retrievalConfig: {
+          latLng: {
+            latitude: grounding.latLng.latitude,
+            longitude: grounding.latLng.longitude,
+          },
+        },
+      };
+    }
+  }
+
+  return payload;
 }
 
-function parseGeminiCandidateJson(rawBody: string): unknown {
+function parseGeminiCandidateResponse(
+  rawBody: string,
+  groundingEnabled: boolean,
+): { parsed: unknown; groundingPlaces: AssistantGroundingPlace[] } {
   const outer = JSON.parse(rawBody) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
   };
+  const groundingPlaces = groundingEnabled
+    ? extractGroundingPlacesFromGeminiResponse(outer)
+    : [];
   const parts = outer.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return null;
+  if (!Array.isArray(parts)) return { parsed: null, groundingPlaces };
   const text = parts
     .map((part) => (typeof part?.text === "string" ? part.text : ""))
     .join("")
     .trim();
-  if (!text) return null;
+  if (!text) return { parsed: null, groundingPlaces };
   const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  return JSON.parse(cleaned);
+
+  try {
+    return { parsed: JSON.parse(cleaned), groundingPlaces };
+  } catch {
+    if (!groundingEnabled) {
+      throw new Error("Invalid Gemini JSON payload");
+    }
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        return {
+          parsed: JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)),
+          groundingPlaces,
+        };
+      } catch {
+        // Fall through to grounded plain-text wrapper below.
+      }
+    }
+    // When Google Maps grounding returns clean natural-language prose instead of JSON,
+    // preserve the grounded answer and Maps chunks rather than discarding them.
+    return {
+      parsed: { answer: cleaned, matchedPlaceIds: [], taxiCard: null },
+      groundingPlaces,
+    };
+  }
 }
 
 async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
@@ -553,6 +864,8 @@ export type AssistantEndpointResult =
   | { statusCode: 400; body: { error: string } }
   | { statusCode: 429; body: { error: string; retry_after_seconds: number }; retryAfterSeconds: number };
 
+const GROUNDING_RETRYABLE_STATUSES = new Set([400, 403, 404, 422]);
+
 export async function executeAssistantQuery(
   rawBody: unknown,
   options: ExecuteAssistantQueryOptions = {},
@@ -591,22 +904,38 @@ export async function executeAssistantQuery(
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? ASSISTANT_GEMINI_TIMEOUT_MS;
   const startedAt = Date.now();
+  const deadlineMs = startedAt + timeoutMs;
+  const endpointUrl =
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
+  const sendGeminiRequest = async (
+    groundingConfig: AssistantGroundingConfig,
+    budgetMs: number,
+  ): Promise<Response> =>
+    fetchImpl(endpointUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "Savvy backend assistant/1.0",
+      },
+      body: JSON.stringify(buildGeminiAssistantPayload(request, groundingConfig)),
+      redirect: "manual",
+      signal: AbortSignal.timeout(Math.max(500, budgetMs)),
+    });
+
+  let activeGrounding = resolveAssistantGroundingConfig(request);
   let upstream: Response;
   try {
-    upstream = await fetchImpl(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": "Savvy backend assistant/1.0",
-        },
-        body: JSON.stringify(buildGeminiAssistantPayload(request)),
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
-      },
-    );
+    upstream = await sendGeminiRequest(activeGrounding, timeoutMs);
+    // Resilient fallback: if Gemini rejects googleMaps grounding (e.g. 400/403 due to model/key config),
+    // automatically retry once with the standard vault-grounded Gemini request without `tools`.
+    if (activeGrounding.enableGoogleMaps && GROUNDING_RETRYABLE_STATUSES.has(upstream.status)) {
+      console.warn(`[assistant] google_maps_grounding_retry status=${upstream.status}`);
+      await upstream.body?.cancel().catch(() => {});
+      activeGrounding = { enableGoogleMaps: false };
+      const remainingMs = deadlineMs - Date.now();
+      upstream = await sendGeminiRequest(activeGrounding, Math.max(1_000, remainingMs));
+    }
   } catch {
     await options.onTelemetry?.({
       model,
@@ -637,9 +966,13 @@ export async function executeAssistantQuery(
   }
 
   let parsed: unknown;
+  let groundingPlaces: AssistantGroundingPlace[] = [];
   try {
     const rawText = await readBoundedText(upstream, ASSISTANT_GEMINI_RESPONSE_MAX_BYTES);
-    parsed = parseGeminiCandidateJson(rawText);
+    ({ parsed, groundingPlaces } = parseGeminiCandidateResponse(
+      rawText,
+      activeGrounding.enableGoogleMaps,
+    ));
   } catch {
     await options.onTelemetry?.({
       model,
@@ -650,7 +983,7 @@ export async function executeAssistantQuery(
     return { statusCode: 200, body: buildFallbackAssistantResponse(request) };
   }
 
-  const sanitized = sanitizeAssistantModelOutput(parsed, request, model);
+  const sanitized = sanitizeAssistantModelOutput(parsed, request, model, groundingPlaces);
   if (!sanitized) {
     await options.onTelemetry?.({
       model,

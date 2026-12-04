@@ -1,6 +1,12 @@
 import { analyzeSocialCaption, preserveGroundedSemanticResult, type SemanticAnalysisResult } from "./socialSemanticExtraction.js";
 import { recoverInstagramVideoVenues, type VideoVenueEvidence } from "./videoVenueAnalysis.js";
 import { AnalysisControlError, trackAnalysisOperation, type AnalysisOperation } from "./analysisUsage.js";
+import {
+  isGoogleMapsShareUrl,
+  isValidGooglePlaceId,
+  resolveMapsUrlsWithMapsTools,
+  type MapsToolsResolvedPlace,
+} from "./mapsExperienceTools.js";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -145,6 +151,8 @@ export type SourceSearchWorkerOptions = {
   includeMediaEvidence?: boolean;
   semanticAnalyzer?: typeof analyzeSocialCaption;
   videoVenueRecovery?: (sourceURL: string) => Promise<VideoVenueEvidence[]>;
+  mapsUrlResolver?: (urls: readonly string[]) => Promise<MapsToolsResolvedPlace[] | null>;
+  googlePlaceDetailsResolver?: (placeId: string) => Promise<PlacesCorroboration | undefined>;
 };
 
 type PlacesCorroboration = {
@@ -302,6 +310,70 @@ export async function runLegacySourceSearchRecovery(
   options: SourceSearchWorkerOptions = {},
 ): Promise<SourceSearchOutput> {
   const errors: string[] = [];
+
+  // Fast $0 pre-resolver for public Google Maps share links via Maps Experience Agent Tools.
+  // Falls back transparently to the standard resolver if unconfigured or unavailable (e.g. 403).
+  const rawSourceUrl = input.sourceUrl?.trim();
+  if (rawSourceUrl && isGoogleMapsShareUrl(rawSourceUrl)) {
+    const resolvedMaps = await (options.mapsUrlResolver ?? resolveMapsUrlsWithMapsTools)([rawSourceUrl]).catch(() => null);
+    const resolvedPlaceId = resolvedMaps?.[0]?.placeId;
+    if (resolvedPlaceId && isValidGooglePlaceId(resolvedPlaceId)) {
+      const details = await (options.googlePlaceDetailsResolver ?? defaultGooglePlaceDetailsResolver)(resolvedPlaceId)
+        .catch(() => undefined);
+      if (
+        details?.name
+        && details.address
+        && typeof details.latitude === "number"
+        && typeof details.longitude === "number"
+        && Number.isFinite(details.latitude)
+        && Number.isFinite(details.longitude)
+        && !(details.latitude === 0 && details.longitude === 0)
+      ) {
+        const candidate: SourceSearchCandidate = {
+          name: details.name,
+          address: details.address,
+          latitude: details.latitude,
+          longitude: details.longitude,
+          placeId: details.placeId ?? resolvedPlaceId,
+          evidence: unique([
+            ...(details.evidence ?? []),
+            "Resolved Google Maps link via Maps Experience Agent Tools",
+          ]),
+          confidence: 0.92,
+          missingInfo: ["User confirmation before saving as Map Stamp"],
+        };
+        const sourceResolution: SourceResolution = {
+          originalURL: rawSourceUrl,
+          resolvedURL: rawSourceUrl,
+          redirectChain: [rawSourceUrl],
+          canonicalContentID: candidate.placeId,
+          status: "resolved",
+          title: candidate.name,
+        };
+        return {
+          queries: [],
+          searchResults: [],
+          candidates: [candidate],
+          mediaEvidence: [],
+          sourceResolution,
+          errors,
+          receipt: buildSourceRecoveryReceipt(
+            input,
+            { resolvedURL: rawSourceUrl, title: candidate.name },
+            sourceResolution,
+            [],
+            [],
+            [candidate],
+            [],
+            errors,
+            options.includeMediaEvidence !== false,
+            undefined,
+          ),
+        };
+      }
+    }
+  }
+
   const sourceDocument = await fetchSourceDocument(
     input.sourceUrl,
     fetchText,
@@ -1005,6 +1077,52 @@ function normalizeRubricVerdict(value: unknown): EvidenceRubricVerdict | undefin
     confidenceReason: cleanText(reason).slice(0, 500),
     missingInfo: unique(missing.filter((item): item is string => typeof item === "string").map(cleanText).filter(Boolean)).slice(0, 12),
   };
+}
+
+export async function defaultGooglePlaceDetailsResolver(placeId: string): Promise<PlacesCorroboration | undefined> {
+  const key = process.env.GOOGLE_PLACES_API_KEY?.trim();
+  if (!key || !isValidGooglePlaceId(placeId)) return undefined;
+  const params = new URLSearchParams({
+    place_id: placeId,
+    fields: "place_id,name,formatted_address,geometry",
+    key,
+  });
+  const url = `https://maps.googleapis.com/maps/api/place/details/json?${params.toString()}`;
+  return trackAnalysisOperation({ operation: "google_places" }, async () => {
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "Savvy Places corroborator/1.0",
+        "Accept": "application/json",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (isRedirectResponse(response) || !response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return undefined;
+    }
+    const body = JSON.parse(await boundedResponseText(response, 512_000)) as {
+      status?: string;
+      result?: {
+        place_id?: string;
+        name?: string;
+        formatted_address?: string;
+        geometry?: { location?: { lat?: number; lng?: number } };
+      };
+    };
+    if (body.status !== "OK" || !body.result) return undefined;
+    const latitude = body.result.geometry?.location?.lat;
+    const longitude = body.result.geometry?.location?.lng;
+    return {
+      name: body.result.name,
+      address: body.result.formatted_address,
+      latitude: typeof latitude === "number" ? latitude : undefined,
+      longitude: typeof longitude === "number" ? longitude : undefined,
+      placeId: body.result.place_id ?? placeId,
+      confidenceBoost: 0.35,
+      evidence: ["Verified place details by canonical Google Place ID"],
+    };
+  });
 }
 
 export async function defaultPlacesCorroborator(candidate: SourceSearchCandidate): Promise<PlacesCorroboration | undefined> {
