@@ -20,7 +20,7 @@ struct LivePlaceDetail: View {
     let canAddToOuting: Bool
     let onClose: () -> Void
     let onChangeVisitStatus: ((PlaceStatus) -> Void)?
-    let onSaveNote: ((String?) -> Void)?
+    let onSaveNote: ((String?) async throws -> Void)?
     let publicVenue: LivePublicDiscoveryVenue?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -32,8 +32,10 @@ struct LivePlaceDetail: View {
     @State private var currentStatus: PlaceStatus
     @State private var draftNote: String
     @State private var lastPersistedNote: String
+    @State private var isSavingNote = false
     @State private var noteSavedNotice = false
     @State private var noteSaveError: String?
+    @State private var noteSaveTask: Task<Void, Never>?
     @FocusState private var isNoteFocused: Bool
     @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
     @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
@@ -48,7 +50,7 @@ struct LivePlaceDetail: View {
          onShowOnMap: (() -> Void)? = nil, onDirections: @escaping () -> Void, onAddToOuting: (() -> Void)?,
          canAddToOuting: Bool, onClose: @escaping () -> Void,
          onChangeVisitStatus: ((PlaceStatus) -> Void)? = nil,
-         onSaveNote: ((String?) -> Void)? = nil) {
+         onSaveNote: ((String?) async throws -> Void)? = nil) {
         self.pin = pin
         self.isSaving = isSaving
         self.saveError = saveError
@@ -76,15 +78,31 @@ struct LivePlaceDetail: View {
         fallbackCard
             .task(id: pin.id) { await loadInformation() }
             .onChange(of: pin.id) { _, _ in
+                noteSaveTask?.cancel()
+                noteSaveTask = nil
                 currentStatus = pin.place.status
                 let nextNote = pin.place.note ?? ""
                 draftNote = nextNote
                 lastPersistedNote = LivePlaceNotePersistence.normalize(nextNote) ?? ""
+                isSavingNote = false
                 noteSavedNotice = false
                 noteSaveError = nil
             }
             .onChange(of: pin.place.status) { _, nextStatus in
                 currentStatus = nextStatus
+            }
+            .onChange(of: saveError) { _, nextError in
+                if let nextError, !nextError.isEmpty {
+                    currentStatus = pin.place.status
+                }
+            }
+            .onChange(of: pin.place.note) { _, nextNote in
+                let incomingNormalized = LivePlaceNotePersistence.normalize(nextNote) ?? ""
+                let currentNormalized = LivePlaceNotePersistence.normalize(draftNote) ?? ""
+                if !isNoteFocused && !isSavingNote && currentNormalized == lastPersistedNote {
+                    draftNote = nextNote ?? ""
+                }
+                lastPersistedNote = incomingNormalized
             }
             .onChange(of: isNoteFocused) { wasFocused, isFocused in
                 if wasFocused && !isFocused {
@@ -209,6 +227,7 @@ struct LivePlaceDetail: View {
     private var privateNoteCard: some View {
         let normalizedDraft = LivePlaceNotePersistence.normalize(draftNote) ?? ""
         let isDirty = normalizedDraft != lastPersistedNote
+        let canEditNote = onSaveNote != nil
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "lock.fill")
@@ -218,7 +237,11 @@ struct LivePlaceDetail: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(EditsPalette.muted)
                 Spacer(minLength: 8)
-                if isDirty {
+                if isSavingNote {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(copy("Saving note…", "儲存筆記中…"))
+                } else if canEditNote && isDirty {
                     Button {
                         isNoteFocused = false
                         persistNoteIfChanged()
@@ -232,6 +255,7 @@ struct LivePlaceDetail: View {
                             .frame(minHeight: 32)
                     }
                     .buttonStyle(.plain)
+                    .disabled(isSaving || isSavingNote)
                     .accessibilityIdentifier("live.place.privateNote.save")
                 } else if noteSavedNotice {
                     Label(copy("Saved", "已儲存"), systemImage: "checkmark")
@@ -240,26 +264,40 @@ struct LivePlaceDetail: View {
                         .accessibilityIdentifier("live.place.privateNote.saved")
                 }
             }
-            TextField(
-                copy("Add a private note (must-order, cash only…)", "記一句筆記（必點、只收現金…）"),
-                text: $draftNote,
-                axis: .vertical
-            )
-            .font(.subheadline)
-            .foregroundStyle(EditsPalette.ink)
-            .lineLimit(2...6)
-            .focused($isNoteFocused)
-            .submitLabel(.done)
-            .onSubmit {
-                isNoteFocused = false
-                persistNoteIfChanged()
-            }
-            .accessibilityIdentifier("live.place.privateNote")
-            if let noteSaveError, !noteSaveError.isEmpty {
-                Text(noteSaveError)
-                    .font(.caption)
-                    .foregroundStyle(EditsPalette.muted)
+            if canEditNote {
+                TextField(
+                    copy("Add a private note (must-order, cash only…)", "記一句筆記（必點、只收現金…）"),
+                    text: $draftNote,
+                    axis: .vertical
+                )
+                .font(.subheadline)
+                .foregroundStyle(EditsPalette.ink)
+                .lineLimit(2...6)
+                .focused($isNoteFocused)
+                .submitLabel(.done)
+                .onSubmit {
+                    isNoteFocused = false
+                    persistNoteIfChanged()
+                }
+                .accessibilityIdentifier("live.place.privateNote")
+            } else if !normalizedDraft.isEmpty {
+                Text(verbatim: draftNote)
+                    .font(.subheadline)
+                    .foregroundStyle(EditsPalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("live.place.privateNote")
+            } else {
+                Text(copy("No private note yet", "尚未填寫私密筆記"))
+                    .font(.subheadline)
+                    .foregroundStyle(EditsPalette.muted)
+                    .accessibilityIdentifier("live.place.privateNote")
+            }
+            if let noteSaveError, !noteSaveError.isEmpty {
+                Label(noteSaveError, systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("live.place.privateNote.error")
             }
         }
         .padding(14)
@@ -368,56 +406,70 @@ struct LivePlaceDetail: View {
     }
 
     private func handleVisitStatusToggle(_ status: PlaceStatus) {
-        guard !isSaving, currentStatus != status else { return }
+        guard !isSaving, !isSavingNote, currentStatus != status, let onChangeVisitStatus else { return }
+        isNoteFocused = false
+        let normalizedDraft = LivePlaceNotePersistence.normalize(draftNote) ?? ""
+        if normalizedDraft != lastPersistedNote, let onSaveNote {
+            // Flush any unsaved inline note through the owning view model BEFORE toggling
+            // status so the status update never overwrites the note edit.
+            let targetPinID = pin.id
+            let normalizedNote = LivePlaceNotePersistence.normalize(draftNote)
+            isSavingNote = true
+            noteSavedNotice = false
+            noteSaveError = nil
+            noteSaveTask = Task { @MainActor in
+                defer {
+                    if pin.id == targetPinID { isSavingNote = false }
+                }
+                do {
+                    try await onSaveNote(normalizedNote)
+                    guard pin.id == targetPinID else { return }
+                    lastPersistedNote = normalizedDraft
+                    flashNoteSavedNotice()
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        currentStatus = status
+                    }
+                    onChangeVisitStatus(status)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard pin.id == targetPinID else { return }
+                    noteSaveError = error.localizedDescription
+                }
+            }
+            return
+        }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
             currentStatus = status
         }
-        if let onChangeVisitStatus {
-            onChangeVisitStatus(status)
-            return
-        }
-        guard pin.origin == .saved, isLivePersistenceEligible else { return }
-        var updated = pin.place
-        updated.status = status
-        updated.note = LivePlaceNotePersistence.normalize(draftNote)
-        _ = try? SaveLocalVaultService.shared.saveConfirmedPlace(updated, ownerSubject: ownerSubject)
+        onChangeVisitStatus(status)
     }
 
     private func persistNoteIfChanged() {
-        guard pin.origin == .saved else { return }
+        guard pin.origin == .saved, let onSaveNote, !isSavingNote else { return }
         let normalized = LivePlaceNotePersistence.normalize(draftNote)
         let normalizedValue = normalized ?? ""
         guard normalizedValue != lastPersistedNote else { return }
+        let targetPinID = pin.id
+        isSavingNote = true
+        noteSavedNotice = false
         noteSaveError = nil
-        if let onSaveNote {
-            lastPersistedNote = normalizedValue
-            onSaveNote(normalized)
-            flashNoteSavedNotice()
-            return
+        noteSaveTask = Task { @MainActor in
+            defer {
+                if pin.id == targetPinID { isSavingNote = false }
+            }
+            do {
+                try await onSaveNote(normalized)
+                guard pin.id == targetPinID else { return }
+                lastPersistedNote = normalizedValue
+                flashNoteSavedNotice()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard pin.id == targetPinID else { return }
+                noteSaveError = error.localizedDescription
+            }
         }
-        guard isLivePersistenceEligible else {
-            lastPersistedNote = normalizedValue
-            flashNoteSavedNotice()
-            return
-        }
-        var updated = pin.place
-        updated.status = currentStatus
-        updated.note = normalized
-        do {
-            _ = try SaveLocalVaultService.shared.saveConfirmedPlace(updated, ownerSubject: ownerSubject)
-            lastPersistedNote = normalizedValue
-            flashNoteSavedNotice()
-        } catch {
-            noteSaveError = error.localizedDescription
-        }
-    }
-
-    private var isLivePersistenceEligible: Bool {
-        guard let owner = ownerSubject?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !owner.isEmpty,
-              owner != "component-fixture",
-              owner != "public-probe" else { return false }
-        return true
     }
 
     private func flashNoteSavedNotice() {
@@ -690,7 +742,7 @@ struct LivePlaceDetail: View {
                 .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                 .background(selected ? EditsPalette.ink : EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain).disabled(isSaving)
+        .buttonStyle(.plain).disabled(isSaving || isSavingNote || onChangeVisitStatus == nil)
         .savvyPressFeedback()
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("live.place.visit.\(status.rawValue)")

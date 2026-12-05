@@ -1451,6 +1451,79 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testInlineNotePersistsThroughOwningMapViewModelAndSurvivesVisitStatusToggle() async throws {
+        // 1. Source contract: LivePlaceDetail must never bypass the owning MapViewModel by writing
+        //    directly to SaveLocalVaultService, and LivePlanningMapRoot must wire onSaveNote -> mapVM.updatePlace.
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let detailSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlaceDetail.swift"),
+            encoding: .utf8
+        )
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(
+            detailSource.contains("SaveLocalVaultService.shared.saveConfirmedPlace"),
+            "LivePlaceDetail must persist notes/status through owning callbacks, never bypassing mapVM via SaveLocalVaultService"
+        )
+        XCTAssertTrue(
+            detailSource.contains(".onChange(of: pin.place.note)"),
+            "LivePlaceDetail must sync draftNote/lastPersistedNote when pin.place.note updates externally"
+        )
+        XCTAssertTrue(
+            mapRootSource.contains("onSaveNote:") && mapRootSource.contains("try await updatePlaceNote(note, placeID: place.id)"),
+            "LivePlanningMapRoot.placeCard must wire onSaveNote through updatePlaceNote"
+        )
+        XCTAssertTrue(
+            mapRootSource.contains("private func updatePlaceNote(") && mapRootSource.contains("try await mapVM.updatePlace(place)"),
+            "LivePlanningMapRoot.updatePlaceNote must persist through mapVM.updatePlace"
+        )
+
+        // 2. End-to-end owning MapViewModel persistence: editing note via mapVM.updatePlace updates
+        //    both in-memory mapVM.places AND the local vault, survives reopening, and survives a
+        //    subsequent wantToGo -> visited status toggle without clobbering the note.
+        let vaultDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("live-place-note-persist-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vaultDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vaultDir) }
+
+        let vaultURL = vaultDir.appendingPathComponent("vault.json")
+        let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
+        let mapVM = MapViewModel(saveLocalVaultService: vault, usesRemotePersistence: false)
+        var initial = fixtures[0]
+        initial.status = .wantToGo
+        initial.note = "舊筆記"
+        mapVM.places = [initial]
+        _ = try vault.saveConfirmedPlace(initial, ownerSubject: nil)
+
+        // Simulate LivePlanningMapRoot.updatePlaceNote -> mapVM.updatePlace
+        var noteUpdated = try XCTUnwrap(mapVM.places.first(where: { $0.id == initial.id }))
+        noteUpdated.note = LivePlaceNotePersistence.normalize("  必點肉桂捲、只收現金  ")
+        try await mapVM.updatePlace(noteUpdated)
+
+        XCTAssertEqual(mapVM.places.first(where: { $0.id == initial.id })?.note, "必點肉桂捲、只收現金")
+
+        // Simulate subsequent LivePlanningMapRoot.updateVisitStatus reading from mapVM.places
+        var statusUpdated = try XCTUnwrap(mapVM.places.first(where: { $0.id == initial.id }))
+        statusUpdated.status = .visited
+        try await mapVM.updatePlace(statusUpdated)
+
+        let finalInMemory = try XCTUnwrap(mapVM.places.first(where: { $0.id == initial.id }))
+        XCTAssertEqual(finalInMemory.status, .visited)
+        XCTAssertEqual(
+            finalInMemory.note,
+            "必點肉桂捲、只收現金",
+            "Toggling visit status must preserve the note persisted through MapViewModel.updatePlace"
+        )
+        let vaultRecord = try vault.recentRecords(limit: 25).first(where: { $0.id == initial.id })
+        XCTAssertEqual(vaultRecord?.status, .visited)
+        XCTAssertEqual(vaultRecord?.sourceText, "必點肉桂捲、只收現金")
+    }
+
     func testMapHeatZonesCleanComponentProof() async throws {
         let spots: [(String, String, Double, Double, PlaceCategory, PlaceStatus)] = [
             ("醇一拉麵 總店", "台北市大安區市民大道四段123號", 25.0445, 121.5515, .food, .wantToGo),
