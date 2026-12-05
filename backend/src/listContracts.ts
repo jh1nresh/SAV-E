@@ -11,8 +11,8 @@ export const clipListPlacesBodyMaxBytes =
 export const listBodyMaxBytes = 16 * 1024;
 export const listShareCodePattern = /^[A-Za-z0-9_-]{6,32}$/;
 export const listMemberUserIdMaxLength = 128;
-export const listShareBaseURL = "https://sav-e-app.vercel.app/list";
-export const referralShareBaseURL = "https://sav-e-app.vercel.app/r";
+export const listShareBaseURL = "https://savvy.jeezlabs.io/list";
+export const referralShareBaseURL = "https://savvy.jeezlabs.io/r";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
