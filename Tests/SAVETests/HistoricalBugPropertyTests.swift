@@ -1924,16 +1924,134 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertTrue(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: "shanghai", searchQuery: "蜂蜜蛋糕").isEmpty)
     }
 
-    func testCaptureMoseyExpandableGlassAndSearchVisualProof() throws {
-        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_MOSEY_GLASS_SCREENSHOT"] == "1" else { return }
+    private func makeMoseyBottomNavbarFrame(
+        places: [Place],
+        owner: String,
+        store: SaveVisitDateStore,
+        mode: LiveMoseyGlassBarMode
+    ) -> some View {
+        let visitDates = store.allVisitDates(ownerSubject: owner)
+        let visited = SavvyMoseyHomeView.orderedVisitedPlaces(from: places, visitDates: visitDates)
+        let badges = SavvyMoseyHomeView.cityBadges(from: visited)
+        let quickWantToGo = Array(
+            places.filter { $0.status == .wantToGo }
+                .sorted { $0.createdAt > $1.createdAt }
+                .prefix(4)
+        )
+        let tabs: [(String, Bool)] = [
+            ("book.closed.fill", true),
+            ("bookmark", false),
+            ("map", false),
+            ("suitcase", false),
+        ]
+
+        return VStack(spacing: 0) {
+            // Top rootHeader for Tab 1 (紀錄 + 🔍 + ✨ + Savvy avatar)
+            HStack(alignment: .center, spacing: 8) {
+                Text("紀錄")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Spacer(minLength: 8)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 40, height: 40)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 40, height: 40)
+                ZStack {
+                    Circle().fill(SaveBrandUI.soft)
+                    Text("Savvy")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(SaveBrandUI.accent)
+                }
+                .frame(width: 28, height: 28)
+                .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.22), lineWidth: 0.75))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            .background(Color.white)
+
+            ZStack(alignment: .bottom) {
+                SavvyMoseyHomeView(
+                    places: places,
+                    isActive: true,
+                    onOpen: { _ in },
+                    onCapture: {},
+                    ownerSubject: owner,
+                    visitDateStore: store
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+                .blur(radius: mode == .collapsed ? 0 : 3.0)
+
+                if mode != .collapsed {
+                    Color.black.opacity(0.10)
+                    LiveMoseyUpwardGlassSheet(
+                        mode: mode,
+                        badges: badges,
+                        activeBadge: nil,
+                        quickWantToGo: quickWantToGo,
+                        quickCheckingInPlaceID: nil,
+                        quickCheckInError: nil,
+                        onSelectCity: { _ in },
+                        onViewAllBadges: {},
+                        onQuickCheckIn: { _ in },
+                        onOpenFullCheckInSheet: {}
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Actual bottom navbar (dock) anchored at bottom edge
+            LiveMoseyExpandableBottomDock(
+                glassMode: .constant(mode),
+                unlockedCityCount: badges.filter(\.isUnlocked).count,
+                activeBadge: nil,
+                onClearQuickError: {}
+            ) {
+                HStack(spacing: 2) {
+                    ForEach(Array(tabs.enumerated()), id: \.offset) { _, tab in
+                        Image(systemName: tab.0)
+                            .font(.system(size: 19, weight: tab.1 ? .semibold : .regular))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 42)
+                            .foregroundStyle(tab.1 ? EditsPalette.ink : EditsPalette.ink.opacity(0.76))
+                            .background(tab.1 ? EditsPalette.activePill : Color.clear, in: Capsule())
+                    }
+                }
+                .padding(.horizontal, 5)
+                .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
+                .background(.ultraThinMaterial, in: Capsule())
+                .background(Color.white.opacity(0.92), in: Capsule())
+                .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+            .background(Color.white)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    func testCaptureMoseyExpandableBottomNavbarVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_MOSEY_BOTTOM_NAVBAR_SCREENSHOT"] == "1" else { return }
         let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-        let suiteName = "com.wanderly.tests.moseyGlassProof.\(UUID().uuidString)"
+        let suiteName = "com.wanderly.tests.moseyBottomNavbarProof.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = SaveVisitDateStore(defaults: defaults)
-        let owner = "glass-visual-proof-owner"
+        let owner = "bottom-navbar-visual-proof-owner"
         let now = Date()
 
         let id1 = UUID(uuidString: "00000000-0000-4000-8000-600000000001")!
@@ -1969,64 +2087,22 @@ final class HistoricalBugPropertyTests: XCTestCase {
         lang.language = .traditionalChinese
         let allPlaces = [p1, p2, p3, p4, p5]
 
-        // Panel 1: Inline Memory Search active + Collapsed Liquid Glass two-piece bar
-        // Panel 2: Expanded Mode 1 — Floating Liquid Glass City Passport Card
-        // Panel 3: Expanded Mode 2 — Floating Liquid Glass Quick Check-In Menu
-        let composite31 = HStack(alignment: .top, spacing: 20) {
-            SavvyMoseyHomeView(
-                places: allPlaces,
-                isActive: true,
-                onOpen: { _ in },
-                onCapture: {},
-                ownerSubject: owner,
-                visitDateStore: store,
-                initialGlassMode: .collapsed,
-                initialSearchVisible: true,
-                initialSearchQuery: "咖啡"
-            )
-            .padding(16)
-            .frame(width: 393, height: 820)
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
-
-            SavvyMoseyHomeView(
-                places: allPlaces,
-                isActive: true,
-                onOpen: { _ in },
-                onCapture: {},
-                ownerSubject: owner,
-                visitDateStore: store,
-                initialGlassMode: .cityPassport
-            )
-            .padding(16)
-            .frame(width: 393, height: 820)
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
-
-            SavvyMoseyHomeView(
-                places: allPlaces,
-                isActive: true,
-                onOpen: { _ in },
-                onCapture: {},
-                ownerSubject: owner,
-                visitDateStore: store,
-                initialGlassMode: .quickCheckIn
-            )
-            .padding(16)
-            .frame(width: 393, height: 820)
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+        // 3 full-height iPhone frames INCLUDING the bottom navbar:
+        // Left: Collapsed bottom navbar + airy top
+        // Middle: Bottom navbar expanded to City Passport (card growing UPWARD above bottom navbar)
+        // Right: Bottom navbar expanded to Quick Check-In (menu growing UPWARD above bottom navbar)
+        let composite33 = HStack(alignment: .top, spacing: 20) {
+            makeMoseyBottomNavbarFrame(places: allPlaces, owner: owner, store: store, mode: .collapsed)
+            makeMoseyBottomNavbarFrame(places: allPlaces, owner: owner, store: store, mode: .cityPassport)
+            makeMoseyBottomNavbarFrame(places: allPlaces, owner: owner, store: store, mode: .quickCheckIn)
         }
         .padding(20)
         .background(Color(hex: "EFEFF4"))
         .environment(\.appLanguageSettings, lang)
 
-        let img31 = renderHostedSnapshot(composite31, size: CGSize(width: 1259, height: 860))
-        let png31 = try XCTUnwrap(img31.pngData())
-        try png31.write(to: outDir.appendingPathComponent("31-mosey-expandable-glass-and-search.png"))
+        let img33 = renderHostedSnapshot(composite33, size: CGSize(width: 1259, height: 884))
+        let png33 = try XCTUnwrap(img33.pngData())
+        try png33.write(to: outDir.appendingPathComponent("33-mosey-expandable-bottom-navbar.png"))
     }
 }
 #endif

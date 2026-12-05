@@ -37,6 +37,13 @@ struct LivePlanningMapRoot: View {
     @State private var savedSearchVisible = false
     @State private var moseyQuery = ""
     @State private var moseySearchVisible = false
+    @State private var moseySegment: LiveMemorySegment = .timeline
+    @State private var moseySelectedBadgeID: String? = nil
+    @State private var moseyGlassMode: LiveMoseyGlassBarMode = .collapsed
+    @State private var moseyShowCheckInSheet = false
+    @State private var moseyQuickCheckingInPlaceID: UUID? = nil
+    @State private var moseyQuickCheckInError: String? = nil
+    @State private var moseyVisitDatesVersion = 0
     @AccessibilityFocusState private var focusedDestination: DemoDestination?
     @State private var hasOpenedMap = false
     @State private var appliedWeatherArea: PocketCityForecast.Area?
@@ -261,14 +268,19 @@ struct LivePlanningMapRoot: View {
                         try await checkInToday(place: place, note: note)
                     },
                     isSearchVisible: $moseySearchVisible,
-                    searchQuery: $moseyQuery
+                    searchQuery: $moseyQuery,
+                    selectedSegment: $moseySegment,
+                    selectedBadgeID: $moseySelectedBadgeID,
+                    showCheckInSheet: $moseyShowCheckInSheet,
+                    visitDatesVersion: moseyVisitDatesVersion
                 )
                     .padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 10)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                     .background(EditsPalette.canvas.ignoresSafeArea())
+                    .blur(radius: (!reduceMotion && destination == .mosey && moseyGlassMode != .collapsed) ? 3.0 : 0)
                     .offset(x: pageOffset(for: .mosey, width: geometry.size.width))
                     .opacity(destination == .passport ? 0 : 1)
-                    .allowsHitTesting(destination == .mosey)
+                    .allowsHitTesting(destination == .mosey && moseyGlassMode == .collapsed)
                     .accessibilityHidden(destination != .mosey)
                 if destination == .passport {
                     passport
@@ -299,7 +311,7 @@ struct LivePlanningMapRoot: View {
                     }
                 }
 
-                if destination != .passport {
+                if destination != .passport && destination != .mosey {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         HStack {
@@ -309,6 +321,10 @@ struct LivePlanningMapRoot: View {
                     }
                     .padding(.trailing, 18)
                     .padding(.bottom, 10)
+                }
+
+                if destination == .mosey && moseyGlassMode != .collapsed {
+                    moseyBottomGlassOverlay
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -358,6 +374,7 @@ struct LivePlanningMapRoot: View {
             if next != .mosey {
                 moseySearchVisible = false
                 moseyQuery = ""
+                moseyGlassMode.dismiss()
             }
         }
         .onChange(of: exploreState.showsFriends) { _, enabled in
@@ -489,6 +506,9 @@ struct LivePlanningMapRoot: View {
         savedSearchVisible = false
         moseySearchVisible = false
         moseyQuery = ""
+        moseyGlassMode.dismiss()
+        moseySelectedBadgeID = nil
+        moseySegment = .timeline
         exploreState.reset()
         reviewInboxPresented = false
         pendingReviewCandidateID = nil
@@ -833,6 +853,7 @@ struct LivePlanningMapRoot: View {
                 Spacer(minLength: 8).contentShape(Rectangle()).simultaneousGesture(pageSwipe)
                 if destination == .mosey {
                     moseySearchToggleButton
+                    moseyHeaderAssistantButton
                 } else if destination == .saved {
                     savedSearchToggleButton
                     savedUtilityMenu
@@ -857,7 +878,8 @@ struct LivePlanningMapRoot: View {
 
     private var moseySearchToggleButton: some View {
         Button {
-            withAnimation(reduceMotion ? nil : SavvyMoseyHomeView.liquidGlassSpring) {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring) {
+                moseyGlassMode.dismiss()
                 moseySearchVisible.toggle()
                 if !moseySearchVisible { moseyQuery = "" }
             }
@@ -872,6 +894,23 @@ struct LivePlanningMapRoot: View {
         .savvyPressFeedback()
         .accessibilityLabel(copy("Search Memory", "搜尋紀錄"))
         .accessibilityIdentifier("live.mosey.search.toggle")
+    }
+
+    private var moseyHeaderAssistantButton: some View {
+        Button {
+            moseyGlassMode.dismiss()
+            assistantPresented = true
+        } label: {
+            Image(systemName: "sparkles")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(EditsPalette.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel(copy("Savvy AI assistant", "Savvy AI 助理"))
+        .accessibilityIdentifier("live.ai.open")
     }
 
     private var savedSearchToggleButton: some View {
@@ -1406,26 +1445,144 @@ struct LivePlanningMapRoot: View {
         .accessibilityIdentifier("live.library.add")
     }
 
+    private var moseyBadges: [LiveCityBadge] {
+        let visitDates = SaveVisitDateStore.shared.allVisitDates(ownerSubject: ownerSubject)
+        let visited = SavvyMoseyHomeView.orderedVisitedPlaces(from: mapVM.places, visitDates: visitDates)
+        return SavvyMoseyHomeView.cityBadges(from: visited)
+    }
+
+    private var moseyActiveBadge: LiveCityBadge? {
+        moseyBadges.first(where: { $0.id == moseySelectedBadgeID && $0.isUnlocked })
+    }
+
+    private var moseyQuickWantToGo: [Place] {
+        Array(
+            mapVM.places
+                .filter { $0.status == .wantToGo }
+                .sorted {
+                    if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                    return $0.id.uuidString < $1.id.uuidString
+                }
+                .prefix(4)
+        )
+    }
+
+    private var moseyGlassAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring
+    }
+
+    private var moseyOverlayBlocked: Bool {
+        assistantPresented || moseyShowCheckInSheet || selected != nil || reviewInboxPresented
+    }
+
+    private var moseyBottomGlassOverlay: some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.10)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(moseyGlassAnimation) {
+                        moseyGlassMode.dismiss()
+                    }
+                }
+                .transition(.opacity)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(copy("Dismiss menu", "關閉選單"))
+                .accessibilityIdentifier("live.mosey.glass.backdrop")
+
+            LiveMoseyUpwardGlassSheet(
+                mode: moseyGlassMode,
+                badges: moseyBadges,
+                activeBadge: moseyActiveBadge,
+                quickWantToGo: moseyQuickWantToGo,
+                quickCheckingInPlaceID: moseyQuickCheckingInPlaceID,
+                quickCheckInError: moseyQuickCheckInError,
+                onSelectCity: { cityID in
+                    withAnimation(moseyGlassAnimation) {
+                        moseySelectedBadgeID = cityID
+                        moseySegment = .timeline
+                        moseyGlassMode.dismiss()
+                    }
+                },
+                onViewAllBadges: {
+                    withAnimation(moseyGlassAnimation) {
+                        moseySegment = .badges
+                        moseyGlassMode.dismiss()
+                    }
+                },
+                onQuickCheckIn: { place in
+                    guard moseyQuickCheckingInPlaceID == nil else { return }
+                    moseyQuickCheckInError = nil
+                    moseyQuickCheckingInPlaceID = place.id
+                    Task { @MainActor in
+                        defer { moseyQuickCheckingInPlaceID = nil }
+                        do {
+                            try await checkInToday(place: place, note: nil)
+                            moseyVisitDatesVersion &+= 1
+                            moseySelectedBadgeID = nil
+                            moseySegment = .timeline
+                            SaveHaptics.tap()
+                            withAnimation(moseyGlassAnimation) {
+                                moseyGlassMode.dismiss()
+                            }
+                        } catch {
+                            moseyQuickCheckInError = error.localizedDescription
+                        }
+                    }
+                },
+                onOpenFullCheckInSheet: {
+                    SaveHaptics.tap()
+                    withAnimation(moseyGlassAnimation) {
+                        moseyGlassMode.dismiss()
+                    }
+                    moseyShowCheckInSheet = true
+                }
+            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+            .transition(
+                reduceMotion
+                    ? .opacity
+                    : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom))
+            )
+        }
+        .onChange(of: moseyOverlayBlocked) { _, blocked in
+            if blocked { moseyGlassMode.dismiss() }
+        }
+    }
+
+    @ViewBuilder
     private var dock: some View {
-        HStack(spacing: 10) {
-            bottomTabPill
-            Button {
-                assistantPresented = true
-            } label: {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(EditsPalette.ink)
-                    .frame(width: 52, height: 52)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .background(Color.white.opacity(0.92), in: Circle())
-                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
-                    .contentShape(Circle())
+        if destination == .mosey {
+            LiveMoseyExpandableBottomDock(
+                glassMode: $moseyGlassMode,
+                unlockedCityCount: moseyBadges.filter(\.isUnlocked).count,
+                activeBadge: moseyActiveBadge,
+                onClearQuickError: { moseyQuickCheckInError = nil }
+            ) {
+                bottomTabPill
             }
-            .buttonStyle(.plain)
-            .savvyPressFeedback()
-            .accessibilityLabel(copy("Savvy AI assistant", "Savvy AI 助理"))
-            .accessibilityIdentifier("live.ai.open")
+        } else {
+            HStack(spacing: 10) {
+                bottomTabPill
+                Button {
+                    assistantPresented = true
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: 52, height: 52)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .background(Color.white.opacity(0.92), in: Circle())
+                        .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Savvy AI assistant", "Savvy AI 助理"))
+                .accessibilityIdentifier("live.ai.open")
+            }
         }
     }
 
