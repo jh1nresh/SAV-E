@@ -798,3 +798,101 @@ test("listPlaces supports scalable offset pagination and spatial bbox filtering"
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("PgCanonicalSocialPlacesStore.importPack batches via jsonb_to_recordset and deduplicates colliding keys", async () => {
+  const basePack = parseCanonicalSocialPlacePack(makeSamplePack());
+  const templatePlace = basePack.places[1]!; // Taipei place
+  const templateLink = basePack.social_links.find(
+    (link) => link.savvy_place_id === templatePlace.savvy_place_id,
+  )!;
+
+  // Build 520 unique places + 1 duplicate savvy_place_id to test chunking (ceil(520/250) = 3)
+  // and last-wins intra-pack deduplication.
+  const places = Array.from({ length: 520 }, (_, i) => ({
+    ...templatePlace,
+    savvy_place_id: `svp_taipei_batch_place_${String(i).padStart(4, "0")}`,
+    canonical_name: `Batch Place ${i}`,
+    aliases: [`Alias ${i}`, `  alias   ${i} `], // normalized collision within same place
+  }));
+  places.push({
+    ...places[0]!,
+    canonical_name: "Batch Place 0 Updated",
+  });
+
+  const links = [
+    {
+      ...templateLink,
+      link_id: "psl_batchlink000001",
+      savvy_place_id: places[0]!.savvy_place_id,
+      canonical_url: "https://www.threads.com/@savvymap/post/BATCH0001",
+      evidence_quote: "first quote",
+      anti_shill_flags: [],
+      trust_tier: "verified_creator" as const,
+    },
+    // Duplicate (savvy_place_id, canonical_url) with anti-shill flag -> must replace and force quarantine
+    {
+      ...templateLink,
+      link_id: "psl_batchlink000002",
+      savvy_place_id: places[0]!.savvy_place_id,
+      canonical_url: "https://www.threads.com/@savvymap/post/BATCH0001",
+      evidence_quote: "flagged replacement",
+      anti_shill_flags: ["sponsored_hashtag" as const],
+      trust_tier: "verified_creator" as const,
+    },
+  ];
+
+  const queries: Array<{ sql: string; params: unknown[] | undefined }> = [];
+  const fakeClient = {
+    query: async (sql: string, params?: unknown[]) => {
+      queries.push({ sql, params });
+      return { rows: [] };
+    },
+    release: () => {},
+  };
+  const fakePool = {
+    query: async () => ({ rows: [] }),
+    connect: async () => fakeClient as never,
+  };
+
+  const store = new PgCanonicalSocialPlacesStore(fakePool as never);
+  const report = await store.importPack(fakePool as never, {
+    ...basePack,
+    places,
+    social_links: links,
+  });
+
+  assert.equal(report.places_upserted, 520);
+  assert.equal(report.aliases_upserted, 520);
+  assert.equal(report.verified_links_upserted, 0);
+  assert.equal(report.quarantined_links_upserted, 1);
+
+  const placeInserts = queries.filter((q) => q.sql.includes("insert into canonical_places"));
+  const aliasDeletes = queries.filter((q) => q.sql.includes("delete from canonical_place_aliases"));
+  const aliasInserts = queries.filter((q) => q.sql.includes("insert into canonical_place_aliases"));
+  const linkInserts = queries.filter((q) => q.sql.includes("insert into place_social_links"));
+
+  assert.equal(placeInserts.length, 3, "520 places should batch into ceil(520/250) = 3 queries");
+  assert.equal(aliasDeletes.length, 2, "520 place IDs should delete aliases in ceil(520/500) = 2 queries");
+  assert.equal(aliasInserts.length, 2, "520 aliases should batch into ceil(520/500) = 2 queries");
+  assert.equal(linkInserts.length, 1, "1 deduplicated link should execute in 1 query");
+
+  const firstPlaceBatch = JSON.parse(String(placeInserts[0]!.params![0])) as Array<{
+    savvy_place_id: string;
+    canonical_name: string;
+    gcj02_lat: number | null;
+    inbound_china_kit: unknown;
+  }>;
+  assert.equal(firstPlaceBatch[0]!.canonical_name, "Batch Place 0 Updated");
+  assert.equal(firstPlaceBatch[0]!.gcj02_lat, null);
+  assert.equal(firstPlaceBatch[0]!.inbound_china_kit, null);
+
+  const linkBatch = JSON.parse(String(linkInserts[0]!.params![0])) as Array<{
+    link_id: string;
+    trust_tier: string;
+    evidence_quote: string;
+  }>;
+  assert.equal(linkBatch.length, 1);
+  assert.equal(linkBatch[0]!.link_id, "psl_batchlink000002");
+  assert.equal(linkBatch[0]!.trust_tier, "quarantine");
+  assert.equal(linkBatch[0]!.evidence_quote, "flagged replacement");
+});
