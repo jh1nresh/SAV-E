@@ -1408,9 +1408,15 @@ struct LivePlanningMapRoot: View {
                     return page.venues.first(where: { $0.id == venue.id })?.posts.contains(post) == true
                 }, initialPlatformFilter: exploreState.sourceFilter.socialPlatformKey)
         } else if pin.origin != .publicPost {
+          let matchedPublicVenue: LivePublicDiscoveryVenue? = key.flatMap { venueKey in
+              discovery.page?.venues.first {
+                  LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey
+              }
+          }
           LivePlaceDetail(
             pin: detailPin, isSaving: savingPinID != nil, saveError: saveError,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
+            publicVenue: matchedPublicVenue,
             onSave: owned != nil || pin.confirmationCandidate == nil ? nil : { save(pin) },
             onOpenSaved: owned.map { savedPlace in
                 {
@@ -1437,8 +1443,53 @@ struct LivePlanningMapRoot: View {
             onClose: { selected = nil },
             onChangeVisitStatus: pin.origin == .saved ? owned.map { place in
                 { status in updateVisitStatus(status, placeID: place.id) }
+            } : nil,
+            onSaveNote: pin.origin == .saved ? owned.map { place in
+                { note in try await updatePlaceNote(note, placeID: place.id) }
             } : nil
         )
+        }
+    }
+
+    private func updatePlaceNote(_ note: String?, placeID: UUID) async throws {
+        guard sessionIsCurrent, scenePhase == .active else {
+            throw ReviewCandidateError.signInRequired
+        }
+        while let pending = saveOperation {
+            _ = await pending.value
+        }
+        guard sessionIsCurrent, scenePhase == .active else {
+            throw ReviewCandidateError.signInRequired
+        }
+        guard var place = mapVM.places.first(where: { $0.id == placeID }) else {
+            throw CancellationError()
+        }
+        let normalized = LivePlaceNotePersistence.normalize(note)
+        guard LivePlaceNotePersistence.normalize(place.note) != normalized else { return }
+        place.note = normalized
+        let pinID = "saved:\(placeID.uuidString)"
+        savingPinID = pinID
+        saveError = nil
+        var capturedError: Error?
+        let operation = Task { @MainActor in
+            defer { savingPinID = nil; saveOperation = nil }
+            do {
+                try Task.checkCancellation()
+                guard sessionIsCurrent else { throw ReviewCandidateError.signInRequired }
+                try await mapVM.updatePlace(place)
+                guard !Task.isCancelled, sessionIsCurrent, selected?.id == pinID,
+                      let saved = mapVM.places.first(where: { $0.id == placeID }),
+                      var projection = LiveMapPlace.saved(saved) else { return }
+                projection.nativeMapItem = selected?.nativeMapItem
+                selected = projection
+            } catch {
+                capturedError = error
+            }
+        }
+        saveOperation = operation
+        await operation.value
+        if let capturedError {
+            throw capturedError
         }
     }
 

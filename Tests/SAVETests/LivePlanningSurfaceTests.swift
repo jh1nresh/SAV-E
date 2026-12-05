@@ -1264,6 +1264,324 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testHeatZoneClusterSuppressionAndQuickScopeFilter() throws {
+        let spots: [(String, String, Double, Double, PlaceStatus, String?)] = [
+            ("醇一拉麵", "台北市大安區市民大道四段123號", 25.0445, 121.5515, .wantToGo, "https://www.threads.com/@tw/post/1"),
+            ("永康牛肉麵", "台北市大安區金山南路二段31巷", 25.0328, 121.5290, .visited, "https://www.threads.com/@tw/post/2"),
+            ("大安咖啡館", "台北市大安區復興南路二段310號", 25.0332, 121.5294, .wantToGo, "https://www.instagram.com/p/daan3/"),
+            ("大安甜點鋪", "台北市大安區永康街14巷", 25.0335, 121.5299, .wantToGo, "https://www.instagram.com/p/daan4/"),
+            ("淡水河畔茶屋", "新北市淡水區中正路100號", 25.1680, 121.4410, .visited, nil),
+            ("淡水老街豆花", "新北市淡水區中正路108號", 25.1682, 121.4412, .wantToGo, nil)
+        ]
+        let savedPlaces: [Place] = spots.enumerated().map { idx, s in
+            Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8218-0000000000%02d", idx))!,
+                name: s.0, address: s.1, latitude: s.2, longitude: s.3,
+                googlePlaceId: nil, category: .food, status: s.4,
+                rating: nil, note: nil, sourceUrl: s.5,
+                sourcePlatform: s.5 == nil ? .other : .threads,
+                coordinateSystem: .wgs84, sourceImageUrl: nil,
+                extractedDishes: nil, priceRange: nil, recommender: nil,
+                googleRating: nil, googlePriceLevel: nil, openingHours: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        }
+        let pins = savedPlaces.compactMap(LiveMapPlace.saved)
+        let daanOnlyZone = LiveMapHeatZone(
+            id: "heat:daan",
+            label: "大安區",
+            center: CLLocationCoordinate2D(latitude: 25.0332, longitude: 121.5294),
+            radiusMeters: 420,
+            discussionCount: 3,
+            placeCount: 3,
+            heatScore: 4.5,
+            isSocialBacked: true,
+            hotPlaceIDs: Set(pins[1...3].map(\.id))
+        )
+
+        // Cluster overlapping Daan heat zone must be suppressed.
+        let overlappingCluster = LiveExplorePinGroup(
+            pins: Array(pins[1...3]),
+            center: CLLocationCoordinate2D(latitude: 25.0332, longitude: 121.5294)
+        )
+        XCTAssertTrue(LiveMapHeatZoneEngine.shouldSuppressClusterPill(group: overlappingCluster, heatZones: [daanOnlyZone]))
+
+        // Single pin is never suppressed by shouldSuppressClusterPill.
+        let singleDaanPin = LiveExplorePinGroup(pins: [pins[1]], center: pins[1].coordinate)
+        XCTAssertFalse(LiveMapHeatZoneEngine.shouldSuppressClusterPill(group: singleDaanPin, heatZones: [daanOnlyZone]))
+
+        // Distant cluster (~17km away in Tamsui, disjoint hotPlaceIDs) must remain visible.
+        let distantCluster = LiveExplorePinGroup(
+            pins: Array(pins[4...5]),
+            center: CLLocationCoordinate2D(latitude: 25.1681, longitude: 121.4411)
+        )
+        XCTAssertFalse(LiveMapHeatZoneEngine.shouldSuppressClusterPill(group: distantCluster, heatZones: [daanOnlyZone]))
+
+        // Quick scope filtering: all / wantToGo / hot.
+        XCTAssertEqual(LiveMapQuickScope.all.filter(pins: pins, heatZones: [daanOnlyZone]).count, 6)
+        let wantPins = LiveMapQuickScope.wantToGo.filter(pins: pins, heatZones: [daanOnlyZone])
+        XCTAssertEqual(wantPins.count, 4)
+        XCTAssertTrue(wantPins.allSatisfy { $0.place.status == .wantToGo })
+
+        let hotPins = LiveMapQuickScope.hot.filter(pins: pins, heatZones: [daanOnlyZone])
+        XCTAssertEqual(Set(hotPins.map(\.id)), Set(pins[1...3].map(\.id)))
+        XCTAssertEqual(LiveMapQuickScope.wantToGo.filterHeatZones([daanOnlyZone], visiblePinIDs: Set(wantPins.map(\.id))).count, 1)
+        XCTAssertEqual(LiveMapQuickScope.wantToGo.filterHeatZones([daanOnlyZone], visiblePinIDs: Set([pins[5].id])).count, 0)
+    }
+
+    func testTaxiCardModelAndSocialSummaryPrivacyAndNoteNormalization() throws {
+        let model = try XCTUnwrap(LivePlaceTaxiCardModel.make(
+            name: "  興波咖啡 Simple Kaffa  ",
+            address: "100台灣台北市中正區忠孝東路二段27號"
+        ))
+        XCTAssertEqual(model.name, "興波咖啡 Simple Kaffa")
+        XCTAssertEqual(model.address, "台北市中正區忠孝東路2段27號")
+        XCTAssertEqual(model.copyableText, "興波咖啡 Simple Kaffa 台北市中正區忠孝東路2段27號")
+        XCTAssertNil(LivePlaceTaxiCardModel.make(name: "   ", address: "\n"))
+
+        XCTAssertNil(LivePlaceNotePersistence.normalize("   \n  "))
+        XCTAssertEqual(LivePlaceNotePersistence.normalize("  只收現金、必點肉桂捲 "), "只收現金、必點肉桂捲")
+
+        // Private note URLs must NEVER be promoted into LivePlaceSocialSummary.
+        var privateNoteOnly = fixtures[0]
+        privateNoteOnly.sourceUrl = nil
+        privateNoteOnly.note = "https://private.example.invalid/secret-link 必點拿鐵"
+        let privatePin = try XCTUnwrap(LiveMapPlace.saved(privateNoteOnly))
+        XCTAssertNil(LivePlaceSocialSummary.build(pin: privatePin, publicVenue: nil, language: .traditionalChinese))
+
+        // Public venue + saved sourceUrl produces structured social entries with deduplicated links.
+        var socialPlace = fixtures[0]
+        socialPlace.sourceUrl = "https://www.threads.com/@taipei_coffee/post/Kaffa01"
+        socialPlace.sourcePlatform = .threads
+        socialPlace.extractedDishes = ["阿里山手沖", "皺皺蜂蜜蛋糕"]
+        socialPlace.recommender = "@taipei_coffee"
+        let socialPin = try XCTUnwrap(LiveMapPlace.saved(socialPlace))
+        let summary = try XCTUnwrap(LivePlaceSocialSummary.build(pin: socialPin, publicVenue: nil, language: .traditionalChinese))
+        XCTAssertEqual(summary.items.count, 1)
+        XCTAssertEqual(summary.items[0].platformBadge, "Threads")
+        XCTAssertEqual(summary.items[0].author, "@taipei_coffee")
+        XCTAssertTrue(summary.items[0].excerpt?.contains("阿里山手沖") == true)
+        XCTAssertEqual(summary.items[0].sourceURL?.absoluteString, "https://www.threads.com/@taipei_coffee/post/Kaffa01")
+    }
+
+    func testPlaceDetailSocialTaxiAndNoteComponentProof() async throws {
+        let now = Date()
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let verifiedAt = formatter.string(from: now.addingTimeInterval(-3600))
+
+        var place = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8218-000000000101")!,
+            name: "興波咖啡 Simple Kaffa",
+            address: "台北市中正區忠孝東路二段27號",
+            latitude: 25.0442,
+            longitude: 121.5295,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .wantToGo,
+            rating: nil,
+            note: "必點阿里山手沖＋皺皺蜂蜜蛋糕，平日早點去不用排隊。",
+            sourceUrl: "https://www.threads.com/@taipei_coffee/post/SimpleKaffa01",
+            sourcePlatform: .threads,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: ["阿里山手沖", "皺皺蜂蜜蛋糕"],
+            priceRange: "$$",
+            recommender: "@taipei_coffee",
+            googleRating: 4.7,
+            googlePriceLevel: 2,
+            openingHours: "每日 10:00 – 17:00",
+            createdAt: now
+        )
+        place.businessPhotoUrls = nil
+        let pin = try XCTUnwrap(LiveMapPlace.saved(place))
+
+        let publicPlace = LivePublicDiscoveryPlace(
+            provider: "apple_maps",
+            providerPlaceID: "apple-simple-kaffa-218",
+            name: place.name,
+            address: place.address,
+            latitude: place.latitude,
+            longitude: place.longitude,
+            coordinateSystem: "WGS84",
+            category: "cafe"
+        )
+        let publicPost = LivePublicDiscoveryPost(
+            id: "threads:SimpleKaffa01",
+            platform: "threads",
+            sourceURL: "https://www.threads.com/@taipei_coffee/post/SimpleKaffa01",
+            authorName: "台北咖啡散步",
+            authorHandle: "taipei_coffee",
+            title: "華山旁邊最強手沖！皺皺半熟蜂蜜蛋糕配淺焙藝伎真的無敵，記得坐吧台看師傅沖煮。",
+            publishedAt: verifiedAt,
+            verifiedAt: verifiedAt,
+            visibility: "public",
+            locationEvidence: "reviewed_match",
+            cover: nil,
+            place: publicPlace,
+            highlightRank: 1,
+            multiVenue: false,
+            publishedOn: "2026-12-01"
+        )
+        let venue = LivePublicDiscoveryVenue(id: "apple_maps:apple-simple-kaffa-218", place: publicPlace, posts: [publicPost])
+
+        try await recordComponent("place-detail-social-taxi-note", fullBleed: true) {
+            LivePlaceDetail(
+                pin: pin,
+                isSaving: false,
+                saveError: nil,
+                ownerSubject: "component-fixture",
+                sessionGeneration: 0,
+                publicVenue: venue,
+                onSave: nil,
+                onOpenSaved: { XCTFail("Render must not open saved editor") },
+                onDirections: { XCTFail("Render must not open directions") },
+                onAddToOuting: nil,
+                canAddToOuting: false,
+                onClose: { XCTFail("Render must not close") },
+                onChangeVisitStatus: { _ in },
+                onSaveNote: { _ in }
+            )
+        }
+
+        // Also smoke-render the full-screen Taxi Card sheet itself.
+        let taxiModel = try XCTUnwrap(LivePlaceTaxiCardModel.make(name: place.name, address: place.address))
+        try await recordComponent("place-detail-taxi-card", fullBleed: true) {
+            LivePlaceTaxiCardSheet(model: taxiModel, onClose: {}, onCopyAddress: { _ in })
+        }
+    }
+
+    func testInlineNotePersistsThroughOwningMapViewModelAndSurvivesVisitStatusToggle() async throws {
+        // 1. Source contract: LivePlaceDetail must never bypass the owning MapViewModel by writing
+        //    directly to SaveLocalVaultService, and LivePlanningMapRoot must wire onSaveNote -> mapVM.updatePlace.
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let detailSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlaceDetail.swift"),
+            encoding: .utf8
+        )
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(
+            detailSource.contains("SaveLocalVaultService.shared.saveConfirmedPlace"),
+            "LivePlaceDetail must persist notes/status through owning callbacks, never bypassing mapVM via SaveLocalVaultService"
+        )
+        XCTAssertTrue(
+            detailSource.contains(".onChange(of: pin.place.note)"),
+            "LivePlaceDetail must sync draftNote/lastPersistedNote when pin.place.note updates externally"
+        )
+        XCTAssertTrue(
+            mapRootSource.contains("onSaveNote:") && mapRootSource.contains("try await updatePlaceNote(note, placeID: place.id)"),
+            "LivePlanningMapRoot.placeCard must wire onSaveNote through updatePlaceNote"
+        )
+        XCTAssertTrue(
+            mapRootSource.contains("private func updatePlaceNote(") && mapRootSource.contains("try await mapVM.updatePlace(place)"),
+            "LivePlanningMapRoot.updatePlaceNote must persist through mapVM.updatePlace"
+        )
+
+        // 2. End-to-end owning MapViewModel persistence: editing note via mapVM.updatePlace updates
+        //    both in-memory mapVM.places AND the local vault, survives reopening, and survives a
+        //    subsequent wantToGo -> visited status toggle without clobbering the note.
+        let vaultDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("live-place-note-persist-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vaultDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vaultDir) }
+
+        let vaultURL = vaultDir.appendingPathComponent("vault.json")
+        let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
+        let mapVM = MapViewModel(saveLocalVaultService: vault, usesRemotePersistence: false)
+        var initial = fixtures[0]
+        initial.status = .wantToGo
+        initial.note = "舊筆記"
+        mapVM.places = [initial]
+        _ = try vault.saveConfirmedPlace(initial, ownerSubject: nil)
+
+        // Simulate LivePlanningMapRoot.updatePlaceNote -> mapVM.updatePlace
+        var noteUpdated = try XCTUnwrap(mapVM.places.first(where: { $0.id == initial.id }))
+        noteUpdated.note = LivePlaceNotePersistence.normalize("  必點肉桂捲、只收現金  ")
+        try await mapVM.updatePlace(noteUpdated)
+
+        XCTAssertEqual(mapVM.places.first(where: { $0.id == initial.id })?.note, "必點肉桂捲、只收現金")
+
+        // Simulate subsequent LivePlanningMapRoot.updateVisitStatus reading from mapVM.places
+        var statusUpdated = try XCTUnwrap(mapVM.places.first(where: { $0.id == initial.id }))
+        statusUpdated.status = .visited
+        try await mapVM.updatePlace(statusUpdated)
+
+        let finalInMemory = try XCTUnwrap(mapVM.places.first(where: { $0.id == initial.id }))
+        XCTAssertEqual(finalInMemory.status, .visited)
+        XCTAssertEqual(
+            finalInMemory.note,
+            "必點肉桂捲、只收現金",
+            "Toggling visit status must preserve the note persisted through MapViewModel.updatePlace"
+        )
+        let vaultRecord = try vault.recentRecords(limit: 25).first(where: { $0.id == initial.id })
+        XCTAssertEqual(vaultRecord?.status, .visited)
+        XCTAssertEqual(vaultRecord?.sourceText, "必點肉桂捲、只收現金")
+    }
+
+    func testMapHeatZonesCleanComponentProof() async throws {
+        let spots: [(String, String, Double, Double, PlaceCategory, PlaceStatus)] = [
+            ("醇一拉麵 總店", "台北市大安區市民大道四段123號", 25.0445, 121.5515, .food, .wantToGo),
+            ("永康牛肉麵", "台北市大安區金山南路二段31巷", 25.0328, 121.5290, .food, .visited),
+            ("Rufous Coffee", "台北市大安區復興南路二段339號", 25.0258, 121.5435, .cafe, .wantToGo),
+            ("大安咖啡館", "台北市大安區復興南路二段310號", 25.0270, 121.5438, .cafe, .wantToGo),
+            ("大安甜點鋪", "台北市大安區永康街14巷", 25.0334, 121.5298, .cafe, .wantToGo),
+            ("中山赤峰咖啡", "台北市中山區赤峰街17巷", 25.0545, 121.5200, .cafe, .wantToGo),
+            ("中山拉麵", "台北市中山區中山北路二段20巷", 25.0536, 121.5218, .food, .visited),
+            ("中山書店", "台北市中山區南京西路25巷", 25.0530, 121.5208, .shopping, .wantToGo),
+            ("信義微風餐酒", "台北市信義區松壽路11號", 25.0362, 121.5673, .bar, .wantToGo),
+            ("Onns Shisha Bar", "台北市信義區忠孝東路四段553巷", 25.0418, 121.5635, .bar, .wantToGo),
+            ("信義威秀咖啡", "台北市信義區松壽路20號", 25.0358, 121.5670, .cafe, .visited)
+        ]
+        let savedPlaces: [Place] = spots.enumerated().map { idx, s in
+            Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8218-0000000002%02d", idx))!,
+                name: s.0, address: s.1, latitude: s.2, longitude: s.3,
+                googlePlaceId: nil, category: s.4, status: s.5,
+                rating: nil, note: nil,
+                sourceUrl: "https://www.threads.com/@taipei/post/\(idx)",
+                sourcePlatform: idx.isMultiple(of: 2) ? .threads : .instagram,
+                coordinateSystem: .wgs84, sourceImageUrl: nil,
+                extractedDishes: nil, priceRange: nil, recommender: nil,
+                googleRating: nil, googlePriceLevel: nil, openingHours: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        }
+        let pins = savedPlaces.compactMap(LiveMapPlace.saved)
+        let zones = LiveMapHeatZoneEngine.compute(discoveryVenues: [], savedPlaces: savedPlaces)
+        XCTAssertGreaterThanOrEqual(zones.count, 3)
+
+        let taipeiOverview = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: 25.0420, longitude: 121.5450),
+            span: MKCoordinateSpan(latitudeDelta: 0.082, longitudeDelta: 0.082)
+        )
+        let rawGroups = LiveExplorePinGroup.group(pins, span: LiveInteractiveMapSurface.clusteringSpan(for: taipeiOverview.span))
+        let suppressedCount = rawGroups.filter { LiveMapHeatZoneEngine.shouldSuppressClusterPill(group: $0, heatZones: zones) }.count
+        XCTAssertGreaterThan(suppressedCount, 0, "Overlapping cluster pills under active heat zones must be suppressed")
+
+        try await recordComponent("map-heat-zones-clean", fullBleed: true) {
+            LiveInteractiveMapSurface(
+                position: .constant(.region(taipeiOverview)),
+                pins: pins,
+                routes: [],
+                activePinID: nil,
+                friends: [],
+                publicVenues: [],
+                heatZones: zones,
+                ownerSubject: "component-fixture",
+                sessionGeneration: 0,
+                onSelect: { _ in XCTFail("Rendering must not select a pin") },
+                onCameraSettled: { _, _ in }
+            )
+            .ignoresSafeArea()
+        }
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
         fullBleed: Bool = false,
@@ -1324,9 +1642,9 @@ final class LivePlanningSurfaceTests: XCTestCase {
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()
             // Yield to UIKit/SwiftUI so TextField and the lazy collection actually mount.
-            let settleDelay: UInt64 = ["map-heat-zones", "map-pins-photos-without-tap"].contains(name)
+            let settleDelay: UInt64 = ["map-heat-zones", "map-heat-zones-clean", "map-pins-photos-without-tap"].contains(name)
                 ? 2_200_000_000
-                : (["place-detail", "friends-map", "saved-grid-and-tab-order"].contains(name) ? 800_000_000 : 150_000_000)
+                : (["place-detail", "place-detail-social-taxi-note", "friends-map", "saved-grid-and-tab-order"].contains(name) ? 800_000_000 : 150_000_000)
             try await Task.sleep(nanoseconds: settleDelay)
             try await beforeCapture?()
             host.view.setNeedsLayout()

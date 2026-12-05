@@ -34,6 +34,9 @@ struct LiveInteractiveMapSurface: View {
     @State private var isMounted = false
     @State private var pinGroupSelection: LiveExplorePinGroup?
     @State private var emptyResetEpoch = 0
+    @State private var quickScope: LiveMapQuickScope
+    let showsQuickScopeFilter: Bool
+    let quickScopeBottomInset: CGFloat?
     @StateObject private var pinImageStore = LiveMapPinImageStore()
 
     private struct RenderablePinGroup: Identifiable {
@@ -143,6 +146,9 @@ struct LiveInteractiveMapSurface: View {
          savedVenueKeys: Set<LivePublicDiscoveryVenueKey> = [],
          ownerSubject: String, sessionGeneration: Int,
          pinImageStore: LiveMapPinImageStore? = nil,
+         initialQuickScope: LiveMapQuickScope = .all,
+         showsQuickScopeFilter: Bool = true,
+         quickScopeBottomInset: CGFloat? = nil,
          onSelect: @escaping (LiveMapPlace) -> Void,
          onCameraSettled: @escaping (MapCamera, MKCoordinateRegion) -> Void) {
         _position = position
@@ -156,8 +162,11 @@ struct LiveInteractiveMapSurface: View {
         self.savedVenueKeys = savedVenueKeys
         self.ownerSubject = ownerSubject
         self.sessionGeneration = sessionGeneration
+        self.showsQuickScopeFilter = showsQuickScopeFilter
+        self.quickScopeBottomInset = quickScopeBottomInset
         self.onSelect = onSelect
         self.onCameraSettled = onCameraSettled
+        _quickScope = State(initialValue: initialQuickScope)
         _pinImageStore = StateObject(wrappedValue: pinImageStore ?? LiveMapPinImageStore())
         _cameraDistance = State(initialValue: position.wrappedValue.camera?.distance ?? .infinity)
         _visibleSpan = State(initialValue: position.wrappedValue.region?.span
@@ -201,7 +210,15 @@ struct LiveInteractiveMapSurface: View {
         let topicPins = Set(publicByPinID.compactMap { id, venue in
             venue.recentTopicAccountCount(at: now).map { _ in id }
         })
-        let groups = LiveExplorePinGroup.group(pins, span: Self.clusteringSpan(for: visibleSpan))
+        let filteredPins = quickScope.filter(pins: pins, heatZones: heatZones, topicPinIDs: topicPins)
+        let visiblePinIDs = Set(filteredPins.map(\.id))
+        let visibleHeatZones = quickScope.filterHeatZones(heatZones, visiblePinIDs: visiblePinIDs)
+        let showHeatOverlay = !visibleHeatZones.isEmpty && Self.shouldShowHeatZoneOverlay(visibleSpan: visibleSpan)
+        let rawGroups = LiveExplorePinGroup.group(filteredPins, span: Self.clusteringSpan(for: visibleSpan))
+        let visibleGroups = showHeatOverlay
+            ? rawGroups.filter { !LiveMapHeatZoneEngine.shouldSuppressClusterPill(group: $0, heatZones: visibleHeatZones) }
+            : rawGroups
+        let groups = visibleGroups
             .map { group in
                 let visualVersion = group.pins.count == 1
                     ? (pinImageStore.visual(for: group.pins[0])?.version ?? 0)
@@ -221,14 +238,13 @@ struct LiveInteractiveMapSurface: View {
             publicVenues: publicVenues,
             now: now
         )
-        let prefetchTaskID = "\(ownerSubject):\(sessionGeneration):\(publicCoverURLByPlaceID.count):"
+        let prefetchTaskID = "\(ownerSubject):\(sessionGeneration):\(quickScope.rawValue):\(publicCoverURLByPlaceID.count):"
             + viewportPrefetchPins.map(\.id).joined(separator: "|")
-        let showHeatOverlay = !heatZones.isEmpty && Self.shouldShowHeatZoneOverlay(visibleSpan: visibleSpan)
-        let hotPlaceIDs: Set<String> = heatZones.reduce(into: Set<String>()) { $0.formUnion($1.hotPlaceIDs) }
-        let showPinHeatBadge = !heatZones.isEmpty && !showHeatOverlay
+        let hotPlaceIDs: Set<String> = visibleHeatZones.reduce(into: Set<String>()) { $0.formUnion($1.hotPlaceIDs) }
+        let showPinHeatBadge = !visibleHeatZones.isEmpty && !showHeatOverlay
         return Map(position: $position, interactionModes: .all, selection: $selectedFeature) {
             if showHeatOverlay {
-                ForEach(heatZones) { zone in
+                ForEach(visibleHeatZones) { zone in
                     MapCircle(center: zone.center, radius: zone.radiusMeters * 1.45)
                         .foregroundStyle(Self.heatGlowCoral.opacity(0.10))
                     MapCircle(center: zone.center, radius: zone.radiusMeters)
@@ -263,7 +279,7 @@ struct LiveInteractiveMapSurface: View {
                 }.annotationTitles(.hidden)
             }
             if showHeatOverlay {
-                ForEach(heatZones) { zone in
+                ForEach(visibleHeatZones) { zone in
                     Annotation(zone.label, coordinate: zone.center, anchor: .center) {
                         heatZonePill(zone)
                     }
@@ -309,6 +325,10 @@ struct LiveInteractiveMapSurface: View {
             // Force fresh MapKit annotation registration across N -> 0 -> N category filter round-trips.
             if wasEmpty && !isEmpty { emptyResetEpoch &+= 1 }
         }
+        .onChange(of: quickScope) { _, _ in
+            invalidateInteraction()
+            emptyResetEpoch &+= 1
+        }
         .onChange(of: isInteractive) { _, enabled in
             if !enabled { invalidateInteraction() }
         }
@@ -352,9 +372,61 @@ struct LiveInteractiveMapSurface: View {
                 }
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if showsQuickScopeFilter && (!pins.isEmpty || !heatZones.isEmpty) {
+                quickScopeBar
+                    .padding(.leading, 16)
+                    .padding(.bottom, resolvedQuickScopeBottomInset)
+            }
+        }
         .overlay { requestStatus }
         .preferredColorScheme(.light)
         .accessibilityIdentifier("live.map")
+    }
+
+    private var resolvedQuickScopeBottomInset: CGFloat {
+        if let quickScopeBottomInset { return quickScopeBottomInset }
+        let safeBottom: CGFloat = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets.bottom ?? 0
+        return safeBottom > 0 ? safeBottom + 78 : 26
+    }
+
+    private var quickScopeBar: some View {
+        HStack(spacing: 2) {
+            ForEach(LiveMapQuickScope.allCases) { scope in
+                let selected = quickScope == scope
+                Button {
+                    guard quickScope != scope else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        quickScope = scope
+                    }
+                } label: {
+                    Text(scope.title(language: language.language))
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(selected ? Color.white : EditsPalette.muted)
+                        .padding(.horizontal, 11)
+                        .frame(minHeight: 34)
+                        .background(selected ? EditsPalette.ink : Color.clear, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("live.map.quickScope.\(scope.rawValue)")
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 42)
+        .background(Color.white.opacity(0.96), in: Capsule())
+        .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.map.quickScopeBar")
     }
 
     private var pinGroupPresented: Binding<Bool> {

@@ -20,11 +20,23 @@ struct LivePlaceDetail: View {
     let canAddToOuting: Bool
     let onClose: () -> Void
     let onChangeVisitStatus: ((PlaceStatus) -> Void)?
+    let onSaveNote: ((String?) async throws -> Void)?
+    let publicVenue: LivePublicDiscoveryVenue?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var information: LivePlaceInformationModel
     @StateObject private var websitePhoto: LiveBusinessWebsitePhotoModel
     @State private var nativeCardPresented = false
+    @State private var taxiCardPresented = false
+    @State private var currentStatus: PlaceStatus
+    @State private var draftNote: String
+    @State private var lastPersistedNote: String
+    @State private var isSavingNote = false
+    @State private var noteSavedNotice = false
+    @State private var noteSaveError: String?
+    @State private var noteSaveTask: Task<Void, Never>?
+    @FocusState private var isNoteFocused: Bool
     @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
     @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
     @State private var isHydratingCover = false
@@ -33,15 +45,18 @@ struct LivePlaceDetail: View {
     init(pin: LiveMapPlace, isSaving: Bool, saveError: String?,
          ownerSubject: String? = nil, sessionGeneration: Int? = nil,
          informationModel: LivePlaceInformationModel? = nil, websitePhotoModel: LiveBusinessWebsitePhotoModel? = nil,
+         publicVenue: LivePublicDiscoveryVenue? = nil,
          onSave: (() -> Void)?, onOpenSaved: (() -> Void)?,
          onShowOnMap: (() -> Void)? = nil, onDirections: @escaping () -> Void, onAddToOuting: (() -> Void)?,
          canAddToOuting: Bool, onClose: @escaping () -> Void,
-         onChangeVisitStatus: ((PlaceStatus) -> Void)? = nil) {
+         onChangeVisitStatus: ((PlaceStatus) -> Void)? = nil,
+         onSaveNote: ((String?) async throws -> Void)? = nil) {
         self.pin = pin
         self.isSaving = isSaving
         self.saveError = saveError
         self.ownerSubject = ownerSubject
         self.sessionGeneration = sessionGeneration
+        self.publicVenue = publicVenue
         _information = StateObject(wrappedValue: informationModel ?? LivePlaceInformationModel())
         _websitePhoto = StateObject(wrappedValue: websitePhotoModel ?? LiveBusinessWebsitePhotoModel())
         self.onSave = onSave
@@ -52,16 +67,62 @@ struct LivePlaceDetail: View {
         self.canAddToOuting = canAddToOuting
         self.onClose = onClose
         self.onChangeVisitStatus = onChangeVisitStatus
+        self.onSaveNote = onSaveNote
+        _currentStatus = State(initialValue: pin.place.status)
+        let initialNote = pin.place.note ?? ""
+        _draftNote = State(initialValue: initialNote)
+        _lastPersistedNote = State(initialValue: LivePlaceNotePersistence.normalize(initialNote) ?? "")
     }
 
     var body: some View {
         fallbackCard
             .task(id: pin.id) { await loadInformation() }
-            .onDisappear { information.cancel(); websitePhoto.cancel() }
+            .onChange(of: pin.id) { _, _ in
+                noteSaveTask?.cancel()
+                noteSaveTask = nil
+                currentStatus = pin.place.status
+                let nextNote = pin.place.note ?? ""
+                draftNote = nextNote
+                lastPersistedNote = LivePlaceNotePersistence.normalize(nextNote) ?? ""
+                isSavingNote = false
+                noteSavedNotice = false
+                noteSaveError = nil
+            }
+            .onChange(of: pin.place.status) { _, nextStatus in
+                currentStatus = nextStatus
+            }
+            .onChange(of: saveError) { _, nextError in
+                if let nextError, !nextError.isEmpty {
+                    currentStatus = pin.place.status
+                }
+            }
+            .onChange(of: pin.place.note) { _, nextNote in
+                let incomingNormalized = LivePlaceNotePersistence.normalize(nextNote) ?? ""
+                let currentNormalized = LivePlaceNotePersistence.normalize(draftNote) ?? ""
+                if !isNoteFocused && !isSavingNote && currentNormalized == lastPersistedNote {
+                    draftNote = nextNote ?? ""
+                }
+                lastPersistedNote = incomingNormalized
+            }
+            .onChange(of: isNoteFocused) { wasFocused, isFocused in
+                if wasFocused && !isFocused {
+                    persistNoteIfChanged()
+                }
+            }
+            .onDisappear {
+                persistNoteIfChanged()
+                information.cancel()
+                websitePhoto.cancel()
+            }
             .sheet(isPresented: $nativeCardPresented) {
                 if #available(iOS 18.0, *), let item = information.item {
                     LiveNativePlaceCard(item: item, onClose: { nativeCardPresented = false })
                         .presentationDetents([.large])
+                }
+            }
+            .fullScreenCover(isPresented: $taxiCardPresented) {
+                if let model = taxiCardModel {
+                    LivePlaceTaxiCardSheet(model: model, onClose: { taxiCardPresented = false })
                 }
             }
     }
@@ -83,48 +144,26 @@ struct LivePlaceDetail: View {
                     identity
                     actions
                     businessPhotos
-                    infoCard
-                    if onChangeVisitStatus == nil, let saveError, !saveError.isEmpty {
+                    if pin.origin == .saved {
+                        personalStatusAndNoteSection
+                    } else if let saveError, !saveError.isEmpty {
                         Label(saveError, systemImage: "exclamationmark.circle")
                             .font(.subheadline).foregroundStyle(EditsPalette.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("live.place.saveError")
                     }
+                    if let summary = socialSummary {
+                        fromSocialCard(summary)
+                    }
+                    infoCard
                     if let creator = LiveCreatorCatalog.shared.match(pin.place) {
                         LiveCreatorSourceSection(entry: creator)
                     }
-                    sourceLinks
                 }
                 .padding(.horizontal, 20).padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if pin.origin == .saved, let onChangeVisitStatus {
-                    VStack(spacing: 8) {
-                        if dynamicTypeSize.isAccessibilitySize {
-                            VStack(spacing: 10) {
-                                visitButton(.wantToGo, action: onChangeVisitStatus)
-                                visitButton(.visited, action: onChangeVisitStatus)
-                            }
-                        } else {
-                            HStack(spacing: 10) {
-                                visitButton(.wantToGo, action: onChangeVisitStatus)
-                                visitButton(.visited, action: onChangeVisitStatus)
-                            }
-                        }
-                        if isSaving { ProgressView().accessibilityLabel(copy("Saving…", "儲存中…")) }
-                        if let saveError, !saveError.isEmpty {
-                            Text(saveError).font(.subheadline)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("live.place.saveError")
-                        }
-                    }
-                    .padding(.horizontal, 20).padding(.vertical, 12)
-                    .background(EditsPalette.canvas)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("live.place.visitStatus")
-                }
-            }
+            .scrollDismissesKeyboard(.interactively)
             .background(EditsPalette.canvas)
             .foregroundStyle(EditsPalette.ink).tint(EditsPalette.ink)
             .navigationBarTitleDisplayMode(.inline)
@@ -146,6 +185,297 @@ struct LivePlaceDetail: View {
             }
         }
         .preferredColorScheme(.light)
+    }
+
+    private var taxiCardModel: LivePlaceTaxiCardModel? {
+        LivePlaceTaxiCardModel.make(name: displayIdentity.name, address: displayIdentity.address)
+    }
+
+    private var socialSummary: LivePlaceSocialSummary? {
+        LivePlaceSocialSummary.build(pin: pin, publicVenue: publicVenue, language: language.language)
+    }
+
+    private var personalStatusAndNoteSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 10) {
+                    visitButton(.wantToGo)
+                    visitButton(.visited)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    visitButton(.wantToGo)
+                    visitButton(.visited)
+                }
+            }
+            if isSaving {
+                ProgressView()
+                    .accessibilityLabel(copy("Saving…", "儲存中…"))
+            }
+            if let saveError, !saveError.isEmpty {
+                Label(saveError, systemImage: "exclamationmark.circle")
+                    .font(.subheadline).foregroundStyle(EditsPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("live.place.saveError")
+            }
+            privateNoteCard
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.place.visitStatus")
+    }
+
+    private var privateNoteCard: some View {
+        let normalizedDraft = LivePlaceNotePersistence.normalize(draftNote) ?? ""
+        let isDirty = normalizedDraft != lastPersistedNote
+        let canEditNote = onSaveNote != nil
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(EditsPalette.muted)
+                Text(copy("Private note", "私密筆記"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.muted)
+                Spacer(minLength: 8)
+                if isSavingNote {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(copy("Saving note…", "儲存筆記中…"))
+                } else if canEditNote && isDirty {
+                    Button {
+                        isNoteFocused = false
+                        persistNoteIfChanged()
+                    } label: {
+                        Text(copy("Save", "儲存"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(EditsPalette.ink, in: Capsule())
+                            .frame(minHeight: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSaving || isSavingNote)
+                    .accessibilityIdentifier("live.place.privateNote.save")
+                } else if noteSavedNotice {
+                    Label(copy("Saved", "已儲存"), systemImage: "checkmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(EditsPalette.muted)
+                        .accessibilityIdentifier("live.place.privateNote.saved")
+                }
+            }
+            if canEditNote {
+                TextField(
+                    copy("Add a private note (must-order, cash only…)", "記一句筆記（必點、只收現金…）"),
+                    text: $draftNote,
+                    axis: .vertical
+                )
+                .font(.subheadline)
+                .foregroundStyle(EditsPalette.ink)
+                .lineLimit(2...6)
+                .focused($isNoteFocused)
+                .submitLabel(.done)
+                .onSubmit {
+                    isNoteFocused = false
+                    persistNoteIfChanged()
+                }
+                .accessibilityIdentifier("live.place.privateNote")
+            } else if !normalizedDraft.isEmpty {
+                Text(verbatim: draftNote)
+                    .font(.subheadline)
+                    .foregroundStyle(EditsPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("live.place.privateNote")
+            } else {
+                Text(copy("No private note yet", "尚未填寫私密筆記"))
+                    .font(.subheadline)
+                    .foregroundStyle(EditsPalette.muted)
+                    .accessibilityIdentifier("live.place.privateNote")
+            }
+            if let noteSaveError, !noteSaveError.isEmpty {
+                Label(noteSaveError, systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("live.place.privateNote.error")
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
+    }
+
+    private func fromSocialCard(_ summary: LivePlaceSocialSummary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "bubble.left.and.text.bubble.right.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                Text(copy("From social", "社群怎麼說"))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Spacer(minLength: 8)
+                if summary.items.count > 1 {
+                    Text(copy("\(summary.items.count) posts", "\(summary.items.count) 則分享"))
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(EditsPalette.muted)
+                }
+            }
+
+            ForEach(Array(summary.items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    Divider()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Label(item.platformBadge, systemImage: item.platformSymbol)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white, in: Capsule())
+                            .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
+                        if let author = item.author, !author.isEmpty {
+                            Text(author)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(EditsPalette.muted)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        Spacer(minLength: 4)
+                        if let dateText = item.dateText, !dateText.isEmpty {
+                            Text(dateText)
+                                .font(.caption2)
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+                    }
+
+                    if let excerpt = item.excerpt, !excerpt.isEmpty {
+                        Text(verbatim: excerpt)
+                            .font(.subheadline)
+                            .foregroundStyle(EditsPalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if let url = item.sourceURL {
+                        Link(destination: url) {
+                            HStack(spacing: 6) {
+                                Text(copy("Open original", "開啟原文"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                Spacer(minLength: 8)
+                                Text(url.host ?? "")
+                                    .font(.caption)
+                                    .foregroundStyle(EditsPalette.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.muted)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .accessibilityIdentifier(index == 0 ? "live.place.sourceLink" : "live.place.social.link.\(index)")
+                    }
+                }
+            }
+
+            Divider()
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.muted)
+                Text(copy("Community notes coming soon", "Savvy 社群心得即將開放"))
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.muted)
+            }
+            .accessibilityIdentifier("live.place.social.communitySlot")
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.place.fromSocial")
+    }
+
+    private func handleVisitStatusToggle(_ status: PlaceStatus) {
+        guard !isSaving, !isSavingNote, currentStatus != status, let onChangeVisitStatus else { return }
+        isNoteFocused = false
+        let normalizedDraft = LivePlaceNotePersistence.normalize(draftNote) ?? ""
+        if normalizedDraft != lastPersistedNote, let onSaveNote {
+            // Flush any unsaved inline note through the owning view model BEFORE toggling
+            // status so the status update never overwrites the note edit.
+            let targetPinID = pin.id
+            let normalizedNote = LivePlaceNotePersistence.normalize(draftNote)
+            isSavingNote = true
+            noteSavedNotice = false
+            noteSaveError = nil
+            noteSaveTask = Task { @MainActor in
+                defer {
+                    if pin.id == targetPinID { isSavingNote = false }
+                }
+                do {
+                    try await onSaveNote(normalizedNote)
+                    guard pin.id == targetPinID else { return }
+                    lastPersistedNote = normalizedDraft
+                    flashNoteSavedNotice()
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        currentStatus = status
+                    }
+                    onChangeVisitStatus(status)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard pin.id == targetPinID else { return }
+                    noteSaveError = error.localizedDescription
+                }
+            }
+            return
+        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            currentStatus = status
+        }
+        onChangeVisitStatus(status)
+    }
+
+    private func persistNoteIfChanged() {
+        guard pin.origin == .saved, let onSaveNote, !isSavingNote else { return }
+        let normalized = LivePlaceNotePersistence.normalize(draftNote)
+        let normalizedValue = normalized ?? ""
+        guard normalizedValue != lastPersistedNote else { return }
+        let targetPinID = pin.id
+        isSavingNote = true
+        noteSavedNotice = false
+        noteSaveError = nil
+        noteSaveTask = Task { @MainActor in
+            defer {
+                if pin.id == targetPinID { isSavingNote = false }
+            }
+            do {
+                try await onSaveNote(normalized)
+                guard pin.id == targetPinID else { return }
+                lastPersistedNote = normalizedValue
+                flashNoteSavedNotice()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard pin.id == targetPinID else { return }
+                noteSaveError = error.localizedDescription
+            }
+        }
+    }
+
+    private func flashNoteSavedNotice() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            noteSavedNotice = true
+        }
     }
 
     private var infoCard: some View {
@@ -289,33 +619,85 @@ struct LivePlaceDetail: View {
             return url
         }()
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 10) { directionsAction; primaryAction }
-        } else {
-            HStack(spacing: 10) {
+            VStack(spacing: 10) {
                 directionsAction
+                if taxiCardModel != nil { showDriverAction }
                 primaryAction
-                if let phoneURL {
-                    Link(destination: phoneURL) {
-                        Image(systemName: "phone.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(EditsPalette.ink)
-                            .frame(width: 46, height: 46)
-                            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        } else {
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    directionsAction
+                    if taxiCardModel != nil { showDriverAction }
+                    primaryAction
+                    if phoneURL != nil && taxiCardModel == nil, let phoneURL {
+                        Link(destination: phoneURL) {
+                            Image(systemName: "phone.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 46, height: 46)
+                                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .accessibilityLabel(copy("Call", "撥打電話"))
                     }
-                    .accessibilityLabel(copy("Call", "撥打電話"))
+                    if webURL != nil && taxiCardModel == nil, let webURL {
+                        Link(destination: webURL) {
+                            Image(systemName: "safari.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 46, height: 46)
+                                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .accessibilityLabel(copy("Website", "開啟網站"))
+                    }
                 }
-                if let webURL {
-                    Link(destination: webURL) {
-                        Image(systemName: "safari.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(EditsPalette.ink)
-                            .frame(width: 46, height: 46)
-                            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                if taxiCardModel != nil && (phoneURL != nil || webURL != nil) {
+                    HStack(spacing: 8) {
+                        if let phoneURL {
+                            Link(destination: phoneURL) {
+                                Label(copy("Call", "撥打電話"), systemImage: "phone.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                        }
+                        if let webURL {
+                            Link(destination: webURL) {
+                                Label(copy("Website", "開啟網站"), systemImage: "safari.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                        }
                     }
-                    .accessibilityLabel(copy("Website", "開啟網站"))
                 }
             }
         }
+    }
+
+    private var showDriverAction: some View {
+        Button {
+            taxiCardPresented = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "car.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(copy("Show Driver", "給司機看"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(EditsPalette.ink)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel(copy("Show driver full-screen address card", "打開給司機看的大字地址卡"))
+        .accessibilityIdentifier("live.place.showDriver")
     }
 
     private var primaryAction: some View {
@@ -323,20 +705,22 @@ struct LivePlaceDetail: View {
         return Button {
             if saved { onOpenSaved?() } else { onSave?() }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 if isSaving && !saved {
                     ProgressView().tint(EditsPalette.ink)
                 } else {
                     Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 13, weight: .semibold))
                 }
                 Text(saved
                      ? copy("Saved", "已收藏")
                      : (isSaving ? copy("Saving…", "儲存中…") : copy("Save", "收藏")))
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(EditsPalette.ink)
-            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
+            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
             .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -344,11 +728,10 @@ struct LivePlaceDetail: View {
         .accessibilityIdentifier(saved ? "live.place.openSaved" : "live.place.save")
     }
 
-    private func visitButton(_ status: PlaceStatus, action: @escaping (PlaceStatus) -> Void) -> some View {
-        let selected = pin.place.status == status
+    private func visitButton(_ status: PlaceStatus) -> some View {
+        let selected = currentStatus == status
         return Button {
-            guard !isSaving, !selected else { return }
-            action(status)
+            handleVisitStatusToggle(status)
         } label: {
             Label(status == .visited ? copy("Visited", "去過") : copy("Want to go", "想去"),
                   systemImage: selected ? "checkmark.circle.fill" : "circle")
@@ -359,20 +742,27 @@ struct LivePlaceDetail: View {
                 .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                 .background(selected ? EditsPalette.ink : EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain).disabled(isSaving)
+        .buttonStyle(.plain).disabled(isSaving || isSavingNote || onChangeVisitStatus == nil)
+        .savvyPressFeedback()
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("live.place.visit.\(status.rawValue)")
     }
 
     private var directionsAction: some View {
         Button(action: onDirections) {
-            Label(copy("Directions", "路線"), systemImage: "arrow.turn.up.right")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Color.white)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
-                .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.turn.up.right")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(copy("Directions", "路線"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.white)
+            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+            .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain).disabled(!pin.place.isMapKitMappable)
+        .savvyPressFeedback()
         .accessibilityIdentifier("live.place.directions")
     }
 
@@ -588,26 +978,6 @@ struct LivePlaceDetail: View {
             .background(EditsPalette.searchField)
     }
 
-    @ViewBuilder
-    private var sourceLinks: some View {
-        if let url = LivePlaceSourceLink.url(for: pin) {
-            Link(destination: url) {
-                HStack {
-                    Label(copy("Source", "來源連結"), systemImage: "link")
-                    Spacer(minLength: 8)
-                    Text(url.host ?? "").lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "arrow.up.right").font(.caption)
-                }
-                .font(.subheadline)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 46)
-                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
-            }
-            .accessibilityIdentifier("live.place.sourceLink")
-        }
-    }
-
     private var sourceTitle: String {
         switch pin.origin {
         case .saved:
@@ -647,6 +1017,298 @@ enum LivePlaceSourceLink {
               ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
         return url
+    }
+}
+
+enum LivePlaceNotePersistence {
+    static func normalize(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
+/// Pure high-contrast monochrome Taxi Card model for "給司機看 / Show Driver".
+struct LivePlaceTaxiCardModel: Equatable, Sendable {
+    let name: String
+    let address: String
+    let cityHint: String?
+
+    var copyableText: String {
+        if !name.isEmpty && !address.isEmpty {
+            return "\(name) \(address)"
+        }
+        return address.isEmpty ? name : address
+    }
+
+    static func make(name: String, address: String) -> Self? {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAddress = LivePlaceAddress.display(address).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty || !cleanAddress.isEmpty else { return nil }
+        let cityHint = LiveCityFilter.detect(address: cleanAddress, coordinate: nil)?
+            .displayName(language: .traditionalChinese)
+        return Self(name: cleanName, address: cleanAddress, cityHint: cityHint)
+    }
+}
+
+/// Full-screen high-contrast monochrome driver card ("給司機看 / Show Driver").
+@MainActor
+struct LivePlaceTaxiCardSheet: View {
+    let model: LivePlaceTaxiCardModel
+    let onClose: () -> Void
+    let onCopyAddress: ((String) -> Void)?
+    @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var copied = false
+
+    init(
+        model: LivePlaceTaxiCardModel,
+        onClose: @escaping () -> Void,
+        onCopyAddress: ((String) -> Void)? = nil
+    ) {
+        self.model = model
+        self.onClose = onClose
+        self.onCopyAddress = onCopyAddress
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy("Show Driver", "給司機看"))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                    Text(copy("Please take me here", "麻煩載我到這裡"))
+                        .font(.subheadline)
+                        .foregroundStyle(EditsPalette.muted)
+                }
+                Spacer(minLength: 12)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: 44, height: 44)
+                        .background(EditsPalette.searchField, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Close driver card", "關閉給司機看"))
+                .accessibilityIdentifier("live.place.taxi.close")
+            }
+
+            Spacer(minLength: 0)
+
+            VStack(alignment: .leading, spacing: 18) {
+                if let city = model.cityHint, !city.isEmpty {
+                    Text(city)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(EditsPalette.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
+                }
+                if !model.name.isEmpty {
+                    Text(verbatim: model.name)
+                        .font(.system(size: 38, weight: .heavy))
+                        .tracking(-0.5)
+                        .foregroundStyle(EditsPalette.ink)
+                        .minimumScaleFactor(0.55)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("live.place.taxi.name")
+                }
+                if !model.address.isEmpty {
+                    Divider()
+                    Text(verbatim: model.address)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("live.place.taxi.address")
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
+
+            Spacer(minLength: 0)
+
+            Button {
+                let text = model.copyableText
+                if let onCopyAddress {
+                    onCopyAddress(text)
+                } else {
+                    UIPasteboard.general.string = text
+                }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    copied = true
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text(copied
+                         ? copy("Address copied", "已複製地址")
+                         : copy("Copy Address (Didi / AMap)", "複製地址 (滴滴 / 高德)"))
+                        .font(.headline.weight(.semibold))
+                }
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback()
+            .accessibilityIdentifier("live.place.taxi.copy")
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(EditsPalette.canvas.ignoresSafeArea())
+        .preferredColorScheme(.light)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.place.taxi.sheet")
+    }
+
+    private func copy(_ english: String, _ traditionalChinese: String) -> String {
+        language.localized(english: english, traditionalChinese: traditionalChinese)
+    }
+}
+
+/// Pure social attribution summary for the "社群怎麼說 / From social" card.
+/// Never reads or promotes URLs/text from the user's private `place.note`.
+struct LivePlaceSocialSummary: Equatable, Sendable {
+    struct Entry: Identifiable, Equatable, Sendable {
+        let id: String
+        let platformBadge: String
+        let platformSymbol: String
+        let author: String?
+        let excerpt: String?
+        let dateText: String?
+        let sourceURL: URL?
+    }
+
+    let items: [Entry]
+
+    static func build(
+        pin: LiveMapPlace,
+        publicVenue: LivePublicDiscoveryVenue?,
+        language: AppLanguage
+    ) -> Self? {
+        var entries: [Entry] = []
+        var seenURLs = Set<String>()
+        let locale = language == .english ? Locale(identifier: "en_US") : Locale(identifier: "zh_Hant_TW")
+
+        if let publicVenue {
+            for post in publicVenue.postsByHighlight.prefix(3) {
+                let badge = LiveExploreSourceFilter.shortBadge(for: post.platform, language: language)
+                let symbol = LiveExploreSourceFilter.symbol(for: post.platform)
+                let handle = post.authorHandle?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let name = post.authorName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let author: String? = {
+                    if let handle, !handle.isEmpty {
+                        return handle.hasPrefix("@") ? handle : "@\(handle)"
+                    }
+                    if let name, !name.isEmpty { return name }
+                    return nil
+                }()
+                let excerpt = post.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let link = post.sourceLink
+                if let link { seenURLs.insert(link.absoluteString) }
+                entries.append(Entry(
+                    id: "post:\(post.id)",
+                    platformBadge: badge,
+                    platformSymbol: symbol,
+                    author: author,
+                    excerpt: excerpt.isEmpty ? nil : excerpt,
+                    dateText: post.formattedPublicationDate(locale: locale),
+                    sourceURL: link
+                ))
+            }
+        }
+
+        if let sourceURL = LivePlaceSourceLink.url(for: pin),
+           !seenURLs.contains(sourceURL.absoluteString) {
+            let platformKey = inferredPlatformKey(sourcePlatform: pin.place.sourcePlatform, url: sourceURL)
+            let badge: String = {
+                if let platformKey {
+                    return LiveExploreSourceFilter.shortBadge(for: platformKey, language: language)
+                }
+                if let host = sourceURL.host?.lowercased(), host.contains("google.") || host == "maps.app.goo.gl" {
+                    return "Google Maps"
+                }
+                return language.localized(english: "Web source", traditionalChinese: "網頁來源")
+            }()
+            let symbol = platformKey.map(LiveExploreSourceFilter.symbol(for:)) ?? "link"
+            let rawHandle = pin.place.savedSourceHandle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let author: String? = {
+                if let rawHandle, !rawHandle.isEmpty { return rawHandle }
+                return sourceURL.host
+            }()
+            let highlightLines = pin.place.savedPlaceHighlights
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let dishes = pin.place.savedRecommendedItems
+                .map(\.displayText)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let excerpt: String? = {
+                if !highlightLines.isEmpty {
+                    return highlightLines.prefix(2).joined(separator: " · ")
+                }
+                if !dishes.isEmpty {
+                    let prefix = language.localized(english: "Recommended: ", traditionalChinese: "推薦：")
+                    return prefix + dishes.prefix(3).joined(separator: "、")
+                }
+                return nil
+            }()
+            entries.append(Entry(
+                id: "source:\(sourceURL.absoluteString)",
+                platformBadge: badge,
+                platformSymbol: symbol,
+                author: author,
+                excerpt: excerpt,
+                dateText: nil,
+                sourceURL: sourceURL
+            ))
+        }
+
+        guard !entries.isEmpty else { return nil }
+        return Self(items: entries)
+    }
+
+    private static func inferredPlatformKey(sourcePlatform: SourcePlatform, url: URL) -> String? {
+        switch sourcePlatform {
+        case .threads: return "threads"
+        case .instagram: return "instagram"
+        case .xiaohongshu: return "xiaohongshu"
+        case .douyin: return "douyin"
+        default: break
+        }
+        guard let host = url.host?.lowercased() else { return nil }
+        if host == "threads.com" || host.hasSuffix(".threads.com") || host == "threads.net" || host.hasSuffix(".threads.net") {
+            return "threads"
+        }
+        if host == "instagram.com" || host.hasSuffix(".instagram.com") {
+            return "instagram"
+        }
+        if host == "xiaohongshu.com" || host.hasSuffix(".xiaohongshu.com") || host == "xhslink.com" || host.hasSuffix(".xhslink.com") {
+            return "xiaohongshu"
+        }
+        if host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be" {
+            return "youtube"
+        }
+        if host == "tiktok.com" || host.hasSuffix(".tiktok.com") {
+            return "tiktok"
+        }
+        if host == "douyin.com" || host.hasSuffix(".douyin.com") || host == "iesdouyin.com" || host.hasSuffix(".iesdouyin.com") {
+            return "douyin"
+        }
+        if host == "x.com" || host.hasSuffix(".x.com") || host == "twitter.com" || host.hasSuffix(".twitter.com") {
+            return "x"
+        }
+        return nil
     }
 }
 
