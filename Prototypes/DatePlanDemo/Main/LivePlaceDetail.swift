@@ -32,6 +32,7 @@ struct LivePlaceDetail: View {
     @State private var currentStatus: PlaceStatus
     @State private var draftNote: String
     @State private var lastPersistedNote: String
+    @State private var legacyNoteMetadata: String?
     @State private var isSavingNote = false
     @State private var noteSavedNotice = false
     @State private var noteSaveError: String?
@@ -69,9 +70,10 @@ struct LivePlaceDetail: View {
         self.onChangeVisitStatus = onChangeVisitStatus
         self.onSaveNote = onSaveNote
         _currentStatus = State(initialValue: pin.place.status)
-        let initialNote = pin.place.note ?? ""
-        _draftNote = State(initialValue: initialNote)
-        _lastPersistedNote = State(initialValue: LivePlaceNotePersistence.normalize(initialNote) ?? "")
+        let splitNote = LivePlaceNotePersistence.split(rawNote: pin.place.note)
+        _draftNote = State(initialValue: splitNote.personalNote)
+        _lastPersistedNote = State(initialValue: LivePlaceNotePersistence.normalize(splitNote.personalNote) ?? "")
+        _legacyNoteMetadata = State(initialValue: splitNote.legacyMetadata)
     }
 
     var body: some View {
@@ -81,9 +83,10 @@ struct LivePlaceDetail: View {
                 noteSaveTask?.cancel()
                 noteSaveTask = nil
                 currentStatus = pin.place.status
-                let nextNote = pin.place.note ?? ""
-                draftNote = nextNote
-                lastPersistedNote = LivePlaceNotePersistence.normalize(nextNote) ?? ""
+                let splitNote = LivePlaceNotePersistence.split(rawNote: pin.place.note)
+                draftNote = splitNote.personalNote
+                lastPersistedNote = LivePlaceNotePersistence.normalize(splitNote.personalNote) ?? ""
+                legacyNoteMetadata = splitNote.legacyMetadata
                 isSavingNote = false
                 noteSavedNotice = false
                 noteSaveError = nil
@@ -97,12 +100,14 @@ struct LivePlaceDetail: View {
                 }
             }
             .onChange(of: pin.place.note) { _, nextNote in
-                let incomingNormalized = LivePlaceNotePersistence.normalize(nextNote) ?? ""
+                let splitNote = LivePlaceNotePersistence.split(rawNote: nextNote)
+                let incomingNormalized = LivePlaceNotePersistence.normalize(splitNote.personalNote) ?? ""
                 let currentNormalized = LivePlaceNotePersistence.normalize(draftNote) ?? ""
                 if !isNoteFocused && !isSavingNote && currentNormalized == lastPersistedNote {
-                    draftNote = nextNote ?? ""
+                    draftNote = splitNote.personalNote
                 }
                 lastPersistedNote = incomingNormalized
+                legacyNoteMetadata = splitNote.legacyMetadata
             }
             .onChange(of: isNoteFocused) { wasFocused, isFocused in
                 if wasFocused && !isFocused {
@@ -160,14 +165,17 @@ struct LivePlaceDetail: View {
                         LiveCreatorSourceSection(entry: creator)
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 14)
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollDismissesKeyboard(.interactively)
             .background(EditsPalette.canvas)
             .foregroundStyle(EditsPalette.ink).tint(EditsPalette.ink)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarBackground(EditsPalette.canvas, for: .navigationBar)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if let shareURL {
@@ -266,7 +274,7 @@ struct LivePlaceDetail: View {
             }
             if canEditNote {
                 TextField(
-                    copy("Add a private note (must-order, cash only…)", "記一句筆記（必點、只收現金…）"),
+                    copy("Add a private note (must-order, cash only…)", "記一句私密筆記（必點、只收現金…）"),
                     text: $draftNote,
                     axis: .vertical
                 )
@@ -413,7 +421,10 @@ struct LivePlaceDetail: View {
             // Flush any unsaved inline note through the owning view model BEFORE toggling
             // status so the status update never overwrites the note edit.
             let targetPinID = pin.id
-            let normalizedNote = LivePlaceNotePersistence.normalize(draftNote)
+            let recombinedNote = LivePlaceNotePersistence.recombine(
+                personalNote: draftNote,
+                preservingLegacyMetadata: legacyNoteMetadata
+            )
             isSavingNote = true
             noteSavedNotice = false
             noteSaveError = nil
@@ -422,7 +433,7 @@ struct LivePlaceDetail: View {
                     if pin.id == targetPinID { isSavingNote = false }
                 }
                 do {
-                    try await onSaveNote(normalizedNote)
+                    try await onSaveNote(recombinedNote)
                     guard pin.id == targetPinID else { return }
                     lastPersistedNote = normalizedDraft
                     flashNoteSavedNotice()
@@ -451,6 +462,10 @@ struct LivePlaceDetail: View {
         let normalizedValue = normalized ?? ""
         guard normalizedValue != lastPersistedNote else { return }
         let targetPinID = pin.id
+        let recombinedNote = LivePlaceNotePersistence.recombine(
+            personalNote: normalized,
+            preservingLegacyMetadata: legacyNoteMetadata
+        )
         isSavingNote = true
         noteSavedNotice = false
         noteSaveError = nil
@@ -459,7 +474,7 @@ struct LivePlaceDetail: View {
                 if pin.id == targetPinID { isSavingNote = false }
             }
             do {
-                try await onSaveNote(normalized)
+                try await onSaveNote(recombinedNote)
                 guard pin.id == targetPinID else { return }
                 lastPersistedNote = normalizedValue
                 flashNoteSavedNotice()
@@ -1021,10 +1036,106 @@ enum LivePlaceSourceLink {
 }
 
 enum LivePlaceNotePersistence {
+    private static let metadataPrefixes: [String] = [
+        "source url:", "source:", "venue name:", "place name:",
+        "highlight:", "highlights:", "address:", "category:",
+        "link:", "map url:", "coordinates:", "recommended item:",
+        "recommender:", "platform:"
+    ]
+
+    private static let standaloneMetadataHeaders: Set<String> = [
+        "highlight", "highlights", "source url", "source",
+        "venue name", "place name", "address", "category",
+        "link", "map url", "coordinates"
+    ]
+
     static func normalize(_ raw: String?) -> String? {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty else { return nil }
         return trimmed
+    }
+
+    /// Splits legacy machine-imported metadata lines (`Source URL:`, `Venue name:`, `Highlight:`,
+    /// standalone `Highlight` headers, and `: ...` continuation lines) away from the user's real
+    /// personal note so the inline `私密筆記` editor stays clean while preserving legacy lines.
+    static func split(rawNote: String?) -> (personalNote: String, legacyMetadata: String?) {
+        guard let rawNote, !rawNote.isEmpty else { return ("", nil) }
+        let unified = rawNote
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = unified.components(separatedBy: "\n")
+
+        var personalLines: [String] = []
+        var metadataLines: [String] = []
+        var previousLineWasMetadata = false
+        var previousLineWasStandaloneHeader = false
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                if previousLineWasMetadata {
+                    metadataLines.append("")
+                } else {
+                    personalLines.append("")
+                }
+                continue
+            }
+
+            let lowered = trimmed.lowercased().replacingOccurrences(of: "：", with: ":")
+            let headerKey = lowered.trimmingCharacters(in: CharacterSet(charactersIn: ":")).trimmingCharacters(in: .whitespaces)
+            let isStandaloneHeader = standaloneMetadataHeaders.contains(headerKey)
+                && (lowered == headerKey || lowered == "\(headerKey):")
+            let isMetadataPrefix = metadataPrefixes.contains { lowered.hasPrefix($0) }
+            let isColonContinuation = previousLineWasMetadata && (lowered.hasPrefix(":"))
+            let isHeaderURLContinuation = previousLineWasStandaloneHeader
+                && (lowered.hasPrefix("https://") || lowered.hasPrefix("http://"))
+
+            if isMetadataPrefix || isStandaloneHeader || isColonContinuation || isHeaderURLContinuation {
+                metadataLines.append(line)
+                previousLineWasMetadata = true
+                previousLineWasStandaloneHeader = isStandaloneHeader
+            } else {
+                personalLines.append(line)
+                previousLineWasMetadata = false
+                previousLineWasStandaloneHeader = false
+            }
+        }
+
+        let personal = trimOuterBlankLines(personalLines).joined(separator: "\n")
+        let legacy = trimOuterBlankLines(metadataLines).joined(separator: "\n")
+        return (personalNote: personal, legacyMetadata: legacy.isEmpty ? nil : legacy)
+    }
+
+    /// Recombines an edited personal note with preserved legacy metadata without destroying
+    /// machine-imported fields. Returns `nil` when both are empty.
+    static func recombine(
+        personalNote: String?,
+        preservingLegacyMetadata legacyMetadata: String?
+    ) -> String? {
+        let cleanPersonal = normalize(personalNote)
+        let cleanLegacy = normalize(legacyMetadata)
+        switch (cleanPersonal, cleanLegacy) {
+        case (let personal?, let legacy?):
+            return "\(personal)\n\n\(legacy)"
+        case (let personal?, nil):
+            return personal
+        case (nil, let legacy?):
+            return legacy
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    private static func trimOuterBlankLines(_ lines: [String]) -> [String] {
+        var start = 0
+        var end = lines.count
+        while start < end && lines[start].trimmingCharacters(in: .whitespaces).isEmpty {
+            start += 1
+        }
+        while end > start && lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty {
+            end -= 1
+        }
+        return Array(lines[start..<end])
     }
 }
 
@@ -1150,8 +1261,8 @@ struct LivePlaceTaxiCardSheet: View {
                     Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc.fill")
                         .font(.system(size: 16, weight: .semibold))
                     Text(copied
-                         ? copy("Address copied", "已複製地址")
-                         : copy("Copy Address (Didi / AMap)", "複製地址 (滴滴 / 高德)"))
+                         ? copy("Copied", "已複製")
+                         : copy("Copy address", "複製地址"))
                         .font(.headline.weight(.semibold))
                 }
                 .foregroundStyle(Color.white)
