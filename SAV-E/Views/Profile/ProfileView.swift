@@ -78,6 +78,11 @@ private struct OfflineVaultCitySummary: Identifiable, Hashable {
     let count: Int
     var id: String { city }
 }
+
+private enum OfflineVaultLoadState: Equatable {
+    case loaded([Place])
+    case unavailable
+}
 #endif
 
 struct ProfileView: View {
@@ -95,7 +100,7 @@ struct ProfileView: View {
     @State private var draftDisplayName = ""
     @State private var draftAvatarData: Data?
     @State private var localSavedPlaces: [Place] = []
-    @State private var offlineVaultPlaces: [Place] = []
+    @State private var offlineVaultState: OfflineVaultLoadState = .loaded([])
     @State private var isRestoringPurchases = false
     @State private var restoreStatusMessage: String?
     var savedPlaces: [Place] = []
@@ -406,13 +411,18 @@ struct ProfileView: View {
         .accessibilityIdentifier("main.account.compact")
     }
 
-    private var offlineVaultSourcePlaces: [Place] {
-        offlineVaultPlaces.isEmpty ? passportPlaces : offlineVaultPlaces
+    private var offlineVaultCachedPlaces: [Place] {
+        switch offlineVaultState {
+        case .loaded(let places):
+            return places
+        case .unavailable:
+            return []
+        }
     }
 
     private var offlineVaultCitySummaries: [OfflineVaultCitySummary] {
         var counts: [String: Int] = [:]
-        for place in offlineVaultSourcePlaces {
+        for place in offlineVaultCachedPlaces {
             let city = Self.offlineVaultCityLabel(for: place, language: languageSettings.language)
             counts[city, default: 0] += 1
         }
@@ -425,7 +435,8 @@ struct ProfileView: View {
     }
 
     private var offlineTravelVaultCard: some View {
-        let cachedPlaces = offlineVaultSourcePlaces
+        let isVaultUnavailable = offlineVaultState == .unavailable
+        let cachedPlaces = offlineVaultCachedPlaces
         let cities = offlineVaultCitySummaries
         let limit = SAVEProAccessPolicy.freeSavedPlaceLimit
         let savedCount = passportPlaces.count
@@ -441,30 +452,48 @@ struct ProfileView: View {
                 .foregroundStyle(ProfileEditsPalette.ink)
                 Spacer(minLength: 8)
                 HStack(spacing: 4) {
-                    Image(systemName: cachedPlaces.isEmpty ? "tray" : "checkmark.circle.fill")
-                        .font(.caption2.weight(.semibold))
+                    Image(
+                        systemName: isVaultUnavailable
+                            ? "exclamationmark.triangle.fill"
+                            : (cachedPlaces.isEmpty ? "tray" : "checkmark.circle.fill")
+                    )
+                    .font(.caption2.weight(.semibold))
                     Text(
-                        cachedPlaces.isEmpty
-                            ? languageSettings.localized(english: "Empty", traditionalChinese: "尚未快取")
-                            : languageSettings.localized(
-                                english: "\(cachedPlaces.count) cached",
-                                traditionalChinese: "已快取 \(cachedPlaces.count) 筆"
-                            )
+                        isVaultUnavailable
+                            ? languageSettings.localized(english: "Unavailable", traditionalChinese: "無法讀取")
+                            : cachedPlaces.isEmpty
+                                ? languageSettings.localized(english: "Not cached", traditionalChinese: "尚未快取")
+                                : languageSettings.localized(
+                                    english: "\(cachedPlaces.count) cached",
+                                    traditionalChinese: "已快取 \(cachedPlaces.count) 筆"
+                                )
                     )
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
                 }
-                .foregroundStyle(ProfileEditsPalette.ink)
+                .foregroundStyle(isVaultUnavailable ? ProfileEditsPalette.destructive : ProfileEditsPalette.ink)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(ProfileEditsPalette.surface, in: Capsule())
                 .overlay(Capsule().stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
             }
 
-            Text(languageSettings.localized(
-                english: "View saved addresses & Show Driver taxi cards even without internet.",
-                traditionalChinese: "無網路也能查地址與給司機看大字卡"
-            ))
+            Text(
+                isVaultUnavailable
+                    ? languageSettings.localized(
+                        english: "Unable to read local offline storage right now. Try reopening Savvy.",
+                        traditionalChinese: "暫時無法讀取本機離線資料庫，請稍後再試或重新開啟 App。"
+                    )
+                    : cachedPlaces.isEmpty
+                        ? languageSettings.localized(
+                            english: "No places are cached in local offline storage yet. Saved places cache automatically for offline addresses & Show Driver taxi cards.",
+                            traditionalChinese: "目前本機尚未快取離線地點；儲存同步後無網路也能查地址與給司機看大字卡。"
+                        )
+                        : languageSettings.localized(
+                            english: "View saved addresses & Show Driver taxi cards even without internet.",
+                            traditionalChinese: "無網路也能查地址與給司機看大字卡"
+                        )
+            )
             .font(.caption)
             .foregroundStyle(ProfileEditsPalette.muted)
             .fixedSize(horizontal: false, vertical: true)
@@ -536,10 +565,11 @@ struct ProfileView: View {
         let vault = PrivyAuthService.shared.isReviewerDemo
             ? ReviewDemoStorage.localVaultService
             : SaveLocalVaultService.shared
-        if let loaded = try? vault.confirmedPlaces(belongingTo: currentUserID), !loaded.isEmpty {
-            offlineVaultPlaces = loaded
-        } else {
-            offlineVaultPlaces = passportPlaces
+        do {
+            let loaded = try vault.confirmedPlaces(belongingTo: currentUserID)
+            offlineVaultState = .loaded(loaded)
+        } catch {
+            offlineVaultState = .unavailable
         }
     }
 

@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AnalysisControlError, withAnalysisUsage, type AnalysisUsageStore } from "./analysisUsage.js";
+import { externalCandidateEvidence } from "./memoryStorage.js";
 import {
   buildSourceRecoveryQueries,
+  buildSourceSearchCandidatePersistenceBody,
   candidatesFromSearchResults,
   defaultFetchMetadataHTML,
   defaultFetchText,
@@ -1704,6 +1706,55 @@ test("multi-venue social extraction enriches missing placeIds via a single $0 Ma
   }
   // 6th pre-verified candidate must keep its original verified placeId untouched.
   assert.equal(enriched.candidates[5]!.placeId, "ChIJ_existing_verified_dtf");
+
+  // Persistence body MUST preserve google_place_id & map_url even when candidate lacks coordinates,
+  // and survive externalCandidateEvidence sanitization.
+  const persistedWithoutCoords = buildSourceSearchCandidatePersistenceBody(
+    enriched.candidates[0]!,
+    "capture-taipei-5",
+    "run-taipei-5",
+  );
+  const sanitizedEvidence = externalCandidateEvidence(persistedWithoutCoords.evidence) as Array<Record<string, unknown>>;
+  const structuredIdentity = sanitizedEvidence.find((entry) => entry.google_place_id === taipeiVenues[0]!.expectedId);
+  assert.deepEqual(structuredIdentity, {
+    google_place_id: taipeiVenues[0]!.expectedId,
+    google_types: [],
+    map_url: `https://www.google.com/maps/place/?q=place_id:${taipeiVenues[0]!.expectedId}`,
+  });
+
+  // 1b. When googlePlaceDetailsResolver is present, newly resolved placeIds lacking coordinates are hydrated
+  // with verified coordinates and preserved through persistence.
+  const hydrated = await runSemanticSourceSearchRecovery(
+    {
+      sourceUrl: "https://www.threads.com/@foodie/post/TaipeiHydrated5",
+      semanticSourceText: taipeiVenues.map((v) => `${v.name} ${v.address}`).join("\n"),
+    },
+    async () => "",
+    async () => [],
+    {
+      sourceDocumentResolver: async (url) => ({
+        html: "",
+        resolution: { originalURL: url, resolvedURL: url, redirectChain: [url], status: "resolved" },
+      }),
+      semanticAnalyzer: async () => makeSemanticResult(),
+      mapsNameResolver: async (names) =>
+        names.map((input, idx) => ({
+          input,
+          placeId: taipeiVenues[idx]!.expectedId,
+        })),
+      googlePlaceDetailsResolver: async (placeId) => ({
+        placeId,
+        latitude: 25.0442,
+        longitude: 121.5248,
+      }),
+    },
+  );
+  assert.equal(hydrated.candidates[0]!.latitude, 25.0442);
+  assert.equal(hydrated.candidates[0]!.longitude, 121.5248);
+  assert.ok(!hydrated.candidates[0]!.missingInfo.includes("Verified coordinates"));
+  const persistedHydrated = buildSourceSearchCandidatePersistenceBody(hydrated.candidates[0]!, "capture-hydrated-5");
+  assert.equal(persistedHydrated.latitude, 25.0442);
+  assert.equal(persistedHydrated.longitude, 121.5248);
 
   // 2. Fallback path: mapsNameResolver returns null -> 0 errors, all candidates preserved intact.
   const fallback = await runSemanticSourceSearchRecovery(
