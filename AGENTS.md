@@ -4,7 +4,7 @@
 
 - Savvy turns shared links, screenshots, text, and imports into **Source Clues**, **Review Candidates**, and user-confirmed **Map Stamps**. Keep these states distinct on every surface.
 - External sources supply evidence only. Only explicit user confirmation creates saved place memory; analysis, import, sign-in, or closing a preview must never silently confirm or publish a place.
-- **Trip planning is not a current product capability.** Legacy `Plan`/`Trip` code and tests exist for compatibility only and do not authorize new planning features.
+- Trip planning (`SavePlanAgent` / `Plan`) builds balanced trips from saved Map Stamps and fills missing categories (activities/food) with grounded, unconfirmed public discovery candidates; never silently save or confirm public suggestions.
 - Retrieval lines prefixed with `Search:` are search context, never proof that a venue serves a specific requested item (e.g., hot pot, boba). Never fabricate places or IDs outside allowed retrieval results.
 
 ## Design Authority
