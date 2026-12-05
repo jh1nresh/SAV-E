@@ -330,7 +330,7 @@ export function semanticRecoveryCandidates(
     const semanticSource = venue.address?.value.trim() ? { name: venue.name.value, branch: venue.branch?.value ?? null, address: venue.address.value } : undefined;
     const quotes = [`Source URL: ${sourceURL}`, ...[venue.name, venue.branch, venue.address, venue.transport]
       .filter(field => field != null).map(field => `Source ${field.source} quote: ${field.quote}`)];
-    const options = semanticSource && (venue.mapStatus === "matched" || venue.mapStatus === "ambiguous") ? venue.matches : [];
+    const options = (venue.mapStatus === "matched" || (semanticSource && venue.mapStatus === "ambiguous")) ? venue.matches : [];
     if (options.length) return options.map(match => {
       const quickFacts = buildCandidateQuickFacts({
         venueName: match.name,

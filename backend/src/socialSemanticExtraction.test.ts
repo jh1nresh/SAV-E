@@ -333,11 +333,11 @@ test("missing server model configuration fails pending before any network reques
   assert.equal((await analyzeSocialCaption({ caption })).status, "analysis_pending");
 });
 
-test("name-only or name-and-branch evidence never becomes matched from a unique Maps result", async () => {
+test("specific name-only or name-and-branch evidence matches a unique Maps result while multi-branch stays ambiguous and short generic names stay unverified", async () => {
   for (const branch of [null, venue().branch]) {
     const raw = { venues: [{ ...venue(), address: null, branch }] };
     const result = await analyzeSocialCaption({ caption }, deps(raw));
-    assert.equal(result.venues[0].mapStatus, "unverified");
+    assert.equal(result.venues[0].mapStatus, "matched");
     assert.deepEqual(result.venues[0].matches, [place()]);
     assert.equal(result.venues[0].address, null);
     const alternatives = [place(), place({ id: "second-location" })];
@@ -345,6 +345,9 @@ test("name-only or name-and-branch evidence never becomes matched from a unique 
     assert.equal(ambiguous.venues[0].mapStatus, "ambiguous");
     assert.deepEqual(ambiguous.venues[0].matches, alternatives);
   }
+  const genericRaw = { venues: [{ name: { value: "Bar", quote: "Bar", source: "caption" }, branch: null, address: null, transport: null }] };
+  const generic = await analyzeSocialCaption({ caption: "Bar" }, deps(genericRaw, [place({ name: "Bar" })]));
+  assert.equal(generic.venues[0].mapStatus, "unverified");
 });
 
 test("emit at most five alternatives after evaluating all twenty provider results", async () => {
@@ -402,9 +405,9 @@ test("dish words inside a grounded brand do not contradict venue identity", asyn
   assert.equal((await analyzeSocialCaption({ caption: text }, deps(raw))).status, "analysis_pending");
 });
 
-test("one congruent name-only result remains unverified among unrelated results", async () => {
+test("one congruent specific name-only result matches among unrelated results", async () => {
   const result = await analyzeSocialCaption({ caption }, deps({ venues: [{ ...venue(), address: null }] }, [place(), place({ id: "other", name: "Other venue" })]));
-  assert.equal(result.venues[0].mapStatus, "unverified");
+  assert.equal(result.venues[0].mapStatus, "matched");
   assert.deepEqual(result.venues[0].matches, [place()]);
 });
 

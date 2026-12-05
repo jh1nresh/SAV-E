@@ -301,9 +301,13 @@ struct SharePlaceSelectionView: View {
                             .foregroundStyle(muted)
                             .lineLimit(1)
                     }
+                    let isAmbiguousBranch = row.candidate.evidence.contains("Map identity: ambiguous")
+                        || row.candidate.missingInfo.contains("Choose the correct map candidate")
                     Text(done ? text("已加入", "Added") : row.destination == .saved
-                         ? text("已核對地點 · 加入收藏", "Matched place · add to Saved")
-                         : text("分店待核對 · 加入待確認", "Needs matching · add to To review"))
+                         ? text("已找到 · 加入收藏", "Matched · add to Saved")
+                         : isAmbiguousBranch
+                             ? text("有多家分店 · 選擇分店", "Multiple branches · choose branch")
+                             : text("未找到確切地址 · 先存線索", "Location unclear · keep clue"))
                         .font(.caption).foregroundStyle(muted)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.padding(16).frame(minHeight: 60).background(surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
