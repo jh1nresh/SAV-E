@@ -3689,5 +3689,165 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png40 = try XCTUnwrap(img40.pngData())
         try png40.write(to: outDir.appendingPathComponent("40-build227-ampersand-map-trip-grokbot.png"))
     }
+
+    // MARK: - Build 228 PR A: Jewel-Like Compact Ampersand Ear + Stepped Dynamic-Island-Safe Menu
+
+    func testBuild228CompactAmpersandEarClearsDynamicIsland() {
+        // iPhone 14 Pro / 15 Pro / 16 Pro geometry: width = 393pt, Dynamic Island = x 133.5...259.5, y 11...48
+        let phoneWidth: CGFloat = 393
+        let islandRightX: CGFloat = (phoneWidth + 126) / 2 // 259.5
+        let islandBottomY: CGFloat = 48
+
+        // 1. Collapsed ear is compact jewel-like 48×44pt (generous >=44pt touch target, clears Dynamic Island horizontally & vertically)
+        XCTAssertEqual(LiveTopRightSettingsEar.collapsedWidth, 48)
+        XCTAssertEqual(LiveTopRightSettingsEar.collapsedHeight, 44)
+        XCTAssertGreaterThan(phoneWidth - LiveTopRightSettingsEar.collapsedWidth - islandRightX, 75)
+        XCTAssertLessThanOrEqual(LiveTopRightSettingsEar.collapsedHeight, islandBottomY)
+
+        // 2. Stepped expanded ear neck stays 54pt wide (>75pt clear of Dynamic Island!) and steps outward ONLY below y=48pt
+        XCTAssertEqual(LiveTopRightSettingsEar.expandedNeckWidth, 54)
+        XCTAssertEqual(LiveTopRightSettingsEar.expandedMenuWidth, 196)
+        XCTAssertGreaterThan(phoneWidth - LiveTopRightSettingsEar.expandedNeckWidth - islandRightX, 75)
+        XCTAssertGreaterThanOrEqual(LiveTopRightSettingsEar.expandedNeckHeight(for: 54), 50)
+        XCTAssertGreaterThan(LiveTopRightSettingsEar.expandedNeckHeight(for: 59), islandBottomY)
+
+        // 3. Shape path compiles & builds valid non-empty bounds
+        let path = TopRightSteppedExpandedEarShape(neckWidth: 54, neckHeight: 57).path(in: CGRect(x: 0, y: 0, width: 196, height: 320))
+        XCTAssertFalse(path.isEmpty)
+    }
+
+    private func makeBuild228EarFrame(
+        places: [Place],
+        clockDate: Date,
+        earExpanded: Bool
+    ) -> some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                ZStack {
+                    LivePlanningLibraryView(
+                        places: places,
+                        isLoading: false,
+                        onOpen: { _ in },
+                        onCapture: {},
+                        sharedQuery: .constant(""),
+                        isActive: true,
+                        isSearchBarVisible: false,
+                        category: nil,
+                        city: .all,
+                        status: nil,
+                        onSelectCategory: { _ in },
+                        onSelectStatus: { _ in }
+                    )
+                    .padding(.top, 58)
+                    .blur(radius: earExpanded ? 3.0 : 0)
+
+                    if earExpanded {
+                        Color.black.opacity(0.10)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                LiveExpandableBottomDock(
+                    mode: .constant(.collapsed),
+                    collapsedTabIcon: "bookmark.fill",
+                    primaryIcon: "magnifyingglass",
+                    primaryBadgeSymbol: "sparkle",
+                    primaryLabel: "搜尋與 Savvy AI",
+                    primaryExpandedTitle: "搜尋與 Savvy AI",
+                    primaryID: "live.ai.open",
+                    primaryExpandedID: "live.searchAI.bar",
+                    secondaryIcon: "slider.horizontal.3",
+                    secondaryLabel: "收藏工具",
+                    secondaryExpandedTitle: "收藏工具",
+                    secondaryHasIndicator: false,
+                    secondaryID: "live.library.add",
+                    secondaryExpandedID: "live.saved.dock.tools.expanded",
+                    dockID: "live.saved.dock"
+                ) {
+                    self.makeV2ThreeTabBar(selectedIndex: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 14)
+                .background(Color.white)
+            }
+
+            // Accurate iPhone 14 Pro Dynamic Island (width: 126pt, y: 11..48pt) + Ampersand clock + Stepped Ear
+            ZStack(alignment: .top) {
+                HStack(alignment: .top, spacing: 0) {
+                    LiveAmpersandStatusClock(
+                        isShiftedLeft: earExpanded,
+                        topSafeAreaInset: 59,
+                        fixedDate: clockDate
+                    )
+                    Spacer(minLength: 0)
+                }
+
+                Capsule()
+                    .fill(Color.black)
+                    .frame(width: 126, height: 37)
+                    .padding(.top, 11)
+
+                HStack(alignment: .top, spacing: 0) {
+                    Spacer(minLength: 0)
+                    LiveTopRightSettingsEar(
+                        isExpanded: .constant(earExpanded),
+                        pendingReviewCount: 3,
+                        topSafeAreaInset: 59,
+                        onOpenAccount: {},
+                        onOpenPaywall: {},
+                        onOpenReviewInbox: {}
+                    )
+                }
+            }
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    func testCaptureBuild228CompactAmpersandEarVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD228_EAR_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let now = Date()
+        let fixedClock = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 20, minute: 10)) ?? now
+        let fixturePlaces: [Place] = [
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000001")!,
+                      name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                      latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                      createdAt: now.addingTimeInterval(-6 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000002")!,
+                      name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                      latitude: 25.0419, longitude: 121.5553, category: .food, status: .wantToGo,
+                      createdAt: now.addingTimeInterval(-4 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000003")!,
+                      name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                      latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .visited,
+                      createdAt: now.addingTimeInterval(-3 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000004")!,
+                      name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                      latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited,
+                      createdAt: now.addingTimeInterval(-2 * 86_400)),
+        ]
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        // Screenshot 41: 2 full-height 393×844pt frames w/ accurate 126pt Dynamic Island:
+        // Left: jewel-like 48×44pt collapsed ear; Right: stepped 54pt-neck -> 196pt expanded menu clearing Dynamic Island!
+        let composite41 = HStack(alignment: .top, spacing: 20) {
+            makeBuild228EarFrame(places: fixturePlaces, clockDate: fixedClock, earExpanded: false)
+            makeBuild228EarFrame(places: fixturePlaces, clockDate: fixedClock, earExpanded: true)
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img41 = renderHostedSnapshot(composite41, size: CGSize(width: 846, height: 884))
+        let png41 = try XCTUnwrap(img41.pngData())
+        try png41.write(to: outDir.appendingPathComponent("41-build228-compact-ampersand-ear.png"))
+    }
 }
 #endif
