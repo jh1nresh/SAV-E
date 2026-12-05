@@ -223,3 +223,74 @@ test("server keeps the share token route-scoped and inline analysis has no uncon
   assert.match(handler, /shareExtensionAnalysisResponse/);
   assert.match(handler, /analysisUsageStore\.start\(session\.ownerId, input\.analysisId, false, true\)/);
 });
+
+test("share input accepts bounded optional ocr_text, preserves legacy hash when omitted, and passes ocr_text into recovery", async () => {
+  const id = randomUUID();
+  const withoutOcr = normalizeShareAnalyzeInput({ source_url: "https://www.instagram.com/reel/ocr-fixture/", caption: "Coffee", analysis_id: id });
+  const withOcr = normalizeShareAnalyzeInput({
+    source_url: "https://www.instagram.com/reel/ocr-fixture/",
+    caption: "Coffee",
+    ocr_text: "興波咖啡 華山旗艦店\n低消一杯飲品 NT$180\n台北市中正區忠孝東路二段27號",
+    analysis_id: id,
+  });
+  assert.equal(withoutOcr.ocrText, undefined);
+  assert.match(withOcr.ocrText ?? "", /低消一杯飲品/);
+  assert.notEqual(shareAnalysisInputHash(withoutOcr), shareAnalysisInputHash(withOcr));
+  assert.throws(() => normalizeShareAnalyzeInput({ source_url: "https://instagram.com/a", ocr_text: 123, analysis_id: id }), ShareExtensionSessionError);
+  assert.throws(() => normalizeShareAnalyzeInput({ source_url: "https://instagram.com/a", ocr_text: "x".repeat(20_001), analysis_id: id }), ShareExtensionSessionError);
+
+  let receivedOcr: string | undefined;
+  const output = await runSourceSearchRecovery({
+    sourceUrl: withOcr.sourceUrl,
+    semanticSourceText: withOcr.caption,
+    ocrText: withOcr.ocrText,
+  }, async () => "", async () => [], {
+    includeMediaEvidence: false,
+    sourceDocumentResolver: async url => ({ html: "", resolution: { originalURL: url, resolvedURL: url, redirectChain: [url], status: "resolved" } }),
+    semanticAnalyzer: async source => {
+      receivedOcr = source.ocrText;
+      return {
+        status: "ready",
+        venues: [{
+          name: { value: "興波咖啡", quote: "興波咖啡 華山旗艦店", source: "ocr" },
+          branch: { value: "華山旗艦店", quote: "興波咖啡 華山旗艦店", source: "ocr" },
+          address: { value: "台北市中正區忠孝東路二段27號", quote: "台北市中正區忠孝東路二段27號", source: "ocr" },
+          transport: null,
+          mapStatus: "matched",
+          matches: [{
+            id: "ChIJ_simple_kaffa",
+            name: "Simple Kaffa 興波咖啡 華山旗艦店",
+            address: "100台灣臺北市中正區梅花里忠孝東路二段27號",
+            latitude: 25.0442,
+            longitude: 121.5293,
+            types: ["cafe", "coffee_shop"],
+            details: {
+              priceRange: { startPrice: { currencyCode: "TWD", units: "200" }, endPrice: { currencyCode: "TWD", units: "400" } },
+              openNow: true,
+              reservable: false,
+              delivery: false,
+              websiteUri: "https://simplekaffa.com/",
+              nationalPhoneNumber: "02 5550 0199",
+              googleMapsUri: "https://maps.google.com/?cid=100",
+            },
+          }],
+        }],
+      };
+    },
+  });
+
+  assert.equal(receivedOcr, withOcr.ocrText);
+  const response = shareExtensionAnalysisResponse("did:privy:a", output, {
+    savedPlaceIds: new Set(["ChIJ_simple_kaffa"]),
+  }) as any;
+  assert.equal(response.owner_subject, "did:privy:a");
+  assert.equal(response.quickFacts.priceSummary, "TWD 200–400 · 低消 一杯飲品");
+  assert.equal(response.quickFacts.priceSource, "places");
+  assert.equal(response.quickFacts.alreadySaved, true);
+  assert.equal(response.quickFacts.openNow, true);
+  assert.equal(response.quickFacts.websiteUrl, "https://simplekaffa.com/");
+  assert.equal(response.quickFacts.phoneNumber, "02 5550 0199");
+  assert.equal(response.quickFacts.deliveryLinks, undefined);
+  assert.deepEqual(response.suggestedActions, ["save_review", "call_place"]);
+  assert.ok(!response.suggestedActions.includes("draft_day_plan"));
+});

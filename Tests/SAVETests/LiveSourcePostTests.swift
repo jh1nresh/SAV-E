@@ -543,3 +543,396 @@ private final class SourcePostURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() { }
 }
 #endif
+
+import Foundation
+import XCTest
+@testable import SAVE
+
+private final class ShareQuickFactsRequestURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) static var recordedBodies: [[String: Any]] = []
+    nonisolated(unsafe) static var responseBody: String = #"{"owner_subject":"did:privy:owner","candidates":[]}"#
+
+    static func reset() {
+        lock.lock()
+        recordedBodies = []
+        responseBody = #"{"owner_subject":"did:privy:owner","candidates":[]}"#
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let data: Data
+        if let body = request.httpBody {
+            data = body
+        } else if let stream = request.httpBodyStream {
+            stream.open()
+            var buffer = Data()
+            let chunkSize = 4096
+            let chunk = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+            defer {
+                chunk.deallocate()
+                stream.close()
+            }
+            while stream.hasBytesAvailable {
+                let read = stream.read(chunk, maxLength: chunkSize)
+                if read > 0 { buffer.append(chunk, count: read) } else { break }
+            }
+            data = buffer
+        } else {
+            data = Data()
+        }
+
+        if let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            Self.lock.lock()
+            Self.recordedBodies.append(json)
+            Self.lock.unlock()
+        }
+
+        Self.lock.lock()
+        let body = Self.responseBody
+        Self.lock.unlock()
+
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+@MainActor
+final class ShareQuickFactsTests: XCTestCase {
+    private func makeCredential(owner: String = "did:privy:owner") -> ShareAnalysisCredential {
+        ShareAnalysisCredential(
+            token: "analysis-only-test-token",
+            ownerSubject: owner,
+            expiresAt: Date().addingTimeInterval(3600),
+            apiBaseURL: "https://api.example.test"
+        )
+    }
+
+    func testLegacyResponseWithoutQuickFactsDecodesCleanly() throws {
+        let legacyJSON = """
+        {
+          "owner_subject": "did:privy:owner",
+          "semanticStatus": "ready",
+          "candidates": [
+            {
+              "name": "興波咖啡 華山旗艦店",
+              "address": "台北市中正區忠孝東路二段27號",
+              "latitude": 25.0442,
+              "longitude": 121.5295,
+              "placeId": "ChIJ-simple-kaffa",
+              "types": ["cafe"],
+              "evidence": ["Map identity: matched"],
+              "confidence": 0.94,
+              "missingInfo": []
+            }
+          ]
+        }
+        """
+        let response = try JSONDecoder().decode(ShareAnalysisResponse.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(response.quickFacts)
+        XCTAssertNil(response.suggestedActions)
+        let candidate = try XCTUnwrap(response.candidates.first)
+        XCTAssertNil(candidate.quickFacts)
+        XCTAssertNil(candidate.suggestedActions)
+        XCTAssertTrue(ShareQuickFactsPresenter.chips(for: candidate.quickFacts, isChinese: true).isEmpty)
+    }
+
+    func testFullResponseWithQuickFactsAndSuggestedActionsDecodes() throws {
+        let fullJSON = """
+        {
+          "owner_subject": "did:privy:owner",
+          "semanticStatus": "ready",
+          "quickFacts": {
+            "priceSummary": "TWD 600–1000",
+            "priceSource": "places",
+            "openNow": true,
+            "hoursSummary": "營業至 01:00",
+            "reservable": true,
+            "websiteUrl": "https://zhanji.example.com",
+            "bookingUrl": "https://inline.app/booking/zhanji",
+            "bookingProvider": "inline",
+            "phoneNumber": "02 2377 7799",
+            "mapsUrl": "https://maps.google.com/?cid=12345",
+            "deliveryLinks": [
+              { "provider": "ubereats", "url": "https://www.ubereats.com/search?q=zhanji" },
+              { "provider": "foodpanda", "url": "https://www.foodpanda.com.tw/restaurants/new?q=zhanji" }
+            ],
+            "alreadySaved": true,
+            "needsBranchConfirmation": false
+          },
+          "suggestedActions": ["save_review", "open_booking", "call_place"],
+          "candidates": [
+            {
+              "name": "詹記麻辣火鍋 敦南店",
+              "address": "台北市大安區和平東路三段60號",
+              "latitude": 25.0245,
+              "longitude": 121.5529,
+              "placeId": "ChIJ-zhanji",
+              "types": ["restaurant"],
+              "evidence": ["Map identity: matched"],
+              "confidence": 0.95,
+              "missingInfo": [],
+              "quickFacts": {
+                "priceSummary": "TWD 600–1000",
+                "priceSource": "places",
+                "openNow": true,
+                "reservable": true,
+                "bookingUrl": "https://inline.app/booking/zhanji",
+                "bookingProvider": "inline",
+                "phoneNumber": "02 2377 7799",
+                "alreadySaved": true
+              },
+              "suggestedActions": ["save_review", "open_booking", "call_place"]
+            }
+          ]
+        }
+        """
+        let response = try JSONDecoder().decode(ShareAnalysisResponse.self, from: Data(fullJSON.utf8))
+        let topFacts = try XCTUnwrap(response.quickFacts)
+        XCTAssertEqual(topFacts.priceSummary, "TWD 600–1000")
+        XCTAssertEqual(topFacts.priceSource, "places")
+        XCTAssertEqual(topFacts.openNow, true)
+        XCTAssertEqual(topFacts.hoursSummary, "營業至 01:00")
+        XCTAssertEqual(topFacts.reservable, true)
+        XCTAssertEqual(topFacts.websiteUrl, "https://zhanji.example.com")
+        XCTAssertEqual(topFacts.bookingUrl, "https://inline.app/booking/zhanji")
+        XCTAssertEqual(topFacts.bookingProvider, "inline")
+        XCTAssertEqual(topFacts.phoneNumber, "02 2377 7799")
+        XCTAssertEqual(topFacts.mapsUrl, "https://maps.google.com/?cid=12345")
+        XCTAssertEqual(topFacts.deliveryLinks?.count, 2)
+        XCTAssertEqual(topFacts.alreadySaved, true)
+        XCTAssertEqual(topFacts.needsBranchConfirmation, false)
+        XCTAssertEqual(response.suggestedActions, ["save_review", "open_booking", "call_place"])
+        XCTAssertEqual(response.candidates.first?.quickFacts?.bookingProvider, "inline")
+    }
+
+    func testAnalyzeIncludesOCRTextOnlyWhenNonEmpty() async throws {
+        ShareQuickFactsRequestURLProtocol.reset()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ShareQuickFactsRequestURLProtocol.self]
+        let client = ShareAnalysisClient(session: URLSession(configuration: config))
+
+        _ = try await client.analyze(
+            sourceURL: "https://www.instagram.com/p/Test1/",
+            caption: "興波咖啡",
+            credential: makeCredential()
+        )
+        _ = try await client.analyze(
+            sourceURL: "https://www.instagram.com/p/Test2/",
+            caption: "興波咖啡",
+            ocrText: "   \n  ",
+            credential: makeCredential()
+        )
+        _ = try await client.analyze(
+            sourceURL: "https://www.instagram.com/p/Test3/",
+            caption: "興波咖啡",
+            ocrText: "  低消一杯飲品 NT$180  ",
+            credential: makeCredential()
+        )
+
+        XCTAssertEqual(ShareQuickFactsRequestURLProtocol.recordedBodies.count, 3)
+        XCTAssertNil(ShareQuickFactsRequestURLProtocol.recordedBodies[0]["ocr_text"])
+        XCTAssertNil(ShareQuickFactsRequestURLProtocol.recordedBodies[1]["ocr_text"])
+        XCTAssertEqual(ShareQuickFactsRequestURLProtocol.recordedBodies[2]["ocr_text"] as? String, "低消一杯飲品 NT$180")
+    }
+
+    func testURLAndPhoneSanitizationCounterexamples() {
+        let rejectedURLs = [
+            nil,
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "file:///etc/passwd",
+            "http://inline.app/booking/demo",
+            "data:text/html,<script>alert(1)</script>",
+            "tel://0223777799",
+            "https://",
+            "https:///path-without-host",
+            "https://user:pass@inline.app/booking/demo",
+        ]
+        for raw in rejectedURLs {
+            XCTAssertNil(ShareHandoffResolver.sanitizedHTTPSURL(raw), "Must reject unsafe URL: \(String(describing: raw))")
+        }
+
+        XCTAssertEqual(
+            ShareHandoffResolver.sanitizedHTTPSURL("  https://inline.app/booking/demo?guests=2  ")?.absoluteString,
+            "https://inline.app/booking/demo?guests=2"
+        )
+
+        let rejectedPhones = [
+            nil,
+            "",
+            "   ",
+            "12345",
+            "abc123456",
+            "02-2377-7799;postd=123",
+            "02+23777799",
+            "++886223777799",
+            "javascript:alert(1)",
+            String(repeating: "9", count: 21),
+        ]
+        for raw in rejectedPhones {
+            XCTAssertNil(ShareHandoffResolver.sanitizedTelURL(raw), "Must reject unsafe phone: \(String(describing: raw))")
+        }
+
+        XCTAssertEqual(ShareHandoffResolver.sanitizedTelURL("02 2377 7799")?.absoluteString, "tel://0223777799")
+        XCTAssertEqual(ShareHandoffResolver.sanitizedTelURL("+886-2-2377-7799")?.absoluteString, "tel://+886223777799")
+        XCTAssertEqual(ShareHandoffResolver.sanitizedTelURL("(03) 6550-8725")?.absoluteString, "tel://0365508725")
+    }
+
+    func testSourceLabelHonestyAndBranchConfirmationBadge() {
+        XCTAssertEqual(ShareQuickFactsPresenter.sourceLabel(for: "screenshot", isChinese: true), "截圖菜單")
+        XCTAssertEqual(ShareQuickFactsPresenter.sourceLabel(for: "places", isChinese: true), "Google Places")
+        XCTAssertEqual(ShareQuickFactsPresenter.sourceLabel(for: "caption", isChinese: true), "公開貼文")
+        XCTAssertEqual(
+            ShareQuickFactsPresenter.sourceLabel(for: "places", needsBranchConfirmation: true, isChinese: true),
+            "Google Places（待確認分店）"
+        )
+        XCTAssertNil(ShareQuickFactsPresenter.sourceLabel(for: nil, isChinese: true))
+        XCTAssertNil(ShareQuickFactsPresenter.sourceLabel(for: "fabricated", isChinese: true))
+
+        let branchFacts = ShareQuickFacts(
+            priceSummary: "TWD 2000+",
+            priceSource: "places",
+            openNow: false,
+            alreadySaved: true,
+            needsBranchConfirmation: true
+        )
+        let chips = ShareQuickFactsPresenter.chips(for: branchFacts, isChinese: true)
+        XCTAssertEqual(chips.map(\.kind), [.price, .openStatus, .alreadySaved, .branchConfirmation])
+        XCTAssertEqual(chips[0].displayText, "TWD 2000+ · Google Places（待確認分店）")
+        XCTAssertEqual(chips[1].displayText, "目前休息")
+        XCTAssertEqual(chips[2].displayText, "已收藏")
+        XCTAssertEqual(chips[3].displayText, "待確認分店")
+
+        let noPriceBranchFacts = ShareQuickFacts(openNow: true, needsBranchConfirmation: true)
+        let noPriceChips = ShareQuickFactsPresenter.chips(for: noPriceBranchFacts, isChinese: true)
+        XCTAssertEqual(noPriceChips.map(\.displayText), ["營業中", "Google Places（待確認分店）"])
+
+        // Defense in depth: branch-unconfirmed candidates never auto-route to Map Stamp (.saved).
+        let candidate = ShareAnalysisCandidate(
+            name: "橘色涮涮屋 一館",
+            address: "台北市大安區大安路一段135號",
+            latitude: 25.041,
+            longitude: 121.546,
+            placeId: "should-not-auto-save",
+            evidence: ["Map identity: matched"],
+            confidence: 0.9,
+            missingInfo: [],
+            quickFacts: ShareQuickFacts(needsBranchConfirmation: true)
+        )
+        let selection = SharePlaceSelection(candidates: [candidate], sourceURL: "https://www.instagram.com/p/Orange/")
+        XCTAssertEqual(selection.rows.first?.destination, .review)
+    }
+
+    func testDraftDayPlanExcludedAndActionCappingAndPriority() {
+        let richFacts = ShareQuickFacts(
+            reservable: true,
+            websiteUrl: "https://restaurant.example.com",
+            bookingUrl: "https://inline.app/booking/restaurant",
+            phoneNumber: "02 2377 7799",
+            mapsUrl: "https://maps.google.com/?cid=99",
+            deliveryLinks: [
+                ShareDeliveryLink(provider: "ubereats", url: "javascript:alert(1)"),
+                ShareDeliveryLink(provider: "ubereats", url: "https://www.ubereats.com/search?q=test"),
+                ShareDeliveryLink(provider: "foodpanda", url: "https://www.foodpanda.com.tw/restaurants/new?q=test"),
+            ]
+        )
+
+        // draft_day_plan is stripped and total actions are capped at 3.
+        let resolvedFromServer = ShareHandoffResolver.resolveActions(
+            suggestedActions: ["save_review", "draft_day_plan", "open_booking", "call_place", "open_delivery"],
+            quickFacts: richFacts,
+            isSourceOnly: false
+        )
+        XCTAssertEqual(resolvedFromServer, [.saveReview, .openBooking, .callPlace])
+
+        let onlyDraftFromServer = ShareHandoffResolver.resolveActions(
+            suggestedActions: ["save_review", "draft_day_plan"],
+            quickFacts: richFacts,
+            isSourceOnly: false
+        )
+        XCTAssertEqual(onlyDraftFromServer, [.saveReview])
+
+        // Deterministic fallback prioritizes booking -> call -> delivery, capped at 3.
+        let fallbackActions = ShareHandoffResolver.resolveActions(
+            suggestedActions: nil,
+            quickFacts: richFacts,
+            isSourceOnly: false
+        )
+        XCTAssertEqual(fallbackActions, [.saveReview, .openBooking, .callPlace])
+
+        // Source-only clues never emit external booking/call/delivery actions.
+        let sourceOnlyActions = ShareHandoffResolver.resolveActions(
+            suggestedActions: ["save_source", "open_booking", "call_place"],
+            quickFacts: richFacts,
+            isSourceOnly: true
+        )
+        XCTAssertEqual(sourceOnlyActions, [.saveSource])
+
+        // Unsafe URLs and invalid phones drop dead secondary buttons.
+        let unsafeFacts = ShareQuickFacts(
+            bookingUrl: "javascript:alert(1)",
+            phoneNumber: "123",
+            deliveryLinks: [ShareDeliveryLink(provider: "ubereats", url: "http://insecure.example")]
+        )
+        XCTAssertEqual(
+            ShareHandoffResolver.resolveActions(
+                suggestedActions: ["save_review", "open_booking", "call_place", "open_delivery"],
+                quickFacts: unsafeFacts,
+                isSourceOnly: false
+            ),
+            [.saveReview]
+        )
+
+        // Booking URL fallback order & labels.
+        let websiteOnlyFacts = ShareQuickFacts(reservable: false, websiteUrl: "https://simplekaffa.com")
+        let websiteHandoffs = ShareHandoffResolver.secondaryHandoffActions(
+            suggestedActions: nil,
+            quickFacts: websiteOnlyFacts,
+            isSourceOnly: false,
+            isChinese: true
+        )
+        XCTAssertEqual(websiteHandoffs.count, 1)
+        XCTAssertEqual(websiteHandoffs.first?.title, "看官網 / 訂位")
+        XCTAssertEqual(websiteHandoffs.first?.payload, .openSafari(URL(string: "https://simplekaffa.com")!))
+
+        let reservableMapsAndPhone = ShareQuickFacts(
+            reservable: true,
+            phoneNumber: "02 2776 1658",
+            mapsUrl: "https://maps.google.com/?cid=555"
+        )
+        let reservableHandoffs = ShareHandoffResolver.secondaryHandoffActions(
+            suggestedActions: nil,
+            quickFacts: reservableMapsAndPhone,
+            isSourceOnly: false,
+            isChinese: true
+        )
+        XCTAssertEqual(reservableHandoffs.map(\.title), ["去訂位", "撥打電話訂位"])
+        XCTAssertEqual(ShareHandoffResolver.sanitizedDeliveryLinks(from: richFacts).map(\.provider), ["ubereats", "foodpanda"])
+    }
+
+    func testScreenshotQuickFactsExtractsExplicitPriceAndNeverFabricates() {
+        let menuFacts = ShareQuickFactsPresenter.screenshotQuickFacts(fromOCRLines: [
+            "興波咖啡 華山旗艦店",
+            "低消一杯飲品",
+            "手沖咖啡 NT$180",
+        ])
+        XCTAssertEqual(menuFacts?.priceSummary, "低消一杯飲品")
+        XCTAssertEqual(menuFacts?.priceSource, "screenshot")
+
+        let noPriceFacts = ShareQuickFactsPresenter.screenshotQuickFacts(fromOCRLines: [
+            "橘色涮涮屋 一館",
+            "週五晚上見",
+        ])
+        XCTAssertNil(noPriceFacts)
+    }
+}
