@@ -2,6 +2,7 @@
 import CoreLocation
 import Foundation
 import MapKit
+import SwiftUI
 import UIKit
 import XCTest
 @testable import SAVE
@@ -1140,6 +1141,329 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertEqual(legacyPlace.resolvedCoordinateSystem, .wgs84)
         XCTAssertEqual(legacyPlace.googlePlaceId, "ChIJLegacy123")
         XCTAssertTrue(legacyPlace.isMapKitMappable)
+    }
+
+    // MARK: - V1-B Suite 9: Day-by-Day Route Planner (200 seeded trials + O(n log n) 500-place check)
+
+    func testCityDayPlannerPartitionDeterminismPerformanceAndPrivacy200Trials() {
+        var rng = SplitMix64(state: 0xD470_91A4)
+        let cities: [LiveCityFilter] = [.taipei, .shanghai, .beijing]
+        let secretNote = "PRIVATE_DIARY_MUST_NOT_LEAK_7741"
+
+        for trial in 0..<200 {
+            let city = cities[trial % cities.count]
+            let center = city.defaultRegion!.center
+            let count = rng.int(in: 0...36)
+            let requestedDays = [0, 1, 2, 3, 5][rng.int(in: 0...4)]
+            let places: [Place] = (0..<count).map { idx in
+                let valid = idx % 11 != 0
+                return makePlace(
+                    id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", idx + 1))!,
+                    name: "Stop \(idx)",
+                    address: "\(city.displayName(language: .traditionalChinese))路\(idx + 1)號",
+                    latitude: valid ? center.latitude + rng.double(in: -0.05...0.05) : 0,
+                    longitude: valid ? center.longitude + rng.double(in: -0.05...0.05) : 0,
+                    note: secretNote,
+                    createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(idx * 30))
+                )
+            }
+
+            let validExpectedIDs = Set(places.filter { city.matches(place: $0) && $0.hasValidCoordinate }.map(\.id))
+            let plan = LiveCityDayPlanner.build(for: city, places: places, dayCount: requestedDays)
+            let clampedDays = min(3, max(1, requestedDays))
+
+            if validExpectedIDs.isEmpty {
+                XCTAssertTrue(plan.days.isEmpty, "trial \(trial)")
+                XCTAssertNil(plan.sharedTrip(language: .traditionalChinese))
+                continue
+            }
+
+            XCTAssertEqual(plan.days.count, min(clampedDays, validExpectedIDs.count), "trial \(trial)")
+            let flattenedIDs = plan.days.flatMap { $0.stops.map(\.id) }
+            XCTAssertEqual(flattenedIDs.count, validExpectedIDs.count, "trial \(trial): dropped or duplicated stops")
+            XCTAssertEqual(Set(flattenedIDs), validExpectedIDs, "trial \(trial): membership mismatch")
+
+            for (dayOffset, day) in plan.days.enumerated() {
+                XCTAssertEqual(day.id, dayOffset + 1)
+                XCTAssertFalse(day.stops.isEmpty, "trial \(trial): empty day")
+                var legSum = 0.0
+                for (stopOffset, stop) in day.stops.enumerated() {
+                    XCTAssertEqual(stop.orderInDay, stopOffset + 1)
+                    if stopOffset == 0 {
+                        XCTAssertNil(stop.legDistanceKmFromPrevious)
+                    } else {
+                        let leg = try? XCTUnwrap(stop.legDistanceKmFromPrevious)
+                        XCTAssertNotNil(leg)
+                        XCTAssertTrue((leg ?? -1) >= 0 && (leg ?? .nan).isFinite)
+                        legSum += leg ?? 0
+                    }
+                }
+                XCTAssertEqual(day.totalDistanceKm, legSum, accuracy: 1e-9)
+            }
+
+            // Determinism across reversed input order
+            let reversedPlan = LiveCityDayPlanner.build(for: city, places: Array(places.reversed()), dayCount: requestedDays)
+            XCTAssertEqual(
+                plan.days.map { $0.stops.map(\.id) },
+                reversedPlan.days.map { $0.stops.map(\.id) },
+                "trial \(trial): planner must be order-independent"
+            )
+
+            // Privacy-safe App Clip SharedTripData export
+            if let trip = plan.sharedTrip(language: .traditionalChinese) {
+                XCTAssertTrue(trip.stops.allSatisfy { $0.note == nil }, "trial \(trial): private note leaked")
+                if let url = trip.toURL() {
+                    XCTAssertFalse(url.absoluteString.contains(secretNote))
+                }
+            }
+        }
+
+        // O(n log n) performance check at n = 500 Taipei places
+        var fiveHundredTaipei: [Place] = []
+        fiveHundredTaipei.reserveCapacity(500)
+        for i in 0..<500 {
+            let uuidString = String(format: "00000000-0000-4000-8000-%012d", i + 1)
+            let id = UUID(uuidString: uuidString)!
+            let lat = 25.02 + Double(i % 25) * 0.002
+            let lng = 121.51 + Double(i / 25) * 0.002
+            let createdAt = Date(timeIntervalSince1970: 1_700_000_000 + Double(i))
+            let place = makePlace(
+                id: id,
+                name: "Taipei Spot \(i)",
+                address: "106台北市大安區忠孝東路\(i)號",
+                latitude: lat,
+                longitude: lng,
+                createdAt: createdAt
+            )
+            fiveHundredTaipei.append(place)
+        }
+        let elapsedMs = measureMillis {
+            let plan = LiveCityDayPlanner.build(for: .taipei, places: fiveHundredTaipei, dayCount: 3)
+            XCTAssertEqual(plan.days.count, 3)
+            XCTAssertEqual(plan.totalStops, 500)
+        }
+        XCTAssertLessThan(elapsedMs, 250.0, "LiveCityDayPlanner(500) exceeded O(n log n) budget: \(elapsedMs)ms")
+    }
+
+    // MARK: - V1-B Suite 10: Starter Pack, Memory Passport Stamps, & City-Aware AI Quick Prompts
+
+    func testStarterPackCatalogPassportStampsAndCityAwareAIPrompts() {
+        // 1. Starter pack catalog invariants (6 curated Taipei + Shanghai spots)
+        let entries = LiveStarterPackCatalog.entries
+        XCTAssertEqual(entries.count, 6)
+        XCTAssertEqual(Set(entries.map(\.id)).count, 6)
+        XCTAssertEqual(Set(entries.map(\.name)).count, 6)
+        XCTAssertEqual(entries.filter { $0.city == .taipei }.count, 3)
+        XCTAssertEqual(entries.filter { $0.city == .shanghai }.count, 3)
+        for entry in entries {
+            XCTAssertTrue(ChinaCoordinateTransform.isValid(latitude: entry.latitude, longitude: entry.longitude))
+            XCTAssertTrue(entry.city.matches(address: entry.address, coordinate: CLLocationCoordinate2D(latitude: entry.latitude, longitude: entry.longitude)))
+        }
+        XCTAssertEqual(LiveStarterPackCatalog.candidates.count, 6)
+
+        // 2. Memory Passport Stamps grouping (200 seeded trials)
+        var rng = SplitMix64(state: 0x9A55_9027)
+        let cityList: [LiveCityFilter] = [.taipei, .shanghai, .beijing]
+        for trial in 0..<200 {
+            let count = rng.int(in: 0...40)
+            let places: [Place] = (0..<count).map { i in
+                let city = cityList[rng.int(in: 0...2)]
+                let center = city.defaultRegion!.center
+                return makePlace(
+                    id: UUID(),
+                    name: "Spot \(i)",
+                    address: "\(city.displayName(language: .traditionalChinese))路\(i)號",
+                    latitude: center.latitude,
+                    longitude: center.longitude,
+                    status: rng.bool() ? .visited : .wantToGo
+                )
+            }
+            let visited = SavvyMoseyHomeView.orderedVisitedPlaces(from: places)
+            let stamps = SavvyMoseyHomeView.passportStamps(from: visited)
+            XCTAssertEqual(stamps.reduce(0) { $0 + $1.visitedCount }, visited.count, "trial \(trial)")
+            for (lhs, rhs) in zip(stamps, stamps.dropFirst()) {
+                XCTAssertTrue(
+                    lhs.visitedCount > rhs.visitedCount
+                        || (lhs.visitedCount == rhs.visitedCount && lhs.city.rawValue < rhs.city.rawValue),
+                    "trial \(trial): passport stamp ordering violated"
+                )
+            }
+        }
+
+        // 3. City-aware AI quick-prompt chips
+        for city in LiveCityFilter.allCases {
+            let chips = LiveAssistantQuickPromptCatalog.prompts(for: city)
+            XCTAssertGreaterThanOrEqual(chips.count, 4, "city \(city)")
+            XCTAssertEqual(Set(chips.map(\.id)).count, chips.count)
+            for chip in chips {
+                XCTAssertFalse(chip.title(for: .english).isEmpty)
+                XCTAssertFalse(chip.title(for: .traditionalChinese).isEmpty)
+            }
+        }
+        XCTAssertTrue(LiveAssistantQuickPromptCatalog.prompts(for: .taipei).map(\.zh).contains("大安區開到半夜的拉麵"))
+        XCTAssertTrue(LiveAssistantQuickPromptCatalog.prompts(for: .shanghai).map(\.zh).contains("靜安寺附近晚餐＋打車卡"))
+        XCTAssertTrue(LiveAssistantQuickPromptCatalog.prompts(for: .beijing).map(\.zh).contains("三里屯/胡同推薦＋打車卡"))
+    }
+
+    // MARK: - V1-B Visual Proof Screenshot Generator (opt-in via env SAVVY_CAPTURE_V1B_SCREENSHOTS=1)
+
+    private func renderHostedSnapshot<V: View>(_ view: V, size: CGSize) -> UIImage {
+        let controller = UIHostingController(rootView: view)
+        controller.view.backgroundColor = UIColor(Color(hex: "EFEFF4"))
+        let bounds = CGRect(origin: .zero, size: size)
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = bounds
+        } else {
+            window = UIWindow(frame: bounds)
+        }
+        window.rootViewController = controller
+        window.overrideUserInterfaceStyle = .light
+        window.isHidden = false
+        controller.view.frame = bounds
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+        let image = renderer.image { _ in
+            window.drawHierarchy(in: bounds, afterScreenUpdates: true)
+        }
+        window.isHidden = true
+        window.rootViewController = nil
+        return image
+    }
+
+    func testCaptureV1BVisualProofScreenshots() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_V1B_SCREENSHOTS"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let fixturePlaces: [Place] = [
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!,
+                      name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                      latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_000_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000002")!,
+                      name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                      latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_100_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000003")!,
+                      name: "華山1914文創園區", address: "100台北市中正區八德路一段1號",
+                      latitude: 25.0441, longitude: 121.5293, category: .attraction, status: .wantToGo,
+                      createdAt: Date(timeIntervalSince1970: 1_764_200_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000004")!,
+                      name: "Peet's Coffee 東湖路店", address: "上海市徐匯區東湖路9號",
+                      latitude: 31.2165, longitude: 121.4545, category: .cafe, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_300_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000005")!,
+                      name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                      latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_400_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000006")!,
+                      name: "人和館 靜安寺店", address: "上海市靜安區愚園路142號",
+                      latitude: 31.2238, longitude: 121.4459, category: .food, status: .wantToGo,
+                      createdAt: Date(timeIntervalSince1970: 1_764_500_000)),
+        ]
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        // Screenshot 23: Trips City Thumbnails + Pending Clues Banner | Day-by-Day Route Planner | Memory Passport Grid
+        let outing = LiveOutingModel(ownerSubject: "v1b-visual-proof", sessionGeneration: 1)
+        let composite23 = HStack(alignment: .top, spacing: 20) {
+            LiveTripsHomeView(
+                places: fixturePlaces,
+                isLoadingPlaces: false,
+                outing: outing,
+                pendingReviewCount: 2,
+                onOpenListOnMap: { _ in },
+                onOpenCityOnMap: { _ in },
+                onOpenCityInSaved: { _ in },
+                onManageTrips: {},
+                onOpenReviewInbox: {},
+                onCapture: {},
+                onOpenPlace: { _ in },
+                onImportStarterPack: {},
+                isImportingStarterPack: false
+            )
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            LiveCityDayPlannerSheet(
+                city: .taipei,
+                places: fixturePlaces,
+                onOpenPlace: { _ in },
+                onClose: {}
+            )
+            .frame(width: 393, height: 820)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            SavvyMoseyHomeView(
+                places: fixturePlaces,
+                isActive: true,
+                onOpen: { _ in },
+                onCapture: {}
+            )
+            .padding(16)
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img23 = renderHostedSnapshot(composite23, size: CGSize(width: 1259, height: 860))
+        let png23 = try XCTUnwrap(img23.pngData())
+        try png23.write(to: outDir.appendingPathComponent("23-trips-planner-and-memory-passport.png"))
+
+        // Screenshot 24: Savvy AI Taipei Quick-Prompt Chips + Thinking Skeleton Shimmer + Starter Empty State
+        let composite24 = HStack(alignment: .top, spacing: 20) {
+            LiveGroundedAssistantSheet(
+                places: fixturePlaces,
+                activeCity: .taipei,
+                onOpenPlace: { _ in },
+                onCapture: { _ in },
+                onClose: {}
+            )
+            .frame(width: 393, height: 760)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 16) {
+                Text("AI Thinking Skeleton + 0-Place Onboarding")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(hex: "66666B"))
+                LiveAssistantThinkingSkeleton(statusText: "Savvy AI 正在整理你的收藏與即時地圖推薦…")
+                LiveStarterEmptyStateCard(
+                    title: "從第一個收藏開始",
+                    subtitle: "貼上社群貼文或 Google Maps 連結快速存店，或一鍵匯入台北／上海精選新手包，立即體驗地圖。",
+                    onCapture: {},
+                    onImportStarterPack: {},
+                    isImportingStarterPack: false
+                )
+                Spacer()
+            }
+            .padding(20)
+            .frame(width: 393, height: 760)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img24 = renderHostedSnapshot(composite24, size: CGSize(width: 846, height: 800))
+        let png24 = try XCTUnwrap(img24.pngData())
+        try png24.write(to: outDir.appendingPathComponent("24-savvy-ai-prompts.png"))
     }
 }
 #endif
