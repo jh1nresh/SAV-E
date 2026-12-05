@@ -2133,6 +2133,8 @@ struct LiveTripsHomeView: View {
                         Text(copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"))
                             .font(.subheadline.weight(.semibold))
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.88)
                             .foregroundStyle(EditsPalette.ink)
                         Image(systemName: isReviewBannerExpanded ? "chevron.up" : "chevron.down")
                             .font(.caption.weight(.semibold))
@@ -2209,17 +2211,19 @@ struct LiveTripsHomeView: View {
                 let coverPlace = firstCoverPlace(for: summary.city)
                 collectionRow(
                     title: cityName,
-                    subtitle: copy("\(summary.totalCount) saved · \(summary.wantToGoCount) to go · \(summary.visitedCount) visited",
-                                   "\(summary.totalCount) 間 · 想去 \(summary.wantToGoCount) · 去過 \(summary.visitedCount)"),
+                    subtitle: copy("\(summary.totalCount) saved · \(summary.wantToGoCount) to go",
+                                   "\(summary.totalCount) 間 · 想去 \(summary.wantToGoCount)"),
                     coverPlace: coverPlace,
-                    onPrimary: { onOpenCityOnMap(summary.city) }
+                    onPrimary: { onOpenCityInSaved(summary.city) }
                 ) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         Button { planningCity = summary.city } label: {
-                            Label(copy("Plan", "排行程"), systemImage: "calendar")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 11)
-                                .frame(minHeight: 36)
+                            Text(copy("Plan", "排行程"))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
                                 .foregroundStyle(Color.white)
                                 .background(EditsPalette.ink, in: Capsule())
                                 .frame(minHeight: 44)
@@ -2239,12 +2243,6 @@ struct LiveTripsHomeView: View {
                             .accessibilityLabel(copy("Share \(cityName) trip", "分享 \(cityName) 行程連結"))
                             .accessibilityIdentifier("live.trips.city.share.\(summary.city.rawValue)")
                         }
-                        Button { onOpenCityInSaved(summary.city) } label: {
-                            trailingCircleIcon("bookmark", tint: EditsPalette.ink)
-                        }
-                        .buttonStyle(.plain)
-                        .savvyPressFeedback()
-                        .accessibilityLabel(copy("View \(cityName) in Saved", "在收藏查看 \(cityName)"))
                     }
                 }
                 .accessibilityIdentifier("live.trips.city.\(summary.city.rawValue)")
@@ -2279,13 +2277,16 @@ struct LiveTripsHomeView: View {
                     )
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(EditsPalette.ink).lineLimit(1)
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .lineLimit(1)
                         Text(subtitle)
                             .font(.caption)
                             .monospacedDigit()
                             .foregroundStyle(EditsPalette.muted)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     Spacer(minLength: 4)
                 }.contentShape(Rectangle())

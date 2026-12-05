@@ -238,12 +238,12 @@ struct ProfileView: View {
 
     private var compactAccountPage: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 Button { editIdentity() } label: {
                     HStack(spacing: 14) {
                         ProfileAvatarView(avatarURLString: viewModel.profile.avatarUrl,
-                                          localAvatarData: viewModel.localAvatarData, size: 58)
-                        VStack(alignment: .leading, spacing: 4) {
+                                          localAvatarData: viewModel.localAvatarData, size: 54)
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(viewModel.identityOwnerID == nil
                                  ? languageSettings.localized(english: "Account details", traditionalChinese: "帳號資料")
                                  : viewModel.profile.displayName)
@@ -276,7 +276,7 @@ struct ProfileView: View {
 
                 offlineTravelVaultCard
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     compactHeading(languageSettings.localized(english: "Subscription & Account", traditionalChinese: "訂閱與帳號"))
                     if !passportPlaces.isEmpty {
                         compactButton(
@@ -357,50 +357,9 @@ struct ProfileView: View {
                 .compactProfileCard()
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("profile.controlPocket")
-
-                VStack(alignment: .leading, spacing: 6) {
-                    compactHeading(languageSettings.localized(english: "Using Savvy", traditionalChinese: "使用 Savvy"))
-                    compactButton(icon: "book", title: languageSettings.localized(english: "How to use Savvy", traditionalChinese: "Savvy 使用教學"),
-                                  detail: languageSettings.localized(english: "From a clue to a confirmed place", traditionalChinese: "從線索到確認地點"),
-                                  identifier: "profile.tutorial") { showTutorial = true }
-                    Divider().overlay(ProfileEditsPalette.hairline)
-                    NavigationLink {
-                        SaveMemoryDebugView(localVaultService: PrivyAuthService.shared.isReviewerDemo
-                                            ? ReviewDemoStorage.localVaultService : .shared)
-                    } label: {
-                        CompactProfileRow(icon: "brain.head.profile",
-                                          title: languageSettings.localized(english: "Memory & Preferences", traditionalChinese: "記憶與偏好"),
-                                          detail: languageSettings.localized(english: "Control what Savvy remembers", traditionalChinese: "控制 Savvy 記住的內容"))
-                    }
-                    .buttonStyle(.plain)
-                    .simultaneousGesture(TapGesture().onEnded { SaveHaptics.tap() })
-                    .accessibilityIdentifier("profile.memoryPreferences")
-                }.compactProfileCard()
-
-                HStack(spacing: 20) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(passportPlaces.count, format: .number).font(.title2.weight(.bold)).monospacedDigit()
-                            .foregroundStyle(ProfileEditsPalette.ink)
-                        Text(languageSettings.localized(english: "Saved places", traditionalChinese: "已收藏"))
-                            .font(.caption).foregroundStyle(ProfileEditsPalette.muted)
-                    }
-                    Spacer(minLength: 0)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(passportPlaces.filter { $0.status == .visited }.count, format: .number)
-                            .font(.title2.weight(.bold)).monospacedDigit()
-                            .foregroundStyle(ProfileEditsPalette.ink)
-                        Text(languageSettings.localized(english: "Marked visited", traditionalChinese: "標記去過"))
-                            .font(.caption).foregroundStyle(ProfileEditsPalette.muted)
-                    }
-                }
-                .compactProfileCard()
-                .accessibilityIdentifier("profile.archiveCounts")
-
-                PassportCountingRulesPanel(stats: passportStats)
-                PassportVisibilityPanel(places: visibilityPlaces, onUpdate: updatePlaceVisibility)
-                    .id("profile.sharingPrivacy")
             }
-            .padding(20)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
         }
         .background(ProfileEditsPalette.canvas.ignoresSafeArea())
         .foregroundStyle(ProfileEditsPalette.ink).tint(ProfileEditsPalette.ink)
@@ -481,21 +440,22 @@ struct ProfileView: View {
             Text(
                 isVaultUnavailable
                     ? languageSettings.localized(
-                        english: "Unable to read local offline storage right now. Try reopening Savvy.",
-                        traditionalChinese: "暫時無法讀取本機離線資料庫，請稍後再試或重新開啟 App。"
+                        english: "Unable to read local offline storage right now.",
+                        traditionalChinese: "暫時無法讀取本機離線資料庫。"
                     )
                     : cachedPlaces.isEmpty
                         ? languageSettings.localized(
-                            english: "No places are cached in local offline storage yet. Saved places cache automatically for offline addresses & Show Driver taxi cards.",
-                            traditionalChinese: "目前本機尚未快取離線地點；儲存同步後無網路也能查地址與給司機看大字卡。"
+                            english: "Saved places cache automatically for offline addresses & taxi cards.",
+                            traditionalChinese: "儲存後自動快取，無網路也能查地址與大字卡。"
                         )
                         : languageSettings.localized(
-                            english: "View saved addresses & Show Driver taxi cards even without internet.",
+                            english: "Addresses & Show Driver cards available offline.",
                             traditionalChinese: "無網路也能查地址與給司機看大字卡"
                         )
             )
             .font(.caption)
             .foregroundStyle(ProfileEditsPalette.muted)
+            .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
 
             if !cities.isEmpty {
