@@ -8,7 +8,7 @@ private enum ProfileEditsPalette {
     static let card = Color(hex: "F2F2F5")
     static let surface = Color.white
     static let ink = Color(hex: "111111")
-    static let muted = Color(hex: "66666B")
+    static let muted = Color(hex: "6E6E73")
     static let hairline = Color.black.opacity(0.08)
     static let destructive = Color(hex: "D93025")
 }
@@ -134,6 +134,7 @@ struct ProfileView: View {
     var isRootTab = false
     var opensAccountSettings = false
     var compactAccountOnly = false
+    var previewOfflineVaultPlaces: [Place]? = nil
     var collectionMode: SavePassportCollectionMode = .collection
     @Binding var requestsConnections: Bool
     @State private var opensConnections = false
@@ -239,32 +240,7 @@ struct ProfileView: View {
     private var compactAccountPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Button { editIdentity() } label: {
-                    HStack(spacing: 14) {
-                        ProfileAvatarView(avatarURLString: viewModel.profile.avatarUrl,
-                                          localAvatarData: viewModel.localAvatarData, size: 54)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(viewModel.identityOwnerID == nil
-                                 ? languageSettings.localized(english: "Account details", traditionalChinese: "帳號資料")
-                                 : viewModel.profile.displayName)
-                                .font(.title3.weight(.bold)).foregroundStyle(ProfileEditsPalette.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(languageSettings.localized(english: "Edit profile", traditionalChinese: "編輯個人資料"))
-                                .font(.subheadline.weight(.medium)).foregroundStyle(ProfileEditsPalette.muted)
-                        }
-                        Spacer(minLength: 4)
-                        if viewModel.isLoading {
-                            ProgressView().tint(ProfileEditsPalette.ink)
-                        } else {
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(ProfileEditsPalette.muted)
-                        }
-                    }
-                    .compactProfileCard()
-                }
-                .savvyPressFeedback().disabled(PrivyAuthService.shared.isReviewerDemo)
-                .accessibilityIdentifier("profile.edit")
+                compactIdentityAndShareCard
 
                 if let error = viewModel.errorMessage {
                     Label(error, systemImage: "exclamationmark.circle")
@@ -274,100 +250,253 @@ struct ProfileView: View {
                         .accessibilityIdentifier("profile.account.error")
                 }
 
-                offlineTravelVaultCard
+                compactProAndVaultCard
 
-                VStack(alignment: .leading, spacing: 4) {
-                    compactHeading(languageSettings.localized(english: "Subscription & Account", traditionalChinese: "訂閱與帳號"))
-                    if !passportPlaces.isEmpty {
-                        compactButton(
-                            icon: "sparkles",
-                            title: languageSettings.localized(
-                                english: viewModel.profile.isPremium ? "Manage Subscription" : "Upgrade / Manage Subscription",
-                                traditionalChinese: "升級 / 管理訂閱"
-                            ),
-                            detail: viewModel.profile.isPremium
-                                ? languageSettings.localized(
-                                    english: "Savvy Pro · Unlimited saved places",
-                                    traditionalChinese: "Savvy Pro 無上限"
-                                )
-                                : languageSettings.localized(
-                                    english: "Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
-                                    traditionalChinese: "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點"
-                                ),
-                            identifier: "profile.pro"
-                        ) {
-                            SaveHaptics.tap()
-                            showProPaywall = true
-                        }
-                        Divider().overlay(ProfileEditsPalette.hairline)
-                    }
-                    compactButton(
-                        icon: "arrow.clockwise.circle",
-                        title: languageSettings.localized(english: "Restore Purchases", traditionalChinese: "回復購買"),
-                        detail: restoreStatusMessage ?? languageSettings.localized(
-                            english: "Sync previous Savvy Pro subscriptions from Apple",
-                            traditionalChinese: "從 Apple 同步先前的 Savvy Pro 訂閱"
-                        ),
-                        identifier: "profile.restorePurchases",
-                        isBusy: isRestoringPurchases
-                    ) {
-                        guard !isRestoringPurchases else { return }
-                        SaveHaptics.tap()
-                        Task { await restorePurchasesFromProfile() }
-                    }
-                    .disabled(isRestoringPurchases)
-                    Divider().overlay(ProfileEditsPalette.hairline)
-                    compactButton(
-                        icon: "globe",
-                        title: languageSettings.localized(english: "Language", traditionalChinese: "語言設定"),
-                        detail: languageSettings.preference.displayName(language: languageSettings.language),
-                        identifier: "profile.language"
-                    ) {
-                        SaveHaptics.tap()
-                        showLanguageSettings = true
-                    }
-                    Divider().overlay(ProfileEditsPalette.hairline)
-                    compactButton(
-                        icon: "arrow.right.square",
-                        title: languageSettings.text(.signOut),
-                        identifier: "profile.signOut",
-                        destructive: true
-                    ) {
-                        SaveHaptics.tap()
-                        Task { await viewModel.signOut() }
-                    }
-                    if !PrivyAuthService.shared.isReviewerDemo {
-                        Divider().overlay(ProfileEditsPalette.hairline)
-                        compactButton(
-                            icon: "trash",
-                            title: languageSettings.localized(english: "Delete Account", traditionalChinese: "刪除帳號"),
-                            detail: languageSettings.localized(
-                                english: "Permanently delete your account and saved data",
-                                traditionalChinese: "永久刪除帳號與已儲存資料"
-                            ),
-                            identifier: "profile.deleteAccount",
-                            destructive: true,
-                            isBusy: viewModel.isDeletingAccount
-                        ) {
-                            SaveHaptics.tap()
-                            showDeleteAccountConfirmation = true
-                        }.disabled(viewModel.isDeletingAccount)
-                    }
-                }
-                .compactProfileCard()
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("profile.controlPocket")
+                compactPreferencesAndAccountCard
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
         }
         .background(ProfileEditsPalette.canvas.ignoresSafeArea())
         .foregroundStyle(ProfileEditsPalette.ink).tint(ProfileEditsPalette.ink)
-        .navigationTitle(languageSettings.localized(english: "Account settings", traditionalChinese: "帳號設定"))
+        .navigationTitle(languageSettings.localized(english: "Profile", traditionalChinese: "個人檔案"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(ProfileEditsPalette.canvas, for: .navigationBar)
         .accessibilityIdentifier("main.account.compact")
+    }
+
+    private var compactIdentityAndShareCard: some View {
+        let savedCount = passportPlaces.count
+        let visitedCount = passportPlaces.filter { $0.status == .visited }.count
+        let shareSummary = LiveProfileShareSummary.text(places: passportPlaces, language: languageSettings.language)
+        let primaryName = viewModel.identityOwnerID == nil
+            ? languageSettings.localized(english: "Your Profile", traditionalChinese: "你的個人檔案")
+            : viewModel.profile.displayName
+        let trimmedEmail = viewModel.profile.email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let subtitle = (viewModel.identityOwnerID != nil && !trimmedEmail.isEmpty)
+            ? trimmedEmail
+            : languageSettings.localized(english: "Savvy place archive", traditionalChinese: "Savvy 個人地圖檔案")
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                ProfileAvatarView(
+                    avatarURLString: viewModel.profile.avatarUrl,
+                    localAvatarData: viewModel.localAvatarData,
+                    size: 56
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(primaryName)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(ProfileEditsPalette.ink)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(ProfileEditsPalette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button { editIdentity() } label: {
+                    if viewModel.isLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(ProfileEditsPalette.ink)
+                            .frame(width: 44, height: 36)
+                    } else {
+                        Label(
+                            languageSettings.localized(english: "Edit", traditionalChinese: "編輯"),
+                            systemImage: "pencil"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ProfileEditsPalette.ink)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(ProfileEditsPalette.surface, in: Capsule())
+                        .overlay(Capsule().stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
+                        .contentShape(Rectangle())
+                    }
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .disabled(PrivyAuthService.shared.isReviewerDemo)
+                .accessibilityIdentifier("profile.edit")
+            }
+
+            HStack(spacing: 8) {
+                compactCountPill(
+                    icon: "bookmark.fill",
+                    text: languageSettings.localized(
+                        english: "\(savedCount) Saved",
+                        traditionalChinese: "已收藏 \(savedCount)"
+                    )
+                )
+                compactCountPill(
+                    icon: "checkmark.circle.fill",
+                    text: languageSettings.localized(
+                        english: "\(visitedCount) Visited",
+                        traditionalChinese: "去過 \(visitedCount)"
+                    )
+                )
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("profile.identity.counts")
+
+            ShareLink(
+                item: shareSummary,
+                subject: Text(languageSettings.localized(english: "My Savvy Map", traditionalChinese: "我的 Savvy 地圖"))
+            ) {
+                Label(
+                    languageSettings.localized(english: "Share profile", traditionalChinese: "分享個人檔案"),
+                    systemImage: "square.and.arrow.up"
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(ProfileEditsPalette.ink, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: true)
+            .accessibilityIdentifier("live.passport.shareProfile")
+
+            Text(
+                languageSettings.localized(
+                    english: "Private notes are never included when sharing.",
+                    traditionalChinese: "分享時僅包含公開摘要，絕不包含私人筆記。"
+                )
+            )
+            .font(.caption2)
+            .foregroundStyle(ProfileEditsPalette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .compactProfileCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.identityCard")
+    }
+
+    private func compactCountPill(icon: String, text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(ProfileEditsPalette.ink)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(ProfileEditsPalette.ink)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(ProfileEditsPalette.surface, in: Capsule())
+        .overlay(Capsule().stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
+    }
+
+    private var compactProAndVaultCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            compactHeading(
+                languageSettings.localized(
+                    english: "Savvy Pro & Offline Vault",
+                    traditionalChinese: "Savvy Pro 與離線旅遊包"
+                )
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                if !passportPlaces.isEmpty {
+                    compactButton(
+                        icon: "sparkles",
+                        title: "Savvy Pro",
+                        detail: viewModel.profile.isPremium
+                            ? languageSettings.localized(
+                                english: "Unlimited saved places · Manage subscription",
+                                traditionalChinese: "Savvy Pro 無上限・管理訂閱"
+                            )
+                            : languageSettings.localized(
+                                english: "Free \(SAVEProAccessPolicy.freeSavedPlaceLimit) places · Upgrade for unlimited",
+                                traditionalChinese: "免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點・升級無限收藏"
+                            ),
+                        identifier: "profile.pro"
+                    ) {
+                        SaveHaptics.tap()
+                        showProPaywall = true
+                    }
+                    Divider().overlay(ProfileEditsPalette.hairline)
+                }
+
+                compactButton(
+                    icon: "arrow.clockwise.circle",
+                    title: languageSettings.localized(english: "Restore Purchases", traditionalChinese: "回復購買"),
+                    detail: restoreStatusMessage ?? languageSettings.localized(
+                        english: "Sync previous Savvy Pro subscriptions from Apple",
+                        traditionalChinese: "從 Apple 同步先前的 Savvy Pro 訂閱"
+                    ),
+                    identifier: "profile.restorePurchases",
+                    isBusy: isRestoringPurchases
+                ) {
+                    guard !isRestoringPurchases else { return }
+                    SaveHaptics.tap()
+                    Task { await restorePurchasesFromProfile() }
+                }
+                .disabled(isRestoringPurchases)
+            }
+
+            Divider().overlay(ProfileEditsPalette.hairline)
+
+            offlineTravelVaultSection
+        }
+        .compactProfileCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.proAndVaultCard")
+    }
+
+    private var compactPreferencesAndAccountCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            compactHeading(
+                languageSettings.localized(
+                    english: "Preferences & Account",
+                    traditionalChinese: "偏好與帳號"
+                )
+            )
+            compactButton(
+                icon: "globe",
+                title: languageSettings.localized(english: "Language", traditionalChinese: "語言設定"),
+                detail: languageSettings.preference.displayName(language: languageSettings.language),
+                identifier: "profile.language"
+            ) {
+                SaveHaptics.tap()
+                showLanguageSettings = true
+            }
+            Divider().overlay(ProfileEditsPalette.hairline)
+            compactButton(
+                icon: "arrow.right.square",
+                title: languageSettings.text(.signOut),
+                identifier: "profile.signOut",
+                destructive: true
+            ) {
+                SaveHaptics.tap()
+                Task { await viewModel.signOut() }
+            }
+            if !PrivyAuthService.shared.isReviewerDemo {
+                Divider().overlay(ProfileEditsPalette.hairline)
+                compactButton(
+                    icon: "trash",
+                    title: languageSettings.localized(english: "Delete Account", traditionalChinese: "刪除帳號"),
+                    detail: languageSettings.localized(
+                        english: "Permanently delete your account and saved data",
+                        traditionalChinese: "永久刪除帳號與已儲存資料"
+                    ),
+                    identifier: "profile.deleteAccount",
+                    destructive: true,
+                    isBusy: viewModel.isDeletingAccount
+                ) {
+                    SaveHaptics.tap()
+                    showDeleteAccountConfirmation = true
+                }.disabled(viewModel.isDeletingAccount)
+            }
+        }
+        .compactProfileCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.controlPocket")
     }
 
     private var offlineVaultCachedPlaces: [Place] {
@@ -393,7 +522,7 @@ struct ProfileView: View {
             }
     }
 
-    private var offlineTravelVaultCard: some View {
+    private var offlineTravelVaultSection: some View {
         let isVaultUnavailable = offlineVaultState == .unavailable
         let cachedPlaces = offlineVaultCachedPlaces
         let cities = offlineVaultCitySummaries
@@ -401,13 +530,13 @@ struct ProfileView: View {
         let savedCount = passportPlaces.count
         let quotaProgress = min(1.0, max(0.0, Double(savedCount) / Double(max(1, limit))))
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
                 Label(
-                    languageSettings.localized(english: "Offline Travel Vault", traditionalChinese: "離線旅遊包狀態"),
+                    languageSettings.localized(english: "Offline Travel Vault", traditionalChinese: "離線旅遊包"),
                     systemImage: "airplane.circle.fill"
                 )
-                .font(.subheadline.weight(.bold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(ProfileEditsPalette.ink)
                 Spacer(minLength: 8)
                 HStack(spacing: 4) {
@@ -481,8 +610,6 @@ struct ProfileView: View {
                 }
             }
 
-            Divider().overlay(ProfileEditsPalette.hairline)
-
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(languageSettings.localized(english: "Saved Place Quota", traditionalChinese: "收藏額度"))
@@ -515,13 +642,17 @@ struct ProfileView: View {
                     .frame(height: 5)
                 }
             }
+            .padding(.top, 2)
         }
-        .compactProfileCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.offlineVault")
     }
 
     private func refreshOfflineVaultSnapshot() {
+        if let previewPlaces = previewOfflineVaultPlaces {
+            offlineVaultState = .loaded(previewPlaces)
+            return
+        }
         let vault = PrivyAuthService.shared.isReviewerDemo
             ? ReviewDemoStorage.localVaultService
             : SaveLocalVaultService.shared
