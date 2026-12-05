@@ -1463,7 +1463,7 @@ struct SavvyOneLineOpeningView: View {
     @State private var animationStartDate: Date? = nil
     @State private var animationCompleted = false
 
-    static let drawDuration: TimeInterval = 1.8
+    static let drawDuration: TimeInterval = 2.9
 
     private struct StickerWaypoint: Identifiable {
         let id: String
