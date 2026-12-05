@@ -1524,6 +1524,167 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertEqual(vaultRecord?.sourceText, "必點肉桂捲、只收現金")
     }
 
+    func testLegacyMetadataNoteSplittingRecombiningPropertiesAndUniversalTaxiCopy() throws {
+        // 1. Exact Build 218 screenshot payload from 醇一拉麵 總店: pure legacy metadata -> empty personalNote.
+        let screenshotLegacyPayload = """
+        Source URL: https://www.instagram.com/p/DdIe-3-j9QU/?stkn=abc123
+        Venue name: 醇一拉麵 總店
+        Highlight
+        : 環境明亮乾淨又溫馨
+        Highlight: Recommended item: ☀️ 鴨鰹櫛醬油
+        """
+        let splitPureLegacy = LivePlaceNotePersistence.split(rawNote: screenshotLegacyPayload)
+        XCTAssertEqual(splitPureLegacy.personalNote, "")
+        XCTAssertEqual(LivePlaceNotePersistence.normalize(splitPureLegacy.personalNote), nil)
+        let preservedLegacy = try XCTUnwrap(splitPureLegacy.legacyMetadata)
+        XCTAssertTrue(preservedLegacy.contains("Source URL: https://www.instagram.com/p/DdIe-3-j9QU/?stkn=abc123"))
+        XCTAssertTrue(preservedLegacy.contains("Venue name: 醇一拉麵 總店"))
+        XCTAssertTrue(preservedLegacy.contains(": 環境明亮乾淨又溫馨"))
+        XCTAssertTrue(preservedLegacy.contains("Highlight: Recommended item: ☀️ 鴨鰹櫛醬油"))
+
+        // Recombining an edited personal note preserves legacy metadata and round-trips cleanly.
+        let editedCombined = try XCTUnwrap(LivePlaceNotePersistence.recombine(
+            personalNote: "  必點鴨鰹醬油拉麵，晚上排隊約15分鐘  ",
+            preservingLegacyMetadata: preservedLegacy
+        ))
+        let splitEdited = LivePlaceNotePersistence.split(rawNote: editedCombined)
+        XCTAssertEqual(splitEdited.personalNote, "必點鴨鰹醬油拉麵，晚上排隊約15分鐘")
+        XCTAssertEqual(splitEdited.legacyMetadata, preservedLegacy)
+
+        // Clearing the personal note still preserves legacy metadata (never destructive).
+        let clearedCombined = LivePlaceNotePersistence.recombine(
+            personalNote: "   \n ",
+            preservingLegacyMetadata: preservedLegacy
+        )
+        XCTAssertEqual(clearedCombined, preservedLegacy)
+        XCTAssertEqual(LivePlaceNotePersistence.split(rawNote: clearedCombined).personalNote, "")
+
+        // Pure user-written note stays 100% untouched with nil legacyMetadata.
+        let pureUserNote = "窗邊位置很棒\n只收現金\n記得先預約"
+        let splitUser = LivePlaceNotePersistence.split(rawNote: pureUserNote)
+        XCTAssertEqual(splitUser.personalNote, pureUserNote)
+        XCTAssertNil(splitUser.legacyMetadata)
+        XCTAssertEqual(
+            LivePlaceNotePersistence.recombine(personalNote: pureUserNote, preservingLegacyMetadata: nil),
+            pureUserNote
+        )
+        XCTAssertNil(LivePlaceNotePersistence.recombine(personalNote: "   ", preservingLegacyMetadata: nil))
+
+        // 2. 100-trial round-trip property across mixed user notes + legacy metadata blocks.
+        let userSamples = [
+            "",
+            "必點招牌乾拌麵",
+            "只收現金\n建議11:30前到",
+            "Ask for window seat — great pour-over",
+            "週末要訂位\n\n停車在旁邊地下室"
+        ]
+        let legacyBlocks: [String?] = [
+            nil,
+            screenshotLegacyPayload,
+            "Source: Threads\nPlace name: Simple Kaffa\nAddress: 台北市中正區忠孝東路二段27號\nCategory: cafe",
+            "Link: https://maps.app.goo.gl/xyz\nMap URL: https://maps.google.com/?q=1\nCoordinates: 25.04,121.55\nHighlights\n：湯頭清爽"
+        ]
+        for trial in 0..<100 {
+            let personal = userSamples[trial % userSamples.count]
+            let legacy = legacyBlocks[(trial / userSamples.count) % legacyBlocks.count]
+            let combined = LivePlaceNotePersistence.recombine(
+                personalNote: personal,
+                preservingLegacyMetadata: legacy
+            )
+            let roundTripped = LivePlaceNotePersistence.split(rawNote: combined)
+            XCTAssertEqual(
+                roundTripped.personalNote,
+                LivePlaceNotePersistence.normalize(personal) ?? "",
+                "Trial \(trial): personal note must round-trip cleanly"
+            )
+            XCTAssertEqual(
+                roundTripped.legacyMetadata,
+                LivePlaceNotePersistence.normalize(legacy),
+                "Trial \(trial): legacy metadata must be preserved across edits"
+            )
+        }
+
+        // 3. Source contracts: opaque white nav bar (no .toolbarBackground(.hidden)) & universal Taxi Card copy label.
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let detailSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlaceDetail.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(
+            detailSource.contains(".toolbarBackground(.hidden, for: .navigationBar)"),
+            "LivePlaceDetail must use an opaque white navigation bar so iOS 26 toolbar pills never overlap content"
+        )
+        XCTAssertTrue(
+            detailSource.contains(".toolbarBackground(.visible, for: .navigationBar)")
+                && detailSource.contains(".toolbarBackground(EditsPalette.canvas, for: .navigationBar)")
+        )
+        XCTAssertFalse(detailSource.contains("滴滴"))
+        XCTAssertFalse(detailSource.contains("Didi"))
+        XCTAssertTrue(detailSource.contains("copy(\"Copy address\", \"複製地址\")"))
+        XCTAssertTrue(detailSource.contains("copy(\"Copied\", \"已複製\")"))
+    }
+
+    func testPlaceDetailCleanPrivateNoteComponentProof() async throws {
+        let now = Date()
+        let legacyRawNote = """
+        Source URL: https://www.instagram.com/p/DdIe-3-j9QU/?stkn=fixture
+        Venue name: 醇一拉麵 總店
+        Highlight
+        : 環境明亮乾淨又溫馨
+        Highlight: Recommended item: ☀️ 鴨鰹櫛醬油
+        """
+        var place = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8219-000000000101")!,
+            name: "醇一拉麵 總店",
+            address: "台北市大安區市民大道四段123號",
+            latitude: 25.0445,
+            longitude: 121.5515,
+            googlePlaceId: nil,
+            category: .food,
+            status: .wantToGo,
+            rating: nil,
+            note: legacyRawNote,
+            sourceUrl: "https://www.instagram.com/p/DdIe-3-j9QU/",
+            sourcePlatform: .instagram,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: ["鴨鰹櫛醬油拉麵", "鹽味雞白湯"],
+            priceRange: "$$",
+            recommender: "@taipei_ramen",
+            googleRating: 4.5,
+            googlePriceLevel: 2,
+            openingHours: "每日 11:30 – 21:00",
+            createdAt: now
+        )
+        place.businessPhotoUrls = nil
+        let pin = try XCTUnwrap(LiveMapPlace.saved(place))
+        var saveNoteCalls = 0
+
+        try await recordComponent("place-detail-clean-private-note", fullBleed: true) {
+            LivePlaceDetail(
+                pin: pin,
+                isSaving: false,
+                saveError: nil,
+                ownerSubject: "component-fixture",
+                sessionGeneration: 0,
+                onSave: nil,
+                onOpenSaved: { XCTFail("Render must not open saved editor") },
+                onDirections: { XCTFail("Render must not open directions") },
+                onAddToOuting: nil,
+                canAddToOuting: false,
+                onClose: { XCTFail("Render must not close") },
+                onChangeVisitStatus: { _ in },
+                onSaveNote: { _ in
+                    saveNoteCalls += 1
+                }
+            )
+        }
+        XCTAssertEqual(saveNoteCalls, 0, "Opening and closing a legacy-metadata place without editing must not fire spurious saves")
+    }
+
     func testMapHeatZonesCleanComponentProof() async throws {
         let spots: [(String, String, Double, Double, PlaceCategory, PlaceStatus)] = [
             ("醇一拉麵 總店", "台北市大安區市民大道四段123號", 25.0445, 121.5515, .food, .wantToGo),
@@ -1644,7 +1805,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             // Yield to UIKit/SwiftUI so TextField and the lazy collection actually mount.
             let settleDelay: UInt64 = ["map-heat-zones", "map-heat-zones-clean", "map-pins-photos-without-tap"].contains(name)
                 ? 2_200_000_000
-                : (["place-detail", "place-detail-social-taxi-note", "friends-map", "saved-grid-and-tab-order"].contains(name) ? 800_000_000 : 150_000_000)
+                : (["place-detail", "place-detail-social-taxi-note", "place-detail-clean-private-note", "friends-map", "saved-grid-and-tab-order"].contains(name) ? 800_000_000 : 150_000_000)
             try await Task.sleep(nanoseconds: settleDelay)
             try await beforeCapture?()
             host.view.setNeedsLayout()
