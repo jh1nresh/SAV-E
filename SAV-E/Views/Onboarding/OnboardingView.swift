@@ -33,6 +33,139 @@ nonisolated enum OnboardingCutoutWordSwap {
     }
 }
 
+/// Personalization Step 1: where the user discovers places most often.
+enum OnboardingSocialSource: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case instagram
+    case threads
+    case xiaohongshu
+    case maps
+
+    var id: String { rawValue }
+
+    func chipLabel(language: AppLanguage) -> String {
+        switch self {
+        case .instagram: return "Instagram"
+        case .threads: return "Threads"
+        case .xiaohongshu: return "小紅書"
+        case .maps: return language.localized(english: "Maps", traditionalChinese: "地圖")
+        }
+    }
+
+    func shareCueShortLabel(language: AppLanguage) -> String {
+        switch self {
+        case .instagram: return "IG"
+        case .threads: return "Threads"
+        case .xiaohongshu: return "小紅書"
+        case .maps: return language.localized(english: "Maps", traditionalChinese: "地圖")
+        }
+    }
+
+    func step1Subtitle(language: AppLanguage) -> String {
+        switch self {
+        case .instagram:
+            return language.localized(
+                english: "Share any IG Reel or post to Savvy — keep the link right beside the spot.",
+                traditionalChinese: "看到心動的 IG 貼文或 Reels，一按分享存進 Savvy，原連結一起留著。"
+            )
+        case .threads:
+            return language.localized(
+                english: "Share any Threads pick to Savvy — no more great spots buried in screenshots.",
+                traditionalChinese: "刷到 Threads 網友口袋名單，一按分享存進 Savvy，不再埋沒在相簿裡。"
+            )
+        case .xiaohongshu:
+            return language.localized(
+                english: "Share any 小紅書 guide to Savvy — turn saved posts into real spots on your map.",
+                traditionalChinese: "看到小紅書探店筆記，一按分享存進 Savvy，把珍藏變成地圖上的真店。"
+            )
+        case .maps:
+            return language.localized(
+                english: "Bring scattered Maps pins into Savvy — paired with real stories and zero-ad notes.",
+                traditionalChinese: "把散落在地圖裡的星號收進 Savvy，配上真實口碑與無業配筆記。"
+            )
+        }
+    }
+
+    func step3Eyebrow(language: AppLanguage) -> String {
+        switch self {
+        case .instagram:
+            return language.localized(english: "YOUR INSTAGRAM STARTER WALL", traditionalChinese: "你的 IG 專屬初始相片牆")
+        case .threads:
+            return language.localized(english: "YOUR THREADS STARTER WALL", traditionalChinese: "你的 THREADS 專屬初始相片牆")
+        case .xiaohongshu:
+            return language.localized(english: "YOUR 小紅書 STARTER WALL", traditionalChinese: "你的小紅書專屬初始相片牆")
+        case .maps:
+            return language.localized(english: "YOUR MAPS STARTER WALL", traditionalChinese: "你的地圖專屬初始相片牆")
+        }
+    }
+
+    func sourceNoun(language: AppLanguage) -> String {
+        switch self {
+        case .instagram: return "IG"
+        case .threads: return "Threads"
+        case .xiaohongshu: return "小紅書"
+        case .maps: return language.localized(english: "Maps", traditionalChinese: "地圖")
+        }
+    }
+}
+
+/// Personalization Step 2: emotional pain-point resonance for saved-spot backlog.
+enum OnboardingBacklogTier: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case small
+    case medium
+    case large
+
+    var id: String { rawValue }
+
+    var pillLabel: String {
+        switch self {
+        case .small: return "< 20"
+        case .medium: return "20–100"
+        case .large: return "100+"
+        }
+    }
+
+    func step2Headline(language: AppLanguage) -> String {
+        switch self {
+        case .small:
+            return language.localized(
+                english: "Keep your next 20 spots off messy screenshots.",
+                traditionalChinese: "別讓這 20 間口袋名單埋在相簿裡。"
+            )
+        case .medium:
+            return language.localized(
+                english: "Rescue 60+ spots before they get forgotten.",
+                traditionalChinese: "把這 60+ 間差點被遺忘的好店救回地圖。"
+            )
+        case .large:
+            return language.localized(
+                english: "Turn 100+ buried saves into a weekend map.",
+                traditionalChinese: "讓 100+ 則埋沒的珍藏，變成這週末的地圖。"
+            )
+        }
+    }
+
+    func step3Subtitle(source: OnboardingSocialSource, language: AppLanguage) -> String {
+        let noun = source.sourceNoun(language: language)
+        switch self {
+        case .small:
+            return language.localized(
+                english: "Rescued from screenshots — ready to keep your next 20 \(noun) saves organized.",
+                traditionalChinese: "已收錄無業配真店，隨時接住你接下來的 20 間 \(noun) 口袋名單。"
+            )
+        case .medium:
+            return language.localized(
+                english: "Rescued from screenshots — ready to bring in your 60+ \(noun) saves.",
+                traditionalChinese: "已收錄無業配真店，隨時把你 60+ 則 \(noun) 珍藏一鍵匯入。"
+            )
+        case .large:
+            return language.localized(
+                english: "Rescued from screenshots — ready to turn your 100+ \(noun) saves into a weekend map.",
+                traditionalChinese: "已收錄無業配真店，準備把你 100+ 則 \(noun) 珍藏變成這週末的地圖。"
+            )
+        }
+    }
+}
+
 /// Interactive Taipei starter places shown on Onboarding Step 3 so users
 /// experience a tactile first-save moment before sign-in.
 struct OnboardingStarterSpot: Identifiable, Equatable, Sendable {
@@ -112,6 +245,8 @@ struct OnboardingView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     @State private var step: OnboardingStep
+    @State private var selectedSource: OnboardingSocialSource = .instagram
+    @State private var selectedBacklog: OnboardingBacklogTier = .medium
     @State private var selectedStarterIDs: [String] = OnboardingStarterSpot.defaultSelectedIDs
     @State private var wordSwapIndex = 0
     @State private var showsLanguage = false
@@ -148,9 +283,12 @@ struct OnboardingView: View {
         GeometryReader { proxy in
             let compact = proxy.size.height < 710
             let topInset = proxy.safeAreaInsets.top
+            let heroFraction: CGFloat = step == .candidate
+                ? (compact ? 0.40 : 0.43)
+                : (compact ? 0.45 : 0.49)
             let heroHeight: CGFloat = dynamicType.isAccessibilitySize
                 ? 196
-                : min(max(proxy.size.height * (compact ? 0.45 : 0.49), 290), 430)
+                : min(max(proxy.size.height * heroFraction, 270), 430)
 
             ZStack(alignment: .top) {
                 SaveBrandUI.canvas.ignoresSafeArea()
@@ -218,15 +356,6 @@ struct OnboardingView: View {
         .sheet(isPresented: $showsLanguage) { languageSheet }
         .sheet(isPresented: $showsInput) { inputSheet }
         .sheet(isPresented: $showsRejection) { rejectionSheet }
-    }
-
-    private var showsProPreviewCard: Bool {
-        Self.shouldShowProPreview(
-            step: step,
-            showsProPreviewOption: showsProPreviewOption,
-            isReplay: isReplay,
-            hasPaywallHandler: onRequestPaywall != nil
-        )
     }
 
     private var coralAccent: Color {
@@ -572,16 +701,17 @@ struct OnboardingView: View {
     }
 
     private var floatingSocialClueOverlay: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            // Day-0 Share Extension habit cue: IG / Threads / XHS -> Share -> Savvy
+        VStack(alignment: .leading, spacing: 10) {
+            // Dynamic Day-0 Share Extension habit cue driven by selected social source
             HStack(spacing: 5) {
-                Text(text("IG · Threads · XHS", "IG・Threads・小紅書"))
+                Text(selectedSource.shareCueShortLabel(language: language))
                     .font(.system(.caption2, design: .rounded, weight: .bold))
                     .foregroundStyle(SaveBrandUI.ink)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(SaveBrandUI.soft.opacity(0.94), in: Capsule())
+                    .background(SaveBrandUI.soft.opacity(0.96), in: Capsule())
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 Image(systemName: "arrow.right")
                     .font(.system(size: 9, weight: .bold))
@@ -615,13 +745,19 @@ struct OnboardingView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
 
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+
+                Text(text("EXAMPLE", "示範素材"))
+                    .font(.system(.caption2, design: .rounded, weight: .semibold))
+                    .foregroundStyle(SaveBrandUI.muted.opacity(0.85))
+                    .lineLimit(1)
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82), value: selectedSource)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(
                 text(
-                    "Share from Instagram, Threads, or Xiaohongshu to Savvy",
-                    "從 IG、Threads 或小紅書按分享就能存進 Savvy"
+                    "Share from \(selectedSource.chipLabel(language: .english)) to Savvy",
+                    "從 \(selectedSource.chipLabel(language: .traditionalChinese)) 按分享就能存進 Savvy"
                 )
             )
             .accessibilityIdentifier("onboarding.shareCue")
@@ -636,23 +772,46 @@ struct OnboardingView: View {
             .foregroundStyle(SaveBrandUI.ink)
             .fixedSize(horizontal: false, vertical: true)
 
+            // 1-row personalized source selector
             HStack(spacing: 6) {
-                Image(systemName: "link")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(SaveBrandUI.brand)
-                    .accessibilityHidden(true)
-                Text("@hidden.moon.cafe")
-                    .font(.system(.caption, design: .rounded, weight: .medium))
-                    .foregroundStyle(SaveBrandUI.muted)
-                Spacer(minLength: 4)
-                Text(text("EXAMPLE", "示範素材"))
-                    .font(.system(.caption2, design: .rounded, weight: .semibold))
-                    .foregroundStyle(SaveBrandUI.muted.opacity(0.85))
+                ForEach(OnboardingSocialSource.allCases) { source in
+                    let isSelected = selectedSource == source
+                    Button {
+                        SaveHaptics.select()
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80)) {
+                            selectedSource = source
+                        }
+                    } label: {
+                        Text(source.chipLabel(language: language))
+                            .font(.system(.caption2, design: .rounded, weight: isSelected ? .bold : .semibold))
+                            .foregroundStyle(isSelected ? SaveBrandUI.actionInk : SaveBrandUI.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 36)
+                            .frame(maxWidth: .infinity)
+                            .background(
+                                isSelected
+                                    ? SaveBrandUI.brand
+                                    : SaveBrandUI.surface.opacity(colorScheme == .dark ? 0.35 : 0.72),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    isSelected ? Color.clear : SaveBrandUI.ink.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                                    lineWidth: 0.8
+                                )
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("onboarding.source.\(source.rawValue)")
+                }
             }
-            .accessibilityLabel(text("Example source: @hidden.moon.cafe", "範例來源：@hidden.moon.cafe"))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
@@ -811,9 +970,13 @@ struct OnboardingView: View {
 
     private func editorialCopyBlock(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: compact ? SaveSpace.xs : 10) {
-            wordSwapEyebrow
+            if step == .candidate {
+                backlogSelectorBlock
+            } else {
+                wordSwapEyebrow
+            }
 
-            Text(step.title(language: language))
+            Text(resolvedStepHeadline)
                 .font(
                     compact
                         ? .system(.title2, design: .rounded, weight: .black)
@@ -822,18 +985,95 @@ struct OnboardingView: View {
                 .foregroundStyle(SaveBrandUI.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(1)
+                .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: selectedBacklog)
+                .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: selectedStarterIDs.count)
                 .accessibilityIdentifier("onboarding.title")
 
-            Text(step.subtitle(language: language))
+            Text(resolvedStepSubtitle)
                 .font(.system(.subheadline, design: .rounded))
                 .foregroundStyle(SaveBrandUI.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(2)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selectedSource)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selectedBacklog)
+        }
+    }
 
-            if showsProPreviewCard {
-                proPreviewInlineLink
-                    .padding(.top, SaveSpace.tight)
+    private var backlogSelectorBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(
+                text(
+                    "How many saved spots are buried in your phone?",
+                    "你手機裡積了多少「以後要去」的截圖或珍藏？"
+                )
+            )
+            .font(.system(.caption, design: .rounded, weight: .bold))
+            .foregroundStyle(SaveBrandUI.muted)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                ForEach(OnboardingBacklogTier.allCases) { tier in
+                    let isSelected = selectedBacklog == tier
+                    Button {
+                        SaveHaptics.select()
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80)) {
+                            selectedBacklog = tier
+                        }
+                    } label: {
+                        Text(tier.pillLabel)
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(isSelected ? SaveBrandUI.actionInk : SaveBrandUI.ink)
+                            .frame(maxWidth: .infinity, minHeight: SaveLayout.minTap)
+                            .background(
+                                isSelected ? SaveBrandUI.brand : SaveBrandUI.surface,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    isSelected
+                                        ? Color.clear
+                                        : SaveBrandUI.ink.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                                    lineWidth: 1
+                                )
+                            )
+                            .shadow(
+                                color: isSelected
+                                    ? SaveBrandUI.brand.opacity(colorScheme == .dark ? 0.28 : 0.18)
+                                    : Color.black.opacity(colorScheme == .dark ? 0.16 : 0.04),
+                                radius: 8,
+                                y: 3
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("onboarding.backlog.\(tier.rawValue)")
+                }
             }
+        }
+        .padding(.bottom, 2)
+    }
+
+    private var resolvedStepHeadline: String {
+        switch step {
+        case .clue:
+            return step.title(language: language)
+        case .candidate:
+            return selectedBacklog.step2Headline(language: language)
+        case .mapStamp:
+            return Self.step3Headline(savedCount: selectedStarterIDs.count, language: language)
+        }
+    }
+
+    private var resolvedStepSubtitle: String {
+        switch step {
+        case .clue:
+            return selectedSource.step1Subtitle(language: language)
+        case .candidate:
+            return step.subtitle(language: language)
+        case .mapStamp:
+            return selectedBacklog.step3Subtitle(source: selectedSource, language: language)
         }
     }
 
@@ -862,7 +1102,7 @@ struct OnboardingView: View {
                     .tracking(language == .english ? 0.8 : 1.2)
                     .foregroundStyle(emeraldInk)
             } else {
-                Text(text("YOUR PRIVATE GALLERY", "你的私人相片牆與地圖"))
+                Text(selectedSource.step3Eyebrow(language: language))
                     .tracking(language == .english ? 0.8 : 1.2)
                     .foregroundStyle(coralAccent)
             }
@@ -871,45 +1111,6 @@ struct OnboardingView: View {
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84), value: wordSwapIndex)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("onboarding.wordSwap")
-    }
-
-    private var proPreviewInlineLink: some View {
-        let freeLimit = SAVEProAccessPolicy.freeSavedPlaceLimit
-        let labelText = text(
-            "Free: \(freeLimit) places · Preview Savvy Pro",
-            "免費版：\(freeLimit) 個地點・看看 Savvy Pro"
-        )
-        return Button {
-            SaveHaptics.tap()
-            onRequestPaywall?()
-        } label: {
-            HStack(spacing: 8) {
-                Text("PRO")
-                    .font(.system(.caption2, design: .rounded, weight: .black))
-                    .tracking(0.6)
-                    .foregroundStyle(SaveBrandUI.actionInk)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(SaveBrandUI.brand, in: Capsule())
-                    .accessibilityHidden(true)
-
-                Text(labelText)
-                    .font(.system(.footnote, design: .rounded, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(SaveBrandUI.brand)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(SaveBrandUI.brand.opacity(0.75))
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: SaveLayout.minTap, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .savvyPressFeedback()
-        .accessibilityLabel(labelText)
-        .accessibilityIdentifier("onboarding.viewPro")
     }
 
     // MARK: - Bottom Action Dock
@@ -982,12 +1183,6 @@ struct OnboardingView: View {
                 showsInput = true
             }
             .accessibilityIdentifier("onboarding.ownClue")
-        } else if step == .mapStamp {
-            Button(text("Replay", "再看一次")) {
-                SaveHaptics.select()
-                move(to: .clue)
-            }
-            .accessibilityIdentifier("onboarding.restart")
         }
 
         Button(skipActionTitle) {
@@ -1354,6 +1549,19 @@ struct OnboardingView: View {
         }
     }
 
+    static func step3Headline(savedCount: Int, language: AppLanguage) -> String {
+        guard savedCount > 0 else {
+            return language.localized(
+                english: "Your first wall is ready.",
+                traditionalChinese: "你的第一座相片牆好了。"
+            )
+        }
+        return language.localized(
+            english: "\(savedCount) ad-free \(savedCount == 1 ? "spot" : "spots") ready.",
+            traditionalChinese: "\(savedCount) 間無業配真店已就位。"
+        )
+    }
+
     static func shouldShowProPreview(
         step: OnboardingStep,
         showsProPreviewOption: Bool,
@@ -1449,7 +1657,7 @@ enum OnboardingStep: Int, CaseIterable, Equatable, Sendable {
         case .clue:
             return language.localized(english: "Try this example", traditionalChinese: "用這個範例試試")
         case .candidate:
-            return language.localized(english: "Confirm the example", traditionalChinese: "確認範例地點")
+            return language.localized(english: "Confirm & build my wall", traditionalChinese: "確認並生成我的地圖牆")
         case .mapStamp:
             if isReplay {
                 return language.localized(english: "Back to Passport", traditionalChinese: "返回護照")
