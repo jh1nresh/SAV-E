@@ -709,7 +709,6 @@ struct SavvyMoseyHomeView: View {
         }
         .background(EditsPalette.canvas)
         .foregroundStyle(EditsPalette.ink)
-        .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.mosey")
         .sheet(isPresented: showCheckInSheetBinding) {

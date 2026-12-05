@@ -53,6 +53,10 @@ struct LivePlanningMapRoot: View {
     @State private var settingsEarExpanded = false
     @State private var themeSwitcherPresented = false
     @AppStorage("savvy.appearanceMode") private var appearanceModeRaw = "light"
+
+    private var resolvedColorScheme: ColorScheme {
+        appearanceModeRaw == "dark" ? .dark : .light
+    }
     @State private var unifiedSearchQuery = ""
     @State private var unifiedAIState: LiveUnifiedSearchAIState = .idle
     @State private var unifiedAITask: Task<Void, Never>? = nil
@@ -399,8 +403,8 @@ struct LivePlanningMapRoot: View {
             .foregroundStyle(EditsPalette.ink)
         }
         .statusBarHidden(destination != .passport)
-        .preferredColorScheme(appearanceModeRaw == "dark" ? .dark : .light)
-        .environment(\.colorScheme, appearanceModeRaw == "dark" ? .dark : .light)
+        .preferredColorScheme(resolvedColorScheme)
+        .environment(\.colorScheme, resolvedColorScheme)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if destination != .passport {
                 dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -524,7 +528,7 @@ struct LivePlanningMapRoot: View {
             guard !Task.isCancelled, shouldRefreshOuting, sessionIsCurrent else { return }
             if outing.snapshotRevision == previousSnapshot { plan.cancel(); selectedStops = [] }
         }
-        .preferredColorScheme(.light)
+        .preferredColorScheme(resolvedColorScheme)
         .tint(DateTheme.blue)
         .sheet(isPresented: $searchPresented, onDismiss: finishSearchSelection) {
             LiveMapSearch(model: mapSearch, region: searchRegion, detent: $searchDetent) { pin in
@@ -573,7 +577,7 @@ struct LivePlanningMapRoot: View {
                 },
                 onClose: { assistantPresented = false }
             )
-            .preferredColorScheme(.light)
+            .preferredColorScheme(resolvedColorScheme)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .modifier(LivePlaceSheetMaterial())
@@ -694,7 +698,7 @@ struct LivePlanningMapRoot: View {
                 }
             }
         }
-        .preferredColorScheme(.light)
+        .preferredColorScheme(resolvedColorScheme)
         .tint(DateTheme.blue)
         .foregroundStyle(DateTheme.ink)
     }
