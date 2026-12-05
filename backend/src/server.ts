@@ -57,6 +57,7 @@ import {
 import {
   createPlacePhotoProxyRateLimiter,
   createPlacePhotoResolveRateLimiter,
+  executePlaceMediaProxy,
   executePlacePhotoProxy,
   executePlacePhotoResolve,
   PLACE_PHOTO_RESOLVE_MAX_BODY_BYTES,
@@ -965,6 +966,9 @@ createServer(async (request, response) => {
     if (isV0 && resource === "places" && id === "photo" && segments.length === 2) {
       return await handlePlacePhotoProxy(request, response, url, userId);
     }
+    if (isV0 && resource === "places" && id === "media" && segments.length === 2) {
+      return await handlePlaceMediaProxy(request, response, url, userId);
+    }
     if (isV0 && resource === "recommendation-analysis-receipts") {
       return await handleRecommendationAnalysisReceipts(request, response, userId);
     }
@@ -1188,6 +1192,7 @@ async function handlePlaceResolve(request: IncomingMessage, response: ServerResp
 
 const placePhotoResolveRateLimiter = createPlacePhotoResolveRateLimiter();
 const placePhotoProxyRateLimiter = createPlacePhotoProxyRateLimiter();
+const placeMediaProxyRateLimiter = createPlacePhotoProxyRateLimiter();
 const placePhotoResolveCache = new PlacePhotoResolveCache();
 
 async function handlePlacePhotoResolve(
@@ -1227,6 +1232,36 @@ async function handlePlacePhotoProxy(
     response.writeHead(200, {
       "Content-Type": result.contentType,
       "Cache-Control": "private, max-age=3600",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Length": String(result.bytes.byteLength),
+    });
+    response.end(result.bytes);
+    return;
+  }
+  if (result.statusCode === 429) {
+    response.setHeader("Retry-After", String(result.retryAfterSeconds));
+  }
+  response.setHeader("Cache-Control", "private, no-store");
+  return sendJson(response, result.body, result.statusCode);
+}
+
+async function handlePlaceMediaProxy(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  userId: string,
+): Promise<void> {
+  if (request.method !== "GET") {
+    return sendJson(response, { error: "Method not allowed" }, 405);
+  }
+  const result = await executePlaceMediaProxy(url, {
+    publicOrigin: resolvePublicApiOrigin(request.headers),
+    consumeQuota: () => placeMediaProxyRateLimiter.consume(userId),
+  });
+  if (result.statusCode === 200) {
+    response.writeHead(200, {
+      "Content-Type": result.contentType,
+      "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
       "X-Content-Type-Options": "nosniff",
       "Content-Length": String(result.bytes.byteLength),
     });

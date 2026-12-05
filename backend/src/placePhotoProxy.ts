@@ -72,6 +72,9 @@ export type PlacePhotoResolveResult =
 
 export const PLACE_PHOTO_RESOLVE_MAX_BODY_BYTES = 16 * 1_024;
 export const PLACE_PHOTO_PROXY_MAX_BYTES = 4 * 1_024 * 1_024;
+export const PLACE_MEDIA_PROXY_MAX_BYTES = 8 * 1_024 * 1_024;
+export const PLACE_MEDIA_PROXY_TIMEOUT_MS = 10_000;
+export const PLACE_MEDIA_PROXY_MAX_REDIRECTS = 2;
 export const PLACE_PHOTO_TIMEOUT_MS = 8_000;
 export const PLACE_PHOTO_DEFAULT_MAX_WIDTH = 800;
 export const PLACE_PHOTO_MIN_WIDTH = 200;
@@ -94,6 +97,16 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/avif",
   "image/gif",
 ]);
+const ALLOWED_MEDIA_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/heic",
+]);
+const MEDIA_PROXY_ACCEPT_HEADER = "image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8";
 
 export class PlacePhotoInputError extends Error {
   constructor(message: string) {
@@ -342,7 +355,11 @@ function containsPlacesPhotoProxyPath(pathname: string): boolean {
     }
   }
   for (let i = 0; i <= segments.length - 3; i += 1) {
-    if (segments[i] === "v0" && segments[i + 1] === "places" && segments[i + 2] === "photo") {
+    if (
+      segments[i] === "v0"
+      && segments[i + 1] === "places"
+      && (segments[i + 2] === "photo" || segments[i + 2] === "media")
+    ) {
       return true;
     }
   }
@@ -2046,4 +2063,407 @@ export async function executePlacePhotoProxy(
   }
 
   return { statusCode: 502, body: { error: "Too many photo redirects" } };
+}
+
+export type MediaProxyUrlValidationResult =
+  | { ok: true; href: string; host: string }
+  | { ok: false; statusCode: 400 | 403; error: string };
+
+export function validateMediaProxyTargetUrl(
+  raw: unknown,
+  publicOrigin?: string,
+): MediaProxyUrlValidationResult {
+  if (typeof raw !== "string") {
+    return { ok: false, statusCode: 400, error: "Missing media url" };
+  }
+  if (/[\u0000-\u001f\u007f]/u.test(raw)) {
+    return { ok: false, statusCode: 400, error: "Invalid media url" };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2_048) {
+    return { ok: false, statusCode: 400, error: "Invalid media url" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, statusCode: 400, error: "Invalid media url" };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, statusCode: 400, error: "Media url must use https" };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, statusCode: 400, error: "Media url must not contain credentials" };
+  }
+  if (parsed.port) {
+    return { ok: false, statusCode: 400, error: "Media url must use default HTTPS port 443" };
+  }
+  const host = normalizeHostname(parsed);
+  if (
+    !host
+    || host === "localhost"
+    || host.startsWith(".")
+    || host.includes("..")
+    || host.includes(":")
+    || isIP(host) !== 0
+    || !host.includes(".")
+    || PRIVATE_HOSTNAME_SUFFIX_PATTERN.test(host)
+    || !isSafePublicHTTPURLByHostname(parsed)
+  ) {
+    return { ok: false, statusCode: 403, error: "Media host not allowed" };
+  }
+  if (containsPlacesPhotoProxyPath(parsed.pathname)) {
+    return { ok: false, statusCode: 403, error: "Proxy loop target not allowed" };
+  }
+  if (publicOrigin) {
+    try {
+      const originUrl = new URL(publicOrigin);
+      if (normalizeHostname(originUrl) === host && parsed.pathname.toLowerCase().startsWith("/v0/places/")) {
+        return { ok: false, statusCode: 403, error: "Proxy loop target not allowed" };
+      }
+    } catch {
+      // Ignore malformed origin override.
+    }
+  }
+  return { ok: true, href: parsed.href, host };
+}
+
+type MediaHopOutcome =
+  | { kind: "image"; contentType: string; bytes: Buffer }
+  | { kind: "redirect"; location: string | null }
+  | { kind: "error"; statusCode: 404 | 413 | 415 | 502; error: string };
+
+function normalizeAllowedMediaImageMime(rawHeader: string | string[] | null | undefined): string | null {
+  const joined = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+  const mime = (joined ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return ALLOWED_MEDIA_IMAGE_MIME_TYPES.has(mime) ? mime : null;
+}
+
+function fetchPinnedMediaHop(
+  urlHref: string,
+  pinned: ResolvedPublicAddress,
+  timeoutMs: number,
+  maxBytes: number,
+  requestImpl: PinnedHttpsRequestFn = httpsRequest,
+): Promise<MediaHopOutcome> {
+  const parsed = new URL(urlHref);
+  return new Promise<MediaHopOutcome>((resolve) => {
+    let settled = false;
+    let req: ClientRequest | undefined;
+    let activeRes: IncomingMessage | undefined;
+
+    const finish = (outcome: MediaHopOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadlineTimer);
+      resolve(outcome);
+    };
+
+    const deadlineTimer = setTimeout(() => {
+      activeRes?.destroy();
+      req?.destroy();
+      finish({ kind: "error", statusCode: 502, error: "Upstream media timed out" });
+    }, timeoutMs);
+
+    const pinnedLookup: NonNullable<HttpsRequestOptions["lookup"]> = (
+      _hostname,
+      lookupOptions,
+      callback,
+    ) => {
+      if (typeof lookupOptions === "function") {
+        (lookupOptions as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+          null,
+          pinned.address,
+          pinned.family,
+        );
+        return;
+      }
+      if (lookupOptions && typeof lookupOptions === "object" && lookupOptions.all) {
+        (callback as (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void)(
+          null,
+          [{ address: pinned.address, family: pinned.family }],
+        );
+        return;
+      }
+      (callback as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+        null,
+        pinned.address,
+        pinned.family,
+      );
+    };
+
+    const reqOptions: HttpsRequestOptions = {
+      protocol: "https:",
+      hostname: pinned.host,
+      port: 443,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: "GET",
+      headers: {
+        Host: pinned.host,
+        Accept: MEDIA_PROXY_ACCEPT_HEADER,
+        "User-Agent": WIKIMEDIA_USER_AGENT,
+      },
+      servername: pinned.host,
+      lookup: pinnedLookup,
+      agent: false,
+      timeout: timeoutMs,
+    };
+
+    try {
+      req = requestImpl(reqOptions, (res) => {
+        activeRes = res;
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          const rawLocation = res.headers.location;
+          const location = Array.isArray(rawLocation) ? (rawLocation[0] ?? null) : (rawLocation ?? null);
+          res.destroy();
+          finish({ kind: "redirect", location });
+          return;
+        }
+        if (status === 404) {
+          res.destroy();
+          finish({ kind: "error", statusCode: 404, error: "Media not found" });
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.destroy();
+          finish({ kind: "error", statusCode: 502, error: "Upstream media unavailable" });
+          return;
+        }
+
+        const contentType = normalizeAllowedMediaImageMime(res.headers["content-type"]);
+        if (!contentType) {
+          res.destroy();
+          finish({ kind: "error", statusCode: 415, error: "Upstream response is not a supported image type" });
+          return;
+        }
+
+        const rawLength = Array.isArray(res.headers["content-length"])
+          ? res.headers["content-length"][0]
+          : res.headers["content-length"];
+        const declaredLength = Number(rawLength ?? 0);
+        if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+          res.destroy();
+          finish({ kind: "error", statusCode: 413, error: "Upstream media exceeded size limit" });
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer | string) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+          total += buf.byteLength;
+          if (total > maxBytes) {
+            res.destroy();
+            finish({ kind: "error", statusCode: 413, error: "Upstream media exceeded size limit" });
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on("end", () => {
+          if (total === 0) {
+            finish({ kind: "error", statusCode: 502, error: "Upstream media was empty" });
+            return;
+          }
+          finish({ kind: "image", contentType, bytes: Buffer.concat(chunks, total) });
+        });
+        res.on("close", () => {
+          if (!settled) {
+            finish({ kind: "error", statusCode: 502, error: "Upstream media stream interrupted" });
+          }
+        });
+        res.on("error", () => {
+          finish({ kind: "error", statusCode: 502, error: "Upstream media fetch failed" });
+        });
+      });
+    } catch {
+      finish({ kind: "error", statusCode: 502, error: "Upstream media fetch failed" });
+      return;
+    }
+
+    req.on("timeout", () => {
+      activeRes?.destroy();
+      req?.destroy();
+      finish({ kind: "error", statusCode: 502, error: "Upstream media timed out" });
+    });
+    req.on("error", () => {
+      finish({ kind: "error", statusCode: 502, error: "Upstream media fetch failed" });
+    });
+    req.end();
+  });
+}
+
+async function fetchMockMediaHop(
+  urlHref: string,
+  timeoutMs: number,
+  maxBytes: number,
+  fetchImpl: typeof fetch,
+): Promise<MediaHopOutcome> {
+  let upstream: Response;
+  try {
+    upstream = await fetchImpl(urlHref, {
+      method: "GET",
+      headers: {
+        Accept: MEDIA_PROXY_ACCEPT_HEADER,
+        "User-Agent": WIKIMEDIA_USER_AGENT,
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return { kind: "error", statusCode: 502, error: "Upstream media fetch failed" };
+  }
+
+  if (upstream.status >= 300 && upstream.status < 400) {
+    const location = upstream.headers.get("location");
+    await upstream.body?.cancel().catch(() => {});
+    return { kind: "redirect", location };
+  }
+  if (upstream.status === 404) {
+    await upstream.body?.cancel().catch(() => {});
+    return { kind: "error", statusCode: 404, error: "Media not found" };
+  }
+  if (!upstream.ok) {
+    await upstream.body?.cancel().catch(() => {});
+    return { kind: "error", statusCode: 502, error: "Upstream media unavailable" };
+  }
+
+  const contentType = normalizeAllowedMediaImageMime(upstream.headers.get("content-type"));
+  if (!contentType) {
+    await upstream.body?.cancel().catch(() => {});
+    return { kind: "error", statusCode: 415, error: "Upstream response is not a supported image type" };
+  }
+
+  const declaredLength = Number(upstream.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await upstream.body?.cancel().catch(() => {});
+    return { kind: "error", statusCode: 413, error: "Upstream media exceeded size limit" };
+  }
+
+  if (!upstream.body) {
+    return { kind: "error", statusCode: 502, error: "Upstream media was empty" };
+  }
+  const reader = upstream.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { kind: "error", statusCode: 413, error: "Upstream media exceeded size limit" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { kind: "error", statusCode: 502, error: "Upstream media fetch failed" };
+  } finally {
+    reader.releaseLock();
+  }
+  if (total === 0) {
+    return { kind: "error", statusCode: 502, error: "Upstream media was empty" };
+  }
+  return { kind: "image", contentType, bytes: Buffer.concat(chunks, total) };
+}
+
+export type ProxyPlaceMediaResult =
+  | { statusCode: 200; contentType: string; bytes: Buffer }
+  | { statusCode: 400 | 403 | 404 | 413 | 415 | 502; body: { error: string } }
+  | { statusCode: 429; body: { error: string; retry_after_seconds: number }; retryAfterSeconds: number };
+
+export async function executePlaceMediaProxy(
+  requestUrl: URL,
+  options: {
+    publicOrigin?: string;
+    fetchImpl?: typeof fetch;
+    lookupImpl?: HostLookupFn;
+    httpsRequestImpl?: PinnedHttpsRequestFn;
+    timeoutMs?: number;
+    maxBytes?: number;
+    consumeQuota?: () => RelatedPlaceSourcesQuotaResult;
+  } = {},
+): Promise<ProxyPlaceMediaResult> {
+  const initialTarget = validateMediaProxyTargetUrl(
+    requestUrl.searchParams.get("url"),
+    options.publicOrigin,
+  );
+  if (!initialTarget.ok) {
+    return { statusCode: initialTarget.statusCode, body: { error: initialTarget.error } };
+  }
+
+  if (options.consumeQuota) {
+    const quota = options.consumeQuota();
+    if (!quota.allowed) {
+      return {
+        statusCode: 429,
+        retryAfterSeconds: quota.retryAfterSeconds,
+        body: {
+          error: "Too many media proxy requests; please try again shortly",
+          retry_after_seconds: quota.retryAfterSeconds,
+        },
+      };
+    }
+  }
+
+  const timeoutMs = options.timeoutMs ?? PLACE_MEDIA_PROXY_TIMEOUT_MS;
+  const maxBytes = options.maxBytes ?? PLACE_MEDIA_PROXY_MAX_BYTES;
+  const deadlineMs = Date.now() + timeoutMs;
+  const dnsOptions = {
+    lookupImpl: options.lookupImpl,
+    hasCustomFetch: options.fetchImpl !== undefined && options.httpsRequestImpl === undefined,
+  };
+
+  let currentHref = initialTarget.href;
+
+  for (let hop = 0; hop <= PLACE_MEDIA_PROXY_MAX_REDIRECTS; hop += 1) {
+    const pinned = await resolveSafePublicAddress(currentHref, dnsOptions);
+    if (!pinned || isIP(pinned.host) !== 0) {
+      return { statusCode: 403, body: { error: "Media destination resolves to a disallowed IP address" } };
+    }
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs < 200) {
+      return { statusCode: 502, body: { error: "Upstream media timed out" } };
+    }
+
+    const outcome = options.httpsRequestImpl || !options.fetchImpl
+      ? await fetchPinnedMediaHop(
+          currentHref,
+          pinned,
+          remainingMs,
+          maxBytes,
+          options.httpsRequestImpl ?? httpsRequest,
+        )
+      : await fetchMockMediaHop(currentHref, remainingMs, maxBytes, options.fetchImpl);
+
+    if (outcome.kind === "image") {
+      return { statusCode: 200, contentType: outcome.contentType, bytes: outcome.bytes };
+    }
+    if (outcome.kind === "error") {
+      return { statusCode: outcome.statusCode, body: { error: outcome.error } };
+    }
+
+    if (hop === PLACE_MEDIA_PROXY_MAX_REDIRECTS) {
+      return { statusCode: 502, body: { error: "Too many media redirects" } };
+    }
+    if (!outcome.location) {
+      return { statusCode: 502, body: { error: "Media redirect missing location" } };
+    }
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(outcome.location, currentHref);
+    } catch {
+      return { statusCode: 502, body: { error: "Media redirect invalid" } };
+    }
+    const validatedNext = validateMediaProxyTargetUrl(nextUrl.href, options.publicOrigin);
+    if (!validatedNext.ok) {
+      return { statusCode: 403, body: { error: validatedNext.error } };
+    }
+    currentHref = validatedNext.href;
+  }
+
+  return { statusCode: 502, body: { error: "Too many media redirects" } };
 }

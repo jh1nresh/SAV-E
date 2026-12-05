@@ -7,6 +7,7 @@ import {
   clampPhotoMaxWidth,
   createPlacePhotoProxyRateLimiter,
   createPlacePhotoResolveRateLimiter,
+  executePlaceMediaProxy,
   executePlacePhotoProxy,
   executePlacePhotoResolve,
   extractOpenGraphImageCandidates,
@@ -14,10 +15,12 @@ import {
   isValidGooglePhotoRef,
   normalizeMapSafePublicHttpsUrl,
   normalizeWikimediaThumbnailUrl,
+  PLACE_MEDIA_PROXY_MAX_BYTES,
   PLACE_PHOTO_MAX_WIDTH,
   PLACE_PHOTO_MIN_WIDTH,
   PlacePhotoResolveCache,
   resolvePublicApiOrigin,
+  validateMediaProxyTargetUrl,
 } from "./placePhotoProxy.js";
 
 function mulberry32(seed: number): () => number {
@@ -1697,4 +1700,288 @@ test("executePlacePhotoResolve pins validated DNS IP on source_og HTTPS connecti
     null,
     "rendered .svg.png Wikimedia logo thumbnails must be rejected",
   );
+});
+
+test("executePlaceMediaProxy proxies allowed HTTPS images with pinned-IP DNS rebinding defense, re-validates up to 2 redirects, and enforces SSRF/MIME/8MiB/rate-limit/auth contracts", async () => {
+  assert.equal(PLACE_MEDIA_PROXY_MAX_BYTES, 8 * 1_024 * 1_024);
+
+  // 1. URL syntax & scheme/port/credential rejection -> 400
+  const badSyntaxUrls = [
+    null,
+    "",
+    "not-a-url",
+    "http://cdninstagram.com/photo.jpg",
+    "https://user:pass@cdninstagram.com/photo.jpg",
+    "https://cdninstagram.com:8443/photo.jpg",
+    "https://cdninstagram.com/photo.jpg\r\nX-Injected: 1",
+    `https://cdninstagram.com/${"a".repeat(2_050)}.jpg`,
+  ];
+  for (const raw of badSyntaxUrls) {
+    const res = validateMediaProxyTargetUrl(raw, "https://save-backend-production.up.railway.app");
+    assert.equal(res.ok, false, `must reject invalid syntax ${String(raw)}`);
+    if (!res.ok) assert.equal(res.statusCode, 400);
+  }
+
+  // 2. SSRF host rejection (localhost, trailing dots, private suffixes, IP literals, proxy loops) -> 403
+  const forbiddenHosts = [
+    "https://localhost/a.jpg",
+    "https://localhost./a.jpg",
+    "https://printer.local/a.jpg",
+    "https://printer.local./a.jpg",
+    "https://metadata.internal./a.jpg",
+    "https://intranet/a.jpg",
+    "https://127.0.0.1/a.jpg",
+    "https://127.0.0.1./a.jpg",
+    "https://169.254.169.254/latest/meta-data",
+    "https://10.0.0.5/internal.jpg",
+    "https://8.8.8.8/ip-literal.jpg",
+    "https://[::1]/a.jpg",
+    "https://[::ffff:127.0.0.1]/a.jpg",
+    "https://save-backend-production.up.railway.app/v0/places/media?url=https://cdn.example/a.jpg",
+    "https://save-backend-production.up.railway.app//v0//places//media?url=https://cdn.example/a.jpg",
+    "https://save-backend-production.up.railway.app/v0/places/photo?ref=places/a/photos/b",
+    "https://save-backend-production.up.railway.app/%76%30/places/media?url=https://cdn.example/a.jpg",
+  ];
+  for (const bad of forbiddenHosts) {
+    const reqUrl = new URL(`https://api.savvy.example/v0/places/media?url=${encodeURIComponent(bad)}`);
+    const res = await executePlaceMediaProxy(reqUrl, {
+      publicOrigin: "https://save-backend-production.up.railway.app",
+      fetchImpl: async () => {
+        throw new Error(`SSRF target must never be fetched: ${bad}`);
+      },
+    });
+    assert.equal(res.statusCode, 403, `SSRF host must return 403: ${bad}`);
+  }
+
+  // 3. DNS lookup resolving to private/CGNAT/metadata IP -> 403 before connection
+  for (const privateIp of ["127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "::1"]) {
+    let attempted = false;
+    const res = await executePlaceMediaProxy(
+      new URL("https://api.savvy.example/v0/places/media?url=https%3A%2F%2Fcdn.blocked.example%2Fimg.jpg"),
+      {
+        lookupImpl: async () => [{ address: privateIp }],
+        httpsRequestImpl: () => {
+          attempted = true;
+          throw new Error("must not dial private IP");
+        },
+      },
+    );
+    assert.equal(res.statusCode, 403, `private DNS result ${privateIp} must return 403`);
+    assert.equal(attempted, false);
+  }
+
+  // 4. Pinned-IP HTTPS fetch + 2 valid redirects (each hop pinned, DNS rebinding blocked, Wikimedia/social headers sent)
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const lookupsByHost = new Map<string, number>();
+  const dialedHops: Array<{
+    host: string;
+    servername: string | undefined;
+    pinnedIp: string | undefined;
+    allPinned: Array<{ address: string; family: number }> | undefined;
+    userAgent: string | undefined;
+    accept: string | undefined;
+  }> = [];
+
+  const pinnedRes = await executePlaceMediaProxy(
+    new URL("https://api.savvy.example/v0/places/media?url=https%3A%2F%2Fcdninstagram.com%2Fp%2F1.jpg"),
+    {
+      lookupImpl: async (hostname) => {
+        const count = (lookupsByHost.get(hostname) ?? 0) + 1;
+        lookupsByHost.set(hostname, count);
+        // Simulate DNS rebinding on any second lookup for the same host.
+        if (count > 1) return [{ address: "127.0.0.1" }];
+        if (hostname === "cdninstagram.com") return [{ address: "157.240.1.1" }];
+        if (hostname === "scontent.fbcdn.net") return [{ address: "157.240.1.2" }];
+        if (hostname === "thumb.wikimedia.org") return [{ address: "208.80.154.240" }];
+        return [];
+      },
+      httpsRequestImpl: (reqOptions, callback) => {
+        let singleIp: string | undefined;
+        let allIps: Array<{ address: string; family: number }> | undefined;
+        assert.equal(reqOptions.agent, false);
+        reqOptions.lookup!(String(reqOptions.hostname), { all: false }, (_err, address) => {
+          singleIp = typeof address === "string" ? address : undefined;
+        });
+        reqOptions.lookup!(String(reqOptions.hostname), { all: true }, (_err, addresses) => {
+          allIps = Array.isArray(addresses) ? addresses : undefined;
+        });
+        const hdrs = (reqOptions.headers ?? {}) as Record<string, string | undefined>;
+        dialedHops.push({
+          host: String(reqOptions.hostname),
+          servername: reqOptions.servername,
+          pinnedIp: singleIp,
+          allPinned: allIps,
+          userAgent: hdrs["User-Agent"],
+          accept: hdrs.Accept,
+        });
+
+        const req = new EventEmitter() as ClientRequest;
+        req.destroy = () => req;
+        req.end = (() => {
+          queueMicrotask(() => {
+            const res = new EventEmitter() as IncomingMessage;
+            res.destroy = () => res;
+            if (reqOptions.hostname === "cdninstagram.com") {
+              res.statusCode = 302;
+              res.headers = { location: "https://scontent.fbcdn.net/v/photo.jpg" };
+              callback(res);
+              return;
+            }
+            if (reqOptions.hostname === "scontent.fbcdn.net") {
+              res.statusCode = 307;
+              res.headers = { location: "https://thumb.wikimedia.org/wikipedia/commons/spot.jpg" };
+              callback(res);
+              return;
+            }
+            res.statusCode = 200;
+            res.headers = { "content-type": "image/jpeg; charset=binary", "content-length": String(fakeJpeg.byteLength) };
+            callback(res);
+            res.emit("data", fakeJpeg);
+            res.emit("end");
+          });
+          return req;
+        }) as ClientRequest["end"];
+        return req;
+      },
+    },
+  );
+
+  assert.equal(pinnedRes.statusCode, 200);
+  if (pinnedRes.statusCode === 200) {
+    assert.equal(pinnedRes.contentType, "image/jpeg");
+    assert.deepEqual(pinnedRes.bytes, fakeJpeg);
+  }
+  assert.equal(dialedHops.length, 3);
+  assert.deepEqual(
+    dialedHops.map((h) => [h.host, h.servername, h.pinnedIp]),
+    [
+      ["cdninstagram.com", "cdninstagram.com", "157.240.1.1"],
+      ["scontent.fbcdn.net", "scontent.fbcdn.net", "157.240.1.2"],
+      ["thumb.wikimedia.org", "thumb.wikimedia.org", "208.80.154.240"],
+    ],
+  );
+  assert.equal(lookupsByHost.get("cdninstagram.com"), 1);
+  assert.equal(lookupsByHost.get("scontent.fbcdn.net"), 1);
+  assert.equal(lookupsByHost.get("thumb.wikimedia.org"), 1);
+  assert.match(dialedHops[0]!.userAgent ?? "", /^SavvyApp\/1\.0 \(https:\/\/savvy\.app;/);
+  assert.equal(dialedHops[0]!.accept, "image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8");
+
+  // 5. Redirect to private IP / localhost / 3rd redirect -> rejected (403 for SSRF redirect, 502 for >2 redirects)
+  for (const badRedirect of [
+    "https://127.0.0.1/secret.jpg",
+    "https://localhost./secret.jpg",
+    "http://cdninstagram.com/downgrade.jpg",
+    "https://rebind-hop.example/secret.jpg",
+  ]) {
+    const res = await executePlaceMediaProxy(
+      new URL("https://api.savvy.example/v0/places/media?url=https%3A%2F%2Flh3.googleusercontent.com%2Fp%2F1"),
+      {
+        lookupImpl: async (host) => (host === "rebind-hop.example" ? [{ address: "169.254.169.254" }] : [{ address: "142.250.1.1" }]),
+        fetchImpl: async () => new Response(null, { status: 302, headers: { location: badRedirect } }),
+      },
+    );
+    assert.equal(res.statusCode, 403, `SSRF redirect ${badRedirect} must return 403`);
+  }
+
+  const tooManyRedirects = await executePlaceMediaProxy(
+    new URL("https://api.savvy.example/v0/places/media?url=https%3A%2F%2Fcdn.example%2Fhop0"),
+    {
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      fetchImpl: async (input) => {
+        const idx = Number(String(input).slice(-1)) + 1;
+        return new Response(null, { status: 302, headers: { location: `https://cdn.example/hop${idx}` } });
+      },
+    },
+  );
+  assert.equal(tooManyRedirects.statusCode, 502, "more than 2 redirects must fail with 502");
+
+  // 6. Strict image-only Content-Type: reject image/svg+xml, text/html, application/json -> 415 (and cancel stream)
+  for (const disallowedMime of ["image/svg+xml", "text/html; charset=utf-8", "application/json", ""]) {
+    let bodyCancelled = false;
+    const res = await executePlaceMediaProxy(
+      new URL("https://api.savvy.example/v0/places/media?url=https%3A%2F%2Fcdn.example%2Ffile"),
+      {
+        lookupImpl: async () => [{ address: "93.184.216.34" }],
+        fetchImpl: async () => {
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("<svg></svg>"));
+            },
+            cancel() {
+              bodyCancelled = true;
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: disallowedMime ? { "content-type": disallowedMime } : {},
+          });
+        },
+      },
+    );
+    assert.equal(res.statusCode, 415, `non-image MIME "${disallowedMime}" must return 415`);
+    assert.equal(bodyCancelled, true, `stream for disallowed MIME "${disallowedMime}" must be cancelled`);
+  }
+
+  // 7. Streaming > 8 MiB cap (and declared Content-Length > cap) -> 413 and abort stream immediately
+  let oversizedDestroyed = false;
+  const oversizedPinned = await executePlaceMediaProxy(
+    new URL("https://api.savvy.example/v0/places/media?url=https%3A%2F%2Fcdn.example%2Fhuge.png"),
+    {
+      maxBytes: 1_024,
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      httpsRequestImpl: (_opts, callback) => {
+        const req = new EventEmitter() as ClientRequest;
+        req.destroy = () => req;
+        req.end = (() => {
+          queueMicrotask(() => {
+            const res = new EventEmitter() as IncomingMessage;
+            res.statusCode = 200;
+            res.headers = { "content-type": "image/png" };
+            res.destroy = () => {
+              oversizedDestroyed = true;
+              return res;
+            };
+            callback(res);
+            res.emit("data", Buffer.alloc(600, 1));
+            res.emit("data", Buffer.alloc(600, 2));
+          });
+          return req;
+        }) as ClientRequest["end"];
+        return req;
+      },
+    },
+  );
+  assert.equal(oversizedPinned.statusCode, 413);
+  assert.equal(oversizedDestroyed, true, "oversized pinned media stream must be destroyed immediately");
+
+  // 8. Rate limiter 429
+  const limiter = createPlacePhotoProxyRateLimiter(1, 60_000, () => 10_000);
+  const firstOk = await executePlaceMediaProxy(
+    new URL("https://api.savvy.example/v0/places/media?url=https%3A%2F%2Fcdn.example%2Fok.webp"),
+    {
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      consumeQuota: () => limiter.consume("user-cn"),
+      fetchImpl: async () => new Response(fakeJpeg, { status: 200, headers: { "content-type": "image/webp" } }),
+    },
+  );
+  assert.equal(firstOk.statusCode, 200);
+  const secondLimited = await executePlaceMediaProxy(
+    new URL("https://api.savvy.example/v0/places/media?url=https%3A%2F%2Fcdn.example%2Fok.webp"),
+    {
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      consumeQuota: () => limiter.consume("user-cn"),
+      fetchImpl: async () => new Response(fakeJpeg, { status: 200, headers: { "content-type": "image/webp" } }),
+    },
+  );
+  assert.equal(secondLimited.statusCode, 429);
+
+  // 9. server.ts wiring contract: /v0/places/media runs strictly after resolveUserId(request)
+  // and emits Cache-Control: public, max-age=86400, stale-while-revalidate=604800 + X-Content-Type-Options: nosniff.
+  const serverSource = await readFile(new URL("../src/server.ts", import.meta.url), "utf8");
+  const authIndex = serverSource.indexOf("const userId = await resolveUserId(request);");
+  const mediaRouteIndex = serverSource.indexOf('resource === "places" && id === "media"');
+  assert.ok(authIndex > 0 && mediaRouteIndex > authIndex, "/v0/places/media must be gated behind resolveUserId(request)");
+  assert.match(serverSource, /handlePlaceMediaProxy\(request, response, url, userId\)/);
+  assert.match(serverSource, /"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"/);
+  assert.match(serverSource, /"X-Content-Type-Options": "nosniff"/);
 });
