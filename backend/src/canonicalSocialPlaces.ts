@@ -1161,6 +1161,19 @@ export class FileCanonicalSocialPlacesStore implements CanonicalSocialPlacesStor
 type Queryable = Pick<Pool, "query">;
 type TransactionalPool = Pick<Pool, "query" | "connect">;
 
+const IMPORT_PLACE_BATCH_SIZE = 250;
+const IMPORT_ALIAS_BATCH_SIZE = 500;
+const IMPORT_LINK_BATCH_SIZE = 250;
+
+function chunkArray<T>(items: readonly T[], chunkSize: number): T[][] {
+  if (items.length === 0) return [];
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += chunkSize) {
+    chunks.push(items.slice(index, index + chunkSize));
+  }
+  return chunks;
+}
+
 export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore {
   constructor(private readonly db: Queryable) {}
 
@@ -1169,14 +1182,114 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     pack: CanonicalSocialPlacePack,
   ): Promise<CanonicalImportReport> {
     const client: PoolClient = await pool.connect();
-    let aliasesUpserted = 0;
+
+    // Deduplicate within the pack (last-wins, matching sequential upsert semantics) so
+    // Postgres bulk ON CONFLICT DO UPDATE statements never hit "cannot affect row a second time".
+    const uniquePlacesById = new Map<string, CanonicalPlace>();
+    for (const place of pack.places) {
+      uniquePlacesById.set(place.savvy_place_id, place);
+    }
+    const dedupedPlaces = [...uniquePlacesById.values()];
+
+    const aliasRows: Array<{
+      savvy_place_id: string;
+      alias: string;
+      normalized_alias: string;
+    }> = [];
+    for (const place of dedupedPlaces) {
+      const normalizedAliases = new Map<string, string>();
+      for (const alias of place.aliases) {
+        const normalized = normalizePlaceMatchText(alias);
+        if (normalized) normalizedAliases.set(normalized, alias);
+      }
+      for (const [normalizedAlias, alias] of normalizedAliases) {
+        aliasRows.push({
+          savvy_place_id: place.savvy_place_id,
+          alias,
+          normalized_alias: normalizedAlias,
+        });
+      }
+    }
+
+    const uniqueLinksByPlaceUrl = new Map<string, PlaceSocialLink>();
+    const seenLinkIds = new Map<string, string>();
+    for (const link of pack.social_links) {
+      const pairKey = `${link.savvy_place_id}\u0000${link.canonical_url}`;
+      const priorPairForId = seenLinkIds.get(link.link_id);
+      if (priorPairForId && priorPairForId !== pairKey) {
+        uniqueLinksByPlaceUrl.delete(priorPairForId);
+      }
+      seenLinkIds.set(link.link_id, pairKey);
+      uniqueLinksByPlaceUrl.set(pairKey, link);
+    }
+    const dedupedLinks = [...uniqueLinksByPlaceUrl.values()];
+
     let verifiedLinksUpserted = 0;
     let quarantinedLinksUpserted = 0;
+    const linkRows = dedupedLinks.map((link) => {
+      const effectiveTrustTier: SocialLinkTrustTier =
+        link.anti_shill_flags.length > 0 ? "quarantine" : link.trust_tier;
+      if (effectiveTrustTier === "quarantine") {
+        quarantinedLinksUpserted += 1;
+      } else {
+        verifiedLinksUpserted += 1;
+      }
+      return {
+        link_id: link.link_id,
+        savvy_place_id: link.savvy_place_id,
+        canonical_url: link.canonical_url,
+        platform: link.platform,
+        creator_id: link.creator_id,
+        creator_handle: link.creator_handle,
+        creator_display_name: link.creator_display_name,
+        ownership: link.ownership,
+        trust_tier: effectiveTrustTier,
+        relation: link.relation,
+        anti_shill_flags: link.anti_shill_flags,
+        virality_signals: link.virality_signals,
+        evidence_quote: link.evidence_quote,
+        extracted_facts: link.extracted_facts,
+        source_title: link.source_title,
+        published_at: link.published_at,
+        freshness_weight: link.freshness_weight,
+        attribution_required: link.attribution_required,
+        media_rehosted: link.media_rehosted,
+        pack_version: pack.pack_version,
+      };
+    });
 
     try {
       await client.query("begin");
 
-      for (const place of pack.places) {
+      for (const placeChunk of chunkArray(dedupedPlaces, IMPORT_PLACE_BATCH_SIZE)) {
+        const placePayload = placeChunk.map((place) => ({
+          savvy_place_id: place.savvy_place_id,
+          canonical_name: place.canonical_name,
+          localized_names: place.localized_names,
+          category: place.category,
+          amap_type_code: place.amap_type_code,
+          city: place.city,
+          district: place.district,
+          address: place.address,
+          nearest_transit: place.nearest_transit,
+          region_jurisdiction: place.region_jurisdiction,
+          wgs84_lat: place.canonical_wgs84.lat,
+          wgs84_lng: place.canonical_wgs84.lng,
+          gcj02_lat:
+            place.region_jurisdiction === "CN_MAINLAND" ? place.display_gcj02?.lat ?? null : null,
+          gcj02_lng:
+            place.region_jurisdiction === "CN_MAINLAND" ? place.display_gcj02?.lng ?? null : null,
+          coord_precision: place.coord_precision,
+          external_refs: place.external_refs,
+          inbound_china_kit:
+            place.region_jurisdiction === "CN_MAINLAND" && place.inbound_china_kit
+              ? place.inbound_china_kit
+              : null,
+          unbiased_consensus: place.unbiased_consensus,
+          pack_version: place.pack_version,
+          updated_at: place.updated_at,
+        }));
+
         await client.query(
           `insert into canonical_places (
              savvy_place_id,
@@ -1199,9 +1312,49 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
              unbiased_consensus,
              pack_version,
              updated_at
-           ) values (
-             $1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10,
-             $11, $12, $13, $14, $15, $16::jsonb, $17::jsonb, $18::jsonb, $19, $20
+           )
+           select
+             r.savvy_place_id,
+             r.canonical_name,
+             r.localized_names,
+             r.category,
+             r.amap_type_code,
+             r.city,
+             r.district,
+             r.address,
+             r.nearest_transit,
+             r.region_jurisdiction,
+             r.wgs84_lat,
+             r.wgs84_lng,
+             case when r.region_jurisdiction = 'CN_MAINLAND' then r.gcj02_lat else null end,
+             case when r.region_jurisdiction = 'CN_MAINLAND' then r.gcj02_lng else null end,
+             r.coord_precision,
+             r.external_refs,
+             case when r.region_jurisdiction = 'CN_MAINLAND' then r.inbound_china_kit else null end,
+             r.unbiased_consensus,
+             r.pack_version,
+             r.updated_at
+           from jsonb_to_recordset($1::jsonb) as r(
+             savvy_place_id text,
+             canonical_name text,
+             localized_names jsonb,
+             category text,
+             amap_type_code text,
+             city text,
+             district text,
+             address text,
+             nearest_transit text,
+             region_jurisdiction text,
+             wgs84_lat double precision,
+             wgs84_lng double precision,
+             gcj02_lat double precision,
+             gcj02_lng double precision,
+             coord_precision text,
+             external_refs jsonb,
+             inbound_china_kit jsonb,
+             unbiased_consensus jsonb,
+             pack_version text,
+             updated_at timestamptz
            )
            on conflict (savvy_place_id) do update set
              canonical_name = excluded.canonical_name,
@@ -1223,59 +1376,41 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
              unbiased_consensus = excluded.unbiased_consensus,
              pack_version = excluded.pack_version,
              updated_at = excluded.updated_at`,
-          [
-            place.savvy_place_id,
-            place.canonical_name,
-            JSON.stringify(place.localized_names),
-            place.category,
-            place.amap_type_code,
-            place.city,
-            place.district,
-            place.address,
-            place.nearest_transit,
-            place.region_jurisdiction,
-            place.canonical_wgs84.lat,
-            place.canonical_wgs84.lng,
-            place.region_jurisdiction === "CN_MAINLAND" ? place.display_gcj02?.lat ?? null : null,
-            place.region_jurisdiction === "CN_MAINLAND" ? place.display_gcj02?.lng ?? null : null,
-            place.coord_precision,
-            JSON.stringify(place.external_refs),
-            place.region_jurisdiction === "CN_MAINLAND" && place.inbound_china_kit
-              ? JSON.stringify(place.inbound_china_kit)
-              : null,
-            JSON.stringify(place.unbiased_consensus),
-            place.pack_version,
-            place.updated_at,
-          ],
+          [JSON.stringify(placePayload)],
         );
-
-        const normalizedAliases = new Map<string, string>();
-        for (const alias of place.aliases) {
-          const normalized = normalizePlaceMatchText(alias);
-          if (normalized) normalizedAliases.set(normalized, alias);
-        }
-        await client.query(
-          "delete from canonical_place_aliases where savvy_place_id = $1",
-          [place.savvy_place_id],
-        );
-        for (const [normalizedAlias, alias] of normalizedAliases) {
-          await client.query(
-            `insert into canonical_place_aliases (
-               savvy_place_id,
-               alias,
-               normalized_alias
-             ) values ($1, $2, $3)
-             on conflict (savvy_place_id, normalized_alias) do update set
-               alias = excluded.alias`,
-            [place.savvy_place_id, alias, normalizedAlias],
-          );
-          aliasesUpserted += 1;
-        }
       }
 
-      for (const link of pack.social_links) {
-        const effectiveTrustTier: SocialLinkTrustTier =
-          link.anti_shill_flags.length > 0 ? "quarantine" : link.trust_tier;
+      const placeIds = dedupedPlaces.map((place) => place.savvy_place_id);
+      for (const idChunk of chunkArray(placeIds, IMPORT_ALIAS_BATCH_SIZE)) {
+        await client.query(
+          "delete from canonical_place_aliases where savvy_place_id = any($1::text[])",
+          [idChunk],
+        );
+      }
+
+      for (const aliasChunk of chunkArray(aliasRows, IMPORT_ALIAS_BATCH_SIZE)) {
+        await client.query(
+          `insert into canonical_place_aliases (
+             savvy_place_id,
+             alias,
+             normalized_alias
+           )
+           select
+             r.savvy_place_id,
+             r.alias,
+             r.normalized_alias
+           from jsonb_to_recordset($1::jsonb) as r(
+             savvy_place_id text,
+             alias text,
+             normalized_alias text
+           )
+           on conflict (savvy_place_id, normalized_alias) do update set
+             alias = excluded.alias`,
+          [JSON.stringify(aliasChunk)],
+        );
+      }
+
+      for (const linkChunk of chunkArray(linkRows, IMPORT_LINK_BATCH_SIZE)) {
         await client.query(
           `insert into place_social_links (
              link_id,
@@ -1299,9 +1434,50 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
              media_rehosted,
              pack_version,
              updated_at
-           ) values (
-             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-             $11, $12::jsonb, $13, $14::jsonb, $15, $16, $17, $18, $19, $20, now()
+           )
+           select
+             r.link_id,
+             r.savvy_place_id,
+             r.canonical_url,
+             r.platform,
+             r.creator_id,
+             r.creator_handle,
+             r.creator_display_name,
+             r.ownership,
+             r.trust_tier,
+             r.relation,
+             array(select jsonb_array_elements_text(coalesce(r.anti_shill_flags, '[]'::jsonb))),
+             r.virality_signals,
+             r.evidence_quote,
+             r.extracted_facts,
+             r.source_title,
+             r.published_at,
+             r.freshness_weight,
+             r.attribution_required,
+             r.media_rehosted,
+             r.pack_version,
+             now()
+           from jsonb_to_recordset($1::jsonb) as r(
+             link_id text,
+             savvy_place_id text,
+             canonical_url text,
+             platform text,
+             creator_id text,
+             creator_handle text,
+             creator_display_name text,
+             ownership text,
+             trust_tier text,
+             relation text,
+             anti_shill_flags jsonb,
+             virality_signals jsonb,
+             evidence_quote text,
+             extracted_facts jsonb,
+             source_title text,
+             published_at timestamptz,
+             freshness_weight double precision,
+             attribution_required boolean,
+             media_rehosted boolean,
+             pack_version text
            )
            on conflict (savvy_place_id, canonical_url) do update set
              link_id = excluded.link_id,
@@ -1323,42 +1499,15 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
              media_rehosted = excluded.media_rehosted,
              pack_version = excluded.pack_version,
              updated_at = now()`,
-          [
-            link.link_id,
-            link.savvy_place_id,
-            link.canonical_url,
-            link.platform,
-            link.creator_id,
-            link.creator_handle,
-            link.creator_display_name,
-            link.ownership,
-            effectiveTrustTier,
-            link.relation,
-            link.anti_shill_flags,
-            JSON.stringify(link.virality_signals),
-            link.evidence_quote,
-            JSON.stringify(link.extracted_facts),
-            link.source_title,
-            link.published_at,
-            link.freshness_weight,
-            link.attribution_required,
-            link.media_rehosted,
-            pack.pack_version,
-          ],
+          [JSON.stringify(linkChunk)],
         );
-
-        if (effectiveTrustTier === "quarantine") {
-          quarantinedLinksUpserted += 1;
-        } else {
-          verifiedLinksUpserted += 1;
-        }
       }
 
       await client.query("commit");
       return {
         pack_version: pack.pack_version,
-        places_upserted: pack.places.length,
-        aliases_upserted: aliasesUpserted,
+        places_upserted: dedupedPlaces.length,
+        aliases_upserted: aliasRows.length,
         verified_links_upserted: verifiedLinksUpserted,
         quarantined_links_upserted: quarantinedLinksUpserted,
       };
