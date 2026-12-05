@@ -4782,6 +4782,7 @@ final class HistoricalBugPropertyTests: XCTestCase {
         //    and sequential smoothstep progress unfolds cleanly from 0 -> 1 over drawDuration (not jumping to 1 at t=0)
         let inkPath = SavvyOneLineInkPath().path(in: CGRect(x: 0, y: 0, width: 393, height: 844))
         XCTAssertFalse(inkPath.isEmpty)
+        XCTAssertEqual(SavvyOneLineOpeningView.drawDuration, 2.9, accuracy: 0.001)
         XCTAssertEqual(SavvyOneLineOpeningView.progress(elapsed: 0), 0, accuracy: 0.0001)
         let midP = SavvyOneLineOpeningView.progress(elapsed: SavvyOneLineOpeningView.drawDuration * 0.5)
         XCTAssertEqual(midP, 0.5, accuracy: 0.01)
