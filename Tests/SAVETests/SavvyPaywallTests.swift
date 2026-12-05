@@ -1,0 +1,717 @@
+import Foundation
+import XCTest
+@testable import SAVE
+
+final class SavvyPaywallTests: XCTestCase {
+
+    // MARK: - Plan Pricing & Math Invariants
+
+    func testMonthlyEquivalentDecimalRoundsHalfUpAndHandlesEdgeCases() {
+        // $39.99 / 12 = 3.3325 -> 3.33
+        XCTAssertEqual(
+            SavvyPaywallPlan.monthlyEquivalentDecimal(annualPrice: Decimal(string: "39.99")!),
+            Decimal(string: "3.33")!
+        )
+        // $120 / 12 = 10
+        XCTAssertEqual(
+            SavvyPaywallPlan.monthlyEquivalentDecimal(annualPrice: Decimal(120)),
+            Decimal(10)
+        )
+        // $10.02 / 12 = 0.835 -> rounds half-up to 0.84
+        XCTAssertEqual(
+            SavvyPaywallPlan.monthlyEquivalentDecimal(annualPrice: Decimal(string: "10.02")!),
+            Decimal(string: "0.84")!
+        )
+        // Non-positive, NaN, and sub-cent annual prices yield nil
+        XCTAssertNil(SavvyPaywallPlan.monthlyEquivalentDecimal(annualPrice: 0))
+        XCTAssertNil(SavvyPaywallPlan.monthlyEquivalentDecimal(annualPrice: Decimal(-12)))
+        XCTAssertNil(SavvyPaywallPlan.monthlyEquivalentDecimal(annualPrice: .nan))
+        XCTAssertNil(SavvyPaywallPlan.monthlyEquivalentDecimal(annualPrice: Decimal(string: "0.01")!))
+    }
+
+    func testFormattedMonthlyEquivalentUsesProvidedCurrencyFormatStyle() {
+        let usd = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(
+            SavvyPaywallPlan.formattedMonthlyEquivalent(
+                annualPrice: Decimal(string: "39.99")!,
+                formatStyle: usd
+            ),
+            "$3.33"
+        )
+
+        let jpy = Decimal.FormatStyle.Currency(code: "JPY", locale: Locale(identifier: "ja_JP"))
+        XCTAssertEqual(
+            SavvyPaywallPlan.formattedMonthlyEquivalent(
+                annualPrice: Decimal(4800),
+                formatStyle: jpy
+            ),
+            "¥400"
+        )
+
+        XCTAssertNil(
+            SavvyPaywallPlan.formattedMonthlyEquivalent(annualPrice: 0, formatStyle: usd)
+        )
+    }
+
+    func testSavingsPercentCalculationRoundingAndEdgeCases() {
+        // $39.99 annual vs $6.99/mo ($83.88/yr) -> 52.32% -> 52%
+        XCTAssertEqual(
+            SavvyPaywallPlan.savingsPercent(
+                annualPrice: Decimal(string: "39.99")!,
+                monthlyPrice: Decimal(string: "6.99")!
+            ),
+            52
+        )
+        // Exact 50%
+        XCTAssertEqual(
+            SavvyPaywallPlan.savingsPercent(annualPrice: Decimal(60), monthlyPrice: Decimal(10)),
+            50
+        )
+        // Half-up rounding: 60.60 / 120 = 50.5% -> 51%
+        XCTAssertEqual(
+            SavvyPaywallPlan.savingsPercent(
+                annualPrice: Decimal(string: "59.40")!,
+                monthlyPrice: Decimal(10)
+            ),
+            51
+        )
+        // Equal annualized price (120 == 12 * 10) -> nil
+        XCTAssertNil(
+            SavvyPaywallPlan.savingsPercent(annualPrice: Decimal(120), monthlyPrice: Decimal(10))
+        )
+        // Annual more expensive than 12 * monthly -> nil
+        XCTAssertNil(
+            SavvyPaywallPlan.savingsPercent(annualPrice: Decimal(150), monthlyPrice: Decimal(10))
+        )
+        // Zero, negative, and NaN inputs -> nil
+        XCTAssertNil(SavvyPaywallPlan.savingsPercent(annualPrice: 0, monthlyPrice: Decimal(10)))
+        XCTAssertNil(SavvyPaywallPlan.savingsPercent(annualPrice: Decimal(40), monthlyPrice: 0))
+        XCTAssertNil(SavvyPaywallPlan.savingsPercent(annualPrice: Decimal(-10), monthlyPrice: Decimal(10)))
+        XCTAssertNil(SavvyPaywallPlan.savingsPercent(annualPrice: Decimal(40), monthlyPrice: Decimal(-5)))
+        XCTAssertNil(SavvyPaywallPlan.savingsPercent(annualPrice: .nan, monthlyPrice: Decimal(10)))
+        XCTAssertNil(SavvyPaywallPlan.savingsPercent(annualPrice: Decimal(40), monthlyPrice: .nan))
+        // Sub-0.5% discount that rounds to 0 -> nil
+        XCTAssertNil(
+            SavvyPaywallPlan.savingsPercent(
+                annualPrice: Decimal(string: "119.90")!,
+                monthlyPrice: Decimal(10)
+            )
+        )
+        // Discount that rounds to 100% on a paid plan -> nil (never falsely claim 100% off)
+        XCTAssertNil(
+            SavvyPaywallPlan.savingsPercent(
+                annualPrice: Decimal(string: "0.01")!,
+                monthlyPrice: Decimal(100)
+            )
+        )
+    }
+
+    func testFreeTrialDaysConversion() {
+        XCTAssertEqual(SavvyPaywallPlan.freeTrialDays(periodCount: 3, unit: .day), 3)
+        XCTAssertEqual(SavvyPaywallPlan.freeTrialDays(periodCount: 1, unit: .week), 7)
+        XCTAssertEqual(SavvyPaywallPlan.freeTrialDays(periodCount: 2, unit: .week), 14)
+        XCTAssertEqual(SavvyPaywallPlan.freeTrialDays(periodCount: 1, unit: .month), 30)
+        XCTAssertEqual(SavvyPaywallPlan.freeTrialDays(periodCount: 1, unit: .year), 365)
+        XCTAssertNil(SavvyPaywallPlan.freeTrialDays(periodCount: 0, unit: .day))
+        XCTAssertNil(SavvyPaywallPlan.freeTrialDays(periodCount: -3, unit: .day))
+    }
+
+    func testSortAnnualFirstPlacesAnnualBeforeMonthlyAndPreservesRelativeOrder() {
+        let monthly = Self.makeMonthlyPlan()
+        let annual = Self.makeAnnualPlan()
+        let extraMonthly = SavvyPaywallPlan(
+            id: "savvy.pro.monthly.alt",
+            isAnnual: false,
+            displayPrice: "$7.99",
+            monthlyEquivalentPrice: nil,
+            savingsPercent: nil,
+            freeTrialDays: nil,
+            renewalPeriodCount: 1,
+            renewalPeriodUnit: .month,
+            isBestValue: false
+        )
+
+        let sorted = SavvyPaywallPlan.sortAnnualFirst([monthly, extraMonthly, annual])
+        XCTAssertEqual(sorted.map(\.id), [annual.id, monthly.id, extraMonthly.id])
+    }
+
+    func testPlanMakeComputesAnnualMetadataAndOmitsMonthlyEquivalentOnMonthlyPlan() {
+        let format = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+        let annualPrice = Decimal(string: "39.99")!
+        let monthlyPrice = Decimal(string: "6.99")!
+
+        let annual = SavvyPaywallPlan.make(
+            id: SAVEProAccessPolicy.ProductID.annual,
+            price: annualPrice,
+            displayPrice: annualPrice.formatted(format),
+            formatStyle: format,
+            renewalPeriodCount: 1,
+            renewalPeriodUnit: .year,
+            freeTrialDays: 3,
+            monthlyReferencePrice: monthlyPrice
+        )
+        let monthly = SavvyPaywallPlan.make(
+            id: SAVEProAccessPolicy.ProductID.monthly,
+            price: monthlyPrice,
+            displayPrice: monthlyPrice.formatted(format),
+            formatStyle: format,
+            renewalPeriodCount: 1,
+            renewalPeriodUnit: .month,
+            freeTrialDays: nil,
+            monthlyReferencePrice: monthlyPrice
+        )
+
+        XCTAssertTrue(annual.isAnnual)
+        XCTAssertTrue(annual.isBestValue)
+        XCTAssertEqual(annual.displayPrice, "$39.99")
+        XCTAssertEqual(annual.monthlyEquivalentPrice, "$3.33")
+        XCTAssertEqual(annual.savingsPercent, 52)
+        XCTAssertEqual(annual.freeTrialDays, 3)
+
+        XCTAssertFalse(monthly.isAnnual)
+        XCTAssertFalse(monthly.isBestValue)
+        XCTAssertEqual(monthly.displayPrice, "$6.99")
+        XCTAssertNil(monthly.monthlyEquivalentPrice)
+        XCTAssertNil(monthly.savingsPercent)
+        XCTAssertNil(monthly.freeTrialDays)
+    }
+
+    // MARK: - Trigger Copy & Commercial Truth
+
+    @MainActor
+    func testTriggerAwareCopyReflectsSavedPlaceLimitAndCommercialTruth() {
+        let limit = SAVEProAccessPolicy.freeSavedPlaceLimit
+        let limitVM = SavvyPaywallViewModel(
+            trigger: .savedPlaceLimit(currentCount: limit),
+            client: MockPaywallStoreClient()
+        )
+        XCTAssertEqual(limitVM.headline(language: .english), "Save every place you love")
+        XCTAssertEqual(limitVM.headline(language: .traditionalChinese), "想去的地方，全部存下")
+        XCTAssertEqual(limitVM.subtitle(language: .english), "You've saved \(limit) places. Keep going.")
+        XCTAssertEqual(limitVM.subtitle(language: .traditionalChinese), "已存 \(limit) 個地點，繼續存下去")
+        XCTAssertEqual(limitVM.limitBadgeText(language: .english), "\(limit) / \(limit) free places")
+
+        // Fallback to freeSavedPlaceLimit if currentCount is non-positive
+        let zeroLimitVM = SavvyPaywallViewModel(
+            trigger: .savedPlaceLimit(currentCount: 0),
+            client: MockPaywallStoreClient()
+        )
+        XCTAssertEqual(zeroLimitVM.subtitle(language: .english), "You've saved \(limit) places. Keep going.")
+
+        let onboardingVM = SavvyPaywallViewModel(
+            trigger: .onboardingOffer,
+            client: MockPaywallStoreClient()
+        )
+        XCTAssertNil(onboardingVM.limitBadgeText(language: .english))
+        XCTAssertTrue(onboardingVM.subtitle(language: .english).contains("\(limit)"))
+
+        let passportVM = SavvyPaywallViewModel(
+            trigger: .passport,
+            client: MockPaywallStoreClient()
+        )
+        XCTAssertNil(passportVM.limitBadgeText(language: .english))
+        XCTAssertTrue(passportVM.subtitle(language: .english).contains("\(limit)"))
+    }
+
+    @MainActor
+    func testPrimaryCTATitleAdaptsToSelectedPlanFreeTrial() async {
+        let client = MockPaywallStoreClient(plans: [Self.makeMonthlyPlan(), Self.makeAnnualPlan()])
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        XCTAssertEqual(viewModel.selectedPlanID, SAVEProAccessPolicy.ProductID.annual)
+        XCTAssertEqual(viewModel.primaryCTATitle(language: .english), "Start 3-day free trial")
+        XCTAssertEqual(viewModel.primaryCTATitle(language: .traditionalChinese), "開始 3 天免費試用")
+
+        viewModel.selectPlan(SAVEProAccessPolicy.ProductID.monthly)
+        XCTAssertEqual(viewModel.selectedPlanID, SAVEProAccessPolicy.ProductID.monthly)
+        XCTAssertEqual(viewModel.primaryCTATitle(language: .english), "Continue")
+        XCTAssertEqual(viewModel.primaryCTATitle(language: .traditionalChinese), "繼續")
+    }
+
+    // MARK: - ViewModel State Machine Transitions
+
+    @MainActor
+    func testLoadSortsAnnualFirstAndPreselectsAnnual() async {
+        let monthly = Self.makeMonthlyPlan()
+        let annual = Self.makeAnnualPlan()
+        let client = MockPaywallStoreClient(plans: [monthly, annual])
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        XCTAssertEqual(viewModel.state, .loading)
+        await viewModel.load()
+
+        XCTAssertEqual(
+            viewModel.state,
+            .loaded(plans: [annual, monthly], selectedPlanID: annual.id)
+        )
+        XCTAssertFalse(viewModel.isDismissDisabled)
+    }
+
+    @MainActor
+    func testLoadFallsBackToMonthlyWhenAnnualMissing() async {
+        let monthly = Self.makeMonthlyPlan()
+        let client = MockPaywallStoreClient(plans: [monthly])
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        XCTAssertEqual(viewModel.state, .loaded(plans: [monthly], selectedPlanID: monthly.id))
+    }
+
+    @MainActor
+    func testLoadTransitionsToUnavailableOnErrorOrEmptyPlansAndRecoversOnRetry() async {
+        let client = MockPaywallStoreClient(
+            loadError: SavvyPaywallLoadError.storeUnavailable("Network offline")
+        )
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        XCTAssertEqual(viewModel.state, .unavailable("Network offline"))
+
+        // Empty plans also yield .unavailable
+        client.loadError = nil
+        client.plans = []
+        await viewModel.retry()
+        XCTAssertEqual(viewModel.state, .unavailable("Plans are unavailable right now."))
+
+        // Successful retry transitions back to .loaded
+        let annual = Self.makeAnnualPlan()
+        let monthly = Self.makeMonthlyPlan()
+        client.plans = [monthly, annual]
+        await viewModel.retry()
+        XCTAssertEqual(
+            viewModel.state,
+            .loaded(plans: [annual, monthly], selectedPlanID: annual.id)
+        )
+        XCTAssertEqual(client.loadCalls, 3)
+    }
+
+    @MainActor
+    func testAlreadyProUserImmediatelyResolvesToPurchasedWithoutLoadingPlans() async {
+        let client = MockPaywallStoreClient(currentTier: .pro, plans: [Self.makeAnnualPlan()])
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        XCTAssertEqual(viewModel.state, .purchased)
+        XCTAssertEqual(client.loadCalls, 0)
+        XCTAssertFalse(viewModel.isDismissDisabled)
+    }
+
+    @MainActor
+    func testSelectPlanIgnoresUnknownIDAndClearsStaleStatusBanner() async {
+        let annual = Self.makeAnnualPlan()
+        let monthly = Self.makeMonthlyPlan()
+        let client = MockPaywallStoreClient(
+            plans: [annual, monthly],
+            purchaseOutcome: .failed("Card declined")
+        )
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        _ = await viewModel.purchaseSelected()
+        XCTAssertEqual(viewModel.statusBanner?.kind, .error)
+
+        // Unknown plan ID is ignored and preserves current state & banner
+        viewModel.selectPlan("savvy.pro.nonexistent")
+        XCTAssertEqual(viewModel.selectedPlanID, annual.id)
+        XCTAssertEqual(viewModel.statusBanner?.kind, .error)
+
+        // Valid switch clears stale purchase error banner
+        viewModel.selectPlan(monthly.id)
+        XCTAssertEqual(viewModel.selectedPlanID, monthly.id)
+        XCTAssertNil(viewModel.statusBanner)
+    }
+
+    @MainActor
+    func testPurchaseSuccessLocksDismissWhilePurchasingThenEntersPurchased() async {
+        let annual = Self.makeAnnualPlan()
+        let monthly = Self.makeMonthlyPlan()
+        let client = MockPaywallStoreClient(plans: [annual, monthly], purchaseOutcome: .success)
+
+        var observedPurchasingState = false
+        var observedDismissDisabled = false
+        var purchasedProductID: String?
+
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+        await viewModel.load()
+
+        client.onPurchaseStarted = { productID in
+            purchasedProductID = productID
+            observedPurchasingState = viewModel.isPurchasing
+            observedDismissDisabled = viewModel.isDismissDisabled
+        }
+
+        let succeeded = await viewModel.purchaseSelected()
+
+        XCTAssertTrue(succeeded)
+        XCTAssertEqual(purchasedProductID, annual.id)
+        XCTAssertTrue(observedPurchasingState, "ViewModel must be in .purchasing during StoreKit purchase")
+        XCTAssertTrue(observedDismissDisabled, "Dismiss must be disabled while purchasing")
+        XCTAssertEqual(viewModel.state, .purchased)
+        XCTAssertFalse(viewModel.isDismissDisabled)
+        XCTAssertNil(viewModel.statusBanner)
+    }
+
+    @MainActor
+    func testPurchaseUserCancelledReturnsToLoadedWithoutBanner() async {
+        let annual = Self.makeAnnualPlan()
+        let client = MockPaywallStoreClient(plans: [annual], purchaseOutcome: .userCancelled)
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        let succeeded = await viewModel.purchaseSelected()
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(viewModel.state, .loaded(plans: [annual], selectedPlanID: annual.id))
+        XCTAssertNil(viewModel.statusBanner)
+        XCTAssertFalse(viewModel.isDismissDisabled)
+    }
+
+    @MainActor
+    func testPurchasePendingReturnsToLoadedWithInfoBannerAndNeverGrantsPro() async {
+        let annual = Self.makeAnnualPlan()
+        let client = MockPaywallStoreClient(plans: [annual], purchaseOutcome: .pending)
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        let succeeded = await viewModel.purchaseSelected()
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(viewModel.state, .loaded(plans: [annual], selectedPlanID: annual.id))
+        XCTAssertEqual(viewModel.statusBanner?.kind, .info)
+        XCTAssertFalse(viewModel.isDismissDisabled)
+    }
+
+    @MainActor
+    func testPurchaseFailedReturnsToLoadedWithErrorBannerAndNeverGrantsPro() async {
+        let annual = Self.makeAnnualPlan()
+        let client = MockPaywallStoreClient(
+            plans: [annual],
+            purchaseOutcome: .failed("Apple could not verify this purchase.")
+        )
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        let succeeded = await viewModel.purchaseSelected()
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(viewModel.state, .loaded(plans: [annual], selectedPlanID: annual.id))
+        XCTAssertEqual(viewModel.statusBanner?.kind, .error)
+        XCTAssertEqual(
+            viewModel.statusBanner?.localized(for: .english),
+            "Apple could not verify this purchase."
+        )
+        XCTAssertFalse(viewModel.isDismissDisabled)
+    }
+
+    @MainActor
+    func testPurchaseUnavailableFlagShowsWarningBannerWithoutCallingStoreKit() async {
+        let annual = Self.makeAnnualPlan()
+        let client = MockPaywallStoreClient(
+            isPurchasingAvailable: false,
+            plans: [annual],
+            purchaseOutcome: .success
+        )
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        let succeeded = await viewModel.purchaseSelected()
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(client.purchaseCalls, 0)
+        XCTAssertEqual(viewModel.state, .loaded(plans: [annual], selectedPlanID: annual.id))
+        XCTAssertEqual(viewModel.statusBanner?.kind, .warning)
+    }
+
+    @MainActor
+    func testPurchaseUnavailableOutcomeFromStoreRevertsToLoadedWithWarningBanner() async {
+        let annual = Self.makeAnnualPlan()
+        let client = MockPaywallStoreClient(
+            isPurchasingAvailable: true,
+            plans: [annual],
+            purchaseOutcome: .unavailable
+        )
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        let succeeded = await viewModel.purchaseSelected()
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(client.purchaseCalls, 1)
+        XCTAssertEqual(viewModel.state, .loaded(plans: [annual], selectedPlanID: annual.id))
+        XCTAssertEqual(viewModel.statusBanner?.kind, .warning)
+    }
+
+    // MARK: - Restore Flow
+
+    @MainActor
+    func testRestorePurchasesFlowsAcrossOutcomesAndStates() async {
+        let annual = Self.makeAnnualPlan()
+        let client = MockPaywallStoreClient(
+            plans: [annual],
+            restoreOutcome: .failed("No active Savvy Pro subscription was found.")
+        )
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+        await viewModel.load()
+
+        let failedRestore = await viewModel.restorePurchases()
+        XCTAssertFalse(failedRestore)
+        XCTAssertFalse(viewModel.isRestoring)
+        XCTAssertEqual(viewModel.statusBanner?.kind, .error)
+        XCTAssertEqual(viewModel.state, .loaded(plans: [annual], selectedPlanID: annual.id))
+
+        client.restoreOutcome = .unavailable
+        let unavailableRestore = await viewModel.restorePurchases()
+        XCTAssertFalse(unavailableRestore)
+        XCTAssertEqual(viewModel.statusBanner?.kind, .info)
+
+        client.restoreOutcome = .success
+        let succeededRestore = await viewModel.restorePurchases()
+        XCTAssertTrue(succeededRestore)
+        XCTAssertFalse(viewModel.isRestoring)
+        XCTAssertEqual(viewModel.state, .purchased)
+        XCTAssertNil(viewModel.statusBanner)
+    }
+
+    @MainActor
+    func testRestoreWhenPurchasingUnavailableShowsInfoBannerWithoutCallingStore() async {
+        let client = MockPaywallStoreClient(
+            isPurchasingAvailable: false,
+            plans: [Self.makeAnnualPlan()],
+            restoreOutcome: .success
+        )
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+        await viewModel.load()
+
+        let restored = await viewModel.restorePurchases()
+        XCTAssertFalse(restored)
+        XCTAssertEqual(client.restoreCalls, 0)
+        XCTAssertEqual(viewModel.statusBanner?.kind, .info)
+        XCTAssertNotEqual(viewModel.state, .purchased)
+    }
+
+    @MainActor
+    func testRestoreWorksEvenFromUnavailableProductLoadState() async {
+        let client = MockPaywallStoreClient(
+            loadError: SavvyPaywallLoadError.storeUnavailable("Store offline"),
+            restoreOutcome: .success
+        )
+        let viewModel = SavvyPaywallViewModel(trigger: .passport, client: client)
+
+        await viewModel.load()
+        XCTAssertEqual(viewModel.state, .unavailable("Store offline"))
+
+        let restored = await viewModel.restorePurchases()
+        XCTAssertTrue(restored)
+        XCTAssertEqual(viewModel.state, .purchased)
+    }
+
+    // MARK: - Preview State & Preview Client
+
+    @MainActor
+    func testPresetPreviewStateIsNotOverwrittenByLoadIfNeeded() async {
+        let client = MockPaywallStoreClient(plans: [Self.makeAnnualPlan()])
+        let viewModel = SavvyPaywallViewModel(
+            trigger: .passport,
+            client: client,
+            previewState: .unavailable("Preview offline")
+        )
+
+        await viewModel.loadIfNeeded()
+        XCTAssertEqual(viewModel.state, .unavailable("Preview offline"))
+        XCTAssertEqual(client.loadCalls, 0)
+    }
+
+#if DEBUG
+    @MainActor
+    func testPreviewClientCoversLoadedUnavailableAndPurchasedDeterministically() async {
+        let loadedVM = SavvyPaywallViewModel(
+            trigger: .onboardingOffer,
+            client: SavvyPaywallPreviewClient.loaded
+        )
+        await loadedVM.loadIfNeeded()
+        XCTAssertEqual(loadedVM.plans.count, 2)
+        XCTAssertEqual(loadedVM.selectedPlanID, SAVEProAccessPolicy.ProductID.annual)
+        XCTAssertEqual(loadedVM.selectedPlan?.savingsPercent, 52)
+        XCTAssertEqual(loadedVM.selectedPlan?.freeTrialDays, 3)
+
+        let unavailableVM = SavvyPaywallViewModel(
+            trigger: .passport,
+            client: SavvyPaywallPreviewClient.unavailable
+        )
+        await unavailableVM.loadIfNeeded()
+        if case .unavailable = unavailableVM.state {
+            // Expected
+        } else {
+            XCTFail("Expected .unavailable state, got \(unavailableVM.state)")
+        }
+
+        let purchasedVM = SavvyPaywallViewModel(
+            trigger: .passport,
+            client: SavvyPaywallPreviewClient.purchased
+        )
+        await purchasedVM.loadIfNeeded()
+        XCTAssertEqual(purchasedVM.state, .purchased)
+    }
+#endif
+
+    // MARK: - Current Brand Design System & Commercial Truth Guards
+
+    func testPaywallUsesAdaptiveSaveBrandUIWithoutLegacyInkOrHardcodedPrices() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let iosRoot = testFileURL
+            .deletingLastPathComponent() // SAVETests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // ios
+        let paywallDir = iosRoot.appendingPathComponent("SAV-E/Views/Paywall", isDirectory: true)
+
+        let viewSource = try String(
+            contentsOf: paywallDir.appendingPathComponent("SavvyPaywallView.swift"),
+            encoding: .utf8
+        )
+        let componentsSource = try String(
+            contentsOf: paywallDir.appendingPathComponent("SavvyPaywallComponents.swift"),
+            encoding: .utf8
+        )
+        let modelsSource = try String(
+            contentsOf: paywallDir.appendingPathComponent("SavvyPaywallModels.swift"),
+            encoding: .utf8
+        )
+        let combined = [viewSource, componentsSource, modelsSource].joined(separator: "\n")
+
+        // Must use current SaveBrandUI system
+        XCTAssertTrue(viewSource.contains("SaveBrandUI.canvas"))
+        XCTAssertTrue(viewSource.contains("SaveBrandUI.action"))
+        XCTAssertTrue(componentsSource.contains("SaveBrandUI.surface"))
+        XCTAssertTrue(componentsSource.contains("SaveBrandUI.brand"))
+
+        // Must never reference retired Ink Notebook / Atlas / Doodle tokens or force light mode
+        for forbidden in [
+            "SaveInkPalette",
+            "SaveInkType",
+            "SaveInkRough",
+            "SaveInkStampMark",
+            "SaveInkSeed",
+            "SaveAtlasPalette",
+            "SaveAtlasType",
+            "SaveDoodle",
+            ".preferredColorScheme(.light)"
+        ] {
+            XCTAssertFalse(
+                combined.contains(forbidden),
+                "Paywall source must not reference retired or forced-light token: \(forbidden)"
+            )
+        }
+
+        // Commercial truth: zero hardcoded prices, zero AI quota / trip-planning claims
+        for forbiddenCopy in ["$6.99", "$39.99", "AI quota", "AI assist", "trip planning", "itinerary"] {
+            XCTAssertFalse(
+                combined.localizedCaseInsensitiveContains(forbiddenCopy),
+                "Paywall source must not contain forbidden commercial copy: \(forbiddenCopy)"
+            )
+        }
+
+        // Required accessibility identifiers stay wired
+        for identifier in [
+            "savvyPaywall.root",
+            "savvyPaywall.close",
+            "savvyPaywall.loading",
+            "savvyPaywall.cta",
+            "savvyPaywall.continueFree",
+            "savvyPaywall.purchasedDone",
+            "savvyPaywall.retry",
+            "savvyPaywall.legal",
+            "savvyPaywall.restore"
+        ] {
+            XCTAssertTrue(
+                combined.contains(identifier),
+                "Paywall must expose accessibility identifier: \(identifier)"
+            )
+        }
+    }
+
+    // MARK: - Helpers
+
+    private static func makeAnnualPlan() -> SavvyPaywallPlan {
+        let format = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+        let annual = Decimal(string: "39.99")!
+        let monthly = Decimal(string: "6.99")!
+        return SavvyPaywallPlan.make(
+            id: SAVEProAccessPolicy.ProductID.annual,
+            price: annual,
+            displayPrice: annual.formatted(format),
+            formatStyle: format,
+            renewalPeriodCount: 1,
+            renewalPeriodUnit: .year,
+            freeTrialDays: 3,
+            monthlyReferencePrice: monthly
+        )
+    }
+
+    private static func makeMonthlyPlan() -> SavvyPaywallPlan {
+        let format = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+        let monthly = Decimal(string: "6.99")!
+        return SavvyPaywallPlan.make(
+            id: SAVEProAccessPolicy.ProductID.monthly,
+            price: monthly,
+            displayPrice: monthly.formatted(format),
+            formatStyle: format,
+            renewalPeriodCount: 1,
+            renewalPeriodUnit: .month,
+            freeTrialDays: nil,
+            monthlyReferencePrice: monthly
+        )
+    }
+}
+
+// MARK: - Deterministic Mock Store Client
+
+@MainActor
+private final class MockPaywallStoreClient: SavvyPaywallStoreClient {
+    var currentTier: SaveProTier
+    var isPurchasingAvailable: Bool
+    var plans: [SavvyPaywallPlan]
+    var loadError: Error?
+    var purchaseOutcome: SaveStoreKitService.PurchaseOutcome
+    var restoreOutcome: SaveStoreKitService.PurchaseOutcome
+    var onPurchaseStarted: ((String) -> Void)?
+
+    private(set) var loadCalls = 0
+    private(set) var purchaseCalls = 0
+    private(set) var restoreCalls = 0
+
+    init(
+        currentTier: SaveProTier = .free,
+        isPurchasingAvailable: Bool = true,
+        plans: [SavvyPaywallPlan] = [],
+        loadError: Error? = nil,
+        purchaseOutcome: SaveStoreKitService.PurchaseOutcome = .success,
+        restoreOutcome: SaveStoreKitService.PurchaseOutcome = .success
+    ) {
+        self.currentTier = currentTier
+        self.isPurchasingAvailable = isPurchasingAvailable
+        self.plans = plans
+        self.loadError = loadError
+        self.purchaseOutcome = purchaseOutcome
+        self.restoreOutcome = restoreOutcome
+    }
+
+    func loadPlans() async throws -> [SavvyPaywallPlan] {
+        loadCalls += 1
+        if let loadError {
+            throw loadError
+        }
+        return plans
+    }
+
+    func purchase(productID: String) async -> SaveStoreKitService.PurchaseOutcome {
+        purchaseCalls += 1
+        onPurchaseStarted?(productID)
+        return purchaseOutcome
+    }
+
+    func restorePurchases() async -> SaveStoreKitService.PurchaseOutcome {
+        restoreCalls += 1
+        return restoreOutcome
+    }
+}

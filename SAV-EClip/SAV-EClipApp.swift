@@ -58,8 +58,13 @@ struct SAV_EClipApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            ClipContentView()
-                .modifier(UITestAppearanceOverride())
+            if let qaMode = SavvyClipQALaunchMode.resolve(arguments: ProcessInfo.processInfo.arguments) {
+                SavvyClipQALaunchView(mode: qaMode)
+                    .modifier(UITestAppearanceOverride())
+            } else {
+                ClipContentView()
+                    .modifier(UITestAppearanceOverride())
+            }
             #else
             ClipContentView()
             #endif
