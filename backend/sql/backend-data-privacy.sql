@@ -45,6 +45,7 @@ declare
         'analysis_sessions',
         'analysis_usage_events',
         'candidate_extraction_inputs',
+        'canonical_place_aliases',
         'canonical_places',
         'captures',
         'claim_usage_receipts',
