@@ -3849,5 +3849,147 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png41 = try XCTUnwrap(img41.pngData())
         try png41.write(to: outDir.appendingPathComponent("41-build228-compact-ampersand-ear.png"))
     }
+
+    // MARK: - Build 229 PR B: China Zero-VPN Photo Pipeline, Media Proxy Policy, Google G6 Guard & Disk Cache
+
+    func testBuild229ChinaImageProxyPolicyHostClassificationAndMediaProxyURL() throws {
+        let apiBase = "https://api.savvy.example.com"
+
+        // 1. China-native fast hosts always fetch directly
+        for raw in [
+            "https://store.is.autonavi.com/showpic/abc.jpg",
+            "https://restapi.amap.com/img/1.jpg",
+            "https://sns-webpic-qc.xhscdn.com/photo.webp",
+            "https://ci.xiaohongshu.com/food.jpg",
+            "https://mmbiz.qpic.cn/sz_mmbiz_jpg/abc",
+            "https://p0.meituan.net/biztone/1.jpg",
+            "https://img.alicdn.com/tfs/1.png",
+            "https://qcloud.dpfile.com/pc/1.jpg",
+        ] {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertTrue(LiveChinaImageProxyPolicy.isChinaNativeFastHost(url), raw)
+            XCTAssertFalse(LiveChinaImageProxyPolicy.isTypicallyBlockedInMainlandChina(url), raw)
+        }
+
+        // 2. Typically blocked hosts in Mainland China (including trailing FQDN dot)
+        for raw in [
+            "https://scontent.cdninstagram.com/v/t51.2885-15/food.jpg",
+            "https://scontent.xx.fbcdn.net/v/t39/cafe.jpg",
+            "https://lh3.googleusercontent.com/p/AF1QipN=s800",
+            "https://lh3.googleusercontent.com./p/AF1QipN=s800",
+            "https://upload.wikimedia.org/wikipedia/commons/a/ab/Taipei.jpg",
+            "https://pbs.twimg.com/media/123.jpg",
+            "https://i.pinimg.com/736x/ab/cd.jpg",
+            "https://p16-sign-sg.tiktokcdn.com/obj/1.jpeg",
+        ] {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertTrue(LiveChinaImageProxyPolicy.isTypicallyBlockedInMainlandChina(url), raw)
+            XCTAssertFalse(LiveChinaImageProxyPolicy.isChinaNativeFastHost(url), raw)
+        }
+
+        // 3. Valid media proxy URL construction
+        let igURL = try XCTUnwrap(URL(string: "https://scontent.cdninstagram.com/v/t51/ramen.jpg?oh=123"))
+        let proxied = try XCTUnwrap(LiveRailwayPlacePhotoClient.mediaProxyURL(for: igURL, apiBaseURL: apiBase))
+        XCTAssertEqual(proxied.host, "api.savvy.example.com")
+        XCTAssertEqual(proxied.path, "/v0/places/media")
+        XCTAssertEqual(LiveChinaImageProxyPolicy.unwrappedMediaProxyTarget(from: proxied), igURL)
+
+        // 4. Never double-proxy own API origin or existing proxy paths, and reject non-HTTPS / IP / localhost
+        for rejected in [
+            "https://api.savvy.example.com/v0/places/media?url=https%3A%2F%2Fexample.com%2Fa.jpg",
+            "https://api.savvy.example.com/v0/places/photo?ref=places/abc/photos/def",
+            "https://other.example.com/v0/places/media?url=https%3A%2F%2Fexample.com%2Fa.jpg",
+            "http://example.com/insecure.jpg",
+            "https://127.0.0.1/secret.jpg",
+            "https://169.254.169.254/latest/meta-data",
+            "https://localhost/internal.jpg",
+            "https://user:pass@example.com/auth.jpg",
+            "https://example.com:8443/custom-port.jpg",
+        ] {
+            let url = try XCTUnwrap(URL(string: rejected))
+            XCTAssertNil(LiveRailwayPlacePhotoClient.mediaProxyURL(for: url, apiBaseURL: apiBase), rejected)
+        }
+    }
+
+    func testBuild229MapKitGoogleG6BlocksGoogleWrappedMediaProxyURLs() throws {
+        let apiBase = "https://api.savvy.example.com"
+
+        // Direct Google hosts, `/v0/places/photo`, AND `/v0/places/media` wrapping ANY Google host MUST be rejected on Apple MapKit!
+        for forbidden in [
+            "https://lh3.googleusercontent.com/p/AF1QipN=s800",
+            "https://places.googleapis.com/v1/places/abc/photos/def/media",
+            "https://api.savvy.example.com/v0/places/photo?ref=places/abc/photos/def",
+            "https://api.savvy.example.com/v0/places/media?url=https%3A%2F%2Flh3.googleusercontent.com%2Fp%2FAF1QipN%3Ds800",
+            "https://api.savvy.example.com/v0/places/media?url=https%3A%2F%2Fplaces.googleapis.com%2Fv1%2Fplaces%2Fabc%2Fphotos%2Fdef%2Fmedia",
+            "https://api.savvy.example.com/v0/places/media?url=https%3A%2F%2Flh5.ggpht.com%2Fabc",
+            "https://api.savvy.example.com/v0/places/media?url=https%3A%2F%2Fmaps.gstatic.com%2Fpin.png",
+            "https://api.savvy.example.com/v0/places/media",
+        ] {
+            let url = try XCTUnwrap(URL(string: forbidden))
+            XCTAssertTrue(LiveChinaImageProxyPolicy.isGoogleOrGoogleWrappedProxyURL(url), forbidden)
+            XCTAssertFalse(LiveMapPinPhotoSource.isMapKitSafeRemoteURL(url, apiBaseURL: apiBase), forbidden)
+        }
+
+        // Non-Google sources (AMap, XHS, Wikimedia, IG) remain allowed on MapKit and eligible for non-Google media proxy.
+        for allowed in [
+            "https://store.is.autonavi.com/showpic/abc.jpg",
+            "https://upload.wikimedia.org/wikipedia/commons/a/ab/Taipei.jpg",
+            "https://scontent.cdninstagram.com/v/t51/cafe.jpg",
+        ] {
+            let url = try XCTUnwrap(URL(string: allowed))
+            XCTAssertFalse(LiveChinaImageProxyPolicy.isGoogleOrGoogleWrappedProxyURL(url), allowed)
+            XCTAssertTrue(LiveMapPinPhotoSource.isMapKitSafeRemoteURL(url, apiBaseURL: apiBase), allowed)
+        }
+    }
+
+    func testBuild229PersistentDiskImageCacheRoundTripAndFailoverCooldown() throws {
+        // 1. Persistent SHA-256 disk cache round-trip + backup exclusion + LRU eviction
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("savvy-disk-cache-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let cache = SavvyPersistentDiskImageCache(directoryURL: tempDir, maxBytes: 4_096)
+        let keyA = "https://scontent.cdninstagram.com/v/t51/ramen-a.jpg"
+        let keyB = "https://scontent.cdninstagram.com/v/t51/ramen-b.jpg"
+        let keyC = "https://scontent.cdninstagram.com/v/t51/ramen-c.jpg"
+        let payloadA = Data(repeating: 0xAA, count: 2_000)
+        let payloadB = Data(repeating: 0xBB, count: 2_000)
+        let payloadC = Data(repeating: 0xCC, count: 2_000)
+
+        cache.store(payloadA, forKey: keyA)
+        XCTAssertEqual(cache.data(forKey: keyA), payloadA)
+        let resourceValues = try cache.fileURL(forKey: keyA).resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(resourceValues.isExcludedFromBackup, true)
+
+        // Exceeding 4_096 byte cap evicts oldest entry cleanly
+        cache.store(payloadB, forKey: keyB)
+        cache.store(payloadC, forKey: keyC)
+        XCTAssertEqual(cache.data(forKey: keyC), payloadC)
+        XCTAssertNil(cache.data(forKey: keyA), "LRU eviction should prune oldest entry when exceeding maxBytes")
+
+        // 2. 5-minute session failover cooldown state machine
+        let failover = LiveChinaProxyFailoverState()
+        let igURL = try XCTUnwrap(URL(string: "https://scontent.cdninstagram.com/v/t51/1.jpg"))
+        let amapURL = try XCTUnwrap(URL(string: "https://store.is.autonavi.com/showpic/1.jpg"))
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        XCTAssertFalse(failover.shouldPreferProxyImmediately(for: igURL, now: t0))
+        // Direct failure on China-native host never trips proxy cooldown
+        failover.recordDirectFailure(for: amapURL, now: t0)
+        XCTAssertNil(failover.preferMediaProxyUntil)
+
+        // Direct failure on blocked host trips 300s cooldown
+        failover.recordDirectFailure(for: igURL, now: t0)
+        XCTAssertTrue(failover.shouldPreferProxyImmediately(for: igURL, now: t0.addingTimeInterval(60)))
+        XCTAssertFalse(failover.shouldPreferProxyImmediately(for: amapURL, now: t0.addingTimeInterval(60)))
+        // Expires cleanly after 300s
+        XCTAssertFalse(failover.shouldPreferProxyImmediately(for: igURL, now: t0.addingTimeInterval(301)))
+
+        // Direct success clears cooldown immediately
+        failover.recordDirectFailure(for: igURL, now: t0)
+        XCTAssertNotNil(failover.preferMediaProxyUntil)
+        failover.recordDirectSuccess(for: igURL)
+        XCTAssertNil(failover.preferMediaProxyUntil)
+    }
 }
 #endif

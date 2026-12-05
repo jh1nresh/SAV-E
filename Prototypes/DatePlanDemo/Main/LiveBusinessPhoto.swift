@@ -332,6 +332,17 @@ enum LiveRailwayPlacePhotoClient {
         url.path.lowercased().split(separator: "/") == ["v0", "places", "photo"]
     }
 
+    nonisolated static func isMediaProxyPath(_ url: URL) -> Bool {
+        url.path.lowercased().split(separator: "/") == ["v0", "places", "media"]
+    }
+
+    static func mediaProxyURL(
+        for targetURL: URL,
+        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    ) -> URL? {
+        LiveChinaImageProxyPolicy.mediaProxyURL(for: targetURL, apiBaseURL: apiBaseURL)
+    }
+
     static func isProxyPhotoURL(_ url: URL, apiBaseURL: String?) -> Bool {
         guard isSameAPIOrigin(url, apiBaseURL: apiBaseURL), isProxyPhotoPath(url) else { return false }
         guard let ref = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -550,10 +561,15 @@ enum LiveRailwayPlacePhotoClient {
         let base = apiBaseURL ?? defaultAPIBaseURL
         if isProxyPhotoURL(url, apiBaseURL: base) {
             if let hit = proxiedMemoryCache.object(forKey: url as NSURL) { return hit }
+            if let diskHit = CachedImageStore.shared.cachedDiskImage(for: url) {
+                let cost = diskHit.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                proxiedMemoryCache.setObject(diskHit, forKey: url as NSURL, cost: cost)
+                return diskHit
+            }
             guard let headers = await authHeaders() else { return nil }
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
-            request.timeoutInterval = 8
+            request.timeoutInterval = 10
             request.cachePolicy = .returnCacheDataElseLoad
             for (name, value) in headers {
                 request.setValue(value, forHTTPHeaderField: name)
@@ -573,6 +589,7 @@ enum LiveRailwayPlacePhotoClient {
                       ] as CFDictionary) else { return nil }
                 let image = UIImage(cgImage: cgImage)
                 proxiedMemoryCache.setObject(image, forKey: url as NSURL, cost: cgImage.bytesPerRow * cgImage.height)
+                CachedImageStore.shared.persistImage(image, rawData: data, for: url)
                 return image
             } catch {
                 return nil
@@ -754,6 +771,12 @@ final class LiveSavedPlacePhotoHydrator {
         return await runHydration(for: place, allowWhenDirectCoverExists: false)
     }
 
+    /// Forces business-photo hydration even when a direct `sourceImageUrl` exists
+    /// (used when an expired social CDN image fails to load even through `/v0/places/media`).
+    func hydrateFallbackBusinessPhoto(_ place: Place) async -> HydratedCover {
+        await runHydration(for: place, allowWhenDirectCoverExists: true)
+    }
+
     private func runHydration(for place: Place, allowWhenDirectCoverExists: Bool) async -> HydratedCover {
         if !allowWhenDirectCoverExists {
             let direct = LiveSavedPlaceCoverSource.resolveForSavedSurface(place)
@@ -872,6 +895,7 @@ struct LiveSavedPlaceCover: View {
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var hydrated: LiveSavedPlacePhotoHydrator.HydratedCover?
+    @State private var failedSourceURL: URL?
 
     private var directSource: LiveSavedPlaceCoverSource {
         LiveSavedPlaceCoverSource.resolveForSavedSurface(place)
@@ -880,8 +904,14 @@ struct LiveSavedPlaceCover: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
+            let useHydratedFallback: Bool = {
+                if case .savedSource(let url) = directSource, failedSourceURL == url {
+                    return true
+                }
+                return directSource == .missing
+            }()
             Group {
-                if directSource != .missing {
+                if !useHydratedFallback {
                     coverContent(for: directSource, size: size)
                 } else if let hydrated {
                     switch hydrated {
@@ -906,6 +936,7 @@ struct LiveSavedPlaceCover: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: place.id) {
+            failedSourceURL = nil
             if directSource != .missing {
                 hydrated = nil
                 return
@@ -916,6 +947,12 @@ struct LiveSavedPlaceCover: View {
             }
             hydrated = nil
             let result = await LiveSavedPlacePhotoHydrator.shared.hydrate(place)
+            guard !Task.isCancelled else { return }
+            hydrated = result
+        }
+        .task(id: failedSourceURL) {
+            guard failedSourceURL != nil else { return }
+            let result = await LiveSavedPlacePhotoHydrator.shared.hydrateFallbackBusinessPhoto(place)
             guard !Task.isCancelled else { return }
             hydrated = result
         }
@@ -991,6 +1028,16 @@ struct LiveSavedPlaceCover: View {
                         .frame(width: size.width, height: size.height)
                         .clipped()
                         .accessibilityLabel(language.localized(english: "Saved source image", traditionalChinese: "收藏來源圖片"))
+                } else if case .failure = phase {
+                    neutralPlaceholder(
+                        label: language.localized(english: "Refreshing place photo", traditionalChinese: "正在更新地點照片")
+                    )
+                    .frame(width: size.width, height: size.height)
+                    .onAppear {
+                        if failedSourceURL != url {
+                            failedSourceURL = url
+                        }
+                    }
                 } else {
                     neutralPlaceholder(
                         label: language.localized(english: "Source image unavailable", traditionalChinese: "來源圖片暫時無法顯示")
@@ -1341,8 +1388,9 @@ enum LiveMapPinPhotoSource: Equatable {
         guard url.scheme?.lowercased() == "https",
               url.user == nil, url.password == nil,
               let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
-        // Defense-in-depth: never allow Railway photo proxy paths onto Apple MapKit (including trailing/double slashes).
-        guard !LiveRailwayPlacePhotoClient.isProxyPhotoPath(url) else {
+        // Defense-in-depth: never allow Railway `/v0/places/photo` or Google-wrapped `/v0/places/media` onto Apple MapKit.
+        guard !LiveRailwayPlacePhotoClient.isProxyPhotoPath(url),
+              !LiveChinaImageProxyPolicy.isGoogleOrGoogleWrappedProxyURL(url) else {
             return false
         }
         // Strict Google G6 gate: blocks all Google photo URLs and Google photo CDN hosts (including trailing dots).
@@ -2103,26 +2151,82 @@ final class LiveMapPinImageStore: ObservableObject {
             return LiveMapPinPhotoSource.isMapKitSafeRemoteURL(url)
         }
         guard !Task.isCancelled, isAllowed else { return nil }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 8
-        request.cachePolicy = .returnCacheDataElseLoad
-        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        // Check persistent disk cache first for instant 0ms zero-VPN pin rendering
+        if let cached = await MainActor.run(body: { CachedImageStore.shared.cachedDiskImage(for: url) }) {
+            return cached
+        }
+        let isGoogleWrapped = LiveChinaImageProxyPolicy.isGoogleOrGoogleWrappedProxyURL(url)
+        guard !isGoogleWrapped else { return nil }
+        let preferProxyNow = await MainActor.run {
+            CachedImageStore.shared.failoverState.shouldPreferProxyImmediately(for: url)
+        }
+        let isBlockedHost = LiveChinaImageProxyPolicy.isTypicallyBlockedInMainlandChina(url)
+        if !preferProxyNow {
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = isBlockedHost ? 2.5 : 6.0
+            request.cachePolicy = .returnCacheDataElseLoad
+            request.setValue("image/*", forHTTPHeaderField: "Accept")
+            do {
+                let (data, response) = try await mapPinSession.data(for: request)
+                if !Task.isCancelled,
+                   let http = response as? HTTPURLResponse,
+                   (200..<300).contains(http.statusCode),
+                   http.expectedContentLength <= Int64(maximumDownloadBytes),
+                   data.count <= maximumDownloadBytes,
+                   let finalURL = http.url {
+                    let finalURLAllowed: Bool = await MainActor.run {
+                        LiveMapPinPhotoSource.isMapKitSafeRemoteURL(finalURL)
+                    }
+                    if !Task.isCancelled, finalURLAllowed,
+                       let image = await Task.detached(priority: .utility, operation: { decodeThumbnail(from: data) }).value {
+                        await MainActor.run {
+                            CachedImageStore.shared.failoverState.recordDirectSuccess(for: url)
+                            CachedImageStore.shared.persistImage(image, rawData: data, for: url)
+                        }
+                        return image
+                    }
+                }
+            } catch {
+                // Fall through to non-Google Railway media proxy failover below.
+            }
+            if !Task.isCancelled, isBlockedHost {
+                await MainActor.run {
+                    CachedImageStore.shared.failoverState.recordDirectFailure(for: url)
+                }
+            }
+        }
+        // Failover strictly for non-Google, non-China-native external HTTPS URLs via authenticated `/v0/places/media`.
+        guard !Task.isCancelled,
+              !LiveChinaImageProxyPolicy.isChinaNativeFastHost(url),
+              !LiveChinaImageProxyPolicy.isGoogleOrGoogleWrappedProxyURL(url) else { return nil }
+        let proxyURL: URL? = await MainActor.run {
+            LiveRailwayPlacePhotoClient.mediaProxyURL(for: url)
+        }
+        guard let proxyURL,
+              !LiveChinaImageProxyPolicy.isGoogleOrGoogleWrappedProxyURL(proxyURL),
+              let headers = await LiveRailwayPlacePhotoClient.authHeaders() else { return nil }
+        var proxyRequest = URLRequest(url: proxyURL)
+        proxyRequest.httpMethod = "GET"
+        proxyRequest.timeoutInterval = 10
+        proxyRequest.cachePolicy = .returnCacheDataElseLoad
+        proxyRequest.setValue("image/*", forHTTPHeaderField: "Accept")
+        for (name, value) in headers {
+            proxyRequest.setValue(value, forHTTPHeaderField: name)
+        }
         do {
-            let (data, response) = try await mapPinSession.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: proxyRequest)
             guard !Task.isCancelled,
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
-                  http.expectedContentLength <= Int64(maximumDownloadBytes),
                   data.count <= maximumDownloadBytes,
-                  let finalURL = http.url else { return nil }
-            let finalURLAllowed: Bool = await MainActor.run {
-                LiveMapPinPhotoSource.isMapKitSafeRemoteURL(finalURL)
+                  let image = await Task.detached(priority: .utility, operation: { decodeThumbnail(from: data) }).value else {
+                return nil
             }
-            guard !Task.isCancelled, finalURLAllowed else { return nil }
-            return await Task.detached(priority: .utility) {
-                decodeThumbnail(from: data)
-            }.value
+            await MainActor.run {
+                CachedImageStore.shared.persistImage(image, rawData: data, for: url)
+            }
+            return image
         } catch {
             return nil
         }
