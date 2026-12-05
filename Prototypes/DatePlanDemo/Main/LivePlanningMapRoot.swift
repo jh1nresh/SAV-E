@@ -35,6 +35,8 @@ struct LivePlanningMapRoot: View {
     @State private var exploreState = LiveExploreSourceState()
     @State private var savedQuery = ""
     @State private var savedSearchVisible = false
+    @State private var moseyQuery = ""
+    @State private var moseySearchVisible = false
     @AccessibilityFocusState private var focusedDestination: DemoDestination?
     @State private var hasOpenedMap = false
     @State private var appliedWeatherArea: PocketCityForecast.Area?
@@ -199,14 +201,18 @@ struct LivePlanningMapRoot: View {
         isMounted && scenePhase == .active && exploreState.showsFriends && sessionIsCurrent && guideAccess.permits(plan: plan, outing: outing)
     }
 
-    private func tabIndex(_ tab: DemoDestination) -> Int {
+    static func tabIndex(for tab: DemoDestination) -> Int {
         switch tab {
-        case .trips: 0
+        case .mosey: 0
         case .saved: 1
         case .map: 2
-        case .mosey: 3
+        case .trips: 3
         case .passport: 0
         }
+    }
+
+    private func tabIndex(_ tab: DemoDestination) -> Int {
+        Self.tabIndex(for: tab)
     }
 
     private func pageOffset(for tab: DemoDestination, width: CGFloat) -> CGFloat {
@@ -253,7 +259,9 @@ struct LivePlanningMapRoot: View {
                     ownerSubject: ownerSubject,
                     onCheckIn: { place, note in
                         try await checkInToday(place: place, note: note)
-                    }
+                    },
+                    isSearchVisible: $moseySearchVisible,
+                    searchQuery: $moseyQuery
                 )
                     .padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 10)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
@@ -347,6 +355,10 @@ struct LivePlanningMapRoot: View {
             if next == .map { hasOpenedMap = true }
             if next == .passport, old != .passport { previousRootDestination = old }
             if next != .saved { savedSearchVisible = false }
+            if next != .mosey {
+                moseySearchVisible = false
+                moseyQuery = ""
+            }
         }
         .onChange(of: exploreState.showsFriends) { _, enabled in
             if !enabled {
@@ -475,6 +487,8 @@ struct LivePlanningMapRoot: View {
         clearMapSearch()
         clearFilters()
         savedSearchVisible = false
+        moseySearchVisible = false
+        moseyQuery = ""
         exploreState.reset()
         reviewInboxPresented = false
         pendingReviewCandidateID = nil
@@ -677,12 +691,12 @@ struct LivePlanningMapRoot: View {
             guard abs(horizontal) > abs(value.translation.height) * 1.5, abs(horizontal) > 55 else { return }
             let next: DemoDestination
             switch destination {
-            case .trips where horizontal < 0: next = .saved
-            case .saved where horizontal > 0: next = .trips
+            case .mosey where horizontal < 0: next = .saved
+            case .saved where horizontal > 0: next = .mosey
             case .saved where horizontal < 0: next = .map
             case .map where horizontal > 0: next = .saved
-            case .map where horizontal < 0: next = .mosey
-            case .mosey where horizontal > 0: next = .map
+            case .map where horizontal < 0: next = .trips
+            case .trips where horizontal > 0: next = .map
             default: return
             }
             navigate(to: next)
@@ -807,9 +821,19 @@ struct LivePlanningMapRoot: View {
                 Spacer(minLength: 8)
                 Color.clear.frame(width: 36, height: 36).accessibilityHidden(true)
             } else {
-                sectionTitleMenu
+                if destination == .mosey {
+                    Text(sectionHeaderTitle)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("live.mosey.headerTitle")
+                } else {
+                    sectionTitleMenu
+                }
                 Spacer(minLength: 8).contentShape(Rectangle()).simultaneousGesture(pageSwipe)
-                if destination == .saved {
+                if destination == .mosey {
+                    moseySearchToggleButton
+                } else if destination == .saved {
                     savedSearchToggleButton
                     savedUtilityMenu
                 } else if destination == .map {
@@ -829,6 +853,25 @@ struct LivePlanningMapRoot: View {
             }
         }
         .frame(height: 44)
+    }
+
+    private var moseySearchToggleButton: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : SavvyMoseyHomeView.liquidGlassSpring) {
+                moseySearchVisible.toggle()
+                if !moseySearchVisible { moseyQuery = "" }
+            }
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(EditsPalette.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel(copy("Search Memory", "搜尋紀錄"))
+        .accessibilityIdentifier("live.mosey.search.toggle")
     }
 
     private var savedSearchToggleButton: some View {
