@@ -132,6 +132,411 @@ enum EditsPalette {
 }
 
 @MainActor
+/// Saved Tab (`收藏`) visual presentation mode, persisted via `@AppStorage("savvy.saved.viewMode")`.
+enum LiveSavedViewMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case gallery
+    case bytes
+    case rolodex
+
+    static let storageKey = "savvy.saved.viewMode"
+
+    var id: String { rawValue }
+
+    var iconName: String {
+        switch self {
+        case .gallery: return "square.grid.2x2"
+        case .bytes: return "circle.grid.3x3.fill"
+        case .rolodex: return "square.stack.3d.up.fill"
+        }
+    }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .gallery: return language == .english ? "Gallery" : "畫廊"
+        case .bytes: return language == .english ? "Bytes" : "圓點海"
+        case .rolodex: return language == .english ? "3D Stack" : "3D 翻碟"
+        }
+    }
+
+    var accessibilityIdentifier: String {
+        "live.saved.viewMode.\(rawValue)"
+    }
+
+    static func resolved(from raw: String) -> LiveSavedViewMode {
+        LiveSavedViewMode(rawValue: raw) ?? .gallery
+    }
+}
+
+/// Pure, unit-testable 3D perspective + lateral "Peek" geometry for `LiveSavedRolodexView`.
+enum LiveSavedRolodexGeometry {
+    static let discDiameter: CGFloat = 168
+    static let slotPitch: CGFloat = 116
+    static let maxLateralPeek: CGFloat = 22
+
+    struct DiscTransform: Equatable, Sendable {
+        let tiltDegrees: Double
+        let scale: CGFloat
+        let opacity: Double
+        let xOffset: CGFloat
+        let shadowRadius: CGFloat
+        let shadowOpacity: Double
+        let zIndex: Double
+        let isFocused: Bool
+    }
+
+    /// Computes perspective tilt, depth falloff, and lateral peek for a disc at `normalizedOffset`
+    /// slots from viewport center (`0.0` = dead center, negative = above, positive = below).
+    static func transform(normalizedOffset: Double, reduceMotion: Bool) -> DiscTransform {
+        let clamped = max(-2.2, min(2.2, normalizedOffset))
+        let distance = abs(clamped)
+        let focusFactor = max(0.0, 1.0 - min(1.0, distance / 0.72))
+        let isFocused = distance < 0.45
+
+        if reduceMotion {
+            return DiscTransform(
+                tiltDegrees: 0,
+                scale: 1.0,
+                opacity: 1.0,
+                xOffset: 0,
+                shadowRadius: isFocused ? 10 : 4,
+                shadowOpacity: isFocused ? 0.14 : 0.06,
+                zIndex: 10.0 - distance,
+                isFocused: isFocused
+            )
+        }
+
+        return DiscTransform(
+            tiltDegrees: -clamped * 32.0,
+            scale: CGFloat(1.06 - min(0.34, distance * 0.16)),
+            opacity: max(0.42, 1.0 - distance * 0.24),
+            xOffset: CGFloat(focusFactor) * maxLateralPeek,
+            shadowRadius: CGFloat(6.0 + focusFactor * 18.0),
+            shadowOpacity: 0.08 + focusFactor * 0.16,
+            zIndex: 20.0 - distance,
+            isFocused: isFocused
+        )
+    }
+}
+
+private struct LiveRolodexCenterPreference: Equatable {
+    let id: UUID
+    let distance: CGFloat
+}
+
+private struct LiveRolodexCenterPreferenceKey: PreferenceKey {
+    static var defaultValue: [LiveRolodexCenterPreference] = []
+
+    static func reduce(value: inout [LiveRolodexCenterPreference], nextValue: () -> [LiveRolodexCenterPreference]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+/// 3D vertical circular disc stack with X-axis perspective tilt, center lateral pop-out "Peek",
+/// haptic selection ticks, floating Liquid Glass Focused Byte Caption Pill, and Reduce Motion fallback.
+@MainActor
+struct LiveSavedRolodexView: View {
+    let entries: [LiveLibraryCollection.Entry]
+    let onOpen: (Place) -> Void
+    var initialFocusedIndex: Int? = nil
+
+    @State private var focusedEntryID: UUID?
+    @State private var lastHapticEntryID: UUID?
+    @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var resolvedFocusedEntry: LiveLibraryCollection.Entry? {
+        if let focusedEntryID, let match = entries.first(where: { $0.id == focusedEntryID }) {
+            return match
+        }
+        if let idx = initialFocusedIndex, entries.indices.contains(idx) {
+            return entries[idx]
+        }
+        return entries.first
+    }
+
+    private var resolvedFocusedIndex: Int {
+        guard let focused = resolvedFocusedEntry,
+              let idx = entries.firstIndex(where: { $0.id == focused.id }) else {
+            return 0
+        }
+        return idx
+    }
+
+    var body: some View {
+        if reduceMotion {
+            reduceMotionList
+        } else {
+            rolodexStage
+        }
+    }
+
+    private var reduceMotionList: some View {
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                ForEach(entries) { entry in
+                    Button { onOpen(entry.place) } label: {
+                        HStack(spacing: 12) {
+                            LiveSavedPlaceCover(place: entry.place)
+                                .frame(width: 58, height: 58)
+                                .clipShape(Circle())
+                                .overlay(Circle().stroke(Color(hex: "E5E5EA"), lineWidth: 0.75))
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .lineLimit(1)
+                                Text(captionSubtitle(for: entry))
+                                    .font(.caption)
+                                    .foregroundStyle(EditsPalette.muted)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+                        .padding(12)
+                        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(Color(hex: "E5E5EA"), lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
+                    .accessibilityIdentifier("live.library.rolodex.row.\(entry.id.uuidString)")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 120)
+        }
+        .scrollIndicators(.hidden)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.library.rolodex")
+    }
+
+    private var rolodexStage: some View {
+        GeometryReader { outer in
+            let viewportHeight = max(320, outer.size.height)
+            let focalFraction: CGFloat = 0.44
+            let focalY = viewportHeight * focalFraction
+            let discSize = LiveSavedRolodexGeometry.discDiameter
+            let topPad = max(24, focalY - discSize * 0.5)
+            let bottomPad = max(180, viewportHeight - focalY - discSize * 0.5 + 80)
+
+            ZStack(alignment: .bottom) {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: -52) {
+                            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                                rolodexDiscRow(
+                                    entry: entry,
+                                    index: index,
+                                    focalY: focalY
+                                )
+                                .id(entry.id)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, topPad)
+                        .padding(.bottom, bottomPad)
+                    }
+                    .coordinateSpace(name: "live.rolodex.scroll")
+                    .scrollDismissesKeyboard(.interactively)
+                    .onPreferenceChange(LiveRolodexCenterPreferenceKey.self) { candidates in
+                        guard let nearest = candidates.min(by: { $0.distance < $1.distance }) else { return }
+                        if focusedEntryID != nearest.id {
+                            focusedEntryID = nearest.id
+                            if lastHapticEntryID != nil && lastHapticEntryID != nearest.id {
+                                SaveHaptics.select()
+                            }
+                            lastHapticEntryID = nearest.id
+                        }
+                    }
+                    .onAppear {
+                        if focusedEntryID == nil {
+                            let targetIndex = min(max(0, initialFocusedIndex ?? 0), max(0, entries.count - 1))
+                            if entries.indices.contains(targetIndex) {
+                                let targetID = entries[targetIndex].id
+                                focusedEntryID = targetID
+                                lastHapticEntryID = targetID
+                                if targetIndex > 0 {
+                                    let anchor = UnitPoint(x: 0.5, y: focalFraction)
+                                    proxy.scrollTo(targetID, anchor: anchor)
+                                    DispatchQueue.main.async {
+                                        proxy.scrollTo(targetID, anchor: anchor)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let focused = resolvedFocusedEntry {
+                    focusedCaptionPill(focused)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 98)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.library.rolodex")
+    }
+
+    private func rolodexDiscRow(
+        entry: LiveLibraryCollection.Entry,
+        index: Int,
+        focalY: CGFloat
+    ) -> some View {
+        let discSize = LiveSavedRolodexGeometry.discDiameter
+        let isVisited = entry.place.status == .visited
+
+        return GeometryReader { geo in
+            let frame = geo.frame(in: .named("live.rolodex.scroll"))
+            let centerY = frame.midY
+            let deltaY = centerY - focalY
+            let normalized = Double(deltaY / LiveSavedRolodexGeometry.slotPitch)
+            let t = LiveSavedRolodexGeometry.transform(normalizedOffset: normalized, reduceMotion: false)
+
+            Button {
+                SaveHaptics.tap()
+                onOpen(entry.place)
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    LiveSavedPlaceCover(place: entry.place)
+                        .frame(width: discSize, height: discSize)
+                        .clipShape(Circle())
+                        .overlay(
+                            Circle()
+                                .stroke(Color.white, lineWidth: t.isFocused ? 3.5 : 2)
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(Color(hex: "E5E5EA"), lineWidth: 0.75)
+                        )
+
+                    if isVisited {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(EditsPalette.ink, in: Circle())
+                            .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                            .offset(x: -8, y: -8)
+                    }
+                }
+                .frame(width: discSize, height: discSize)
+                .shadow(color: Color.black.opacity(t.shadowOpacity), radius: t.shadowRadius, x: t.isFocused ? 6 : 0, y: 10)
+                .rotation3DEffect(
+                    .degrees(t.tiltDegrees),
+                    axis: (x: 1, y: 0, z: 0),
+                    perspective: 0.45
+                )
+                .scaleEffect(t.scale)
+                .opacity(t.opacity)
+                .offset(x: t.xOffset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .preference(
+                key: LiveRolodexCenterPreferenceKey.self,
+                value: [LiveRolodexCenterPreference(id: entry.id, distance: abs(deltaY))]
+            )
+            .accessibilityLabel("\(entry.place.name), \(captionSubtitle(for: entry))")
+            .accessibilityIdentifier("live.library.rolodex.disc.\(entry.id.uuidString)")
+            .zIndex(t.zIndex)
+        }
+        .frame(height: discSize)
+        .zIndex(Double(entries.count - abs(index - resolvedFocusedIndex)))
+    }
+
+    @ViewBuilder
+    private func focusedCaptionPill(_ entry: LiveLibraryCollection.Entry) -> some View {
+        let title = entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name
+        let subtitle = captionSubtitle(for: entry)
+        let counter = "\(resolvedFocusedIndex + 1)/\(max(1, entries.count))"
+
+        let pillContent = Button {
+            SaveHaptics.tap()
+            onOpen(entry.place)
+        } label: {
+            HStack(spacing: 10) {
+                LiveSavedPlaceCover(place: entry.place)
+                    .frame(width: 36, height: 36)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color(hex: "E5E5EA"), lineWidth: 0.5))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(EditsPalette.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 6)
+
+                Text(counter)
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(EditsPalette.muted)
+
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 30, height: 30)
+                    .background(EditsPalette.ink, in: Circle())
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 8)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityIdentifier("live.library.rolodex.caption")
+
+        if #available(iOS 26.0, *) {
+            pillContent
+                .glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            pillContent
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color(hex: "E5E5EA"), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.08), radius: 14, x: 0, y: 6)
+        }
+    }
+
+    private func captionSubtitle(for entry: LiveLibraryCollection.Entry) -> String {
+        let cityLabel = LiveCityFilter.detect(
+            address: entry.place.address,
+            coordinate: entry.place.hasValidCoordinate ? entry.place.coordinate : nil
+        )?.displayName(language: language.language)
+        let statusLabel = entry.place.status == .visited
+            ? copy("Visited", "去過")
+            : copy("Want to go", "想去")
+        if let cityLabel, !cityLabel.isEmpty {
+            return "\(cityLabel) · \(statusLabel)"
+        }
+        if !entry.location.isEmpty {
+            return "\(entry.location) · \(statusLabel)"
+        }
+        return statusLabel
+    }
+}
+
 struct LivePlanningLibraryView: View {
     let places: [Place]
     let isLoading: Bool
@@ -156,6 +561,9 @@ struct LivePlanningLibraryView: View {
     let bulkActions: LiveReviewBulkActions?
     let onImportStarterPack: (() -> Void)?
     let isImportingStarterPack: Bool
+    let overrideViewMode: LiveSavedViewMode?
+    let initialRolodexFocusedIndex: Int?
+    @AppStorage(LiveSavedViewMode.storageKey) private var savedViewModeRaw: String = LiveSavedViewMode.gallery.rawValue
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.liveReviewBulkActions) private var environmentBulkActions
@@ -179,7 +587,9 @@ struct LivePlanningLibraryView: View {
          onClearFilters: (() -> Void)? = nil,
          bulkActions: LiveReviewBulkActions? = nil,
          onImportStarterPack: (() -> Void)? = nil,
-         isImportingStarterPack: Bool = false) {
+         isImportingStarterPack: Bool = false,
+         overrideViewMode: LiveSavedViewMode? = nil,
+         initialRolodexFocusedIndex: Int? = nil) {
         self.places = places
         self.isLoading = isLoading
         self.onOpen = onOpen
@@ -203,6 +613,12 @@ struct LivePlanningLibraryView: View {
         self.bulkActions = bulkActions
         self.onImportStarterPack = onImportStarterPack
         self.isImportingStarterPack = isImportingStarterPack
+        self.overrideViewMode = overrideViewMode
+        self.initialRolodexFocusedIndex = initialRolodexFocusedIndex
+    }
+
+    private var activeViewMode: LiveSavedViewMode {
+        overrideViewMode ?? LiveSavedViewMode.resolved(from: savedViewModeRaw)
     }
 
     private var resolvedBulkActions: LiveReviewBulkActions? { bulkActions ?? environmentBulkActions }
@@ -295,7 +711,18 @@ struct LivePlanningLibraryView: View {
                     emptyState.padding(.horizontal, 16)
                     Spacer(minLength: 0)
                 } else {
-                    editsPhotoGrid(collection)
+                    switch activeViewMode {
+                    case .gallery:
+                        editsPhotoGrid(collection)
+                    case .bytes:
+                        circularBytesGrid(collection)
+                    case .rolodex:
+                        LiveSavedRolodexView(
+                            entries: collection.matches,
+                            onOpen: onOpen,
+                            initialFocusedIndex: initialRolodexFocusedIndex
+                        )
+                    }
                 }
             }
 
@@ -383,6 +810,67 @@ struct LivePlanningLibraryView: View {
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func circularBytesGrid(_ collection: LiveLibraryCollection) -> some View {
+        let columnCount = dynamicTypeSize.isAccessibilitySize ? 3 : 5
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: columnCount)
+        return ScrollView {
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(collection.matches) { entry in
+                    circularByteCell(entry)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 120)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.library.bytes")
+    }
+
+    private func circularByteCell(_ entry: LiveLibraryCollection.Entry) -> some View {
+        let title = entry.place.name.isEmpty ? copy("Untitled saved place", "未命名收藏") : entry.place.name
+        let isVisited = entry.place.status == .visited
+        return Button {
+            SaveHaptics.tap()
+            onOpen(entry.place)
+        } label: {
+            Color.clear
+                .aspectRatio(1.0, contentMode: .fit)
+                .overlay {
+                    LiveSavedPlaceCover(place: entry.place)
+                        .clipped()
+                }
+                .clipShape(Circle())
+                .overlay(
+                    Circle()
+                        .stroke(Color(hex: "E5E5EA"), lineWidth: 0.75)
+                )
+                .overlay(alignment: .bottomTrailing) {
+                    if isVisited {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 17, height: 17)
+                            .background(EditsPalette.ink, in: Circle())
+                            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                            .offset(x: -1, y: -1)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel(
+            isVisited
+                ? "\(title), \(copy("Visited", "去過"))"
+                : "\(title), \(copy("Want to go", "想去"))"
+        )
+        .accessibilityIdentifier("live.library.byte.\(entry.id.uuidString)")
     }
 
     private func editsPhotoCard(_ entry: LiveLibraryCollection.Entry) -> some View {
@@ -5804,11 +6292,17 @@ struct LiveSavedV2ToolsUpwardSheet: View {
     let onPasteLinkFromClipboard: () -> Void
     let onCapturePhotoOrManual: () -> Void
     let onOpenReviewInbox: () -> Void
+    var overrideViewMode: LiveSavedViewMode? = nil
 
+    @AppStorage(LiveSavedViewMode.storageKey) private var savedViewModeRaw: String = LiveSavedViewMode.gallery.rawValue
     @Environment(\.appLanguageSettings) private var language
 
     private func copy(_ en: String, _ zh: String) -> String {
         language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var activeViewMode: LiveSavedViewMode {
+        overrideViewMode ?? LiveSavedViewMode.resolved(from: savedViewModeRaw)
     }
 
     private var hasAnyFilter: Bool {
@@ -5818,6 +6312,11 @@ struct LiveSavedV2ToolsUpwardSheet: View {
     var body: some View {
         LiveUpwardGlassSheet(identifier: "live.saved.glass.tools") {
             VStack(alignment: .leading, spacing: 12) {
+                // 3-segment View Mode picker (`畫廊` | `圓點海` | `3D 翻碟`)
+                savedViewModePicker
+
+                Divider().overlay(EditsPalette.hairline)
+
                 HStack(spacing: 8) {
                     Label(copy("Saved tools", "收藏工具"), systemImage: "slider.horizontal.3")
                         .font(.subheadline.weight(.bold))
@@ -5906,6 +6405,42 @@ struct LiveSavedV2ToolsUpwardSheet: View {
                 }
             }
         }
+    }
+
+    private var savedViewModePicker: some View {
+        HStack(spacing: 4) {
+            ForEach(LiveSavedViewMode.allCases) { mode in
+                let isSelected = activeViewMode == mode
+                Button {
+                    SaveHaptics.select()
+                    savedViewModeRaw = mode.rawValue
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: mode.iconName)
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(mode.title(language: language.language))
+                            .font(.caption.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(
+                        isSelected ? EditsPalette.ink : Color.clear,
+                        in: Capsule()
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: isSelected)
+                .accessibilityIdentifier(mode.accessibilityIdentifier)
+            }
+        }
+        .padding(3)
+        .background(EditsPalette.card, in: Capsule())
+        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.saved.viewMode.picker")
     }
 
     private func chip(title: String, isSelected: Bool, expand: Bool = false, action: @escaping () -> Void) -> some View {
@@ -6212,29 +6747,54 @@ struct LiveJourneyMenuListSheet: View {
     let onQuickCheckInToday: () -> Void
     let onOpenCityPassport: () -> Void
     let onAddOrManageTrips: () -> Void
+    var overrideMemoryViewMode: String? = nil
 
+    @AppStorage("savvy.memory.viewMode") private var memoryViewModeRaw: String = "walk"
     @Environment(\.appLanguageSettings) private var language
 
     private func copy(_ en: String, _ zh: String) -> String {
         language.localized(english: en, traditionalChinese: zh)
     }
 
+    private var activeMemoryViewMode: String {
+        overrideMemoryViewMode ?? memoryViewModeRaw
+    }
+
     var body: some View {
+        let isWalkSelected = activeSubmode == .mosey && activeMemoryViewMode != "calendar"
+        let isCalendarSelected = activeSubmode == .mosey && activeMemoryViewMode == "calendar"
+        let isTripsSelected = activeSubmode == .trips
+
         LiveUpwardGlassSheet(identifier: "live.journey.menu.sheet") {
             VStack(alignment: .leading, spacing: 4) {
                 menuRow(
                     icon: "figure.walk",
-                    title: copy("Walk Footprints", "散步足跡"),
-                    isSelected: activeSubmode == .mosey,
+                    title: copy("Walk Wall", "散步牆"),
+                    isSelected: isWalkSelected,
                     badge: nil,
                     showsChevron: false,
                     id: "live.journey.menu.mosey",
-                    action: onSelectMosey
+                    action: {
+                        memoryViewModeRaw = "walk"
+                        onSelectMosey()
+                    }
+                )
+                menuRow(
+                    icon: "calendar",
+                    title: copy("Arch Calendar", "拱門月曆"),
+                    isSelected: isCalendarSelected,
+                    badge: nil,
+                    showsChevron: false,
+                    id: "live.journey.menu.calendar",
+                    action: {
+                        memoryViewModeRaw = "calendar"
+                        onSelectMosey()
+                    }
                 )
                 menuRow(
                     icon: "suitcase",
                     title: copy("City Trips", "城市行程"),
-                    isSelected: activeSubmode == .trips,
+                    isSelected: isTripsSelected,
                     badge: nil,
                     showsChevron: false,
                     id: "live.journey.menu.trips",
