@@ -190,13 +190,17 @@ struct SharePlaceSelectionView: View {
                 Text(text("本次：\(ready) 家收藏 · \(pending) 家待確認",
                           "Selection: \(ready) saved · \(pending) to review"))
                     .font(.caption).monospacedDigit().foregroundStyle(muted)
+                let confirmDisabled = isSaving || selection.pendingSelection.isEmpty
                 Button(action: onConfirm) {
                     Text(isSaving ? text("正在加入…", "Adding…")
                          : text("確認加入 \(selection.pendingSelection.count) 家", "Confirm adding \(selection.pendingSelection.count) places"))
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                        .font(.headline)
+                        .foregroundStyle(Self.canvas)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(brand.opacity(confirmDisabled ? 0.35 : 1), in: Capsule())
                 }
-                .buttonStyle(.borderedProminent).tint(brand)
-                .disabled(isSaving || selection.pendingSelection.isEmpty)
+                .buttonStyle(.plain)
+                .disabled(confirmDisabled)
                 .accessibilityIdentifier("share.selection.confirm")
 
                 if !singleRowHandoffActions.isEmpty, onOpenSafariURL != nil || onCallPhone != nil {
