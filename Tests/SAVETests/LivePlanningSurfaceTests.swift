@@ -2744,6 +2744,273 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertFalse(openingCSS.contains("margin-top:-25px"))
     }
 
+    func testBuild234RolodexLoweredCaptionStreakMenuDynamicEditsPaletteAndAdityaSignOut() throws {
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        // Dynamic Light/Dark EditsPalette
+        XCTAssertTrue(librarySource.contains("traits.userInterfaceStyle == .dark"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"171718\")"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"242426\")"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"F5F5F7\")"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"98989D\")"))
+
+        // Lowered 3D Rolodex Focused Byte Caption Pill
+        XCTAssertTrue(librarySource.contains(".padding(.bottom, 10)"))
+        XCTAssertFalse(librarySource.contains(".padding(.bottom, 98)"))
+
+        // Walk Streak row in LiveJourneyMenuListSheet + thinkingContent Grokbot upgrade
+        XCTAssertTrue(librarySource.contains("live.journey.menu.streak"))
+        XCTAssertTrue(librarySource.contains("打卡連勝"))
+        XCTAssertTrue(librarySource.contains("flame.fill"))
+        XCTAssertTrue(librarySource.contains("memoryViewModeRaw = \"streak\""))
+        XCTAssertTrue(librarySource.contains("activeMemoryViewMode != \"calendar\" && activeMemoryViewMode != \"streak\""))
+        XCTAssertTrue(librarySource.contains("SavvyMiniCompanionEyes(size: 42, mood: .thinking)"))
+        XCTAssertTrue(librarySource.contains("LiveThinkingDotsWave()"))
+
+        let profileSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Views/Profile/ProfileView.swift"),
+            encoding: .utf8
+        )
+        // @AdityaSur11 Clean Sign Out overlay (Savvy Rose-Coral #FF4D6D) + Profile Appearance theme picker
+        XCTAssertTrue(profileSource.contains("struct SavvySignOutConfirmationOverlay: View"))
+        XCTAssertTrue(profileSource.contains("Color(hex: \"FF4D6D\")"))
+        XCTAssertTrue(profileSource.contains("rectangle.portrait.and.arrow.right"))
+        XCTAssertTrue(profileSource.contains("rotation3DEffect"))
+        XCTAssertTrue(profileSource.contains("profile.signOut.confirm"))
+        XCTAssertTrue(profileSource.contains("profile.signOut.cancel"))
+        XCTAssertTrue(profileSource.contains("profile.signOut.overlay"))
+        XCTAssertTrue(profileSource.contains("@AppStorage(\"savvy.appearanceMode\")"))
+        XCTAssertTrue(profileSource.contains("profile.theme.picker"))
+        XCTAssertTrue(profileSource.contains("外觀主題"))
+    }
+
+    func testBuild234RolodexLowAndAdityaSignOutComponentProof() async throws {
+#if targetEnvironment(simulator)
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive },
+            "Component proof requires the simulator test host's foreground UIWindowScene"
+        )
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "live-planning-build234.\(UUID().uuidString)"))
+        let language = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+        XCTAssertEqual(language.language, .traditionalChinese)
+
+        let now = Date(timeIntervalSince1970: 1_733_700_000)
+        let fullCatalog = LiveBundledBusinessPhoto.catalog
+        let matchedCatalog: [LiveBundledBusinessPhoto] = fullCatalog.filter { entry in
+            guard entry.fileURL != nil, entry.point.count >= 2 else { return false }
+            let probe = Place(
+                id: UUID(),
+                name: entry.name,
+                address: entry.streetAddress,
+                latitude: entry.point[1],
+                longitude: entry.point[0],
+                googlePlaceId: nil,
+                category: .food,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: now
+            )
+            return LiveBundledBusinessPhoto.match(probe, in: fullCatalog) != nil
+        }
+        let catalog = matchedCatalog.isEmpty ? fullCatalog : matchedCatalog
+        let samplePlaces: [Place] = (0..<9).map { idx in
+            let entry = catalog.isEmpty ? nil : catalog[idx % catalog.count]
+            let name = entry?.name ?? "台北好店 \(idx + 1)"
+            let address = entry?.streetAddress ?? "台北市大安區仁愛路四段\(idx + 1)號"
+            let lat = (entry?.point.count ?? 0) >= 2 ? entry!.point[1] : 25.033 + Double(idx) * 0.002
+            let lon = (entry?.point.count ?? 0) >= 2 ? entry!.point[0] : 121.543 + Double(idx) * 0.001
+            return Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8234-000000000%03d", idx + 1))!,
+                name: name,
+                address: address,
+                latitude: lat,
+                longitude: lon,
+                googlePlaceId: nil,
+                category: idx.isMultiple(of: 2) ? .food : .cafe,
+                status: idx.isMultiple(of: 3) ? .visited : .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: now.addingTimeInterval(Double(9 - idx) * 120)
+            )
+        }
+
+        @ViewBuilder
+        func phoneFrame<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: "6E6E73"))
+                    .padding(.leading, 4)
+
+                content()
+                    .frame(width: 393, height: 844, alignment: .top)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 42, style: .continuous)
+                            .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
+            }
+        }
+
+        let panel1 = phoneFrame(title: "1. 3D 翻碟 · Caption Pill Lowered Above Navbar") {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("收藏")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(Color(hex: "111111"))
+                    Spacer()
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color(hex: "111111"))
+                        .frame(width: 36, height: 36)
+                        .background(Color(hex: "F2F2F5"), in: Circle())
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 52)
+                .padding(.bottom, 6)
+
+                LivePlanningLibraryView(
+                    places: samplePlaces,
+                    isLoading: false,
+                    onOpen: { _ in },
+                    onCapture: {},
+                    sharedQuery: .constant(""),
+                    isSearchBarVisible: false,
+                    overrideViewMode: .rolodex,
+                    initialRolodexFocusedIndex: 0
+                )
+
+                // Simulated bottom navbar so visual spacing right above dock is verified
+                HStack(spacing: 10) {
+                    HStack(spacing: 18) {
+                        Image(systemName: "bookmark.fill").foregroundStyle(Color(hex: "111111"))
+                        Image(systemName: "map").foregroundStyle(Color(hex: "6E6E73"))
+                        Image(systemName: "figure.walk").foregroundStyle(Color(hex: "6E6E73"))
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .padding(.horizontal, 22)
+                    .frame(height: 52)
+                    .background(Color(hex: "F2F2F5"), in: Capsule())
+
+                    Spacer()
+
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color(hex: "111111"))
+                        .frame(width: 52, height: 52)
+                        .background(Color(hex: "F2F2F5"), in: Circle())
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 22)
+            }
+        }
+
+        let panel2 = phoneFrame(title: "2. @AdityaSur11 Clean Sign Out + Theme Row") {
+            ZStack {
+                ProfileView(
+                    savedPlaces: samplePlaces,
+                    opensAccountSettings: true,
+                    compactAccountOnly: true,
+                    previewOfflineVaultPlaces: Array(samplePlaces.prefix(5)),
+                    requestsConnections: .constant(false)
+                )
+
+                SavvySignOutConfirmationOverlay(
+                    onConfirm: {},
+                    onCancel: {},
+                    initialSettledForPreview: true
+                )
+            }
+        }
+
+        let composite = HStack(alignment: .top, spacing: 24) {
+            panel1
+            panel2
+        }
+        .padding(24)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, language)
+        .environment(\.colorScheme, .light)
+        .environment(\.dynamicTypeSize, .large)
+
+        let size = CGSize(width: 858, height: 922)
+        let host = UIHostingController(rootView: composite)
+        host.safeAreaRegions = []
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = .light
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = UIColor(Color(hex: "EFEFF4"))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 900_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        format.preferredRange = .standard
+        var complete = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(Color(hex: "EFEFF4")).setFill()
+            context.cgContext.fill(CGRect(origin: .zero, size: size))
+            complete = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        XCTAssertTrue(complete, "UIKit reported an incomplete Build 234 render")
+        let png = try XCTUnwrap(image.pngData())
+        XCTAssertGreaterThan(png.count, 10_000)
+
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("live-planning-ui-proof", isDirectory: true)
+            .appendingPathComponent("build234-rolodex-signout-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let outURL = directory.appendingPathComponent("48-build234-rolodex-low-and-aditya-signout.png")
+        try png.write(to: outURL, options: .atomic)
+        print("LIVE_BUILD234_PROOF \(outURL.path)")
+#else
+        throw XCTSkip("Component render proof runs only in the simulator test host")
+#endif
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
         fullBleed: Bool = false,

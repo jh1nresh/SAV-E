@@ -4,13 +4,211 @@ import UIKit
 
 #if SAVVY_MAIN_APP
 private enum ProfileEditsPalette {
-    static let canvas = Color.white
-    static let card = Color(hex: "F2F2F5")
-    static let surface = Color.white
-    static let ink = Color(hex: "111111")
-    static let muted = Color(hex: "6E6E73")
-    static let hairline = Color.black.opacity(0.08)
-    static let destructive = Color(hex: "D93025")
+    private static func dynamic(light: UIColor, dark: UIColor) -> Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        })
+    }
+
+    static let canvas = dynamic(light: UIColor(Color.white), dark: UIColor(Color(hex: "171718")))
+    static let card = dynamic(light: UIColor(Color(hex: "F2F2F5")), dark: UIColor(Color(hex: "242426")))
+    static let surface = dynamic(light: UIColor(Color.white), dark: UIColor(Color(hex: "2C2C2E")))
+    static let ink = dynamic(light: UIColor(Color(hex: "111111")), dark: UIColor(Color(hex: "F5F5F7")))
+    static let muted = dynamic(light: UIColor(Color(hex: "6E6E73")), dark: UIColor(Color(hex: "98989D")))
+    static let hairline = dynamic(light: UIColor.black.withAlphaComponent(0.08), dark: UIColor.white.withAlphaComponent(0.10))
+    static let destructive = Color(hex: "FF4D6D")
+}
+
+/// `@AdityaSur11`-inspired Clean Sign Out floating bottom confirmation overlay:
+/// dimmed tap-to-dismiss backdrop, rounded-36 bottom card springing upward, Savvy Rose-Coral `#FF4D6D`
+/// 56×56 circular badge executing a 3D Y-axis coin flip (`360° -> 0°`), and staggered MorphBlur copy reveal.
+@MainActor
+struct SavvySignOutConfirmationOverlay: View {
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+    var isBusy: Bool = false
+    var initialSettledForPreview: Bool = false
+
+    @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var backdropVisible = false
+    @State private var cardEntered = false
+    @State private var badgeFlipped = false
+    @State private var contentRevealed = false
+
+    private static let coralRed = Color(hex: "FF4D6D")
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        languageSettings.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var cardBackground: Color {
+        colorScheme == .dark ? Color(hex: "242426") : Color.white
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.black
+                .opacity(backdropVisible ? 0.28 : 0.0)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard !isBusy else { return }
+                    dismissWithAnimation()
+                }
+                .accessibilityHidden(true)
+
+            VStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .fill(Self.coralRed)
+                        .frame(width: 56, height: 56)
+                        .shadow(color: Self.coralRed.opacity(0.28), radius: 12, x: 0, y: 6)
+
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .offset(x: 1)
+                }
+                .scaleEffect(reduceMotion ? 1.0 : (badgeFlipped ? 1.0 : 0.72))
+                .rotation3DEffect(
+                    .degrees(reduceMotion ? 0 : (badgeFlipped ? 0 : 360)),
+                    axis: (x: 0, y: 1, z: 0),
+                    perspective: 0.55
+                )
+                .accessibilityHidden(true)
+
+                VStack(spacing: 8) {
+                    Text(copy("Sign out of Savvy?", "確定要登出 Savvy？"))
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(ProfileEditsPalette.ink)
+                        .multilineTextAlignment(.center)
+
+                    Text(
+                        copy(
+                            "Your saved places and walk footprints stay safely in your account. You can sign back in any time.",
+                            "你的收藏與散步足跡都安全保存在帳號裡，隨時可以重新登入。"
+                        )
+                    )
+                    .font(.system(size: 14))
+                    .foregroundStyle(ProfileEditsPalette.muted)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6)
+                }
+                .opacity(contentRevealed ? 1.0 : 0.0)
+                .offset(y: reduceMotion ? 0 : (contentRevealed ? 0 : 8))
+                .blur(radius: reduceMotion ? 0 : (contentRevealed ? 0 : 6))
+
+                VStack(spacing: 8) {
+                    Button {
+                        guard !isBusy else { return }
+                        SaveHaptics.tap()
+                        onConfirm()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isBusy {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(Color.white)
+                            }
+                            Text(copy("Sign out", "登出"))
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Self.coralRed, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                    .savvyPressFeedback(prominent: true)
+                    .accessibilityIdentifier("profile.signOut.confirm")
+
+                    Button {
+                        guard !isBusy else { return }
+                        SaveHaptics.tap()
+                        dismissWithAnimation()
+                    } label: {
+                        Text(copy("Cancel", "取消"))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(ProfileEditsPalette.muted)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                    .savvyPressFeedback()
+                    .accessibilityIdentifier("profile.signOut.cancel")
+                }
+                .padding(.top, 4)
+                .opacity(contentRevealed ? 1.0 : 0.0)
+                .offset(y: reduceMotion ? 0 : (contentRevealed ? 0 : 8))
+                .blur(radius: reduceMotion ? 0 : (contentRevealed ? 0 : 6))
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 26)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
+            .background(cardBackground, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 36, style: .continuous)
+                    .stroke(ProfileEditsPalette.hairline, lineWidth: 0.75)
+            )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 28, x: 0, y: 12)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
+            .offset(y: reduceMotion ? 0 : (cardEntered ? 0 : 120))
+            .opacity(cardEntered ? 1.0 : 0.0)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("profile.signOut.overlay")
+        }
+        .onAppear {
+            if initialSettledForPreview || reduceMotion {
+                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : nil) {
+                    backdropVisible = true
+                    cardEntered = true
+                    badgeFlipped = true
+                    contentRevealed = true
+                }
+                return
+            }
+            withAnimation(.easeOut(duration: 0.22)) {
+                backdropVisible = true
+            }
+            withAnimation(.interpolatingSpring(mass: 0.78, stiffness: 250, damping: 23)) {
+                cardEntered = true
+            }
+            withAnimation(.interpolatingSpring(mass: 0.72, stiffness: 175, damping: 18).delay(0.05)) {
+                badgeFlipped = true
+            }
+            withAnimation(.easeOut(duration: 0.28).delay(0.11)) {
+                contentRevealed = true
+            }
+        }
+    }
+
+    private func dismissWithAnimation() {
+        if reduceMotion {
+            withAnimation(.easeOut(duration: 0.18)) {
+                backdropVisible = false
+                cardEntered = false
+                contentRevealed = false
+            }
+            onCancel()
+            return
+        }
+        withAnimation(.easeOut(duration: 0.18)) {
+            backdropVisible = false
+            cardEntered = false
+            contentRevealed = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            onCancel()
+        }
+    }
 }
 
 private struct CompactProfileAppearanceKey: EnvironmentKey {
@@ -96,7 +294,9 @@ struct ProfileView: View {
     @State private var showLanguageSettings = false
     @State private var showTutorial = false
     @State private var showProPaywall = false
+    @State private var showSignOutConfirmation = false
     @State private var showDeleteAccountConfirmation = false
+    @AppStorage("savvy.appearanceMode") private var appearanceModeRaw = "light"
     @State private var draftDisplayName = ""
     @State private var draftAvatarData: Data?
     @State private var localSavedPlaces: [Place] = []
@@ -263,6 +463,19 @@ struct ProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(ProfileEditsPalette.canvas, for: .navigationBar)
+        .overlay {
+            if showSignOutConfirmation {
+                SavvySignOutConfirmationOverlay(
+                    onConfirm: {
+                        showSignOutConfirmation = false
+                        Task { await viewModel.signOut() }
+                    },
+                    onCancel: {
+                        showSignOutConfirmation = false
+                    }
+                )
+            }
+        }
         .accessibilityIdentifier("main.account.compact")
     }
 
@@ -457,6 +670,8 @@ struct ProfileView: View {
                     traditionalChinese: "偏好與帳號"
                 )
             )
+            compactAppearanceThemeRow
+            Divider().overlay(ProfileEditsPalette.hairline)
             compactButton(
                 icon: "globe",
                 title: languageSettings.localized(english: "Language", traditionalChinese: "語言設定"),
@@ -474,7 +689,7 @@ struct ProfileView: View {
                 destructive: true
             ) {
                 SaveHaptics.tap()
-                Task { await viewModel.signOut() }
+                showSignOutConfirmation = true
             }
             if !PrivyAuthService.shared.isReviewerDemo {
                 Divider().overlay(ProfileEditsPalette.hairline)
@@ -497,6 +712,111 @@ struct ProfileView: View {
         .compactProfileCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.controlPocket")
+    }
+
+    private var compactAppearanceThemeRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: appearanceModeRaw == "dark" ? "moon.fill" : "sun.max.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(ProfileEditsPalette.ink)
+                    .frame(width: 36, height: 36)
+                    .background(ProfileEditsPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(languageSettings.localized(english: "Appearance", traditionalChinese: "外觀主題"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ProfileEditsPalette.ink)
+                    Text(
+                        appearanceModeRaw == "dark"
+                            ? languageSettings.localized(english: "Dark", traditionalChinese: "深色模式")
+                            : languageSettings.localized(english: "Light", traditionalChinese: "淺色模式")
+                    )
+                    .font(.caption)
+                    .foregroundStyle(ProfileEditsPalette.muted)
+                }
+                Spacer(minLength: 8)
+            }
+
+            HStack(spacing: 10) {
+                compactThemePreviewTile(
+                    mode: "dark",
+                    title: languageSettings.localized(english: "Dark", traditionalChinese: "深色"),
+                    canvas: Color(hex: "171718"),
+                    card: Color(hex: "242426"),
+                    bar: Color(hex: "F5F5F7")
+                )
+                compactThemePreviewTile(
+                    mode: "light",
+                    title: languageSettings.localized(english: "Light", traditionalChinese: "淺色"),
+                    canvas: Color.white,
+                    card: Color(hex: "F2F2F5"),
+                    bar: Color(hex: "111111")
+                )
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.theme.picker")
+    }
+
+    private func compactThemePreviewTile(
+        mode: String,
+        title: String,
+        canvas: Color,
+        card: Color,
+        bar: Color
+    ) -> some View {
+        let isSelected = (mode == "dark") ? (appearanceModeRaw == "dark") : (appearanceModeRaw != "dark")
+        return Button {
+            SaveHaptics.select()
+            appearanceModeRaw = mode
+        } label: {
+            VStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(bar.opacity(0.82))
+                        .frame(width: 28, height: 4)
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(card)
+                            .frame(height: 18)
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(card)
+                            .frame(height: 18)
+                    }
+                    Capsule()
+                        .fill(bar.opacity(0.16))
+                        .frame(height: 6)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity)
+                .background(canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(
+                            isSelected ? ProfileEditsPalette.ink : ProfileEditsPalette.hairline,
+                            lineWidth: isSelected ? 1.75 : 0.75
+                        )
+                )
+
+                HStack(spacing: 4) {
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(ProfileEditsPalette.ink)
+                    }
+                    Text(title)
+                        .font(.caption.weight(isSelected ? .bold : .medium))
+                        .foregroundStyle(isSelected ? ProfileEditsPalette.ink : ProfileEditsPalette.muted)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: isSelected)
+        .accessibilityIdentifier("profile.theme.\(mode)")
     }
 
     private var offlineVaultCachedPlaces: [Place] {

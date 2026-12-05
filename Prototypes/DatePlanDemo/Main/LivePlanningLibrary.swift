@@ -119,16 +119,46 @@ enum LiveCityFilter: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// Crisp monochrome Edits-inspired design tokens for the active Phone Preview shell.
+/// Dynamic monochrome Edits design tokens supporting Light (`#FFFFFF`) and Dark (`#171718`) themes.
 enum EditsPalette {
-    static let canvas = Color.white
-    static let card = Color(hex: "F5F5F7")
-    static let tile = Color(hex: "F3F3F6")
-    static let searchField = Color(hex: "F2F2F5")
-    static let activePill = Color(hex: "EBEBEF")
-    static let ink = Color(hex: "111111")
-    static let muted = Color(hex: "66666B")
-    static let hairline = Color.black.opacity(0.06)
+    private static func dynamic(light: UIColor, dark: UIColor) -> Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        })
+    }
+
+    static let canvas = dynamic(
+        light: UIColor(Color.white),
+        dark: UIColor(Color(hex: "171718"))
+    )
+    static let card = dynamic(
+        light: UIColor(Color(hex: "F2F2F5")),
+        dark: UIColor(Color(hex: "242426"))
+    )
+    static let tile = dynamic(
+        light: UIColor(Color(hex: "F3F3F6")),
+        dark: UIColor(Color(hex: "202022"))
+    )
+    static let searchField = dynamic(
+        light: UIColor(Color(hex: "F2F2F5")),
+        dark: UIColor(Color(hex: "242426"))
+    )
+    static let activePill = dynamic(
+        light: UIColor(Color(hex: "EBEBEF")),
+        dark: UIColor(Color(hex: "2E2E31"))
+    )
+    static let ink = dynamic(
+        light: UIColor(Color(hex: "111111")),
+        dark: UIColor(Color(hex: "F5F5F7"))
+    )
+    static let muted = dynamic(
+        light: UIColor(Color(hex: "6E6E73")),
+        dark: UIColor(Color(hex: "98989D"))
+    )
+    static let hairline = dynamic(
+        light: UIColor.black.withAlphaComponent(0.06),
+        dark: UIColor.white.withAlphaComponent(0.10)
+    )
 }
 
 @MainActor
@@ -381,7 +411,7 @@ struct LiveSavedRolodexView: View {
                 if let focused = resolvedFocusedEntry {
                     focusedCaptionPill(focused)
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 98)
+                        .padding(.bottom, 10)
                         .transition(.opacity)
                 }
             }
@@ -5584,6 +5614,41 @@ enum LiveUnifiedSearchEngine {
     }
 }
 
+/// Crisp monochrome 3-dot wave (`• • •`) inside Savvy AI's thinking speech bubble.
+/// Renders static balanced dots when `accessibilityReduceMotion` is enabled.
+@MainActor
+private struct LiveThinkingDotsWave: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var activeDot = 0
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { index in
+                let isElevated = !reduceMotion && activeDot == index
+                Circle()
+                    .fill(EditsPalette.ink)
+                    .frame(width: 5, height: 5)
+                    .opacity(reduceMotion ? 0.65 : (isElevated ? 1.0 : 0.30))
+                    .scaleEffect(isElevated ? 1.22 : 0.92)
+                    .offset(y: isElevated ? -2.5 : 0)
+                    .animation(
+                        reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.68),
+                        value: activeDot
+                    )
+            }
+        }
+        .task(id: reduceMotion) {
+            guard !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 280_000_000)
+                guard !Task.isCancelled else { break }
+                activeDot = (activeDot + 1) % 3
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// State machine for the Camille Duprat style Unified Search + Savvy AI upward card.
 enum LiveUnifiedSearchAIState: Equatable {
     case idle
@@ -5992,20 +6057,18 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
             : copy("Comparing venues & routes…", "比對地點與路線…")
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                SavvyMiniCompanionEyes(size: 36, mood: .thinking)
-                // Mosey-matched crisp black-bordered speech bubble
+                SavvyMiniCompanionEyes(size: 42, mood: .thinking)
+                // Mosey-matched crisp black-bordered speech bubble with animated monochrome dots
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(EditsPalette.ink)
                     Text(bubbleText)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(EditsPalette.ink)
                         .lineLimit(1)
+                    LiveThinkingDotsWave()
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .stroke(EditsPalette.ink, lineWidth: 1.5)
@@ -6761,8 +6824,9 @@ struct LiveJourneyMenuListSheet: View {
     }
 
     var body: some View {
-        let isWalkSelected = activeSubmode == .mosey && activeMemoryViewMode != "calendar"
+        let isWalkSelected = activeSubmode == .mosey && activeMemoryViewMode != "calendar" && activeMemoryViewMode != "streak"
         let isCalendarSelected = activeSubmode == .mosey && activeMemoryViewMode == "calendar"
+        let isStreakSelected = activeSubmode == .mosey && activeMemoryViewMode == "streak"
         let isTripsSelected = activeSubmode == .trips
 
         LiveUpwardGlassSheet(identifier: "live.journey.menu.sheet") {
@@ -6788,6 +6852,18 @@ struct LiveJourneyMenuListSheet: View {
                     id: "live.journey.menu.calendar",
                     action: {
                         memoryViewModeRaw = "calendar"
+                        onSelectMosey()
+                    }
+                )
+                menuRow(
+                    icon: "flame.fill",
+                    title: copy("Walk Streak", "打卡連勝"),
+                    isSelected: isStreakSelected,
+                    badge: nil,
+                    showsChevron: false,
+                    id: "live.journey.menu.streak",
+                    action: {
+                        memoryViewModeRaw = "streak"
                         onSelectMosey()
                     }
                 )
