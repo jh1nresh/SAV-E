@@ -4,9 +4,9 @@ import PhotosUI
 import Vision
 import ImageIO
 
-/// Doodle v1 Capture sheet (spec §7.5). Same import / analyze pipeline as
-/// before; only the paper, handwriting, and spacing change. Sheet detents are
-/// raised-medium (+40pt) / `.large`. Cards stay ungrained.
+/// Modern Edits Monochrome Light + Liquid Glass capture sheet (`存一個地方`).
+/// Preserves the exact import / analyze / single-place confirmation pipeline and all
+/// `capture.*` / `ai.quotaExhausted` accessibility identifiers.
 struct SaveCaptureFlowView: View {
     @Environment(\.appLanguageSettings) private var languageSettings
     let tripName: String?
@@ -41,21 +41,25 @@ struct SaveCaptureFlowView: View {
         static let paper = Color.white
         static let contentBackground = Color.white
         static let surface = Color(hex: "F2F2F5")
-        static let card = Color(hex: "F5F5F7")
-        static let pill = Color(hex: "EBEBEF")
+        static let card = Color(hex: "F2F2F5")
+        static let pill = Color(hex: "E5E5EA")
+        static let border = Color(hex: "E5E5EA")
         static let ink = Color(hex: "111111")
         static let muted = Color(hex: "6E6E73")
+        static let disabledInk = Color(hex: "8E8E93")
         static let action = Color(hex: "111111")
         static let actionInk = Color.white
-        static let line = Color.black.opacity(0.08)
-        static let radius: CGFloat = 14
+        static let errorInk = Color(hex: "D93025")
+        static let inputRadius: CGFloat = 18
+        static let cardRadius: CGFloat = 20
+        static let ctaHeight: CGFloat = 50
         static func body(_ size: CGFloat) -> Font { .system(size: size) }
         static func strong(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold) }
     }
 
-    @ScaledMetric(relativeTo: .body) private var scaledControlHeight = SaveLayout.buttonHeight
+    @ScaledMetric(relativeTo: .body) private var scaledControlHeight = Appearance.ctaHeight
     private var controlHeight: CGFloat {
-        scaledControlHeight
+        max(Appearance.ctaHeight, scaledControlHeight)
     }
 
     /// Medium + 40pt so the Home peek matches the locked capture mock.
@@ -109,43 +113,70 @@ struct SaveCaptureFlowView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                    .padding(.top, SaveSpace.xs)
+                    .padding(.top, 18)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 14) {
                         if let candidate = pendingSingleCandidate {
                             singlePlaceConfirmCard(candidate)
-                                .padding(.top, SaveSpace.md)
                         } else {
                             inputField
-                                .padding(.top, SaveSpace.md)
 
                             optionRows
-                                .padding(.top, SaveSpace.md)
 
                             if let recentSavedPlace {
                                 recentSaveCard(recentSavedPlace)
-                                    .padding(.top, SaveSpace.md)
                             }
                         }
 
                         if isReadingPhoto {
-                            ProgressView(localized("Reading photo…", "讀取照片中…"))
-                                .font(Appearance.body(13))
-                                .padding(.top, SaveSpace.md)
-                                .accessibilityIdentifier("capture.readingPhoto")
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(Appearance.ink)
+                                Text(localized("Reading photo…", "讀取照片中…"))
+                                    .font(Appearance.body(13))
+                                    .foregroundStyle(Appearance.muted)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .background(Appearance.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Appearance.border, lineWidth: 0.5)
+                            )
+                            .accessibilityIdentifier("capture.readingPhoto")
                         }
 
                         if let errorMessage {
-                            Label(errorMessage, systemImage: "exclamationmark.triangle")
-                                .font(Appearance.body(13))
-                                .foregroundStyle(Appearance.action)
-                                .padding(.top, SaveSpace.md)
-                                .accessibilityIdentifier("capture.error")
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Appearance.errorInk)
+                                    .padding(.top, 1)
+                                    .accessibilityHidden(true)
+                                Text(errorMessage)
+                                    .font(Appearance.body(13))
+                                    .foregroundStyle(Appearance.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .background(Appearance.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Appearance.border, lineWidth: 0.5)
+                            )
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("capture.error")
                         }
                     }
+                    .padding(.top, 16)
                     .padding(.bottom, SaveSpace.lg)
                 }
+                .scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.interactively)
 
                 if pendingSingleCandidate == nil {
@@ -156,38 +187,21 @@ struct SaveCaptureFlowView: View {
                     captureSaveBar
                 }
             }
-            .padding(.horizontal, SaveLayout.screenMargin)
+            .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Appearance.contentBackground.ignoresSafeArea())
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        if pendingSingleCandidate != nil {
-                            deferSinglePlaceConfirmation()
-                        } else {
-                            onCancel()
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Appearance.ink)
-                    }
-                    .disabled(isAnalyzing || isConfirmingSinglePlace)
-                    .accessibilityLabel(localized("Close capture", "關閉新增線索"))
-                }
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
     private var captureSaveBar: some View {
-        VStack(spacing: SaveSpace.sm) {
+        VStack(spacing: 10) {
             if isAIQuotaExhausted {
                 Text(localized(
                     "AI assist is unavailable right now. You can still save a link or import a file.",
                     "目前無法使用 AI 協助。仍可從連結或檔案存地點。"
                 ))
-                .font(Appearance.body(13))
+                .font(Appearance.body(12.5))
                 .foregroundStyle(Appearance.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -195,105 +209,225 @@ struct SaveCaptureFlowView: View {
             }
 
             Button(action: analyze) {
-                HStack(spacing: SaveSpace.xs) {
-                    if isAnalyzing { ProgressView().tint(Appearance.actionInk) }
+                HStack(spacing: 8) {
+                    if isAnalyzing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Appearance.actionInk)
+                    } else if canSubmitDraft {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 14, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
                     Text(isAnalyzing
                          ? localized("Analyzing…", "分析中…")
-                         : localized("Save", "儲存"))
+                         : localized("Analyze & save", "開始分析並儲存"))
                 }
-                .font(Appearance.strong(16))
-                .foregroundStyle(canSubmitDraft ? Appearance.actionInk : Appearance.muted)
+                .font(Appearance.strong(15.5))
+                .foregroundStyle(canSubmitDraft ? Appearance.actionInk : Appearance.disabledInk)
                 .frame(maxWidth: .infinity)
                 .frame(height: controlHeight)
                 .background(
                     canSubmitDraft ? Appearance.action : Appearance.pill,
-                    in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
+                    in: Capsule()
                 )
             }
+            .buttonStyle(.plain)
             .disabled(!canSubmitDraft)
             .savvyPressFeedback(prominent: true, plain: false)
             .accessibilityIdentifier("capture.analyze")
 
             Text(savedCountText)
-                .font(Appearance.body(13))
+                .font(.system(size: 12, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(Appearance.muted)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Appearance.surface, in: Capsule())
                 .accessibilityIdentifier("capture.savedCount")
         }
-        .padding(.top, SaveSpace.xs)
-        .padding(.bottom, SaveSpace.sm)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(Appearance.contentBackground)
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: SaveSpace.tight) {
-            Text(localized("Save a place", "存一個地方"))
-                .font(.system(size: 26, weight: .bold))
-                .tracking(-0.3)
-                .foregroundStyle(Appearance.ink)
-            if let tripName {
-                Text(localized("For \(tripName)", "準備加入「\(tripName)」"))
-                    .font(Appearance.body(13))
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localized("Save a place", "存一個地方"))
+                    .font(.system(size: 22, weight: .bold))
+                    .tracking(-0.3)
+                    .foregroundStyle(Appearance.ink)
+                Text(headerSubtitle)
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Appearance.muted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("capture.header")
+
+            Button {
+                if pendingSingleCandidate != nil {
+                    deferSinglePlaceConfirmation()
+                } else {
+                    onCancel()
+                }
+            } label: {
+                closeButtonBadge
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback()
+            .disabled(isAnalyzing || isConfirmingSinglePlace)
+            .accessibilityLabel(localized("Close capture", "關閉新增線索"))
+            .accessibilityIdentifier("capture.close")
+            .offset(x: 4, y: -4)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("capture.header")
+    }
+
+    private var headerSubtitle: String {
+        if let tripName {
+            return localized(
+                "Adding to \(tripName) · IG, Threads, Xiaohongshu or Maps",
+                "加入「\(tripName)」・IG · Threads · 小紅書 · 地圖連結或店名"
+            )
+        }
+        return localized(
+            "IG · Threads · Xiaohongshu · Google Maps link or name",
+            "IG · Threads · 小紅書 · Google Maps 連結或店名"
+        )
+    }
+
+    @ViewBuilder
+    private var closeButtonBadge: some View {
+        let icon = Image(systemName: "xmark")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Appearance.ink)
+            .frame(width: 34, height: 34)
+        if #available(iOS 26.0, *) {
+            icon
+                .glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            icon
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(Appearance.border, lineWidth: 0.75))
+        }
     }
 
     private var inputField: some View {
-        ZStack(alignment: .leading) {
-            if sharedText.isEmpty {
-                Text(localized("Paste a link or type a name", "貼上連結或輸入名稱"))
-                    .font(Appearance.body(16))
-                    .foregroundStyle(Appearance.muted)
-                    .padding(.horizontal, SaveSpace.md)
-                    .allowsHitTesting(false)
-            }
-            TextEditor(text: $sharedText)
-                .font(Appearance.body(16))
-                .foregroundStyle(Appearance.ink)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, SaveSpace.sm)
-                .padding(.vertical, SaveSpace.tight)
-                .focused($isInputFocused)
-                .disabled(isBusy)
-                .accessibilityLabel(localized("Link or note", "連結或筆記"))
-                .accessibilityIdentifier("capture.input")
-                .toolbar {
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Spacer()
-                        Button(localized("Done", "完成")) { isInputFocused = false }
-                            .savvyPressFeedback(plain: false)
-                            .accessibilityIdentifier("capture.keyboardDone")
-                    }
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "link")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(sharedText.isEmpty ? Appearance.muted : Appearance.ink)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+
+            ZStack(alignment: .topLeading) {
+                // Hidden sizing text gives TextEditor clean intrinsic height for 1..3 lines
+                // without clipping wrapped URLs while preserving UITextView for UI tests.
+                Text(sharedText.isEmpty ? " " : sharedText + " ")
+                    .font(Appearance.body(15))
+                    .lineLimit(3)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+
+                if sharedText.isEmpty {
+                    Text(localized("Paste a link or type a place name…", "貼上連結或輸入店名…"))
+                        .font(Appearance.body(15))
+                        .foregroundStyle(Appearance.muted)
+                        .lineLimit(1)
+                        .padding(.vertical, 8)
+                        .allowsHitTesting(false)
                 }
+                TextEditor(text: $sharedText)
+                    .font(Appearance.body(15))
+                    .foregroundStyle(Appearance.ink)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, -5)
+                    .focused($isInputFocused)
+                    .disabled(isBusy)
+                    .accessibilityLabel(localized("Link or note", "連結或筆記"))
+                    .accessibilityIdentifier("capture.input")
+                    .toolbar {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button(localized("Done", "完成")) { isInputFocused = false }
+                                .savvyPressFeedback(plain: false)
+                                .accessibilityIdentifier("capture.keyboardDone")
+                        }
+                    }
+            }
+            .frame(minHeight: 36)
+
+            if !sharedText.isEmpty && !isBusy {
+                Button {
+                    sharedText = ""
+                    errorMessage = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Appearance.disabledInk)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(localized("Clear input", "清除輸入"))
+                .accessibilityIdentifier("capture.clear")
+            }
         }
-        .frame(height: controlHeight)
-        .padding(.vertical, 6)
-        .background(Appearance.surface, in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous))
+        .padding(.leading, 14)
+        .padding(.trailing, sharedText.isEmpty ? 14 : 8)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+        .background(Appearance.surface, in: RoundedRectangle(cornerRadius: Appearance.inputRadius, style: .continuous))
         .savvyInputFeedback()
         .overlay {
-            RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
-                .stroke(Appearance.line, lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: Appearance.inputRadius, style: .continuous)
+                .stroke(isInputFocused ? Appearance.ink.opacity(0.28) : Appearance.border, lineWidth: isInputFocused ? 1 : 0.5)
         }
     }
 
     private var optionRows: some View {
         VStack(spacing: 0) {
-            pasteRow
             optionRow(
-                systemImage: "photo",
-                title: localized("From photo", "從照片"),
+                systemImage: "doc.on.clipboard",
+                title: localized("Paste link", "貼上連結"),
+                subtitle: localized("Quick import from clipboard", "從剪貼簿快速匯入"),
+                identifier: "capture.paste"
+            ) {
+                if let value = UIPasteboard.general.string?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !value.isEmpty {
+                    sharedText = value
+                    errorMessage = nil
+                }
+            }
+
+            rowHairline
+
+            optionRow(
+                systemImage: "photo.on.rectangle.angled",
+                title: localized("From photo", "從照片找店"),
+                subtitle: localized("Auto-detect from screenshot or food photo", "截圖或美食照片自動辨識"),
                 identifier: "capture.fromPhoto"
             ) {
                 isInputFocused = false
                 selectedPhoto = nil
                 isPhotoPickerPresented = true
             }
+
+            rowHairline
+
             optionRow(
                 systemImage: "square.and.arrow.down",
                 title: localized("Import file", "匯入檔案"),
+                subtitle: localized("Google Takeout saved places", "Google Takeout 地點清單"),
                 identifier: "capture.importGoogleTakeout"
             ) {
                 isInputFocused = false
@@ -303,64 +437,70 @@ struct SaveCaptureFlowView: View {
             .disabled(isAnalyzing)
             .accessibilityLabel(localized("Import Google Takeout", "匯入 Google Takeout"))
         }
+        .background(Appearance.card, in: RoundedRectangle(cornerRadius: Appearance.cardRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Appearance.cardRadius, style: .continuous)
+                .stroke(Appearance.border, lineWidth: 0.5)
+        }
         .disabled(isBusy)
     }
 
-    private var pasteRow: some View {
-        ZStack {
-            optionRow(
-                systemImage: "clipboard",
-                title: localized("Paste link", "貼上連結"),
-                identifier: "capture.paste"
-            ) {
-                if let value = UIPasteboard.general.string {
-                    sharedText = value
-                }
-            }
-            PasteButton(payloadType: String.self) { values in
-                if let value = values.first { sharedText = value }
-            }
-            .labelStyle(.iconOnly)
-            .opacity(0.015)
-            .frame(maxWidth: .infinity, maxHeight: SaveLayout.buttonHeight)
-            .accessibilityHidden(true)
-        }
-        .frame(height: controlHeight)
+    private var rowHairline: some View {
+        Rectangle()
+            .fill(Appearance.border)
+            .frame(height: 0.5)
+            .padding(.leading, 58)
+            .padding(.trailing, 14)
     }
 
     private func optionRow(
         systemImage: String,
         title: String,
+        subtitle: String,
         identifier: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            optionLabel(systemImage: systemImage, title: title)
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(Appearance.ink)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white, in: Circle())
+                    .overlay(Circle().stroke(Appearance.border, lineWidth: 0.5))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Appearance.ink)
+                    Text(subtitle)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Appearance.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Appearance.disabledInk)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(identifier)
     }
 
-    private func optionLabel(systemImage: String, title: String) -> some View {
-        HStack(spacing: SaveLayout.stickerToText) {
-            Image(systemName: systemImage)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(Appearance.ink)
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(Appearance.body(17))
-                .foregroundStyle(Appearance.ink)
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: controlHeight)
-        .contentShape(Rectangle())
-    }
-
     private var savedCountText: String {
         let count = existingPlaces.count
-        return localized("\(count) places saved", "已收藏 \(count) 個地點")
+        let limit = SAVEProAccessPolicy.freeSavedPlaceLimit
+        return localized("\(count) / \(limit) places saved", "已收藏 \(count) / \(limit) 個地點")
     }
 
     /// Newest confirmed save for the mock's "recent saves" sticker card.
@@ -373,35 +513,38 @@ struct SaveCaptureFlowView: View {
         let eatGo = eatGoLabel(for: place.category)
         let city = SaveAddressLocality.resolve(place.address)?.label ?? ""
         let meta = city.isEmpty ? eatGo : "\(eatGo) · \(city)"
-        return HStack(alignment: .center, spacing: SaveLayout.stickerToText) {
+        return HStack(alignment: .center, spacing: 12) {
             Image(systemName: "bookmark.fill")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Appearance.ink)
-                .frame(width: 40, height: 40)
-                .background(Appearance.pill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(width: 32, height: 32)
+                .background(Color.white, in: Circle())
+                .overlay(Circle().stroke(Appearance.border, lineWidth: 0.5))
 
-            VStack(alignment: .leading, spacing: SaveLayout.titleToMeta) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(localized("Recently saved", "最近收藏"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Appearance.muted)
                 Text(place.name)
-                    .font(Appearance.strong(16))
+                    .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(Appearance.ink)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
+                    .lineLimit(1)
                 Text(meta)
-                    .font(Appearance.body(13))
+                    .font(.system(size: 12))
                     .foregroundStyle(Appearance.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, SaveSpace.md)
-        .padding(.vertical, SaveSpace.sm)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Appearance.card,
-            in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
-                .stroke(Appearance.line, lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Appearance.border, lineWidth: 0.5)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("capture.recentSave")
@@ -576,7 +719,8 @@ struct SaveCaptureFlowView: View {
                     .foregroundStyle(Appearance.ink)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Appearance.pill, in: Capsule())
+                    .background(Color.white, in: Capsule())
+                    .overlay(Capsule().stroke(Appearance.border, lineWidth: 0.5))
                 Text(localized("Exact match", "已找到精確地點"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Appearance.muted)
@@ -605,14 +749,11 @@ struct SaveCaptureFlowView: View {
                         deferSinglePlaceConfirmation()
                     } label: {
                         Text(localized("Done", "完成"))
-                            .font(Appearance.strong(16))
+                            .font(Appearance.strong(15.5))
                             .foregroundStyle(Appearance.actionInk)
                             .frame(maxWidth: .infinity)
                             .frame(height: controlHeight)
-                            .background(
-                                Appearance.action,
-                                in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
-                            )
+                            .background(Appearance.action, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
@@ -632,14 +773,11 @@ struct SaveCaptureFlowView: View {
                                  ? localized("Saving…", "儲存中…")
                                  : localized("Save to Saved", "存進收藏"))
                         }
-                        .font(Appearance.strong(16))
+                        .font(Appearance.strong(15.5))
                         .foregroundStyle(Appearance.actionInk)
                         .frame(maxWidth: .infinity)
                         .frame(height: controlHeight)
-                        .background(
-                            Appearance.action,
-                            in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
-                        )
+                        .background(Appearance.action, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(isConfirmingSinglePlace)
@@ -654,10 +792,8 @@ struct SaveCaptureFlowView: View {
                             .foregroundStyle(Appearance.ink)
                             .frame(maxWidth: .infinity)
                             .frame(height: controlHeight)
-                            .background(
-                                Appearance.surface,
-                                in: RoundedRectangle(cornerRadius: Appearance.radius, style: .continuous)
-                            )
+                            .background(Color.white, in: Capsule())
+                            .overlay(Capsule().stroke(Appearance.border, lineWidth: 0.5))
                     }
                     .buttonStyle(.plain)
                     .disabled(isConfirmingSinglePlace)
@@ -670,11 +806,11 @@ struct SaveCaptureFlowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Appearance.card,
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            in: RoundedRectangle(cornerRadius: Appearance.cardRadius, style: .continuous)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Appearance.line, lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: Appearance.cardRadius, style: .continuous)
+                .stroke(Appearance.border, lineWidth: 0.5)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("capture.quickConfirm.card")

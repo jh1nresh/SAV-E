@@ -2182,6 +2182,200 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testModernCaptureSheetContractNoPasteButtonArtifactAndPreservedIDs() throws {
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let captureSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Views/Capture/SaveCaptureFlowView.swift"),
+            encoding: .utf8
+        )
+
+        // Ghost PasteButton artifact must be completely gone
+        XCTAssertFalse(captureSource.contains("PasteButton"), "Ghost PasteButton artifact must be removed from SaveCaptureFlowView")
+        XCTAssertFalse(captureSource.contains(".opacity(0.015)"), "Invisible opacity hack must be removed from SaveCaptureFlowView")
+        XCTAssertTrue(captureSource.contains("UIPasteboard.general.string"), "Explicit tap on capture.paste must read UIPasteboard.general.string")
+
+        // Preserve TextEditor so UI tests keep app.textViews["capture.input"]
+        XCTAssertTrue(captureSource.contains("TextEditor(text: $sharedText)"))
+
+        // Modern Edits Monochrome Light + Liquid Glass tokens
+        XCTAssertTrue(captureSource.contains("Color(hex: \"F2F2F5\")"))
+        XCTAssertTrue(captureSource.contains("Color(hex: \"E5E5EA\")"))
+        XCTAssertTrue(captureSource.contains("Color(hex: \"111111\")"))
+        XCTAssertTrue(captureSource.contains("Color(hex: \"6E6E73\")"))
+        XCTAssertTrue(captureSource.contains("Color(hex: \"8E8E93\")"))
+        XCTAssertTrue(captureSource.contains(".glassEffect(.regular.interactive(), in: Circle())"))
+
+        // Every existing accessibilityIdentifier remains intact
+        let requiredIDs = [
+            "capture.flow",
+            "capture.header",
+            "capture.input",
+            "capture.keyboardDone",
+            "capture.paste",
+            "capture.fromPhoto",
+            "capture.importGoogleTakeout",
+            "capture.analyze",
+            "capture.savedCount",
+            "capture.close",
+            "capture.clear",
+            "capture.error",
+            "capture.readingPhoto",
+            "capture.recentSave",
+            "ai.quotaExhausted",
+            "capture.quickConfirm.card",
+            "capture.quickConfirm.save",
+            "capture.quickConfirm.defer",
+            "capture.quickConfirm.done"
+        ]
+        for identifier in requiredIDs {
+            XCTAssertTrue(
+                captureSource.contains("\"\(identifier)\""),
+                "SaveCaptureFlowView must preserve accessibilityIdentifier \"\(identifier)\""
+            )
+        }
+    }
+
+    func testBuild228ModernCaptureSheetComponentProof() async throws {
+#if targetEnvironment(simulator)
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive },
+            "Component proof requires the simulator test host's foreground UIWindowScene"
+        )
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "live-planning-capture-proof.\(UUID().uuidString)"))
+        let language = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+        XCTAssertEqual(language.language, .traditionalChinese)
+
+        let now = Date(timeIntervalSince1970: 1_733_500_000)
+        let existingPlaces: [Place] = (1...85).map { idx in
+            Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8228-000000000%03d", idx))!,
+                name: idx == 85 ? "興波咖啡 Simple Kaffa" : "台北收藏店 \(idx)",
+                address: "台北市中正區忠孝東路二段27號",
+                latitude: 25.0442,
+                longitude: 121.5295,
+                googlePlaceId: nil,
+                category: .cafe,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: now.addingTimeInterval(Double(idx) * 60)
+            )
+        }
+
+        @ViewBuilder
+        func sheetCard(caption: String, initialText: String) -> some View {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(caption)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: "6E6E73"))
+                    .padding(.leading, 4)
+
+                VStack(spacing: 0) {
+                    Capsule()
+                        .fill(Color.black.opacity(0.18))
+                        .frame(width: 38, height: 5)
+                        .padding(.top, 9)
+                        .padding(.bottom, 2)
+
+                    SaveCaptureFlowView(
+                        tripName: nil,
+                        initialText: initialText,
+                        existingPlaces: existingPlaces,
+                        onDraftChange: { _ in },
+                        onImport: { _ in [] },
+                        onSaveGoogleTakeoutImport: { _ in
+                            GoogleTakeoutSaveSummary(saved: 0, skippedDuplicates: 0, reviewDrafts: 0)
+                        },
+                        onComplete: { _ in },
+                        onCancel: {},
+                        onSearchNearby: {}
+                    )
+                }
+                .frame(width: 393, height: 612)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                        .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
+            }
+        }
+
+        let composite = HStack(alignment: .top, spacing: 24) {
+            sheetCard(caption: "Idle · 空狀態", initialText: "")
+            sheetCard(
+                caption: "Link Entered · 已貼上連結",
+                initialText: "https://www.threads.com/@taipei_eats/post/SimpleKaffa2026"
+            )
+        }
+        .padding(24)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, language)
+        .environment(\.colorScheme, .light)
+        .environment(\.dynamicTypeSize, .large)
+
+        let size = CGSize(width: 858, height: 690)
+        let host = UIHostingController(rootView: composite)
+        host.safeAreaRegions = []
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = .light
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = UIColor(Color(hex: "EFEFF4"))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 700_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        format.preferredRange = .standard
+        var complete = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(Color(hex: "EFEFF4")).setFill()
+            context.cgContext.fill(CGRect(origin: .zero, size: size))
+            complete = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        XCTAssertTrue(complete, "UIKit reported an incomplete modern capture sheet render")
+        let png = try XCTUnwrap(image.pngData())
+        XCTAssertGreaterThan(png.count, 5_000)
+
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("live-planning-ui-proof", isDirectory: true)
+            .appendingPathComponent("modern-capture-sheet-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let outURL = directory.appendingPathComponent("42-build228-modern-capture-sheet.png")
+        try png.write(to: outURL, options: .atomic)
+        print("LIVE_CAPTURE_COMPOSITE_PROOF \(outURL.path)")
+#else
+        throw XCTSkip("Component render proof runs only in the simulator test host")
+#endif
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
         fullBleed: Bool = false,
