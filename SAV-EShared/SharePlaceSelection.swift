@@ -109,21 +109,12 @@ struct SharePlaceSelectionView: View {
     @State private var showingDeliveryPicker = false
     private var zh: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
     private func text(_ chinese: String, _ english: String) -> String { zh ? chinese : english }
-    private var ink: Color { adaptive("111111", "F4F4F6") }
-    private var muted: Color { adaptive("6E6E73", "A1A1AA") }
-    private var surface: Color { adaptive("F2F2F5", "1C1C1E") }
-    private var hairline: Color { adaptive("E5E5EA", "2C2C2E") }
-    private var brand: Color { adaptive("111111", "FFFFFF") }
-    static var canvas: Color { adaptive("FFFFFF", "000000") }
-    nonisolated private static func adaptive(_ light: String, _ dark: String) -> Color {
-        func ui(_ value: String) -> UIColor {
-            let hex = UInt32(value, radix: 16)!
-            return UIColor(red: CGFloat((hex >> 16) & 255) / 255,
-                green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
-        }
-        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? ui(dark) : ui(light) })
-    }
-    private func adaptive(_ light: String, _ dark: String) -> Color { Self.adaptive(light, dark) }
+    private var ink: Color { Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255) }
+    private var muted: Color { Color(red: 110 / 255, green: 110 / 255, blue: 115 / 255) }
+    private var surface: Color { Color(red: 242 / 255, green: 242 / 255, blue: 245 / 255) }
+    private var hairline: Color { Color(red: 229 / 255, green: 229 / 255, blue: 234 / 255) }
+    private var brand: Color { Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255) }
+    static var canvas: Color { Color.white }
 
     private var singleRowHandoffActions: [ShareHandoffAction] {
         guard selection.rows.count == 1, let row = selection.rows.first else { return [] }
@@ -195,7 +186,7 @@ struct SharePlaceSelectionView: View {
                     Text(isSaving ? text("正在加入…", "Adding…")
                          : text("確認加入 \(selection.pendingSelection.count) 家", "Confirm adding \(selection.pendingSelection.count) places"))
                         .font(.headline)
-                        .foregroundStyle(Self.canvas)
+                        .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(brand.opacity(confirmDisabled ? 0.35 : 1), in: Capsule())
                 }
@@ -234,6 +225,7 @@ struct SharePlaceSelectionView: View {
             }.padding(20).background(surface)
         }
         .foregroundStyle(ink).tint(brand).background(Self.canvas)
+        .preferredColorScheme(.light)
         .confirmationDialog(
             text("選擇外送平台", "Choose delivery app"),
             isPresented: $showingDeliveryPicker,
