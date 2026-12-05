@@ -242,10 +242,19 @@ struct LivePlanningMapRoot: View {
                         .allowsHitTesting(destination == .map)
                         .accessibilityHidden(destination != .map)
                 }
-                SavvyMoseyHomeView(places: mapVM.places, isActive: destination == .mosey && scenePhase == .active, onOpen: { place in
-                    if let pin = LiveMapPlace.saved(place) { selected = pin }
-                    else { onOpenSaved(place) }
-                }, onCapture: onCapture)
+                SavvyMoseyHomeView(
+                    places: mapVM.places,
+                    isActive: destination == .mosey && scenePhase == .active,
+                    onOpen: { place in
+                        if let pin = LiveMapPlace.saved(place) { selected = pin }
+                        else { onOpenSaved(place) }
+                    },
+                    onCapture: onCapture,
+                    ownerSubject: ownerSubject,
+                    onCheckIn: { place, note in
+                        try await checkInToday(place: place, note: note)
+                    }
+                )
                     .padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 10)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                     .background(EditsPalette.canvas.ignoresSafeArea())
@@ -1493,6 +1502,49 @@ struct LivePlanningMapRoot: View {
         }
     }
 
+    private func checkInToday(place: Place, note: String?) async throws {
+        guard sessionIsCurrent, scenePhase == .active else {
+            throw ReviewCandidateError.signInRequired
+        }
+        while let pending = saveOperation {
+            _ = await pending.value
+        }
+        guard sessionIsCurrent, scenePhase == .active else {
+            throw ReviewCandidateError.signInRequired
+        }
+        guard var updated = mapVM.places.first(where: { $0.id == place.id }) else {
+            throw CancellationError()
+        }
+        updated.status = .visited
+        if let cleanNote = LivePlaceNotePersistence.normalize(note) {
+            let legacy = LivePlaceNotePersistence.split(rawNote: updated.note).legacyMetadata
+            updated.note = LivePlaceNotePersistence.recombine(
+                personalNote: cleanNote,
+                preservingLegacyMetadata: legacy
+            )
+        }
+        let pinID = "saved:\(updated.id.uuidString)"
+        savingPinID = pinID
+        saveError = nil
+        var capturedError: Error?
+        let operation = Task { @MainActor in
+            defer { savingPinID = nil; saveOperation = nil }
+            do {
+                try Task.checkCancellation()
+                guard sessionIsCurrent else { throw ReviewCandidateError.signInRequired }
+                try await mapVM.updatePlace(updated)
+                SaveVisitDateStore.shared.recordVisit(for: updated.id, at: Date(), ownerSubject: ownerSubject)
+            } catch {
+                capturedError = error
+            }
+        }
+        saveOperation = operation
+        await operation.value
+        if let capturedError {
+            throw capturedError
+        }
+    }
+
     private func updateVisitStatus(_ status: PlaceStatus, placeID: UUID) {
         guard sessionIsCurrent, scenePhase == .active, savingPinID == nil,
               let pin = selected, pin.origin == .saved, pin.place.id == placeID,
@@ -1507,6 +1559,9 @@ struct LivePlanningMapRoot: View {
                 try Task.checkCancellation()
                 guard sessionIsCurrent else { throw ReviewCandidateError.signInRequired }
                 try await mapVM.updatePlace(place)
+                if status == .visited {
+                    SaveVisitDateStore.shared.recordVisit(for: placeID, at: Date(), ownerSubject: ownerSubject)
+                }
                 guard !Task.isCancelled, sessionIsCurrent, selected?.id == pin.id,
                       let saved = mapVM.places.first(where: { $0.id == placeID }),
                       var projection = LiveMapPlace.saved(saved) else { return }
