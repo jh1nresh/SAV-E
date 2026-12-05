@@ -1854,5 +1854,179 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png30 = try XCTUnwrap(img30.pngData())
         try png30.write(to: outDir.appendingPathComponent("30-mosey-walk-gallery-and-today-checkin.png"))
     }
+
+    // MARK: - Build 222 Mosey Expandable Liquid Glass, Memory Search & Tab Order Suite
+
+    func testMoseyMemorySearchExpandableGlassModesAndTabSwipeOrder() {
+        // 1. LivePlanningMapRoot tabIndex matches real bottom 4-tab order: [.mosey: 0, .saved: 1, .map: 2, .trips: 3]
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .mosey), 0)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .saved), 1)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .map), 2)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .trips), 3)
+
+        // 2. LiveMoseyGlassBarMode state transitions
+        var mode: LiveMoseyGlassBarMode = .collapsed
+        mode.toggle(.cityPassport)
+        XCTAssertEqual(mode, .cityPassport)
+        mode.toggle(.quickCheckIn)
+        XCTAssertEqual(mode, .quickCheckIn)
+        mode.toggle(.quickCheckIn)
+        XCTAssertEqual(mode, .collapsed)
+        mode.toggle(.cityPassport)
+        XCTAssertEqual(mode, .cityPassport)
+        mode.dismiss()
+        XCTAssertEqual(mode, .collapsed)
+
+        // 3. Memory live search filters across name, address, city/code, and clean personal note —
+        //    and NEVER matches raw legacy metadata (`Source URL:`, `Venue name:`, `Highlight:`).
+        var p1 = makePlace(
+            id: UUID(uuidString: "00000000-0000-4000-8000-500000000001")!,
+            name: "Simple Kaffa 興波咖啡",
+            address: "100台北市中正區忠孝東路二段27號",
+            latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited
+        )
+        p1.note = """
+        皺皺蜂蜜蛋糕必點
+
+        Source URL: https://www.instagram.com/p/SECRET_IG_TOKEN/
+        Venue name: LegacyHiddenToken
+        Highlight: 秘密匯入字串
+        """
+
+        var p2 = makePlace(
+            id: UUID(uuidString: "00000000-0000-4000-8000-500000000002")!,
+            name: "武康大樓 Wukang Mansion",
+            address: "上海市徐匯區淮海中路1850號",
+            latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited
+        )
+        p2.note = "轉角陽光超好拍"
+
+        let visited = [p1, p2]
+
+        // Name match
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "興波").map(\.id), [p1.id])
+        // Address match
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "淮海中路").map(\.id), [p2.id])
+        // City name & code match (ZH / EN / airport code)
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "TPE").map(\.id), [p1.id])
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "Shanghai").map(\.id), [p2.id])
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "上海").map(\.id), [p2.id])
+        // Clean personal note match
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "蜂蜜蛋糕").map(\.id), [p1.id])
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "陽光").map(\.id), [p2.id])
+        // Raw Source URL / Venue name / Highlight metadata MUST NOT match falsely!
+        XCTAssertTrue(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "instagram.com").isEmpty)
+        XCTAssertTrue(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "SECRET_IG_TOKEN").isEmpty)
+        XCTAssertTrue(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "LegacyHiddenToken").isEmpty)
+        XCTAssertTrue(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: nil, searchQuery: "秘密匯入字串").isEmpty)
+        // Combined city badge + search query
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: "taipei", searchQuery: "蜂蜜蛋糕").map(\.id), [p1.id])
+        XCTAssertTrue(SavvyMoseyHomeView.filterVisitedPlaces(visited, by: "shanghai", searchQuery: "蜂蜜蛋糕").isEmpty)
+    }
+
+    func testCaptureMoseyExpandableGlassAndSearchVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_MOSEY_GLASS_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let suiteName = "com.wanderly.tests.moseyGlassProof.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = SaveVisitDateStore(defaults: defaults)
+        let owner = "glass-visual-proof-owner"
+        let now = Date()
+
+        let id1 = UUID(uuidString: "00000000-0000-4000-8000-600000000001")!
+        let id2 = UUID(uuidString: "00000000-0000-4000-8000-600000000002")!
+        let id3 = UUID(uuidString: "00000000-0000-4000-8000-600000000003")!
+        let id4 = UUID(uuidString: "00000000-0000-4000-8000-600000000004")!
+        let id5 = UUID(uuidString: "00000000-0000-4000-8000-600000000005")!
+
+        var p1 = makePlace(id: id1, name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                           latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                           createdAt: now.addingTimeInterval(-6 * 86_400))
+        p1.note = "早點來才不用排隊，皺皺蜂蜜蛋糕必點！"
+
+        var p2 = makePlace(id: id2, name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                           latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                           createdAt: now.addingTimeInterval(-2 * 86_400))
+        p2.note = "轉角陽光太好拍了"
+
+        let p3 = makePlace(id: id3, name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                           latitude: 25.0419, longitude: 121.5553, category: .food, status: .wantToGo,
+                           createdAt: now.addingTimeInterval(-2 * 86_400))
+        let p4 = makePlace(id: id4, name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                           latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .wantToGo,
+                           createdAt: now.addingTimeInterval(-1 * 86_400))
+        let p5 = makePlace(id: id5, name: "人和館 靜安寺店", address: "上海市靜安區愚園路142號",
+                           latitude: 31.2238, longitude: 121.4459, category: .food, status: .wantToGo,
+                           createdAt: now.addingTimeInterval(-3600))
+
+        store.recordVisit(for: id1, at: now.addingTimeInterval(-6 * 86_400), ownerSubject: owner)
+        store.recordVisit(for: id2, at: now.addingTimeInterval(-2 * 86_400), ownerSubject: owner)
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+        let allPlaces = [p1, p2, p3, p4, p5]
+
+        // Panel 1: Inline Memory Search active + Collapsed Liquid Glass two-piece bar
+        // Panel 2: Expanded Mode 1 — Floating Liquid Glass City Passport Card
+        // Panel 3: Expanded Mode 2 — Floating Liquid Glass Quick Check-In Menu
+        let composite31 = HStack(alignment: .top, spacing: 20) {
+            SavvyMoseyHomeView(
+                places: allPlaces,
+                isActive: true,
+                onOpen: { _ in },
+                onCapture: {},
+                ownerSubject: owner,
+                visitDateStore: store,
+                initialGlassMode: .collapsed,
+                initialSearchVisible: true,
+                initialSearchQuery: "咖啡"
+            )
+            .padding(16)
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            SavvyMoseyHomeView(
+                places: allPlaces,
+                isActive: true,
+                onOpen: { _ in },
+                onCapture: {},
+                ownerSubject: owner,
+                visitDateStore: store,
+                initialGlassMode: .cityPassport
+            )
+            .padding(16)
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            SavvyMoseyHomeView(
+                places: allPlaces,
+                isActive: true,
+                onOpen: { _ in },
+                onCapture: {},
+                ownerSubject: owner,
+                visitDateStore: store,
+                initialGlassMode: .quickCheckIn
+            )
+            .padding(16)
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img31 = renderHostedSnapshot(composite31, size: CGSize(width: 1259, height: 860))
+        let png31 = try XCTUnwrap(img31.pngData())
+        try png31.write(to: outDir.appendingPathComponent("31-mosey-expandable-glass-and-search.png"))
+    }
 }
 #endif

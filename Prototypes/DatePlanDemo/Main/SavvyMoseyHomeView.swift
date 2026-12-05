@@ -157,6 +157,21 @@ struct LiveCityBadge: Identifiable, Equatable {
     }
 }
 
+/// Expandable Liquid Glass control state machine (`rit3zh/expandable-bottom-tabs` pattern).
+enum LiveMoseyGlassBarMode: String, Equatable, CaseIterable {
+    case collapsed
+    case cityPassport
+    case quickCheckIn
+
+    mutating func toggle(_ target: LiveMoseyGlassBarMode) {
+        self = (self == target) ? .collapsed : target
+    }
+
+    mutating func dismiss() {
+        self = .collapsed
+    }
+}
+
 @MainActor
 struct SavvyMoseyHomeView: View {
     let places: [Place]
@@ -166,11 +181,16 @@ struct SavvyMoseyHomeView: View {
     let ownerSubject: String
     let visitDateStore: SaveVisitDateStore
     let onCheckIn: (@MainActor (Place, String?) async throws -> Void)?
+    private let externalSearchVisible: Binding<Bool>?
+    private let externalSearchQuery: Binding<String>?
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedSegment: LiveMemorySegment
+    @State private var glassBarMode: LiveMoseyGlassBarMode
+    @State private var localSearchVisible: Bool
+    @State private var localSearchQuery: String
     @State private var selectedBadgeID: String?
     @State private var activePlaceID: UUID?
     @State private var viewportWidth: CGFloat = 0
@@ -179,6 +199,8 @@ struct SavvyMoseyHomeView: View {
     @State private var lastScrollOffset: CGFloat?
     @State private var settleTask: Task<Void, Never>?
     @State private var showCheckInSheet = false
+    @State private var quickCheckingInPlaceID: UUID?
+    @State private var quickCheckInError: String?
     @State private var visitDatesVersion = 0
 
     init(
@@ -189,7 +211,12 @@ struct SavvyMoseyHomeView: View {
         ownerSubject: String = "local",
         visitDateStore: SaveVisitDateStore = .shared,
         onCheckIn: (@MainActor (Place, String?) async throws -> Void)? = nil,
-        initialSegment: LiveMemorySegment = .timeline
+        isSearchVisible: Binding<Bool>? = nil,
+        searchQuery: Binding<String>? = nil,
+        initialSegment: LiveMemorySegment = .timeline,
+        initialGlassMode: LiveMoseyGlassBarMode = .collapsed,
+        initialSearchVisible: Bool = false,
+        initialSearchQuery: String = ""
     ) {
         self.places = places
         self.isActive = isActive
@@ -198,7 +225,28 @@ struct SavvyMoseyHomeView: View {
         self.ownerSubject = ownerSubject
         self.visitDateStore = visitDateStore
         self.onCheckIn = onCheckIn
+        self.externalSearchVisible = isSearchVisible
+        self.externalSearchQuery = searchQuery
         self._selectedSegment = State(initialValue: initialSegment)
+        self._glassBarMode = State(initialValue: initialGlassMode)
+        self._localSearchVisible = State(initialValue: initialSearchVisible)
+        self._localSearchQuery = State(initialValue: initialSearchQuery)
+    }
+
+    private var isSearchVisibleBinding: Binding<Bool> {
+        externalSearchVisible ?? $localSearchVisible
+    }
+
+    private var searchQueryBinding: Binding<String> {
+        externalSearchQuery ?? $localSearchQuery
+    }
+
+    static var liquidGlassSpring: Animation {
+        .interpolatingSpring(mass: 0.9, stiffness: 260, damping: 20)
+    }
+
+    private var glassAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.2) : Self.liquidGlassSpring
     }
 
     private struct ShowcaseCitySpec {
@@ -362,9 +410,43 @@ struct SavvyMoseyHomeView: View {
         }
     }
 
-    static func filterVisitedPlaces(_ visitedPlaces: [Place], by badgeID: String?) -> [Place] {
-        guard let badgeID else { return visitedPlaces }
-        return visitedPlaces.filter { detectBadgeCityID(for: $0) == badgeID }
+    static func filterVisitedPlaces(
+        _ visitedPlaces: [Place],
+        by badgeID: String?,
+        searchQuery: String = ""
+    ) -> [Place] {
+        let cityScoped: [Place]
+        if let badgeID {
+            cityScoped = visitedPlaces.filter { detectBadgeCityID(for: $0) == badgeID }
+        } else {
+            cityScoped = visitedPlaces
+        }
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return cityScoped }
+        return cityScoped.filter { matchesMemorySearch(place: $0, query: q) }
+    }
+
+    /// Matches live Memory search against place name, address, localized city name/code,
+    /// and clean personal note (strictly stripped via `LivePlaceNotePersistence.split`
+    /// so raw `Source URL:` / `Venue name:` / `Highlight:` metadata never matches falsely).
+    static func matchesMemorySearch(place: Place, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        if place.name.localizedCaseInsensitiveContains(q) { return true }
+        if place.address.localizedCaseInsensitiveContains(q) { return true }
+        if let cityID = detectBadgeCityID(for: place),
+           let spec = showcaseCities.first(where: { $0.id == cityID }) {
+            if spec.englishName.localizedCaseInsensitiveContains(q)
+                || spec.traditionalChineseName.localizedCaseInsensitiveContains(q)
+                || spec.code.localizedCaseInsensitiveContains(q) {
+                return true
+            }
+        }
+        let cleanPersonal = LivePlaceNotePersistence.split(rawNote: place.note).personalNote
+        if !cleanPersonal.isEmpty && cleanPersonal.localizedCaseInsensitiveContains(q) {
+            return true
+        }
+        return false
     }
 
     static func formattedMonthDay(for date: Date) -> String {
@@ -382,55 +464,114 @@ struct SavvyMoseyHomeView: View {
         let badges = Self.cityBadges(from: allMemories)
         let unlockedBadgeCount = badges.filter(\.isUnlocked).count
         let activeBadge = badges.first(where: { $0.id == selectedBadgeID && $0.isUnlocked })
-        let memories = Self.filterVisitedPlaces(allMemories, by: activeBadge?.id)
+        let activeSearchQuery = isSearchVisibleBinding.wrappedValue ? searchQueryBinding.wrappedValue : ""
+        let trimmedSearchQuery = activeSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let memories = Self.filterVisitedPlaces(allMemories, by: activeBadge?.id, searchQuery: activeSearchQuery)
         let activePlace = memories.first(where: { $0.id == activePlaceID }) ?? memories.first
         let checkedInToday = Self.hasCheckedInToday(in: allMemories, visitDates: visitDates)
         let rangePill = Self.walkDateRangePill(for: memories, visitDates: visitDates, language: language.language)
+        let quickWantToGo = Array(
+            places
+                .filter { $0.status == .wantToGo }
+                .sorted {
+                    if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                    return $0.id.uuidString < $1.id.uuidString
+                }
+                .prefix(4)
+        )
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(copy("Your walk", "你的散步"))
-                        .font(.system(size: 26, weight: .bold))
-                        .tracking(-0.4)
-                        .foregroundStyle(EditsPalette.ink)
-                        .lineLimit(1)
-                    Text("\(allMemories.count) " + copy("footprints", "個足跡"))
-                        .font(.system(size: 12, weight: .medium))
+        return ZStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(copy("Your walk", "你的散步"))
+                            .font(.system(size: 26, weight: .bold))
+                            .tracking(-0.4)
+                            .foregroundStyle(EditsPalette.ink)
+                            .lineLimit(1)
+                        Text("\(allMemories.count) " + copy("footprints", "個足跡"))
+                            .font(.system(size: 12, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+                    Spacer(minLength: 8)
+                    Text(rangePill)
+                        .font(.caption.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(EditsPalette.muted)
-                }
-                Spacer(minLength: 8)
-                Text(rangePill)
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(EditsPalette.ink)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color.white, in: Capsule())
-                    .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
-                    .accessibilityIdentifier("live.mosey.dateRange")
-            }
-
-            segmentControl(unlockedCount: unlockedBadgeCount)
-
-            if selectedSegment == .badges {
-                cityBadgesGrid(badges)
-            } else {
-                if let activeBadge {
-                    activeCityFilterBar(badge: activeBadge)
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color.white, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
+                        .accessibilityIdentifier("live.mosey.dateRange")
                 }
 
-                horizontalWalkGallery(
-                    memories: memories,
-                    visitDates: visitDates,
-                    activePlace: activePlace,
-                    checkedInToday: checkedInToday
+                if isSearchVisibleBinding.wrappedValue {
+                    inlineSearchBar
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                }
+
+                expandableLiquidGlassBar(
+                    unlockedCount: unlockedBadgeCount,
+                    activeBadge: activeBadge
                 )
 
-                Spacer(minLength: 0)
+                ZStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if selectedSegment == .badges {
+                            cityBadgesGrid(badges)
+                        } else {
+                            if let activeBadge {
+                                activeCityFilterBar(badge: activeBadge)
+                            }
 
-                walkerStage(activePlace: activePlace)
+                            if !trimmedSearchQuery.isEmpty && memories.isEmpty {
+                                emptySearchState(query: trimmedSearchQuery)
+                            } else {
+                                horizontalWalkGallery(
+                                    memories: memories,
+                                    visitDates: visitDates,
+                                    activePlace: activePlace,
+                                    checkedInToday: checkedInToday
+                                )
+                            }
+
+                            Spacer(minLength: 0)
+
+                            walkerStage(activePlace: activePlace)
+                        }
+                    }
+                    .blur(radius: (!reduceMotion && glassBarMode != .collapsed) ? 2.5 : 0)
+                    .allowsHitTesting(glassBarMode == .collapsed)
+
+                    if glassBarMode != .collapsed {
+                        Color.black.opacity(0.08)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                withAnimation(glassAnimation) {
+                                    glassBarMode.dismiss()
+                                }
+                            }
+                            .transition(.opacity)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel(copy("Dismiss menu", "關閉選單"))
+                            .accessibilityIdentifier("live.mosey.glass.backdrop")
+
+                        expandedLiquidGlassDrawer(
+                            mode: glassBarMode,
+                            badges: badges,
+                            activeBadge: activeBadge,
+                            quickWantToGo: quickWantToGo
+                        )
+                        .padding(.top, 4)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
+                        )
+                    }
+                }
             }
         }
         .background(EditsPalette.canvas)
@@ -460,14 +601,498 @@ struct SavvyMoseyHomeView: View {
             .presentationDragIndicator(.visible)
         }
         .onChange(of: isActive) { _, active in
-            if !active { stopWalking(); lastScrollOffset = nil }
+            if !active {
+                stopWalking()
+                lastScrollOffset = nil
+                if glassBarMode != .collapsed {
+                    glassBarMode.dismiss()
+                }
+            }
         }
         .onChange(of: ownerSubject) { _, _ in
             visitDatesVersion &+= 1
             activePlaceID = nil
             selectedBadgeID = nil
+            glassBarMode.dismiss()
         }
         .onDisappear { stopWalking() }
+    }
+
+    // MARK: - Inline Memory Search
+
+    private var inlineSearchBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(EditsPalette.muted)
+                TextField(
+                    copy("Search footprints, city, or note…", "搜尋足跡、城市或筆記…"),
+                    text: searchQueryBinding
+                )
+                .font(.subheadline)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("live.mosey.searchField")
+                if !searchQueryBinding.wrappedValue.isEmpty {
+                    Button {
+                        searchQueryBinding.wrappedValue = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(EditsPalette.muted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(copy("Clear search", "清除搜尋"))
+                    .accessibilityIdentifier("live.mosey.search.clear")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+
+            Button {
+                withAnimation(glassAnimation) {
+                    searchQueryBinding.wrappedValue = ""
+                    isSearchVisibleBinding.wrappedValue = false
+                }
+            } label: {
+                Text(copy("Cancel", "取消"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("live.mosey.search.cancel")
+        }
+    }
+
+    private func emptySearchState(query: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(EditsPalette.muted)
+            Text(copy("No matching footprints", "找不到符合的足跡"))
+                .font(.headline.weight(.bold))
+                .foregroundStyle(EditsPalette.ink)
+            Text(copy("No visited places matched “\(query)”. Try a city name, venue name, or personal note.",
+                      "沒有去過的地點符合「\(query)」，試試其他城市、店名或心得關鍵字。"))
+                .font(.caption)
+                .foregroundStyle(EditsPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                withAnimation(glassAnimation) {
+                    searchQueryBinding.wrappedValue = ""
+                }
+            } label: {
+                Text(copy("Clear search", "清除搜尋"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 38)
+                    .background(EditsPalette.ink, in: Capsule())
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: true)
+            .accessibilityIdentifier("live.mosey.search.emptyClear")
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+        .padding(.top, 8)
+    }
+
+    // MARK: - Expandable Liquid Glass Control (`rit3zh/expandable-bottom-tabs`)
+
+    private func expandableLiquidGlassBar(
+        unlockedCount: Int,
+        activeBadge: LiveCityBadge?
+    ) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                let walkSelected = selectedSegment == .timeline && glassBarMode != .cityPassport
+                let badgesSelected = selectedSegment == .badges || glassBarMode == .cityPassport
+
+                Button {
+                    SaveHaptics.tap()
+                    withAnimation(glassAnimation) {
+                        selectedSegment = .timeline
+                        glassBarMode.dismiss()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(activeBadge.map { "\(copy("Walk", "散步牆")) · \($0.code)" } ?? copy("Walk", "散步牆"))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .foregroundStyle(walkSelected ? Color.white : EditsPalette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(walkSelected ? EditsPalette.ink : Color.clear, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: walkSelected)
+                .accessibilityIdentifier("live.mosey.segment.timeline")
+
+                Button {
+                    SaveHaptics.tap()
+                    withAnimation(glassAnimation) {
+                        if selectedSegment == .badges {
+                            selectedSegment = .timeline
+                            glassBarMode.dismiss()
+                        } else {
+                            glassBarMode.toggle(.cityPassport)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(copy("City Badges", "城市徽章"))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if unlockedCount > 0 {
+                            Text("\(unlockedCount)")
+                                .font(.caption2.weight(.bold))
+                                .monospacedDigit()
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    badgesSelected ? Color.white.opacity(0.22) : EditsPalette.activePill,
+                                    in: Capsule()
+                                )
+                        }
+                        Image(systemName: glassBarMode == .cityPassport ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .opacity(0.75)
+                    }
+                    .foregroundStyle(badgesSelected ? Color.white : EditsPalette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(badgesSelected ? EditsPalette.ink : Color.clear, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: badgesSelected)
+                .accessibilityIdentifier("live.mosey.segment.badges")
+            }
+            .padding(4)
+            .frame(minHeight: 46)
+            .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("live.mosey.segment")
+
+            // Detached Liquid Glass accessory circle (Quick Check-In Menu)
+            Button {
+                SaveHaptics.tap()
+                quickCheckInError = nil
+                withAnimation(glassAnimation) {
+                    glassBarMode.toggle(.quickCheckIn)
+                }
+            } label: {
+                Image(systemName: glassBarMode == .quickCheckIn ? "xmark" : "pencil")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(glassBarMode == .quickCheckIn ? Color.white : EditsPalette.ink)
+                    .frame(width: 46, height: 46)
+                    .background(
+                        glassBarMode == .quickCheckIn ? EditsPalette.ink : Color.clear,
+                        in: Circle()
+                    )
+                    .modifier(MoseyLiquidGlassSurface(shape: Circle(), enabled: glassBarMode != .quickCheckIn))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: glassBarMode == .quickCheckIn)
+            .accessibilityLabel(copy("Quick check in today", "快速今天打卡"))
+            .accessibilityIdentifier("live.mosey.glass.quickCheckInButton")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.mosey.glass.bar")
+    }
+
+    @ViewBuilder
+    private func expandedLiquidGlassDrawer(
+        mode: LiveMoseyGlassBarMode,
+        badges: [LiveCityBadge],
+        activeBadge: LiveCityBadge?,
+        quickWantToGo: [Place]
+    ) -> some View {
+        switch mode {
+        case .collapsed:
+            EmptyView()
+        case .cityPassport:
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Label(copy("City Passport", "城市護照"), systemImage: "seal.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                    Spacer(minLength: 4)
+                    if activeBadge != nil {
+                        Button {
+                            withAnimation(glassAnimation) {
+                                selectedBadgeID = nil
+                                glassBarMode.dismiss()
+                            }
+                        } label: {
+                            Text(copy("All footprints", "全部足跡"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(EditsPalette.card, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("live.mosey.glass.resetCity")
+                    }
+                    Button {
+                        withAnimation(glassAnimation) {
+                            selectedSegment = .badges
+                            glassBarMode.dismiss()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(copy("View all badges", "查看全部徽章"))
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "arrow.right")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .foregroundStyle(EditsPalette.ink)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("live.mosey.glass.viewAllBadges")
+                }
+
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 10
+                ) {
+                    ForEach(badges) { badge in
+                        glassPassportCompactTile(badge: badge, isSelected: activeBadge?.id == badge.id)
+                    }
+                }
+            }
+            .padding(14)
+            .modifier(MoseyLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("live.mosey.glass.cityPassport")
+
+        case .quickCheckIn:
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label(copy("Quick check-in today", "快速打卡今天"), systemImage: "checkmark.seal.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                    Spacer(minLength: 4)
+                    Text(copy("1-tap", "一鍵打卡"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(EditsPalette.muted)
+                }
+
+                if let quickCheckInError {
+                    Label(quickCheckInError, systemImage: "exclamationmark.circle")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color(hex: "D93025"))
+                }
+
+                if quickWantToGo.isEmpty {
+                    Text(copy("No saved want-to-go spots yet. Search or capture a place to log today.",
+                              "目前沒有想去清單的地點，點下方搜尋或新增一間馬上打卡。"))
+                        .font(.caption)
+                        .foregroundStyle(EditsPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(quickWantToGo) { place in
+                            let isBusy = quickCheckingInPlaceID == place.id
+                            Button {
+                                guard quickCheckingInPlaceID == nil else { return }
+                                quickCheckInError = nil
+                                quickCheckingInPlaceID = place.id
+                                Task { @MainActor in
+                                    defer { quickCheckingInPlaceID = nil }
+                                    do {
+                                        if let onCheckIn {
+                                            try await onCheckIn(place, nil)
+                                        }
+                                        visitDateStore.recordVisit(for: place.id, at: Date(), ownerSubject: ownerSubject)
+                                        visitDatesVersion &+= 1
+                                        activePlaceID = place.id
+                                        selectedBadgeID = nil
+                                        selectedSegment = .timeline
+                                        SaveHaptics.tap()
+                                        withAnimation(glassAnimation) {
+                                            glassBarMode.dismiss()
+                                        }
+                                    } catch {
+                                        quickCheckInError = error.localizedDescription
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    LiveSavedPlaceCover(place: place)
+                                        .frame(width: 36, height: 36)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(place.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(EditsPalette.ink)
+                                            .lineLimit(1)
+                                        Text(place.address)
+                                            .font(.caption2)
+                                            .foregroundStyle(EditsPalette.muted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 6)
+                                    if isBusy {
+                                        ProgressView().controlSize(.small).tint(EditsPalette.ink)
+                                    } else {
+                                        Text(copy("Check in", "打卡"))
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(Color.white)
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 6)
+                                            .background(EditsPalette.ink, in: Capsule())
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(minHeight: 48)
+                                .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
+                            .disabled(quickCheckingInPlaceID != nil)
+                            .accessibilityIdentifier("live.mosey.glass.quickRow.\(place.id.uuidString)")
+                        }
+                    }
+                }
+
+                Divider().overlay(EditsPalette.hairline)
+
+                Button {
+                    SaveHaptics.tap()
+                    withAnimation(glassAnimation) {
+                        glassBarMode.dismiss()
+                    }
+                    showCheckInSheet = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption.weight(.bold))
+                        Text(copy("Search more places…", "搜尋更多地點…"))
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+                    .foregroundStyle(EditsPalette.ink)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("live.mosey.glass.searchMore")
+            }
+            .padding(14)
+            .modifier(MoseyLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("live.mosey.glass.quickCheckIn")
+        }
+    }
+
+    @ViewBuilder
+    private func glassPassportCompactTile(badge: LiveCityBadge, isSelected: Bool) -> some View {
+        if badge.isUnlocked {
+            Button {
+                SaveHaptics.tap()
+                withAnimation(glassAnimation) {
+                    selectedBadgeID = isSelected ? nil : badge.id
+                    selectedSegment = .timeline
+                    glassBarMode.dismiss()
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(badge.code)
+                            .font(.system(size: 16, weight: .black, design: .rounded))
+                            .tracking(0.8)
+                        Spacer(minLength: 4)
+                        Text("\(badge.visitedCount)")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                isSelected ? Color.white.opacity(0.22) : EditsPalette.card,
+                                in: Capsule()
+                            )
+                    }
+                    Text("\(badge.displayName(language: language.language)) · \(badge.tier.title(language: language.language))")
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(isSelected ? Color.white.opacity(0.24) : EditsPalette.card)
+                            Capsule()
+                                .fill(isSelected ? Color.white : EditsPalette.ink)
+                                .frame(width: max(6, geo.size.width * badge.progress))
+                        }
+                    }
+                    .frame(height: 4)
+                }
+                .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                .padding(11)
+                .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
+                .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(isSelected ? EditsPalette.ink : EditsPalette.ink.opacity(0.72), lineWidth: 1.1)
+                )
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: isSelected)
+            .accessibilityIdentifier("live.mosey.glass.city.\(badge.id)")
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(badge.code)
+                        .font(.system(size: 16, weight: .black, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundStyle(EditsPalette.muted.opacity(0.65))
+                    Spacer(minLength: 4)
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(EditsPalette.muted)
+                }
+                Text(badge.displayName(language: language.language))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(EditsPalette.muted)
+                Text(copy("Visit 1 to unlock", "去過 1 間即解鎖"))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(EditsPalette.muted.opacity(0.85))
+                    .lineLimit(1)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
+            .background(Color(hex: "F5F5F7").opacity(0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        EditsPalette.ink.opacity(0.18),
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                    )
+            )
+            .accessibilityIdentifier("live.mosey.glass.city.locked.\(badge.id)")
+        }
     }
 
     // MARK: - Horizontal Staggered Gallery Wall
@@ -874,70 +1499,7 @@ struct SavvyMoseyHomeView: View {
         }
     }
 
-    // MARK: - Segment Control & City Badges
-
-    private func segmentControl(unlockedCount: Int) -> some View {
-        HStack(spacing: 4) {
-            segmentButton(
-                segment: .timeline,
-                title: copy("Walk", "散步牆"),
-                badgeCount: nil,
-                id: "live.mosey.segment.timeline"
-            )
-            segmentButton(
-                segment: .badges,
-                title: copy("City Badges", "城市徽章"),
-                badgeCount: unlockedCount > 0 ? unlockedCount : nil,
-                id: "live.mosey.segment.badges"
-            )
-        }
-        .padding(4)
-        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(EditsPalette.hairline, lineWidth: 0.75)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.mosey.segment")
-    }
-
-    private func segmentButton(
-        segment: LiveMemorySegment,
-        title: String,
-        badgeCount: Int?,
-        id: String
-    ) -> some View {
-        let isSelected = selectedSegment == segment
-        return Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                selectedSegment = segment
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                if let badgeCount {
-                    Text("\(badgeCount)")
-                        .font(.caption2.weight(.bold))
-                        .monospacedDigit()
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            isSelected ? Color.white.opacity(0.22) : EditsPalette.activePill,
-                            in: Capsule()
-                        )
-                }
-            }
-            .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .background(isSelected ? EditsPalette.ink : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .savvyPressFeedback(prominent: isSelected)
-        .accessibilityIdentifier(id)
-    }
+    // MARK: - City Badges
 
     private func activeCityFilterBar(badge: LiveCityBadge) -> some View {
         HStack(spacing: 8) {
@@ -1554,6 +2116,29 @@ private struct MoseyWalker: View {
                     ? language.localized(english: "Walking", traditionalChinese: "走路中")
                     : language.localized(english: "Standing", traditionalChinese: "站立"))
                 .accessibilityIdentifier("live.mosey.walker")
+        }
+    }
+}
+
+/// Native iOS 26 Liquid Glass surface with graceful `.ultraThinMaterial` + hairline + soft shadow fallback on iOS 17–25.
+private struct MoseyLiquidGlassSurface<S: Shape>: ViewModifier {
+    let shape: S
+    var enabled: Bool = true
+
+    func body(content: Content) -> some View {
+        if !enabled {
+            content
+        } else if #available(iOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: shape)
+                .overlay(shape.stroke(Color(hex: "E5E5EA").opacity(0.6), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .background(Color.white.opacity(0.72), in: shape)
+                .overlay(shape.stroke(Color(hex: "E5E5EA"), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
         }
     }
 }
