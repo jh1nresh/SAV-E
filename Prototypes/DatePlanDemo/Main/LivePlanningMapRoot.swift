@@ -1,6 +1,7 @@
 #if SAVVY_MAIN_APP
 import SwiftUI
 import MapKit
+import UIKit
 
 /// Runtime boundaries can be replaced by isolated simulator fixtures without
 /// changing authentication or reimplementing the root's presentation flow.
@@ -39,11 +40,15 @@ struct LivePlanningMapRoot: View {
     @State private var moseySearchVisible = false
     @State private var moseySegment: LiveMemorySegment = .timeline
     @State private var moseySelectedBadgeID: String? = nil
-    @State private var moseyGlassMode: LiveMoseyGlassBarMode = .collapsed
+    @State private var bottomDockMode: LiveDockExpandMode = .collapsed
     @State private var moseyShowCheckInSheet = false
     @State private var moseyQuickCheckingInPlaceID: UUID? = nil
     @State private var moseyQuickCheckInError: String? = nil
     @State private var moseyVisitDatesVersion = 0
+    @State private var tripsAICity: LiveCityFilter? = nil
+    @State private var tripsAIDays: Int = 2
+    @State private var tripsAIPacing: LiveTripAIPacing = .foodie
+    @State private var tripsLaunchPlan: LiveTripDayPlanLaunch? = nil
     @AccessibilityFocusState private var focusedDestination: DemoDestination?
     @State private var hasOpenedMap = false
     @State private var appliedWeatherArea: PocketCityForecast.Area?
@@ -234,18 +239,20 @@ struct LivePlanningMapRoot: View {
                     .padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 10)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                     .background(EditsPalette.canvas.ignoresSafeArea())
+                    .blur(radius: (!reduceMotion && destination == .trips && bottomDockMode != .collapsed) ? 3.0 : 0)
                     .offset(x: pageOffset(for: .trips, width: geometry.size.width))
                     .opacity(destination == .passport ? 0 : 1)
-                    .allowsHitTesting(destination == .trips)
+                    .allowsHitTesting(destination == .trips && bottomDockMode == .collapsed)
                     .accessibilityHidden(destination != .trips)
                 savedPage
                     .id([ownerSubject, String(sessionGeneration)])
                     .padding(.top, 52)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                     .background(EditsPalette.canvas.ignoresSafeArea())
+                    .blur(radius: (!reduceMotion && destination == .saved && bottomDockMode != .collapsed) ? 3.0 : 0)
                     .offset(x: pageOffset(for: .saved, width: geometry.size.width))
                     .opacity(destination == .passport ? 0 : 1)
-                    .allowsHitTesting(destination == .saved)
+                    .allowsHitTesting(destination == .saved && bottomDockMode == .collapsed)
                     .accessibilityHidden(destination != .saved)
                 if hasOpenedMap || destination == .map {
                     mapPage(height: geometry.size.height)
@@ -277,10 +284,10 @@ struct LivePlanningMapRoot: View {
                     .padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 10)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                     .background(EditsPalette.canvas.ignoresSafeArea())
-                    .blur(radius: (!reduceMotion && destination == .mosey && moseyGlassMode != .collapsed) ? 3.0 : 0)
+                    .blur(radius: (!reduceMotion && destination == .mosey && bottomDockMode != .collapsed) ? 3.0 : 0)
                     .offset(x: pageOffset(for: .mosey, width: geometry.size.width))
                     .opacity(destination == .passport ? 0 : 1)
-                    .allowsHitTesting(destination == .mosey && moseyGlassMode == .collapsed)
+                    .allowsHitTesting(destination == .mosey && bottomDockMode == .collapsed)
                     .accessibilityHidden(destination != .mosey)
                 if destination == .passport {
                     passport
@@ -311,7 +318,7 @@ struct LivePlanningMapRoot: View {
                     }
                 }
 
-                if destination != .passport && destination != .mosey {
+                if destination == .map {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         HStack {
@@ -323,8 +330,8 @@ struct LivePlanningMapRoot: View {
                     .padding(.bottom, 10)
                 }
 
-                if destination == .mosey && moseyGlassMode != .collapsed {
-                    moseyBottomGlassOverlay
+                if supportsExpandableBottomDock && bottomDockMode != .collapsed {
+                    unifiedBottomGlassOverlay
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -374,8 +381,8 @@ struct LivePlanningMapRoot: View {
             if next != .mosey {
                 moseySearchVisible = false
                 moseyQuery = ""
-                moseyGlassMode.dismiss()
             }
+            bottomDockMode.dismiss()
         }
         .onChange(of: exploreState.showsFriends) { _, enabled in
             if !enabled {
@@ -506,9 +513,10 @@ struct LivePlanningMapRoot: View {
         savedSearchVisible = false
         moseySearchVisible = false
         moseyQuery = ""
-        moseyGlassMode.dismiss()
+        bottomDockMode.dismiss()
         moseySelectedBadgeID = nil
         moseySegment = .timeline
+        tripsLaunchPlan = nil
         exploreState.reset()
         reviewInboxPresented = false
         pendingReviewCandidateID = nil
@@ -841,22 +849,24 @@ struct LivePlanningMapRoot: View {
                 Spacer(minLength: 8)
                 Color.clear.frame(width: 36, height: 36).accessibilityHidden(true)
             } else {
-                if destination == .mosey {
+                if destination == .mosey || destination == .saved || destination == .trips {
                     Text(sectionHeaderTitle)
                         .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(EditsPalette.ink)
                         .lineLimit(1)
-                        .accessibilityIdentifier("live.mosey.headerTitle")
+                        .accessibilityIdentifier("live.\(destination.key).headerTitle")
                 } else {
                     sectionTitleMenu
                 }
                 Spacer(minLength: 8).contentShape(Rectangle()).simultaneousGesture(pageSwipe)
                 if destination == .mosey {
                     moseySearchToggleButton
-                    moseyHeaderAssistantButton
+                    headerAssistantButton
                 } else if destination == .saved {
                     savedSearchToggleButton
-                    savedUtilityMenu
+                    headerAssistantButton
+                } else if destination == .trips {
+                    headerAssistantButton
                 } else if destination == .map {
                     LiveMapWeatherCard(area: weatherArea,
                                        forecast: appliedWeatherArea == weatherArea ? mapForecast : nil)
@@ -864,11 +874,6 @@ struct LivePlanningMapRoot: View {
                     if pendingReviewCount > 0 {
                         reviewInboxBadgeButton(floating: true)
                     }
-                } else {
-                    if pendingReviewCount > 0 {
-                        reviewInboxBadgeButton(floating: false)
-                    }
-                    headerShareMenu
                 }
                 profileAvatarButton
             }
@@ -879,7 +884,7 @@ struct LivePlanningMapRoot: View {
     private var moseySearchToggleButton: some View {
         Button {
             withAnimation(reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring) {
-                moseyGlassMode.dismiss()
+                bottomDockMode.dismiss()
                 moseySearchVisible.toggle()
                 if !moseySearchVisible { moseyQuery = "" }
             }
@@ -896,9 +901,9 @@ struct LivePlanningMapRoot: View {
         .accessibilityIdentifier("live.mosey.search.toggle")
     }
 
-    private var moseyHeaderAssistantButton: some View {
+    private var headerAssistantButton: some View {
         Button {
-            moseyGlassMode.dismiss()
+            bottomDockMode.dismiss()
             assistantPresented = true
         } label: {
             Image(systemName: "sparkles")
@@ -916,6 +921,7 @@ struct LivePlanningMapRoot: View {
     private var savedSearchToggleButton: some View {
         Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                bottomDockMode.dismiss()
                 savedSearchVisible.toggle()
                 if !savedSearchVisible { savedQuery = "" }
             }
@@ -923,7 +929,7 @@ struct LivePlanningMapRoot: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(EditsPalette.ink)
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -1253,6 +1259,24 @@ struct LivePlanningMapRoot: View {
             onImportStarterPack: importStarterPack,
             isImportingStarterPack: isImportingStarterPack
         )
+        .sheet(item: $tripsLaunchPlan) { launch in
+            LiveCityDayPlannerSheet(
+                city: launch.city,
+                places: mapVM.places,
+                onOpenPlace: { place in
+                    tripsLaunchPlan = nil
+                    if let pin = LiveMapPlace.saved(place) { selected = pin }
+                    else { onOpenSaved(place) }
+                },
+                onClose: { tripsLaunchPlan = nil },
+                onCaptureURL: onCaptureLink,
+                initialSelectedDays: launch.dayCount,
+                initialPacing: launch.pacing,
+                autoTriggerAI: launch.autoTriggerAI
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private var savedPage: some View {
@@ -1278,6 +1302,24 @@ struct LivePlanningMapRoot: View {
             onImportStarterPack: importStarterPack,
             isImportingStarterPack: isImportingStarterPack
         )
+        .sheet(item: $tripsLaunchPlan) { launch in
+            LiveCityDayPlannerSheet(
+                city: launch.city,
+                places: mapVM.places,
+                onOpenPlace: { place in
+                    tripsLaunchPlan = nil
+                    if let pin = LiveMapPlace.saved(place) { selected = pin }
+                    else { onOpenSaved(place) }
+                },
+                onClose: { tripsLaunchPlan = nil },
+                onCaptureURL: onCaptureLink,
+                initialSelectedDays: launch.dayCount,
+                initialPacing: launch.pacing,
+                autoTriggerAI: launch.autoTriggerAI
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private func importStarterPack() {
@@ -1471,73 +1513,152 @@ struct LivePlanningMapRoot: View {
         reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring
     }
 
-    private var moseyOverlayBlocked: Bool {
-        assistantPresented || moseyShowCheckInSheet || selected != nil || reviewInboxPresented
+    private var supportsExpandableBottomDock: Bool {
+        destination == .mosey || destination == .saved || destination == .trips
     }
 
-    private var moseyBottomGlassOverlay: some View {
+    private var activeSavedFilterCount: Int {
+        (cityFilter != .all ? 1 : 0) + (statusFilter != nil ? 1 : 0) + (savedCategory != nil ? 1 : 0)
+    }
+
+    private var bottomOverlayBlocked: Bool {
+        assistantPresented || moseyShowCheckInSheet || selected != nil || reviewInboxPresented || teamPresented || tripsLaunchPlan != nil
+    }
+
+    private func handleSavedPasteLinkTap() {
+        let clipboardURL = LiveSavedCaptureClipboard.extractFirstHTTPURL(from: UIPasteboard.general.string)
+        withAnimation(moseyGlassAnimation) {
+            bottomDockMode.dismiss()
+        }
+        if let clipboardURL, let onCaptureLink {
+            onCaptureLink(clipboardURL)
+        } else {
+            onCapture()
+        }
+    }
+
+    private var unifiedBottomGlassOverlay: some View {
         ZStack(alignment: .bottom) {
             Color.black.opacity(0.10)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
                     withAnimation(moseyGlassAnimation) {
-                        moseyGlassMode.dismiss()
+                        bottomDockMode.dismiss()
                     }
                 }
                 .transition(.opacity)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(copy("Dismiss menu", "關閉選單"))
-                .accessibilityIdentifier("live.mosey.glass.backdrop")
+                .accessibilityIdentifier("live.dock.glass.backdrop")
 
-            LiveMoseyUpwardGlassSheet(
-                mode: moseyGlassMode,
-                badges: moseyBadges,
-                activeBadge: moseyActiveBadge,
-                quickWantToGo: moseyQuickWantToGo,
-                quickCheckingInPlaceID: moseyQuickCheckingInPlaceID,
-                quickCheckInError: moseyQuickCheckInError,
-                onSelectCity: { cityID in
-                    withAnimation(moseyGlassAnimation) {
-                        moseySelectedBadgeID = cityID
-                        moseySegment = .timeline
-                        moseyGlassMode.dismiss()
-                    }
-                },
-                onViewAllBadges: {
-                    withAnimation(moseyGlassAnimation) {
-                        moseySegment = .badges
-                        moseyGlassMode.dismiss()
-                    }
-                },
-                onQuickCheckIn: { place in
-                    guard moseyQuickCheckingInPlaceID == nil else { return }
-                    moseyQuickCheckInError = nil
-                    moseyQuickCheckingInPlaceID = place.id
-                    Task { @MainActor in
-                        defer { moseyQuickCheckingInPlaceID = nil }
-                        do {
-                            try await checkInToday(place: place, note: nil)
-                            moseyVisitDatesVersion &+= 1
-                            moseySelectedBadgeID = nil
-                            moseySegment = .timeline
+            Group {
+                if destination == .mosey {
+                    LiveMoseyUpwardGlassSheet(
+                        mode: LiveMoseyGlassBarMode(dockMode: bottomDockMode),
+                        badges: moseyBadges,
+                        activeBadge: moseyActiveBadge,
+                        quickWantToGo: moseyQuickWantToGo,
+                        quickCheckingInPlaceID: moseyQuickCheckingInPlaceID,
+                        quickCheckInError: moseyQuickCheckInError,
+                        onSelectCity: { cityID in
+                            withAnimation(moseyGlassAnimation) {
+                                moseySelectedBadgeID = cityID
+                                moseySegment = .timeline
+                                bottomDockMode.dismiss()
+                            }
+                        },
+                        onViewAllBadges: {
+                            withAnimation(moseyGlassAnimation) {
+                                moseySegment = .badges
+                                bottomDockMode.dismiss()
+                            }
+                        },
+                        onQuickCheckIn: { place in
+                            guard moseyQuickCheckingInPlaceID == nil else { return }
+                            moseyQuickCheckInError = nil
+                            moseyQuickCheckingInPlaceID = place.id
+                            Task { @MainActor in
+                                defer { moseyQuickCheckingInPlaceID = nil }
+                                do {
+                                    try await checkInToday(place: place, note: nil)
+                                    moseyVisitDatesVersion &+= 1
+                                    moseySelectedBadgeID = nil
+                                    moseySegment = .timeline
+                                    SaveHaptics.tap()
+                                    withAnimation(moseyGlassAnimation) {
+                                        bottomDockMode.dismiss()
+                                    }
+                                } catch {
+                                    moseyQuickCheckInError = error.localizedDescription
+                                }
+                            }
+                        },
+                        onOpenFullCheckInSheet: {
                             SaveHaptics.tap()
                             withAnimation(moseyGlassAnimation) {
-                                moseyGlassMode.dismiss()
+                                bottomDockMode.dismiss()
                             }
-                        } catch {
-                            moseyQuickCheckInError = error.localizedDescription
+                            moseyShowCheckInSheet = true
                         }
-                    }
-                },
-                onOpenFullCheckInSheet: {
-                    SaveHaptics.tap()
-                    withAnimation(moseyGlassAnimation) {
-                        moseyGlassMode.dismiss()
-                    }
-                    moseyShowCheckInSheet = true
+                    )
+                } else if destination == .saved {
+                    LiveSavedUpwardGlassSheet(
+                        mode: bottomDockMode,
+                        selectedCity: cityFilter,
+                        selectedStatus: statusFilter,
+                        selectedCategory: savedCategory,
+                        pendingReviewCount: pendingReviewCount,
+                        onSelectCity: { selectCityFilter($0) },
+                        onSelectStatus: { statusFilter = $0 },
+                        onSelectCategory: { savedCategory = $0 },
+                        onResetFilters: { clearFilters() },
+                        onPasteLinkFromClipboard: handleSavedPasteLinkTap,
+                        onCapturePhotoOrManual: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            onCapture()
+                        },
+                        onOpenReviewInbox: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            reviewInboxPresented = true
+                        }
+                    )
+                } else if destination == .trips {
+                    LiveTripsUpwardGlassSheet(
+                        mode: bottomDockMode,
+                        places: mapVM.places,
+                        pendingReviewCount: pendingReviewCount,
+                        selectedCity: $tripsAICity,
+                        selectedDays: $tripsAIDays,
+                        selectedPacing: $tripsAIPacing,
+                        onStartAIPlan: { city, days, pacing in
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            tripsLaunchPlan = LiveTripDayPlanLaunch(
+                                city: city,
+                                dayCount: days,
+                                pacing: pacing,
+                                autoTriggerAI: true
+                            )
+                        },
+                        onManageTrips: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            teamPresented = true
+                        },
+                        onOpenReviewInbox: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            reviewInboxPresented = true
+                        },
+                        onCapture: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            onCapture()
+                        },
+                        onImportStarterPack: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            importStarterPack()
+                        }
+                    )
                 }
-            )
+            }
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
             .transition(
@@ -1546,19 +1667,74 @@ struct LivePlanningMapRoot: View {
                     : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom))
             )
         }
-        .onChange(of: moseyOverlayBlocked) { _, blocked in
-            if blocked { moseyGlassMode.dismiss() }
+        .onChange(of: bottomOverlayBlocked) { _, blocked in
+            if blocked { bottomDockMode.dismiss() }
         }
     }
 
     @ViewBuilder
     private var dock: some View {
         if destination == .mosey {
-            LiveMoseyExpandableBottomDock(
-                glassMode: $moseyGlassMode,
-                unlockedCityCount: moseyBadges.filter(\.isUnlocked).count,
-                activeBadge: moseyActiveBadge,
-                onClearQuickError: { moseyQuickCheckInError = nil }
+            LiveExpandableBottomDock(
+                mode: $bottomDockMode,
+                collapsedTabIcon: "book.closed.fill",
+                primaryIcon: "medal.fill",
+                primaryLabel: copy("City Passport", "城市護照"),
+                primaryExpandedTitle: copy("City Passport", "城市護照"),
+                primaryExpandedSubtitle: "· \(moseyBadges.filter(\.isUnlocked).count) " + copy(moseyBadges.filter(\.isUnlocked).count == 1 ? "city" : "cities", "個城市"),
+                primaryHasIndicator: moseyActiveBadge != nil,
+                primaryID: "live.mosey.dock.passport",
+                primaryExpandedID: "live.mosey.dock.passport.expanded",
+                secondaryIcon: "pencil",
+                secondaryLabel: copy("Quick check in today", "快速今天打卡"),
+                secondaryExpandedTitle: copy("Quick check-in today", "快速打卡今天"),
+                secondaryHasIndicator: false,
+                secondaryID: "live.mosey.dock.quickCheckIn",
+                secondaryExpandedID: "live.mosey.dock.quickCheckIn.expanded",
+                dockID: "live.mosey.dock",
+                onBeforeToggle: { moseyQuickCheckInError = nil }
+            ) {
+                bottomTabPill
+            }
+        } else if destination == .saved {
+            LiveExpandableBottomDock(
+                mode: $bottomDockMode,
+                collapsedTabIcon: "bookmark.fill",
+                primaryIcon: "slider.horizontal.3",
+                primaryLabel: copy("Quick filter", "快速篩選"),
+                primaryExpandedTitle: copy("Quick filter", "快速篩選"),
+                primaryExpandedSubtitle: activeSavedFilterCount > 0 ? "· \(activeSavedFilterCount)" : nil,
+                primaryHasIndicator: activeSavedFilterCount > 0,
+                primaryID: "live.saved.dock.filter",
+                primaryExpandedID: "live.saved.dock.filter.expanded",
+                secondaryIcon: "plus",
+                secondaryLabel: copy("Quick capture", "快速收存"),
+                secondaryExpandedTitle: copy("Quick capture", "快速收存"),
+                secondaryHasIndicator: pendingReviewCount > 0,
+                secondaryID: "live.library.add",
+                secondaryExpandedID: "live.saved.dock.capture.expanded",
+                dockID: "live.saved.dock"
+            ) {
+                bottomTabPill
+            }
+        } else if destination == .trips {
+            LiveExpandableBottomDock(
+                mode: $bottomDockMode,
+                collapsedTabIcon: "suitcase.fill",
+                primaryIcon: "sparkles",
+                primaryLabel: copy("AI day planner", "AI 排行程"),
+                primaryExpandedTitle: copy("AI day planner", "AI 排行程"),
+                primaryExpandedSubtitle: nil,
+                primaryHasIndicator: false,
+                primaryID: "live.trips.dock.ai",
+                primaryExpandedID: "live.trips.dock.ai.expanded",
+                secondaryIcon: "suitcase",
+                secondaryLabel: copy("Trips tools", "旅程工具"),
+                secondaryExpandedTitle: copy("Trips tools", "旅程工具"),
+                secondaryHasIndicator: pendingReviewCount > 0,
+                secondaryID: "live.trips.dock.tools",
+                secondaryExpandedID: "live.trips.dock.tools.expanded",
+                dockID: "live.trips.dock"
             ) {
                 bottomTabPill
             }

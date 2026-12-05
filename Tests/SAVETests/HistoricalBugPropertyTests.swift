@@ -2104,5 +2104,358 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png33 = try XCTUnwrap(img33.pngData())
         try png33.write(to: outDir.appendingPathComponent("33-mosey-expandable-bottom-navbar.png"))
     }
+
+    // MARK: - Build 224 Unified Expandable Bottom Navbar (Saved + Trips) Suite
+
+    func testUnifiedExpandableBottomDockStateClipboardParsingAndTripsAIPacingCache() {
+        // 1. LiveDockExpandMode state transitions & auto-dismiss
+        var mode: LiveDockExpandMode = .collapsed
+        mode.toggle(.primary)
+        XCTAssertEqual(mode, .primary)
+        mode.toggle(.secondary)
+        XCTAssertEqual(mode, .secondary)
+        mode.toggle(.secondary)
+        XCTAssertEqual(mode, .collapsed)
+        mode.toggle(.primary)
+        XCTAssertEqual(LiveMoseyGlassBarMode(dockMode: mode), .cityPassport)
+        mode.dismiss()
+        XCTAssertEqual(mode, .collapsed)
+
+        // 2. LiveSavedCaptureClipboard extracts first http(s):// URL cleanly and ignores non-HTTP schemes
+        XCTAssertEqual(
+            LiveSavedCaptureClipboard.extractFirstHTTPURL(from: "Check out this spot https://www.instagram.com/p/ABC123/ super good!"),
+            "https://www.instagram.com/p/ABC123/"
+        )
+        XCTAssertEqual(
+            LiveSavedCaptureClipboard.extractFirstHTTPURL(from: "http://maps.google.com/?q=Taipei"),
+            "http://maps.google.com/?q=Taipei"
+        )
+        XCTAssertNil(LiveSavedCaptureClipboard.extractFirstHTTPURL(from: "javascript:alert(1) or plain text"))
+        XCTAssertNil(LiveSavedCaptureClipboard.extractFirstHTTPURL(from: nil))
+
+        // 3. Trips AI Pacing prompts stay strictly <= maxQueryLength (600) across EN/ZH and all day counts
+        for pacing in LiveTripAIPacing.allCases {
+            for lang in [AppLanguage.english, AppLanguage.traditionalChinese] {
+                for days in 1...3 {
+                    let prompt = LiveCityDayPlannerAI.buildPrompt(city: .taipei, dayCount: days, language: lang, pacing: pacing)
+                    XCTAssertFalse(prompt.isEmpty)
+                    XCTAssertLessThanOrEqual(prompt.count, LiveGroundedAssistantClient.maxQueryLength, "pacing=\(pacing) lang=\(lang) days=\(days)")
+                    XCTAssertTrue(prompt.contains(pacing.promptDirective(language: lang)))
+                }
+            }
+        }
+
+        // 4. Cache keys strictly by (dayCount, pacing) so switching pacing does not collide
+        var cache = LiveCityDayPlannerAI.Cache()
+        let foodie2 = LiveCityDayPlannerAI.PlanResult(
+            dayCount: 2, pacing: .foodie, answer: "Foodie 2d", matchedPlaces: [], groundingPlaces: [], source: .gemini
+        )
+        let cafe2 = LiveCityDayPlannerAI.PlanResult(
+            dayCount: 2, pacing: .cafeWalk, answer: "Cafe 2d", matchedPlaces: [], groundingPlaces: [], source: .gemini
+        )
+        let default2 = LiveCityDayPlannerAI.PlanResult(
+            dayCount: 2, pacing: nil, answer: "Default 2d", matchedPlaces: [], groundingPlaces: [], source: .gemini
+        )
+        cache.store(foodie2)
+        cache.store(cafe2)
+        cache.store(default2)
+        XCTAssertEqual(cache.result(for: 2, pacing: .foodie)?.answer, "Foodie 2d")
+        XCTAssertEqual(cache.result(for: 2, pacing: .cafeWalk)?.answer, "Cafe 2d")
+        XCTAssertEqual(cache.result(for: 2, pacing: nil)?.answer, "Default 2d")
+        XCTAssertNil(cache.result(for: 2, pacing: .highlights))
+    }
+
+    private func makeMockBottomTabs(selectedIndex: Int) -> some View {
+        let icons = [
+            selectedIndex == 0 ? "book.closed.fill" : "book.closed",
+            selectedIndex == 1 ? "bookmark.fill" : "bookmark",
+            selectedIndex == 2 ? "map.fill" : "map",
+            selectedIndex == 3 ? "suitcase.fill" : "suitcase",
+        ]
+        return HStack(spacing: 2) {
+            ForEach(Array(icons.enumerated()), id: \.offset) { idx, icon in
+                let isSelected = idx == selectedIndex
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: isSelected ? .semibold : .regular))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .foregroundStyle(isSelected ? EditsPalette.ink : EditsPalette.ink.opacity(0.76))
+                    .background(isSelected ? EditsPalette.activePill : Color.clear, in: Capsule())
+            }
+        }
+        .padding(.horizontal, 5)
+        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
+        .background(.ultraThinMaterial, in: Capsule())
+        .background(Color.white.opacity(0.92), in: Capsule())
+        .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+    }
+
+    private func makeSavedBottomNavbarFrame(
+        places: [Place],
+        mode: LiveDockExpandMode,
+        selectedCity: LiveCityFilter,
+        selectedStatus: PlaceStatus?,
+        selectedCategory: PlaceCategory?
+    ) -> some View {
+        let activeCount = (selectedCity != .all ? 1 : 0) + (selectedStatus != nil ? 1 : 0) + (selectedCategory != nil ? 1 : 0)
+        return VStack(spacing: 0) {
+            // Clean Tab 2 Header: plain 收藏 + 🔍 + ✨ + Savvy avatar (zero dropdown chevron)
+            HStack(alignment: .center, spacing: 8) {
+                Text("收藏")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Spacer(minLength: 8)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 40, height: 40)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 40, height: 40)
+                ZStack {
+                    Circle().fill(SaveBrandUI.soft)
+                    Text("Savvy")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(SaveBrandUI.accent)
+                }
+                .frame(width: 28, height: 28)
+                .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.22), lineWidth: 0.75))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            .background(Color.white)
+
+            ZStack(alignment: .bottom) {
+                LivePlanningLibraryView(
+                    places: places,
+                    isLoading: false,
+                    onOpen: { _ in },
+                    onCapture: {},
+                    sharedQuery: .constant(""),
+                    isActive: true,
+                    isSearchBarVisible: false,
+                    category: selectedCategory,
+                    city: selectedCity,
+                    status: selectedStatus,
+                    onSelectCategory: { _ in },
+                    onSelectStatus: { _ in }
+                )
+                .padding(.top, 4)
+                .blur(radius: mode == .collapsed ? 0 : 3.0)
+
+                if mode != .collapsed {
+                    Color.black.opacity(0.10)
+                    LiveSavedUpwardGlassSheet(
+                        mode: mode,
+                        selectedCity: selectedCity,
+                        selectedStatus: selectedStatus,
+                        selectedCategory: selectedCategory,
+                        pendingReviewCount: 3,
+                        onSelectCity: { _ in },
+                        onSelectStatus: { _ in },
+                        onSelectCategory: { _ in },
+                        onResetFilters: {},
+                        onPasteLinkFromClipboard: {},
+                        onCapturePhotoOrManual: {},
+                        onOpenReviewInbox: {}
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            LiveExpandableBottomDock(
+                mode: .constant(mode),
+                collapsedTabIcon: "bookmark.fill",
+                primaryIcon: "slider.horizontal.3",
+                primaryLabel: "快速篩選",
+                primaryExpandedTitle: "快速篩選",
+                primaryExpandedSubtitle: activeCount > 0 ? "· \(activeCount)" : nil,
+                primaryHasIndicator: activeCount > 0,
+                primaryID: "live.saved.dock.filter",
+                primaryExpandedID: "live.saved.dock.filter.expanded",
+                secondaryIcon: "plus",
+                secondaryLabel: "快速收存",
+                secondaryExpandedTitle: "快速收存",
+                secondaryHasIndicator: true,
+                secondaryID: "live.library.add",
+                secondaryExpandedID: "live.saved.dock.capture.expanded",
+                dockID: "live.saved.dock"
+            ) {
+                self.makeMockBottomTabs(selectedIndex: 1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+            .background(Color.white)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    private func makeTripsBottomNavbarFrame(
+        places: [Place],
+        outing: LiveOutingModel,
+        mode: LiveDockExpandMode
+    ) -> some View {
+        VStack(spacing: 0) {
+            // Clean Tab 4 Header: plain 旅程 + ✨ + Savvy avatar
+            HStack(alignment: .center, spacing: 8) {
+                Text("旅程")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Spacer(minLength: 8)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 40, height: 40)
+                ZStack {
+                    Circle().fill(SaveBrandUI.soft)
+                    Text("Savvy")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(SaveBrandUI.accent)
+                }
+                .frame(width: 28, height: 28)
+                .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.22), lineWidth: 0.75))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            .background(Color.white)
+
+            ZStack(alignment: .bottom) {
+                LiveTripsHomeView(
+                    places: places,
+                    isLoadingPlaces: false,
+                    outing: outing,
+                    pendingReviewCount: 3,
+                    onOpenListOnMap: { _ in },
+                    onOpenCityOnMap: { _ in },
+                    onOpenCityInSaved: { _ in },
+                    onManageTrips: {},
+                    onOpenReviewInbox: {},
+                    onCapture: {}
+                )
+                .padding(.horizontal, 16)
+                .blur(radius: mode == .collapsed ? 0 : 3.0)
+
+                if mode != .collapsed {
+                    Color.black.opacity(0.10)
+                    LiveTripsUpwardGlassSheet(
+                        mode: mode,
+                        places: places,
+                        pendingReviewCount: 3,
+                        selectedCity: .constant(.taipei),
+                        selectedDays: .constant(2),
+                        selectedPacing: .constant(.foodie),
+                        onStartAIPlan: { _, _, _ in },
+                        onManageTrips: {},
+                        onOpenReviewInbox: {},
+                        onCapture: {}
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            LiveExpandableBottomDock(
+                mode: .constant(mode),
+                collapsedTabIcon: "suitcase.fill",
+                primaryIcon: "sparkles",
+                primaryLabel: "AI 排行程",
+                primaryExpandedTitle: "AI 排行程",
+                primaryHasIndicator: false,
+                primaryID: "live.trips.dock.ai",
+                primaryExpandedID: "live.trips.dock.ai.expanded",
+                secondaryIcon: "suitcase",
+                secondaryLabel: "旅程工具",
+                secondaryExpandedTitle: "旅程工具",
+                secondaryHasIndicator: true,
+                secondaryID: "live.trips.dock.tools",
+                secondaryExpandedID: "live.trips.dock.tools.expanded",
+                dockID: "live.trips.dock"
+            ) {
+                self.makeMockBottomTabs(selectedIndex: 3)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+            .background(Color.white)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    func testCaptureUnifiedSavedAndTripsBottomNavbarVisualProofs() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_UNIFIED_NAVBAR_SCREENSHOTS"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let now = Date()
+        let fixturePlaces: [Place] = [
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000001")!,
+                      name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                      latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                      createdAt: now.addingTimeInterval(-6 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000002")!,
+                      name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                      latitude: 25.0419, longitude: 121.5553, category: .food, status: .wantToGo,
+                      createdAt: now.addingTimeInterval(-4 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000003")!,
+                      name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                      latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .wantToGo,
+                      createdAt: now.addingTimeInterval(-3 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000004")!,
+                      name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                      latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited,
+                      createdAt: now.addingTimeInterval(-2 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000005")!,
+                      name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                      latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                      createdAt: now.addingTimeInterval(-1 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000006")!,
+                      name: "人和館 靜安寺店", address: "上海市靜安區愚園路142號",
+                      latitude: 31.2238, longitude: 121.4459, category: .food, status: .wantToGo,
+                      createdAt: now.addingTimeInterval(-3600)),
+        ]
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+        let outing = LiveOutingModel(ownerSubject: "build224-visual-proof", sessionGeneration: 1)
+
+        // Screenshot 34: Saved Tab — Collapsed Clean Grid | Expanded Quick Filter Card | Expanded Quick Capture Menu
+        let composite34 = HStack(alignment: .top, spacing: 20) {
+            makeSavedBottomNavbarFrame(places: fixturePlaces, mode: .collapsed, selectedCity: .all, selectedStatus: nil, selectedCategory: nil)
+            makeSavedBottomNavbarFrame(places: fixturePlaces, mode: .primary, selectedCity: .taipei, selectedStatus: .wantToGo, selectedCategory: .cafe)
+            makeSavedBottomNavbarFrame(places: fixturePlaces, mode: .secondary, selectedCity: .all, selectedStatus: nil, selectedCategory: nil)
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img34 = renderHostedSnapshot(composite34, size: CGSize(width: 1259, height: 884))
+        let png34 = try XCTUnwrap(img34.pngData())
+        try png34.write(to: outDir.appendingPathComponent("34-saved-expandable-bottom-navbar.png"))
+
+        // Screenshot 35: Trips Tab — Collapsed Clean Rows | Expanded Gemini AI Quick Plan | Expanded Trips Tools Menu
+        let composite35 = HStack(alignment: .top, spacing: 20) {
+            makeTripsBottomNavbarFrame(places: fixturePlaces, outing: outing, mode: .collapsed)
+            makeTripsBottomNavbarFrame(places: fixturePlaces, outing: outing, mode: .primary)
+            makeTripsBottomNavbarFrame(places: fixturePlaces, outing: outing, mode: .secondary)
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img35 = renderHostedSnapshot(composite35, size: CGSize(width: 1259, height: 884))
+        let png35 = try XCTUnwrap(img35.pngData())
+        try png35.write(to: outDir.appendingPathComponent("35-trips-expandable-bottom-navbar.png"))
+    }
 }
 #endif
