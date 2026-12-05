@@ -2376,6 +2376,294 @@ final class LivePlanningSurfaceTests: XCTestCase {
 #endif
     }
 
+    func testSavedViewModesRolodexGeometryAndJourneyArchCalendarMenuContract() throws {
+        // 1. LiveSavedViewMode enum & storage fallback
+        XCTAssertEqual(LiveSavedViewMode.storageKey, "savvy.saved.viewMode")
+        XCTAssertEqual(LiveSavedViewMode.allCases, [.gallery, .bytes, .rolodex])
+        XCTAssertEqual(LiveSavedViewMode.resolved(from: "bytes"), .bytes)
+        XCTAssertEqual(LiveSavedViewMode.resolved(from: "rolodex"), .rolodex)
+        XCTAssertEqual(LiveSavedViewMode.resolved(from: "unknown-value"), .gallery)
+        XCTAssertEqual(LiveSavedViewMode.gallery.accessibilityIdentifier, "live.saved.viewMode.gallery")
+        XCTAssertEqual(LiveSavedViewMode.bytes.accessibilityIdentifier, "live.saved.viewMode.bytes")
+        XCTAssertEqual(LiveSavedViewMode.rolodex.accessibilityIdentifier, "live.saved.viewMode.rolodex")
+        XCTAssertEqual(LiveSavedViewMode.gallery.title(language: .traditionalChinese), "畫廊")
+        XCTAssertEqual(LiveSavedViewMode.bytes.title(language: .traditionalChinese), "圓點海")
+        XCTAssertEqual(LiveSavedViewMode.rolodex.title(language: .traditionalChinese), "3D 翻碟")
+
+        // 2. 3D Stack Rolodex geometry: center disc flattens & peeks right (+22pt); off-center discs tilt & fade
+        let center = LiveSavedRolodexGeometry.transform(normalizedOffset: 0.0, reduceMotion: false)
+        XCTAssertEqual(center.tiltDegrees, 0.0, accuracy: 0.001)
+        XCTAssertEqual(center.xOffset, 22.0, accuracy: 0.001)
+        XCTAssertTrue(center.isFocused)
+        XCTAssertGreaterThan(center.scale, 1.0)
+        XCTAssertEqual(center.opacity, 1.0, accuracy: 0.001)
+
+        let above = LiveSavedRolodexGeometry.transform(normalizedOffset: -1.0, reduceMotion: false)
+        let below = LiveSavedRolodexGeometry.transform(normalizedOffset: 1.0, reduceMotion: false)
+        XCTAssertGreaterThan(above.tiltDegrees, 20.0)
+        XCTAssertLessThan(below.tiltDegrees, -20.0)
+        XCTAssertEqual(above.xOffset, 0.0, accuracy: 0.001)
+        XCTAssertEqual(below.xOffset, 0.0, accuracy: 0.001)
+        XCTAssertFalse(above.isFocused)
+        XCTAssertFalse(below.isFocused)
+        XCTAssertLessThan(above.scale, center.scale)
+        XCTAssertLessThan(below.opacity, center.opacity)
+
+        // Strict Reduce Motion fallback: zero tilt, zero lateral offset, flat scale & opacity
+        for offset in [-1.5, -0.5, 0.0, 0.5, 1.5] {
+            let flat = LiveSavedRolodexGeometry.transform(normalizedOffset: offset, reduceMotion: true)
+            XCTAssertEqual(flat.tiltDegrees, 0.0, accuracy: 0.001)
+            XCTAssertEqual(flat.xOffset, 0.0, accuracy: 0.001)
+            XCTAssertEqual(flat.scale, 1.0, accuracy: 0.001)
+            XCTAssertEqual(flat.opacity, 1.0, accuracy: 0.001)
+        }
+
+        // 3. Source contract: picker at top of LiveSavedV2ToolsUpwardSheet + Arch Calendar row in LiveJourneyMenuListSheet
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(librarySource.contains("@AppStorage(LiveSavedViewMode.storageKey)"))
+        XCTAssertTrue(librarySource.contains("savedViewModePicker"))
+        XCTAssertTrue(librarySource.contains("live.library.bytes"))
+        XCTAssertTrue(librarySource.contains("live.library.rolodex"))
+        XCTAssertTrue(librarySource.contains("live.library.rolodex.caption"))
+        XCTAssertTrue(librarySource.contains("@AppStorage(\"savvy.memory.viewMode\")"))
+        XCTAssertTrue(librarySource.contains("live.journey.menu.calendar"))
+        XCTAssertTrue(librarySource.contains("拱門月曆"))
+        XCTAssertTrue(librarySource.contains("散步牆"))
+    }
+
+    func testBuild230SavedBytesAndRolodexComponentProof() async throws {
+#if targetEnvironment(simulator)
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive },
+            "Component proof requires the simulator test host's foreground UIWindowScene"
+        )
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "live-planning-bytes-rolodex.\(UUID().uuidString)"))
+        let language = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+        XCTAssertEqual(language.language, .traditionalChinese)
+
+        let now = Date(timeIntervalSince1970: 1_733_600_000)
+        let fullCatalog = LiveBundledBusinessPhoto.catalog
+        let matchedCatalog: [LiveBundledBusinessPhoto] = fullCatalog.filter { entry in
+            guard entry.fileURL != nil, entry.point.count >= 2 else { return false }
+            let probe = Place(
+                id: UUID(),
+                name: entry.name,
+                address: entry.streetAddress,
+                latitude: entry.point[1],
+                longitude: entry.point[0],
+                googlePlaceId: nil,
+                category: .food,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: now
+            )
+            return LiveBundledBusinessPhoto.match(probe, in: fullCatalog) != nil
+        }
+        let catalog = matchedCatalog.isEmpty ? fullCatalog : matchedCatalog
+        let bundledPlaces: [Place] = (0..<20).map { idx in
+            let entry = catalog.isEmpty ? nil : catalog[idx % catalog.count]
+            let name = entry?.name ?? "台北好店 \(idx + 1)"
+            let address = entry?.streetAddress ?? "台北市大安區仁愛路四段\(idx + 1)號"
+            let lat = (entry?.point.count ?? 0) >= 2 ? entry!.point[1] : 25.033 + Double(idx) * 0.002
+            let lon = (entry?.point.count ?? 0) >= 2 ? entry!.point[0] : 121.543 + Double(idx) * 0.001
+            let categories: [PlaceCategory] = [.food, .cafe, .attraction, .bar, .shopping]
+            return Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8230-000000000%03d", idx + 1))!,
+                name: name,
+                address: address,
+                latitude: lat,
+                longitude: lon,
+                googlePlaceId: nil,
+                category: categories[idx % categories.count],
+                status: idx.isMultiple(of: 3) ? .visited : .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: now.addingTimeInterval(Double(20 - idx) * 120)
+            )
+        }
+
+        @ViewBuilder
+        func phoneFrame<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: "6E6E73"))
+                    .padding(.leading, 4)
+
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("收藏")
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundStyle(Color(hex: "111111"))
+                        Spacer()
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color(hex: "111111"))
+                            .frame(width: 36, height: 36)
+                            .background(Color(hex: "F2F2F5"), in: Circle())
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 52)
+                    .padding(.bottom, 8)
+
+                    content()
+                }
+                .frame(width: 393, height: 844, alignment: .top)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 42, style: .continuous)
+                        .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
+            }
+        }
+
+        let panel1 = phoneFrame(title: "1. Saved Tools · 畫廊｜圓點海｜3D 翻碟") {
+            ZStack(alignment: .bottom) {
+                LivePlanningLibraryView(
+                    places: bundledPlaces,
+                    isLoading: false,
+                    onOpen: { _ in },
+                    onCapture: {},
+                    sharedQuery: .constant(""),
+                    isSearchBarVisible: false,
+                    overrideViewMode: .gallery
+                )
+                .blur(radius: 2.5)
+                .opacity(0.62)
+
+                LiveSavedV2ToolsUpwardSheet(
+                    selectedCity: .taipei,
+                    selectedStatus: nil,
+                    selectedCategory: nil,
+                    pendingReviewCount: 3,
+                    onSelectCity: { _ in },
+                    onSelectStatus: { _ in },
+                    onSelectCategory: { _ in },
+                    onResetFilters: {},
+                    onPasteLinkFromClipboard: {},
+                    onCapturePhotoOrManual: {},
+                    onOpenReviewInbox: {},
+                    overrideViewMode: .bytes
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 26)
+            }
+        }
+
+        let panel2 = phoneFrame(title: "2. 圓點海 · 5-Column Circular Bytes Canvas") {
+            LivePlanningLibraryView(
+                places: bundledPlaces,
+                isLoading: false,
+                onOpen: { _ in },
+                onCapture: {},
+                sharedQuery: .constant(""),
+                isSearchBarVisible: false,
+                overrideViewMode: .bytes
+            )
+        }
+
+        let panel3 = phoneFrame(title: "3. 3D 翻碟 · Stack Rolodex + Lateral Peek") {
+            LivePlanningLibraryView(
+                places: Array(bundledPlaces.prefix(9)),
+                isLoading: false,
+                onOpen: { _ in },
+                onCapture: {},
+                sharedQuery: .constant(""),
+                isSearchBarVisible: false,
+                overrideViewMode: .rolodex,
+                initialRolodexFocusedIndex: 2
+            )
+        }
+
+        let composite = HStack(alignment: .top, spacing: 24) {
+            panel1
+            panel2
+            panel3
+        }
+        .padding(24)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, language)
+        .environment(\.colorScheme, .light)
+        .environment(\.dynamicTypeSize, .large)
+
+        let size = CGSize(width: 1_275, height: 922)
+        let host = UIHostingController(rootView: composite)
+        host.safeAreaRegions = []
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = .light
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = UIColor(Color(hex: "EFEFF4"))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        format.preferredRange = .standard
+        var complete = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(Color(hex: "EFEFF4")).setFill()
+            context.cgContext.fill(CGRect(origin: .zero, size: size))
+            complete = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        XCTAssertTrue(complete, "UIKit reported an incomplete Build 230 Saved Bytes & Rolodex render")
+        let png = try XCTUnwrap(image.pngData())
+        XCTAssertGreaterThan(png.count, 10_000)
+
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("live-planning-ui-proof", isDirectory: true)
+            .appendingPathComponent("saved-bytes-rolodex-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let outURL = directory.appendingPathComponent("44-build230-saved-bytes-and-rolodex.png")
+        try png.write(to: outURL, options: .atomic)
+        print("LIVE_BYTES_ROLODEX_PROOF \(outURL.path)")
+#else
+        throw XCTSkip("Component render proof runs only in the simulator test host")
+#endif
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
         fullBleed: Bool = false,
