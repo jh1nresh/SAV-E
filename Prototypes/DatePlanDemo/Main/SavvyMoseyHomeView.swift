@@ -229,7 +229,6 @@ struct SavvyMoseyHomeView: View {
     @State private var localSearchQuery: String
     @State private var localSelectedBadgeID: String?
     @State private var localShowCheckInSheet = false
-    @State private var calendarDisplayMode: LiveMoseyCalendarDisplayMode
     @State private var selectedCalendarDay: LiveMoseyArchCalendarDay? = nil
     @State private var activePlaceID: UUID?
     @State private var viewportWidth: CGFloat = 0
@@ -256,8 +255,7 @@ struct SavvyMoseyHomeView: View {
         initialSegment: LiveMemorySegment = .timeline,
         initialSearchVisible: Bool = false,
         initialSearchQuery: String = "",
-        overrideMemoryViewMode: String? = nil,
-        initialCalendarDisplayMode: LiveMoseyCalendarDisplayMode = .reel
+        overrideMemoryViewMode: String? = nil
     ) {
         self.places = places
         self.isActive = isActive
@@ -276,7 +274,6 @@ struct SavvyMoseyHomeView: View {
         self._localSelectedSegment = State(initialValue: initialSegment)
         self._localSearchVisible = State(initialValue: initialSearchVisible)
         self._localSearchQuery = State(initialValue: initialSearchQuery)
-        self._calendarDisplayMode = State(initialValue: initialCalendarDisplayMode)
     }
 
     private var effectiveMemoryViewMode: String {
@@ -591,47 +588,24 @@ struct SavvyMoseyHomeView: View {
 
                 cityBadgesGrid(badges)
             } else if effectiveMemoryViewMode == "calendar" {
-                HStack(spacing: 8) {
-                    if let activeBadge {
-                        activeCityFilterBar(badge: activeBadge)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                    calendarDisplayModePill
+                if let activeBadge {
+                    activeCityFilterBar(badge: activeBadge)
                 }
 
-                if calendarDisplayMode == .reel {
-                    LiveMoseyArchReelView(
-                        memories: memories,
-                        visitDates: visitDates,
-                        onOpenPlace: onOpen,
-                        onTapTodayBlank: {
-                            SaveHaptics.tap()
-                            showCheckInSheetBinding.wrappedValue = true
-                        },
-                        onSelectVisitedDay: { day in
-                            SaveHaptics.tap()
-                            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.82)) {
-                                selectedCalendarDay = day
-                            }
+                LiveMoseyArchCalendarView(
+                    memories: memories,
+                    visitDates: visitDates,
+                    onTapTodayBlank: {
+                        SaveHaptics.tap()
+                        showCheckInSheetBinding.wrappedValue = true
+                    },
+                    onSelectVisitedDay: { day in
+                        SaveHaptics.tap()
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.82)) {
+                            selectedCalendarDay = day
                         }
-                    )
-                } else {
-                    LiveMoseyArchCalendarView(
-                        memories: memories,
-                        visitDates: visitDates,
-                        onTapTodayBlank: {
-                            SaveHaptics.tap()
-                            showCheckInSheetBinding.wrappedValue = true
-                        },
-                        onSelectVisitedDay: { day in
-                            SaveHaptics.tap()
-                            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.82)) {
-                                selectedCalendarDay = day
-                            }
-                        }
-                    )
-                }
+                    }
+                )
             } else {
                 if let activeBadge {
                     activeCityFilterBar(badge: activeBadge)
@@ -1214,38 +1188,6 @@ struct SavvyMoseyHomeView: View {
     }
 
     // MARK: - City Badges
-
-    private var calendarDisplayModePill: some View {
-        HStack(spacing: 2) {
-            calendarModeButton(.reel, title: copy("Turntable", "轉盤"))
-            calendarModeButton(.grid, title: copy("Month", "月曆"))
-        }
-        .padding(3)
-        .background(EditsPalette.card, in: Capsule())
-        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.mosey.calendar.modePicker")
-    }
-
-    private func calendarModeButton(_ target: LiveMoseyCalendarDisplayMode, title: String) -> some View {
-        let isSelected = calendarDisplayMode == target
-        return Button {
-            SaveHaptics.tap()
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.82)) {
-                calendarDisplayMode = target
-            }
-        } label: {
-            Text(title)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 30)
-                .background(isSelected ? EditsPalette.ink : Color.clear, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("live.mosey.calendar.mode.\(target.rawValue)")
-    }
 
     private func activeCityFilterBar(badge: LiveCityBadge) -> some View {
         HStack(spacing: 8) {
@@ -2064,7 +2006,7 @@ struct LiveAmpersandStatusClock: View {
                 .padding(.top, max(14, topSafeAreaInset * 0.28))
                 .offset(x: isShiftedLeft && !reduceMotion ? -6 : 0)
                 .animation(
-                    reduceMotion ? nil : LiveTopRightSettingsEar.earSpring,
+                    reduceMotion ? nil : LiveTopRightSettingsEar.transitionAnimation(expanding: isShiftedLeft, reduceMotion: false),
                     value: isShiftedLeft
                 )
         }
@@ -2185,10 +2127,175 @@ nonisolated struct TopRightExpandedEarShape: Shape {
     }
 }
 
-/// True hardware-safe Ampersand top-right pure `#000000` diagonal liquid-bezel drop (`(top: 0, right: 0)`):
-/// - Collapsed: `52×52pt` 45°-symmetric diagonal bezel drop (`demo.tab.passport`) with `14pt` white `gearshape.fill`
-///   centered optically at `(W - 25.5, 25.5)` — completely clear of iPhone 14/15/16/17/18 Pro's `55pt` physical OLED corner!
-/// - Expanded: stepped Dynamic-Island-safe cutout (`52pt` top neck framing `✕` at exact same `(W - 25.5, 25.5)` -> `184pt` menu body).
+/// 120Hz `Animatable` liquid-morph shape for `LiveTopRightSettingsEar` (true Ampersand geometry):
+/// Uses ONE unified 5-segment cubic Bézier contour inside the expanded bounding box (`rect`) so SwiftUI
+/// smoothly interpolates EVERY vertex & control point at 120fps ProMotion between:
+/// - `progress == 0`: exact `52×52pt` 45°-symmetric liquid-bezel drop clearing iPhone 14 Pro's `55pt` OLED corner
+/// - `progress == 1`: true Ampersand `#000000` top-right drawer (`272pt` wide) that seamlessly swallows
+///   Dynamic Island invisibly inside `#000000`, with a smooth `26pt` top-left bezel fillet beside the clock,
+///   a generous `40pt` bottom-left continuous corner, and a `26pt` bottom-right bezel fillet.
+nonisolated struct TopRightMorphingEarShape: Shape {
+    var progress: CGFloat
+    var collapsedWidth: CGFloat = 52
+    var collapsedHeight: CGFloat = 52
+    var topFillet: CGFloat = 26
+    var bottomLeftRadius: CGFloat = 40
+    var bottomFillet: CGFloat = 26
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private struct CubicSegment {
+        var p0: CGPoint
+        var c1: CGPoint
+        var c2: CGPoint
+        var p3: CGPoint
+
+        static func lerp(_ a: CGPoint, _ b: CGPoint, t: CGFloat) -> CGPoint {
+            CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+        }
+
+        static func line(_ a: CGPoint, _ b: CGPoint) -> CubicSegment {
+            CubicSegment(p0: a, c1: lerp(a, b, t: 1.0 / 3.0), c2: lerp(a, b, t: 2.0 / 3.0), p3: b)
+        }
+
+        static func quad(_ p0: CGPoint, control c: CGPoint, to p2: CGPoint) -> CubicSegment {
+            let c1 = CGPoint(x: p0.x + (2.0 / 3.0) * (c.x - p0.x), y: p0.y + (2.0 / 3.0) * (c.y - p0.y))
+            let c2 = CGPoint(x: p2.x + (2.0 / 3.0) * (c.x - p2.x), y: p2.y + (2.0 / 3.0) * (c.y - p2.y))
+            return CubicSegment(p0: p0, c1: c1, c2: c2, p3: p2)
+        }
+
+        func split(at t: CGFloat) -> (CubicSegment, CubicSegment) {
+            let p01 = Self.lerp(p0, c1, t: t)
+            let p12 = Self.lerp(c1, c2, t: t)
+            let p23 = Self.lerp(c2, p3, t: t)
+            let p012 = Self.lerp(p01, p12, t: t)
+            let p123 = Self.lerp(p12, p23, t: t)
+            let mid = Self.lerp(p012, p123, t: t)
+            return (
+                CubicSegment(p0: p0, c1: p01, c2: p012, p3: mid),
+                CubicSegment(p0: mid, c1: p123, c2: p23, p3: p3)
+            )
+        }
+
+        func subcurve(from u0: CGFloat, to u1: CGFloat) -> CubicSegment {
+            let prefix = split(at: u1).0
+            guard u1 > 0 else { return prefix }
+            return prefix.split(at: u0 / u1).1
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard rect.width > 1, rect.height > 1 else { return Path() }
+
+        let cw = min(collapsedWidth, rect.width)
+        let ch = min(collapsedHeight, rect.height)
+        let cMinX = rect.maxX - cw
+        let cMaxY = rect.minY + ch
+        let ext = min(cw, ch) * 0.20
+
+        // Collapsed state (progress == 0): exact 45°-symmetric liquid-bezel drop
+        let curveA = CubicSegment(
+            p0: CGPoint(x: cMinX - ext, y: rect.minY),
+            c1: CGPoint(x: cMinX + cw * 0.12, y: rect.minY),
+            c2: CGPoint(x: cMinX + cw * 0.08, y: cMaxY - ch * 0.54),
+            p3: CGPoint(x: cMinX + cw * 0.30, y: cMaxY - ch * 0.30)
+        )
+        let curveB = CubicSegment(
+            p0: curveA.p3,
+            c1: CGPoint(x: cMinX + cw * 0.54, y: cMaxY - ch * 0.08),
+            c2: CGPoint(x: rect.maxX, y: cMaxY - ch * 0.12),
+            p3: CGPoint(x: rect.maxX, y: cMaxY + ext)
+        )
+
+        let startSegs: [CubicSegment] = [
+            curveA.subcurve(from: 0.00, to: 0.45),
+            curveA.subcurve(from: 0.45, to: 1.00),
+            curveB.subcurve(from: 0.00, to: 0.42),
+            curveB.subcurve(from: 0.42, to: 0.75),
+            curveB.subcurve(from: 0.75, to: 1.00)
+        ]
+
+        // Expanded state (progress == 1): single smooth Ampersand contour swallowing Dynamic Island into #000000
+        let tf = min(topFillet, rect.width * 0.22, rect.height * 0.25)
+        let blr = min(bottomLeftRadius, rect.width * 0.42, max(0, rect.height - tf) * 0.50)
+        let bf = min(bottomFillet, rect.width * 0.22, rect.height * 0.25)
+        let k: CGFloat = 0.58 // continuous superellipse corner handle weight
+
+        let endSegs: [CubicSegment] = [
+            // 1. Top-left smooth concave fillet flowing down from top bezel beside the status clock
+            .quad(
+                CGPoint(x: rect.minX - tf, y: rect.minY),
+                control: CGPoint(x: rect.minX, y: rect.minY),
+                to: CGPoint(x: rect.minX, y: rect.minY + tf)
+            ),
+            // 2. Clean left vertical wall
+            .line(
+                CGPoint(x: rect.minX, y: rect.minY + tf),
+                CGPoint(x: rect.minX, y: rect.maxY - blr)
+            ),
+            // 3. Generous 40pt continuous bottom-left curve
+            CubicSegment(
+                p0: CGPoint(x: rect.minX, y: rect.maxY - blr),
+                c1: CGPoint(x: rect.minX, y: rect.maxY - blr * (1.0 - k)),
+                c2: CGPoint(x: rect.minX + blr * (1.0 - k), y: rect.maxY),
+                p3: CGPoint(x: rect.minX + blr, y: rect.maxY)
+            ),
+            // 4. Clean bottom horizontal edge
+            .line(
+                CGPoint(x: rect.minX + blr, y: rect.maxY),
+                CGPoint(x: rect.maxX - bf, y: rect.maxY)
+            ),
+            // 5. Smooth bottom-right concave fillet melting back into the right bezel
+            .quad(
+                CGPoint(x: rect.maxX - bf, y: rect.maxY),
+                control: CGPoint(x: rect.maxX, y: rect.maxY),
+                to: CGPoint(x: rect.maxX, y: rect.maxY + bf)
+            )
+        ]
+
+        let clamped = min(max(progress, 0), 1)
+        let overshoot = max(0, min(progress - 1, 0.06))
+
+        func morphPoint(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            var x = a.x + (b.x - a.x) * clamped
+            var y = a.y + (b.y - a.y) * clamped
+            if overshoot > 0 {
+                if b.x <= rect.minX + 0.5 {
+                    x -= overshoot * 4.5
+                }
+                if b.y >= rect.maxY - 0.5 {
+                    y += overshoot * 5.0
+                }
+            }
+            return CGPoint(x: x, y: y)
+        }
+
+        var p = Path()
+        p.move(to: morphPoint(startSegs[0].p0, endSegs[0].p0))
+        for i in 0..<startSegs.count {
+            let s = startSegs[i]
+            let e = endSegs[i]
+            p.addCurve(
+                to: morphPoint(s.p3, e.p3),
+                control1: morphPoint(s.c1, e.c1),
+                control2: morphPoint(s.c2, e.c2)
+            )
+        }
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// True Ampersand top-right pure `#000000` diagonal liquid-bezel drop (`(top: 0, right: 0)`):
+/// - ONE persistent 120Hz `Animatable` morphing shape (`TopRightMorphingEarShape`) — zero `if/else` shape swap!
+/// - Collapsed (`progress = 0`): `52×52pt` 45°-symmetric diagonal bezel drop (`demo.tab.passport`) with ONLY
+///   the crisp white `gearshape.fill` at `(W - 25.5, 25.5)` — zero extra dot, completely clear of `55pt` OLED corner.
+/// - Expanded (`progress = 1`): `272pt` wide pure `#000000` drawer seamlessly swallowing Dynamic Island invisibly
+///   into `#000000`, bare white `✕` at `(W - 25.5, 25.5)`, ultra-clean icon-free white rows + `›`, zero backdrop blur.
 @MainActor
 struct LiveTopRightSettingsEar: View {
     static let collapsedWidth: CGFloat = 52
@@ -2196,11 +2303,14 @@ struct LiveTopRightSettingsEar: View {
     static let collapsedHitTargetSize: CGFloat = 52
     static let iconInsetFromCorner: CGFloat = 25.5
     static let expandedNeckWidth: CGFloat = 52
-    static let expandedMenuWidth: CGFloat = 184
+    static let expandedMenuWidth: CGFloat = 272
+    static let expandedLeftClockAllowance: CGFloat = 116
 
     @Binding var isExpanded: Bool
     let pendingReviewCount: Int
     var topSafeAreaInset: CGFloat = 54
+    var expandedWidth: CGFloat = LiveTopRightSettingsEar.expandedMenuWidth
+    var debugMorphProgressOverride: CGFloat? = nil
     let onOpenAccount: () -> Void
     let onOpenPaywall: () -> Void
     let onOpenReviewInbox: () -> Void
@@ -2209,16 +2319,32 @@ struct LiveTopRightSettingsEar: View {
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static var earSpring: Animation {
-        .interpolatingSpring(mass: 0.75, stiffness: 250, damping: 21)
+    /// Silky organic liquid pour with feather-soft settle (`ζ ≈ 0.82`).
+    static var openSpring: Animation {
+        .interpolatingSpring(mass: 0.72, stiffness: 230, damping: 21)
+    }
+
+    /// Crisp critically-damped retraction straight back into the top-right bezel (`ζ ≈ 1.01`).
+    static var closeSpring: Animation {
+        .interpolatingSpring(mass: 0.62, stiffness: 290, damping: 27)
+    }
+
+    /// Backward-compatible alias.
+    static var earSpring: Animation { openSpring }
+
+    static func transitionAnimation(expanding: Bool, reduceMotion: Bool) -> Animation {
+        if reduceMotion {
+            return .easeInOut(duration: 0.2)
+        }
+        return expanding ? openSpring : closeSpring
     }
 
     static func expandedNeckHeight(for topSafeAreaInset: CGFloat) -> CGFloat {
-        max(52, topSafeAreaInset - 2)
+        max(58, topSafeAreaInset + 3)
     }
 
-    private var animation: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : Self.earSpring
+    static func resolvedExpandedWidth(for screenWidth: CGFloat) -> CGFloat {
+        min(expandedMenuWidth, max(220, screenWidth - expandedLeftClockAllowance))
     }
 
     private func copy(_ en: String, _ zh: String) -> String {
@@ -2226,236 +2352,217 @@ struct LiveTopRightSettingsEar: View {
     }
 
     var body: some View {
-        let neckHeight = Self.expandedNeckHeight(for: topSafeAreaInset)
+        let menuTopInset = Self.expandedNeckHeight(for: topSafeAreaInset)
+        let morphProgress: CGFloat = debugMorphProgressOverride ?? (isExpanded ? 1 : 0)
+        let isVisuallyExpanded = morphProgress > 0.5
+        let morphShape = TopRightMorphingEarShape(
+            progress: morphProgress,
+            collapsedWidth: Self.collapsedWidth,
+            collapsedHeight: Self.collapsedHeight,
+            topFillet: 26,
+            bottomLeftRadius: 40,
+            bottomFillet: 26
+        )
+        let shapeAnimation = Self.transitionAnimation(expanding: isExpanded, reduceMotion: reduceMotion)
 
         ZStack(alignment: .topTrailing) {
-            if !isExpanded {
-                Button {
-                    SaveHaptics.tap()
-                    onBeforeExpand()
-                    withAnimation(animation) {
-                        isExpanded = true
+            // Persistent menu body clipped strictly to the 120Hz liquid morphing shape so text NEVER bleeds outside.
+            // Hit-testing is disabled while collapsed so taps pass 100% through to Saved/Map/Memory below.
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .frame(height: menuTopInset)
+                    .allowsHitTesting(false)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    earRow(
+                        title: copy("Profile & Share", "個人檔案與分享"),
+                        id: "live.settingsEar.profile",
+                        staggerIndex: 0
+                    ) {
+                        collapseAndRun(onOpenAccount)
                     }
-                } label: {
-                    ZStack {
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .position(
-                                x: Self.collapsedWidth - Self.iconInsetFromCorner,
-                                y: Self.iconInsetFromCorner
-                            )
-                        if pendingReviewCount > 0 {
-                            Circle()
-                                .fill(Color.white)
-                                .frame(width: 4.5, height: 4.5)
-                                .position(
-                                    x: Self.collapsedWidth - Self.iconInsetFromCorner - 7.5,
-                                    y: Self.iconInsetFromCorner + 7.5
-                                )
+
+                    earRow(
+                        title: "Savvy Pro",
+                        id: "live.settingsEar.pro",
+                        staggerIndex: 1
+                    ) {
+                        collapseAndRun(onOpenPaywall)
+                    }
+
+                    earRow(
+                        title: copy("Offline Vault", "離線旅遊包"),
+                        id: "live.settingsEar.vault",
+                        staggerIndex: 2
+                    ) {
+                        collapseAndRun(onOpenAccount)
+                    }
+
+                    if pendingReviewCount > 0 {
+                        earRow(
+                            title: copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"),
+                            id: "live.settingsEar.review",
+                            staggerIndex: 3
+                        ) {
+                            collapseAndRun(onOpenReviewInbox)
                         }
                     }
-                    .frame(width: Self.collapsedWidth, height: Self.collapsedHeight)
-                    .background(TopRightCornerCutoutShape().fill(Color.black))
-                    .shadow(color: .black.opacity(0.14), radius: 5, x: -1, y: 2)
-                    .contentShape(Rectangle())
+
+                    earRow(
+                        title: language.language == .traditionalChinese
+                            ? "語言：繁體中文"
+                            : "Language: EN",
+                        id: "live.settingsEar.language",
+                        staggerIndex: pendingReviewCount > 0 ? 4 : 3
+                    ) {
+                        SaveHaptics.tap()
+                        language.language = language.language == .traditionalChinese
+                            ? .english
+                            : .traditionalChinese
+                    }
+
+                    earRow(
+                        title: copy("Account & Sign Out", "帳號與登出"),
+                        id: "live.settingsEar.account",
+                        staggerIndex: pendingReviewCount > 0 ? 5 : 4
+                    ) {
+                        collapseAndRun(onOpenAccount)
+                    }
                 }
-                .buttonStyle(.plain)
-                .savvyPressFeedback(prominent: true)
-                .accessibilityLabel(copy("Settings and account", "設定與帳號"))
-                .accessibilityIdentifier("demo.tab.passport")
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .opacity.combined(with: .scale(scale: 0.86, anchor: .topTrailing))
-                )
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    // Narrow `52pt` top neck framing `✕` at exact same `(W - 25.5, 25.5)` optical center — clears Dynamic Island by >81pt
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        Button {
-                            SaveHaptics.tap()
-                            withAnimation(animation) {
-                                isExpanded = false
-                            }
-                        } label: {
-                            ZStack {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Color.white)
-                                    .frame(width: 26, height: 26)
-                                    .background(Color.white.opacity(0.16), in: Circle())
-                                    .position(
-                                        x: Self.expandedNeckWidth - Self.iconInsetFromCorner,
-                                        y: Self.iconInsetFromCorner
-                                    )
-                            }
-                            .frame(width: Self.expandedNeckWidth, height: neckHeight)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(copy("Close settings", "關閉設定"))
-                        .accessibilityIdentifier("live.settingsEar.close")
-                    }
-                    .frame(height: neckHeight)
-
-                    // Sleek compact `184pt` menu body strictly BELOW Dynamic Island
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("SAVVY")
-                            .font(.system(size: 9, weight: .black, design: .rounded))
-                            .tracking(1.6)
-                            .foregroundStyle(Color.white.opacity(0.50))
-                            .padding(.horizontal, 13)
-                            .padding(.top, 9)
-                            .padding(.bottom, 3)
-
-                        earRow(
-                            icon: "person.crop.circle",
-                            title: copy("Profile & Share", "個人檔案與分享"),
-                            id: "live.settingsEar.profile"
-                        ) {
-                            collapseAndRun(onOpenAccount)
-                        }
-
-                        earDivider
-
-                        earRow(
-                            icon: "sparkles",
-                            title: "Savvy Pro",
-                            pill: "500+",
-                            id: "live.settingsEar.pro"
-                        ) {
-                            collapseAndRun(onOpenPaywall)
-                        }
-
-                        earDivider
-
-                        earRow(
-                            icon: "airplane",
-                            title: copy("Offline Vault", "離線旅遊包"),
-                            id: "live.settingsEar.vault"
-                        ) {
-                            collapseAndRun(onOpenAccount)
-                        }
-
-                        if pendingReviewCount > 0 {
-                            earDivider
-                            earRow(
-                                icon: "tray.full",
-                                title: copy("To review", "待確認線索"),
-                                pill: "\(pendingReviewCount)",
-                                id: "live.settingsEar.review"
-                            ) {
-                                collapseAndRun(onOpenReviewInbox)
-                            }
-                        }
-
-                        earDivider
-
-                        earRow(
-                            icon: "globe",
-                            title: language.language == .traditionalChinese
-                                ? "語言：繁體中文"
-                                : "Language: EN",
-                            id: "live.settingsEar.language"
-                        ) {
-                            SaveHaptics.tap()
-                            language.language = language.language == .traditionalChinese
-                                ? .english
-                                : .traditionalChinese
-                        }
-
-                        earDivider
-
-                        earRow(
-                            icon: "rectangle.portrait.and.arrow.right",
-                            title: copy("Account & Sign Out", "帳號與登出"),
-                            id: "live.settingsEar.account"
-                        ) {
-                            collapseAndRun(onOpenAccount)
-                        }
-                    }
-                    .padding(.bottom, 9)
-                }
-                .frame(width: Self.expandedMenuWidth, alignment: .leading)
-                .background(
-                    TopRightSteppedExpandedEarShape(
-                        neckWidth: Self.expandedNeckWidth,
-                        neckHeight: neckHeight,
-                        topFillet: 8,
-                        innerFillet: 13,
-                        bodyTopLeftRadius: 20,
-                        bottomLeftRadius: 22,
-                        bottomFillet: 8
-                    )
-                    .fill(Color.black)
-                )
-                .shadow(color: .black.opacity(0.26), radius: 18, x: -4, y: 8)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("live.settingsEar.menu")
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .opacity.combined(with: .scale(scale: 0.78, anchor: .topTrailing))
-                )
+                .padding(.bottom, 22)
+                .contentShape(Rectangle())
             }
-        }
-        .animation(animation, value: isExpanded)
-    }
+            .frame(width: expandedWidth, alignment: .leading)
+            .clipShape(morphShape)
+            .background(
+                morphShape
+                    .fill(Color.black)
+                    .shadow(
+                        color: .black.opacity(isVisuallyExpanded ? 0.16 : 0.10),
+                        radius: isVisuallyExpanded ? 14 : 4,
+                        x: isVisuallyExpanded ? -2 : -1,
+                        y: isVisuallyExpanded ? 6 : 2
+                    )
+                    .allowsHitTesting(false)
+            )
+            .allowsHitTesting(isExpanded)
+            .accessibilityElement(children: .contain)
+            .accessibilityHidden(!isExpanded)
+            .accessibilityIdentifier("live.settingsEar.menu")
+            .animation(shapeAnimation, value: isExpanded)
 
-    private var earDivider: some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.10))
-            .frame(height: 0.5)
-            .padding(.horizontal, 13)
+            // ONE persistent corner toggle button at exact optical center (W - 25.5, 25.5):
+            // Clean white gear (ZERO extra dot!) <-> bare crisp white `✕` (NO gray circle!) via rotating MorphBlur.
+            Button {
+                SaveHaptics.tap()
+                let nextExpanded = !isExpanded
+                if nextExpanded {
+                    onBeforeExpand()
+                }
+                withAnimation(Self.transitionAnimation(expanding: nextExpanded, reduceMotion: reduceMotion)) {
+                    isExpanded = nextExpanded
+                }
+            } label: {
+                ZStack {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .rotationEffect(.degrees(isVisuallyExpanded && !reduceMotion ? 90 : 0))
+                        .scaleEffect(isVisuallyExpanded && !reduceMotion ? 0.62 : 1.0)
+                        .blur(radius: isVisuallyExpanded && !reduceMotion ? 6 : 0)
+                        .opacity(isVisuallyExpanded ? 0 : 1)
+                        .position(
+                            x: Self.collapsedWidth - Self.iconInsetFromCorner,
+                            y: Self.iconInsetFromCorner
+                        )
+
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .rotationEffect(.degrees(isVisuallyExpanded || reduceMotion ? 0 : -90))
+                        .scaleEffect(isVisuallyExpanded || reduceMotion ? 1.0 : 0.62)
+                        .blur(radius: isVisuallyExpanded || reduceMotion ? 0 : 6)
+                        .opacity(isVisuallyExpanded ? 1 : 0)
+                        .position(
+                            x: Self.collapsedWidth - Self.iconInsetFromCorner,
+                            y: Self.iconInsetFromCorner
+                        )
+                }
+                .frame(width: Self.collapsedWidth, height: Self.collapsedHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? copy("Close settings", "關閉設定") : copy("Settings and account", "設定與帳號"))
+            .accessibilityIdentifier(isExpanded ? "live.settingsEar.close" : "demo.tab.passport")
+            .animation(shapeAnimation, value: isExpanded)
+        }
     }
 
     private func collapseAndRun(_ action: @escaping () -> Void) {
         SaveHaptics.tap()
-        withAnimation(animation) {
+        withAnimation(Self.transitionAnimation(expanding: false, reduceMotion: reduceMotion)) {
             isExpanded = false
         }
         action()
     }
 
     private func earRow(
-        icon: String,
         title: String,
-        pill: String? = nil,
         id: String,
+        staggerIndex: Int,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let rowVisible = debugMorphProgressOverride.map { $0 > 0.6 } ?? isExpanded
+        return Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.88))
-                    .frame(width: 17, alignment: .center)
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14.5, weight: .medium))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.84)
-                Spacer(minLength: 4)
-                if let pill {
-                    Text(pill)
-                        .font(.system(size: 10, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white, in: Capsule())
-                }
+                    .minimumScaleFactor(0.86)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.86))
             }
-            .padding(.horizontal, 13)
+            .padding(.leading, 26)
+            .padding(.trailing, 22)
             .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(id)
+        .modifier(EarMenuRowMorph(isVisible: rowVisible, staggerIndex: staggerIndex, reduceMotion: reduceMotion))
+    }
+}
+
+/// Asymmetric micro-stagger un-blur + subtle slide-in on open, rapid fade-out (`0.11s`) on close so
+/// zero ghost text lingers while `TopRightMorphingEarShape` retracts back into the top-right bezel.
+private struct EarMenuRowMorph: ViewModifier {
+    let isVisible: Bool
+    let staggerIndex: Int
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let rowAnimation: Animation = {
+            if reduceMotion {
+                return .easeInOut(duration: isVisible ? 0.18 : 0.11)
+            }
+            if isVisible {
+                return LiveTopRightSettingsEar.openSpring.delay(0.025 + Double(staggerIndex) * 0.02)
+            }
+            return .easeOut(duration: 0.11)
+        }()
+
+        content
+            .opacity(isVisible ? 1 : 0)
+            .offset(
+                x: isVisible || reduceMotion ? 0 : 10,
+                y: isVisible || reduceMotion ? 0 : -6
+            )
+            .blur(radius: isVisible || reduceMotion ? 0 : 5)
+            .animation(rowAnimation, value: isVisible)
     }
 }
 
@@ -2901,471 +3008,6 @@ struct LiveMoseyArchDayDetailOverlay: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.mosey.calendar.detail")
-    }
-}
-
-// MARK: - Build 231: `@rakshaa_t` 3D Circular Arch-Card Turntable (`LiveMoseyArchReelView`)
-
-enum LiveMoseyCalendarDisplayMode: String, Equatable, CaseIterable {
-    case reel
-    case grid
-}
-
-/// Pure, 60fps isometric 3D turntable geometry math for `@rakshaa_t`'s circular arch-card reel.
-enum LiveMoseyArchReelGeometry {
-    static let radiusX: CGFloat = 126
-    static let radiusY: CGFloat = 46
-    static let frontFocusHalfAngle: Double = 0.35
-
-    struct SlotTransform: Equatable {
-        let x: CGFloat
-        let y: CGFloat
-        let scale: CGFloat
-        let opacity: Double
-        let yRotationDegrees: Double
-        let liftY: CGFloat
-        let zIndex: Double
-        let isFrontFocused: Bool
-    }
-
-    /// Wraps any radian angle cleanly into `[-π, π]`.
-    static func normalizedAngle(_ radians: Double) -> Double {
-        var angle = radians.truncatingRemainder(dividingBy: 2.0 * .pi)
-        if angle > .pi { angle -= 2.0 * .pi }
-        if angle < -.pi { angle += 2.0 * .pi }
-        return angle
-    }
-
-    static func transform(forRelativeAngle rawTheta: Double) -> SlotTransform {
-        let theta = normalizedAngle(rawTheta)
-        let frontness = (cos(theta) + 1.0) / 2.0
-        let x = CGFloat(sin(theta)) * radiusX
-        let y = CGFloat(cos(theta)) * radiusY
-        let absTheta = abs(theta)
-        let isFrontFocused = absTheta < frontFocusHalfAngle
-
-        // Smoothstep focal blend for silky front lift + upright hinge
-        let rawFocus = max(0.0, min(1.0, 1.0 - absTheta / 0.44))
-        let focus = rawFocus * rawFocus * (3.0 - 2.0 * rawFocus)
-
-        let baseScale = 0.56 + frontness * 0.36
-        let scale = CGFloat(baseScale + focus * (1.18 - baseScale))
-        let liftY = CGFloat(-24.0 * focus)
-        let yRotationDegrees = (sin(theta) * -42.0) * (1.0 - focus)
-        let opacity = 0.45 + frontness * 0.55
-        let zIndex = frontness * 100.0 + (isFrontFocused ? 20.0 : 0.0)
-
-        return SlotTransform(
-            x: x,
-            y: y,
-            scale: scale,
-            opacity: opacity,
-            yRotationDegrees: yRotationDegrees,
-            liftY: liftY,
-            zIndex: zIndex,
-            isFrontFocused: isFrontFocused
-        )
-    }
-
-    /// Builds a balanced 12-to-16 day ring of recent/visited arch slots around `today` so the 3D turntable
-    /// always forms a full sculptural circular ring.
-    static func buildReelDays(
-        from memories: [Place],
-        visitDates: [UUID: Date],
-        today: Date = Date(),
-        calendar: Calendar = .current
-    ) -> [LiveMoseyArchCalendarDay] {
-        let todayStart = calendar.startOfDay(for: today)
-        var byDay: [Date: [Place]] = [:]
-        for place in memories {
-            let effective = SavvyMoseyHomeView.effectiveWalkDate(for: place, visitDates: visitDates)
-            let dayStart = calendar.startOfDay(for: effective)
-            byDay[dayStart, default: []].append(place)
-        }
-
-        // Collect all visited days (up to 12 most recent) + today + trailing days to reach at least 12 slots
-        var chosenDates = Set<Date>([todayStart])
-        for visitedDay in byDay.keys.sorted(by: >).prefix(12) {
-            chosenDates.insert(visitedDay)
-        }
-        var offset = 1
-        while chosenDates.count < 12 && offset <= 30 {
-            if let candidate = calendar.date(byAdding: .day, value: -offset, to: todayStart) {
-                chosenDates.insert(calendar.startOfDay(for: candidate))
-            }
-            offset += 1
-        }
-
-        let ordered = chosenDates.sorted(by: <).suffix(16)
-        return ordered.map { dayDate in
-            let comps = calendar.dateComponents([.year, .month, .day], from: dayDate)
-            let y = comps.year ?? 2026
-            let m = comps.month ?? 1
-            let d = comps.day ?? 1
-            return LiveMoseyArchCalendarDay(
-                id: String(format: "%04d-%02d-%02d", y, m, d),
-                date: dayDate,
-                dayNumber: d,
-                isToday: dayDate == todayStart,
-                places: byDay[dayDate] ?? []
-            )
-        }
-    }
-}
-
-/// `@rakshaa_t`-inspired 60fps 3D Circular Arch-Card Turntable (`轉盤`):
-/// smooth horizontal drag spins arch cards around an isometric puck ring with front lift, upright hinge,
-/// `#FF4D6D` active focal tick, haptic ticks, and live day summary + squircle stop row below.
-@MainActor
-struct LiveMoseyArchReelView: View {
-    let memories: [Place]
-    let visitDates: [UUID: Date]
-    var today: Date = Date()
-    let onOpenPlace: (Place) -> Void
-    let onTapTodayBlank: () -> Void
-    let onSelectVisitedDay: (LiveMoseyArchCalendarDay) -> Void
-
-    @State private var wheelAngle: Double = 0
-    @State private var dragStartAngle: Double? = nil
-    @State private var lastTickIndex: Int? = nil
-    @State private var didInitializeSelection = false
-
-    @Environment(\.appLanguageSettings) private var language
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private static let focalPink = Color(hex: "FF4D6D")
-
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
-    }
-
-    private func stepAngle(count: Int) -> Double {
-        guard count > 0 else { return 0 }
-        return (2.0 * .pi) / Double(count)
-    }
-
-    private func focusedIndex(count: Int) -> Int {
-        guard count > 0 else { return 0 }
-        let step = stepAngle(count: count)
-        let raw = Int((-wheelAngle / step).rounded())
-        let mod = ((raw % count) + count) % count
-        return mod
-    }
-
-    private func formattedDaySubtitle(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        if language.language == .english {
-            fmt.locale = Locale(identifier: "en_US_POSIX")
-            fmt.dateFormat = "EEEE · MMM d"
-        } else {
-            fmt.locale = Locale(identifier: "zh_Hant_TW")
-            fmt.dateFormat = "EEEE · M月 d日"
-        }
-        return fmt.string(from: date)
-    }
-
-    private func dayHeadline(for day: LiveMoseyArchCalendarDay) -> String {
-        guard let first = day.places.first else {
-            return day.isToday
-                ? copy("Today · Tap to log a stop", "今天 · 點一下記錄第一站")
-                : copy("No footprints logged", "這天尚未記錄足跡")
-        }
-        let cityName = LiveCityFilter.detect(
-            address: first.address,
-            coordinate: first.hasValidCoordinate ? first.coordinate : nil
-        )?.displayName(language: language.language)
-        if day.places.count == 1 {
-            if let cityName { return "\(cityName) · \(first.name)" }
-            return first.name
-        }
-        if let cityName {
-            return language.language == .english
-                ? "\(cityName) · \(first.name) +\(day.places.count - 1)"
-                : "\(cityName) · \(first.name) 等 \(day.places.count) 個足跡"
-        }
-        return language.language == .english
-            ? "\(first.name) & \(day.places.count - 1) more"
-            : "\(first.name) 等 \(day.places.count) 個足跡"
-    }
-
-    var body: some View {
-        let days = LiveMoseyArchReelGeometry.buildReelDays(
-            from: memories,
-            visitDates: visitDates,
-            today: today
-        )
-        let count = max(1, days.count)
-        let step = stepAngle(count: count)
-        let currentIndex = focusedIndex(count: count)
-        let focusedDay = days.indices.contains(currentIndex) ? days[currentIndex] : days.first
-
-        VStack(alignment: .leading, spacing: 14) {
-            if reduceMotion {
-                reduceMotionArchStrip(days: days, currentIndex: currentIndex, step: step)
-            } else {
-                isometricTurntableStage(days: days, count: count, step: step, currentIndex: currentIndex)
-            }
-
-            if let focusedDay {
-                focusedDayFooter(focusedDay)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .onAppear {
-            guard !didInitializeSelection else { return }
-            didInitializeSelection = true
-            let defaultIndex = days.lastIndex(where: { !$0.places.isEmpty }) ?? max(0, days.count - 1)
-            wheelAngle = -Double(defaultIndex) * step
-            lastTickIndex = defaultIndex
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.mosey.reel")
-    }
-
-    private func isometricTurntableStage(
-        days: [LiveMoseyArchCalendarDay],
-        count: Int,
-        step: Double,
-        currentIndex: Int
-    ) -> some View {
-        ZStack {
-            // Frosted circular turntable puck ring + #FF4D6D front focal rim tick
-            ZStack(alignment: .bottom) {
-                Ellipse()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.95), Color(hex: "F2F2F5").opacity(0.92)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        Ellipse()
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
-                    )
-                    .shadow(color: .black.opacity(0.08), radius: 18, y: 10)
-                    .frame(width: 286, height: 112)
-
-                // Active focal rim tick directly beneath front card
-                Capsule()
-                    .fill(Self.focalPink)
-                    .frame(width: 18, height: 4)
-                    .shadow(color: Self.focalPink.opacity(0.45), radius: 5, y: 1)
-                    .offset(y: -4)
-            }
-            .offset(y: 44)
-            .allowsHitTesting(false)
-
-            ForEach(Array(days.enumerated()), id: \.element.id) { idx, day in
-                let theta = Double(idx) * step + wheelAngle
-                let tf = LiveMoseyArchReelGeometry.transform(forRelativeAngle: theta)
-                let isFocused = idx == currentIndex
-
-                Button {
-                    if isFocused {
-                        if !day.places.isEmpty {
-                            onSelectVisitedDay(day)
-                        } else if day.isToday {
-                            onTapTodayBlank()
-                        }
-                    } else {
-                        SaveHaptics.select()
-                        let delta = LiveMoseyArchReelGeometry.normalizedAngle(theta)
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.80)) {
-                            wheelAngle -= delta
-                        }
-                        lastTickIndex = idx
-                    }
-                } label: {
-                    reelArchCard(day: day, isFocused: isFocused)
-                }
-                .buttonStyle(.plain)
-                .scaleEffect(tf.scale)
-                .opacity(tf.opacity)
-                .rotation3DEffect(
-                    .degrees(tf.yRotationDegrees),
-                    axis: (x: 0, y: 1, z: 0),
-                    perspective: 0.45
-                )
-                .offset(x: tf.x, y: tf.y + tf.liftY)
-                .zIndex(tf.zIndex)
-                .accessibilityIdentifier("live.mosey.reel.day.\(day.id)")
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 248)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 6)
-                .onChanged { value in
-                    let base = dragStartAngle ?? wheelAngle
-                    if dragStartAngle == nil { dragStartAngle = base }
-                    let nextAngle = base + Double(value.translation.width) / 112.0
-                    wheelAngle = nextAngle
-                    let idx = focusedIndex(count: count)
-                    if lastTickIndex != idx {
-                        lastTickIndex = idx
-                        SaveHaptics.select()
-                    }
-                }
-                .onEnded { value in
-                    let predicted = (dragStartAngle ?? wheelAngle) + Double(value.predictedEndTranslation.width) / 112.0
-                    let snappedSlot = (predicted / step).rounded()
-                    dragStartAngle = nil
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.80)) {
-                        wheelAngle = snappedSlot * step
-                    }
-                    lastTickIndex = focusedIndex(count: count)
-                }
-        )
-    }
-
-    private func reduceMotionArchStrip(
-        days: [LiveMoseyArchCalendarDay],
-        currentIndex: Int,
-        step: Double
-    ) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(Array(days.enumerated()), id: \.element.id) { idx, day in
-                    let isFocused = idx == currentIndex
-                    Button {
-                        if isFocused {
-                            if !day.places.isEmpty { onSelectVisitedDay(day) }
-                            else if day.isToday { onTapTodayBlank() }
-                        } else {
-                            wheelAngle = -Double(idx) * step
-                            lastTickIndex = idx
-                        }
-                    } label: {
-                        reelArchCard(day: day, isFocused: isFocused)
-                            .scaleEffect(isFocused ? 1.08 : 0.94)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 16)
-        }
-        .frame(height: 152)
-    }
-
-    private func reelArchCard(day: LiveMoseyArchCalendarDay, isFocused: Bool) -> some View {
-        VStack(spacing: 4) {
-            ZStack(alignment: .bottomTrailing) {
-                if let hero = day.places.first {
-                    LiveSavedPlaceCover(place: hero)
-                        .frame(width: 68, height: 88)
-                        .clipShape(MoseyArchCardShape(bottomCornerRadius: 10))
-                        .overlay(
-                            MoseyArchCardShape(bottomCornerRadius: 10)
-                                .stroke(isFocused ? EditsPalette.ink : Color.black.opacity(0.10), lineWidth: isFocused ? 1.5 : 0.75)
-                        )
-                    if day.places.count > 1 {
-                        Text("+\(day.places.count - 1)")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1.5)
-                            .background(EditsPalette.ink.opacity(0.88), in: Capsule())
-                            .padding(4)
-                    }
-                } else {
-                    MoseyArchCardShape(bottomCornerRadius: 10)
-                        .fill(Color(hex: "F2F2F5"))
-                        .frame(width: 68, height: 88)
-                        .overlay(
-                            MoseyArchCardShape(bottomCornerRadius: 10)
-                                .stroke(
-                                    day.isToday ? Self.focalPink.opacity(0.75) : EditsPalette.hairline,
-                                    style: day.isToday ? StrokeStyle(lineWidth: 1.25, dash: [3.5, 2.5]) : StrokeStyle(lineWidth: 0.6)
-                                )
-                        )
-                        .overlay {
-                            if day.isToday {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(Self.focalPink)
-                            }
-                        }
-                }
-            }
-            .shadow(color: .black.opacity(isFocused ? 0.18 : 0.06), radius: isFocused ? 12 : 4, y: isFocused ? 6 : 2)
-
-            HStack(spacing: 3) {
-                Text("\(day.dayNumber)")
-                    .font(.system(size: 10.5, weight: isFocused ? .bold : .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(isFocused ? EditsPalette.ink : EditsPalette.muted)
-                if day.isToday {
-                    Circle()
-                        .fill(Self.focalPink)
-                        .frame(width: 4.5, height: 4.5)
-                }
-            }
-        }
-    }
-
-    private func focusedDayFooter(_ day: LiveMoseyArchCalendarDay) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(formattedDaySubtitle(day.date))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(EditsPalette.muted)
-                Text(dayHeadline(for: day))
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(EditsPalette.ink)
-                    .lineLimit(1)
-            }
-            .accessibilityIdentifier("live.mosey.reel.headline")
-
-            if !day.places.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(day.places) { place in
-                            Button {
-                                SaveHaptics.tap()
-                                onOpenPlace(place)
-                            } label: {
-                                VStack(spacing: 4) {
-                                    LiveSavedPlaceCover(place: place)
-                                        .frame(width: 56, height: 56)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                .stroke(EditsPalette.hairline, lineWidth: 0.75)
-                                        )
-                                    Text(place.name)
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(EditsPalette.ink)
-                                        .lineLimit(1)
-                                        .frame(width: 62)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .savvyPressFeedback()
-                        }
-                    }
-                }
-            } else if day.isToday {
-                Button(action: onTapTodayBlank) {
-                    Label(copy("Check in today", "今天打卡記錄"), systemImage: "plus")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 16)
-                        .frame(height: 38)
-                        .background(EditsPalette.ink, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .savvyPressFeedback(prominent: true)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
     }
 }
 

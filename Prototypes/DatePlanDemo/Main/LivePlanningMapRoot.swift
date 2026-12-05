@@ -246,7 +246,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private var isCanvasBlurred: Bool {
-        !reduceMotion && (bottomDockMode != .collapsed || settingsEarExpanded)
+        !reduceMotion && bottomDockMode != .collapsed
     }
 
     private var isCanvasInteractive: Bool {
@@ -342,15 +342,14 @@ struct LivePlanningMapRoot: View {
                 }
 
                 if settingsEarExpanded {
-                    Color.black.opacity(0.10)
+                    Color.clear
                         .ignoresSafeArea()
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : LiveTopRightSettingsEar.earSpring) {
+                            withAnimation(LiveTopRightSettingsEar.transitionAnimation(expanding: false, reduceMotion: reduceMotion)) {
                                 settingsEarExpanded = false
                             }
                         }
-                        .transition(.opacity)
                         .accessibilityAddTraits(.isButton)
                         .accessibilityLabel(copy("Close settings", "關閉設定"))
                         .accessibilityIdentifier("live.settingsEar.backdrop")
@@ -369,6 +368,7 @@ struct LivePlanningMapRoot: View {
                                 isExpanded: $settingsEarExpanded,
                                 pendingReviewCount: pendingReviewCount,
                                 topSafeAreaInset: geometry.safeAreaInsets.top,
+                                expandedWidth: LiveTopRightSettingsEar.resolvedExpandedWidth(for: geometry.size.width),
                                 onOpenAccount: { onOpenAccount() },
                                 onOpenPaywall: { showProPaywall = true },
                                 onOpenReviewInbox: { reviewInboxPresented = true },
