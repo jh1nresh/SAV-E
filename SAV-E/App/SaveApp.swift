@@ -67,9 +67,10 @@ private struct UITestWindowAppearanceSetter: UIViewRepresentable {
 @main
 struct SaveApp: App {
     @StateObject private var authService = PrivyAuthService.shared
-    @StateObject private var languageSettings = AppLanguageSettings(userDefaults: SaveInkLaunch.defaults)
+    @StateObject private var languageSettings: AppLanguageSettings
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @State private var showsOnboardingPaywall = false
     @AppStorage(
         "pendingFriendShareURL",
         store: UserDefaults(suiteName: "group.com.wanderly.app")
@@ -117,6 +118,14 @@ struct SaveApp: App {
     }
 
     init() {
+        let launchDefaults = SaveInkLaunch.defaults
+#if DEBUG
+        if let qaLang = SavvyQALaunchMode.requestedLanguage(arguments: ProcessInfo.processInfo.arguments) {
+            launchDefaults.set(qaLang.rawValue, forKey: "save.appLanguage")
+        }
+#endif
+        _languageSettings = StateObject(wrappedValue: AppLanguageSettings(userDefaults: launchDefaults))
+
         // Generous shared image/network cache so place photos load once then
         // render instantly on every subsequent open.
         URLCache.shared = URLCache(
@@ -253,7 +262,9 @@ struct SaveApp: App {
     @ViewBuilder
     private var rootContent: some View {
 #if DEBUG
-        if photoAttributionEvidenceActive {
+        if let qaMode = SavvyQALaunchMode.resolve(arguments: ProcessInfo.processInfo.arguments) {
+            SavvyQALaunchView(mode: qaMode)
+        } else if photoAttributionEvidenceActive {
             GooglePlacesPhotoAttributionEvidenceView()
         } else if stampFeedFixtureActive {
             SaveStampFeedFixtureView()
@@ -282,7 +293,12 @@ struct SaveApp: App {
     @ViewBuilder
     private var standardRootContent: some View {
         if shouldShowOnboarding {
-            OnboardingView { firstClue in
+            OnboardingView(
+                showsProPreviewOption: true,
+                onRequestPaywall: {
+                    showsOnboardingPaywall = true
+                }
+            ) { firstClue in
                 if let firstClue {
                     storeUnclaimedOnboardingClue(firstClue)
                 }
@@ -292,6 +308,18 @@ struct SaveApp: App {
 #endif
                 minimumOpeningAnimationCompleted = false
                 previewOpeningStartedAt = nil
+            }
+            .fullScreenCover(isPresented: $showsOnboardingPaywall) {
+                SavvyPaywallView(
+                    trigger: .onboardingOffer,
+                    onDismiss: {
+                        showsOnboardingPaywall = false
+                    },
+                    onPurchaseSuccess: {
+                        showsOnboardingPaywall = false
+                    }
+                )
+                .environment(\.appLanguageSettings, languageSettings)
             }
         } else if shouldShowOpeningAnimation {
             AuthLoadingView(showsOpeningAnimation: true)
@@ -1689,3 +1717,127 @@ private struct SignInInputRow: View {
         }
     }
 }
+
+#if DEBUG
+private enum SavvyQALaunchMode: Equatable {
+    case onboarding(advanceToPaywallOnComplete: Bool, paywallClient: PaywallClientKind)
+    case paywall(trigger: SavvyPaywallTrigger, client: PaywallClientKind)
+
+    enum PaywallClientKind: Equatable {
+        case preview(SavvyPaywallPreviewClient)
+        case live
+
+        @MainActor
+        func makeClient() -> any SavvyPaywallStoreClient {
+            switch self {
+            case .preview(let preview):
+                return preview
+            case .live:
+                return LiveSavvyPaywallStoreClient()
+            }
+        }
+    }
+
+    static func requestedLanguage(arguments: [String]) -> AppLanguage? {
+        guard let raw = arguments.first(where: { $0.hasPrefix("--qa-lang=") }) else {
+            return nil
+        }
+        let code = String(raw.dropFirst("--qa-lang=".count))
+        return AppLanguage(rawValue: code)
+    }
+
+    static func resolve(arguments: [String]) -> Self? {
+        let clientKind = resolvePaywallClient(arguments: arguments)
+        if arguments.contains("--qa-onboarding-flow") {
+            return .onboarding(advanceToPaywallOnComplete: true, paywallClient: clientKind)
+        }
+        if arguments.contains("--qa-onboarding") {
+            return .onboarding(advanceToPaywallOnComplete: false, paywallClient: clientKind)
+        }
+        if arguments.contains("--qa-paywall-limit") {
+            return .paywall(
+                trigger: .savedPlaceLimit(currentCount: SAVEProAccessPolicy.freeSavedPlaceLimit),
+                client: clientKind
+            )
+        }
+        if arguments.contains("--qa-paywall-onboarding") {
+            return .paywall(trigger: .onboardingOffer, client: clientKind)
+        }
+        if arguments.contains("--qa-paywall") {
+            return .paywall(trigger: .passport, client: clientKind)
+        }
+        return nil
+    }
+
+    private static func resolvePaywallClient(arguments: [String]) -> PaywallClientKind {
+        if arguments.contains("--qa-paywall-live") {
+            return .live
+        }
+        if let raw = arguments.first(where: { $0.hasPrefix("--qa-paywall-state=") }) {
+            let value = String(raw.dropFirst("--qa-paywall-state=".count))
+            switch value {
+            case "loading":
+                return .preview(.loading)
+            case "unavailable":
+                return .preview(.unavailable)
+            case "purchased":
+                return .preview(.purchased)
+            case "loaded":
+                return .preview(.loaded)
+            default:
+                break
+            }
+        }
+        return .preview(.loaded)
+    }
+}
+
+private struct SavvyQALaunchView: View {
+    let mode: SavvyQALaunchMode
+    @Environment(\.appLanguageSettings) private var languageSettings
+    @State private var showsPaywallCover = false
+    @State private var showingFullFlowPaywall = false
+
+    var body: some View {
+        switch mode {
+        case .onboarding(let advanceToPaywallOnComplete, let clientKind):
+            if showingFullFlowPaywall {
+                SavvyPaywallView(
+                    trigger: .onboardingOffer,
+                    storeClient: clientKind.makeClient(),
+                    onDismiss: { showingFullFlowPaywall = false },
+                    onPurchaseSuccess: { showingFullFlowPaywall = false }
+                )
+            } else {
+                OnboardingView(
+                    showsProPreviewOption: true,
+                    onRequestPaywall: {
+                        showsPaywallCover = true
+                    },
+                    onComplete: { _ in
+                        if advanceToPaywallOnComplete {
+                            showingFullFlowPaywall = true
+                        }
+                    }
+                )
+                .fullScreenCover(isPresented: $showsPaywallCover) {
+                    SavvyPaywallView(
+                        trigger: .onboardingOffer,
+                        storeClient: clientKind.makeClient(),
+                        onDismiss: { showsPaywallCover = false },
+                        onPurchaseSuccess: { showsPaywallCover = false }
+                    )
+                    .environment(\.appLanguageSettings, languageSettings)
+                }
+            }
+        case .paywall(let trigger, let clientKind):
+            SavvyPaywallView(
+                trigger: trigger,
+                storeClient: clientKind.makeClient(),
+                onDismiss: {},
+                onPurchaseSuccess: {}
+            )
+        }
+    }
+}
+#endif

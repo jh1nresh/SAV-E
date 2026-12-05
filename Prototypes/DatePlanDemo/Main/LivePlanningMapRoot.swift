@@ -74,6 +74,7 @@ struct LivePlanningMapRoot: View {
     @State private var lifecycleRevision: UInt64 = 0
     @State private var guideAccess = LiveGuideAccess()
     @State private var teamPresented = false
+    @State private var showProPaywall = false
     @State private var newListTitle = ""
     @State private var joinCode = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -423,6 +424,10 @@ struct LivePlanningMapRoot: View {
         }
         .onChange(of: selected?.id) { _, _ in saveError = nil }
         .sheet(isPresented: $teamPresented) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
+        .fullScreenCover(isPresented: $showProPaywall) {
+            SavvyPaywallView(trigger: .passport)
+                .environment(\.appLanguageSettings, language)
+        }
         .sheet(isPresented: $reviewInboxPresented, onDismiss: finishReviewInboxDismissal) {
             reviewInboxSheet
                 .presentationDetents([.medium, .large])
@@ -1223,7 +1228,8 @@ struct LivePlanningMapRoot: View {
             onOpenReviewInbox: { reviewInboxPresented = true },
             onManageTrips: { teamPresented = true },
             onOpenLibrary: { navigate(to: .saved) },
-            onOpenAccount: onOpenAccount
+            onOpenAccount: onOpenAccount,
+            onOpenPro: { showProPaywall = true }
         )
     }
 

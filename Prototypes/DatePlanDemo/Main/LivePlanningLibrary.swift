@@ -1213,17 +1213,20 @@ struct LivePlanningPassportView: View {
     let onManageTrips: (() -> Void)?
     let onOpenLibrary: () -> Void
     let onOpenAccount: () -> Void
+    let onOpenPro: (() -> Void)?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(places: [Place], pendingReviewCount: Int = 0,
          activeTripTitle: String? = nil, activeTripShareURL: URL? = nil,
          onOpenReviewInbox: (() -> Void)? = nil, onManageTrips: (() -> Void)? = nil,
-         onOpenLibrary: @escaping () -> Void, onOpenAccount: @escaping () -> Void) {
+         onOpenLibrary: @escaping () -> Void, onOpenAccount: @escaping () -> Void,
+         onOpenPro: (() -> Void)? = nil) {
         self.places = places; self.pendingReviewCount = pendingReviewCount
         self.activeTripTitle = activeTripTitle; self.activeTripShareURL = activeTripShareURL
         self.onOpenReviewInbox = onOpenReviewInbox; self.onManageTrips = onManageTrips
         self.onOpenLibrary = onOpenLibrary; self.onOpenAccount = onOpenAccount
+        self.onOpenPro = onOpenPro
     }
 
     var body: some View {
@@ -1277,6 +1280,14 @@ struct LivePlanningPassportView: View {
                                   subtitle: copy("Browse every place in your collection", "查看你存下的每個地方"),
                                   icon: "bookmark.fill", action: onOpenLibrary)
                     .accessibilityIdentifier("live.passport.library")
+                if let onOpenPro {
+                    LiveActionRowCard(title: "Savvy Pro",
+                                      subtitle: copy("Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places · Unlimited with Pro",
+                                                     "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點・升級無限收藏"),
+                                      icon: "sparkles", iconTint: SaveBrandUI.accent, iconFill: SaveBrandUI.soft,
+                                      action: onOpenPro)
+                        .accessibilityIdentifier("live.passport.pro")
+                }
                 LiveActionRowCard(title: copy("Account settings", "帳號設定"),
                                   subtitle: copy("Profile, sign out and account controls", "個人資料、登出與帳號管理"),
                                   icon: "person.crop.circle", action: onOpenAccount)

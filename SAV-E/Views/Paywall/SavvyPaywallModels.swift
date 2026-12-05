@@ -1,0 +1,686 @@
+import Foundation
+import Observation
+import StoreKit
+
+/// Why the Savvy Pro paywall was presented.
+nonisolated enum SavvyPaywallTrigger: Equatable, Sendable {
+    case onboardingOffer
+    case passport
+    case savedPlaceLimit(currentCount: Int)
+}
+
+/// Display-ready subscription option derived dynamically from StoreKit 2 `Product`.
+///
+/// Prices, monthly equivalents, savings percentages, and introductory trial lengths
+/// are computed from StoreKit `Decimal` values and format styles — never hardcoded
+/// in production UI.
+nonisolated struct SavvyPaywallPlan: Identifiable, Equatable, Sendable {
+    enum RenewalUnit: Equatable, Sendable {
+        case day
+        case week
+        case month
+        case year
+    }
+
+    let id: String
+    let isAnnual: Bool
+    let displayPrice: String
+    let monthlyEquivalentPrice: String?
+    let savingsPercent: Int?
+    let freeTrialDays: Int?
+    let renewalPeriodCount: Int
+    let renewalPeriodUnit: RenewalUnit
+    let isBestValue: Bool
+
+    // MARK: - Pricing & Trial Math
+
+    /// Computes `annualPrice / 12` rounded to 2 decimal places using standard half-up
+    /// rounding. Returns `nil` for non-positive, NaN, or sub-cent prices.
+    static func monthlyEquivalentDecimal(annualPrice: Decimal) -> Decimal? {
+        guard !annualPrice.isNaN, annualPrice > 0 else { return nil }
+        var raw = annualPrice / Decimal(12)
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &raw, 2, .plain)
+        guard rounded > 0 else { return nil }
+        return rounded
+    }
+
+    /// Formats the monthly equivalent using StoreKit's exact currency format style.
+    static func formattedMonthlyEquivalent(
+        annualPrice: Decimal,
+        formatStyle: Decimal.FormatStyle.Currency
+    ) -> String? {
+        guard let monthly = monthlyEquivalentDecimal(annualPrice: annualPrice) else {
+            return nil
+        }
+        return monthly.formatted(formatStyle)
+    }
+
+    /// Computes whole-number savings percentage of `annualPrice` vs. `12 × monthlyPrice`.
+    /// Returns `nil` unless both prices are positive finite numbers and the annual plan
+    /// yields a genuine `1...99%` savings.
+    static func savingsPercent(annualPrice: Decimal, monthlyPrice: Decimal) -> Int? {
+        guard !annualPrice.isNaN, !monthlyPrice.isNaN,
+              annualPrice > 0, monthlyPrice > 0 else {
+            return nil
+        }
+        let annualizedMonthly = monthlyPrice * Decimal(12)
+        guard annualizedMonthly > annualPrice else { return nil }
+
+        var rawPercent = ((annualizedMonthly - annualPrice) / annualizedMonthly) * Decimal(100)
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &rawPercent, 0, .plain)
+        let percent = NSDecimalNumber(decimal: rounded).intValue
+        guard percent > 0, percent < 100 else { return nil }
+        return percent
+    }
+
+    /// Converts an introductory free-trial subscription period into approximate days.
+    static func freeTrialDays(periodCount: Int, unit: RenewalUnit) -> Int? {
+        guard periodCount > 0 else { return nil }
+        switch unit {
+        case .day:
+            return periodCount
+        case .week:
+            return periodCount * 7
+        case .month:
+            return periodCount * 30
+        case .year:
+            return periodCount * 365
+        }
+    }
+
+    /// Stable ordering that always places the annual plan before monthly options.
+    static func sortAnnualFirst(_ plans: [SavvyPaywallPlan]) -> [SavvyPaywallPlan] {
+        plans.enumerated()
+            .sorted { lhs, rhs in
+                let lhsAnnual = lhs.element.isAnnual || lhs.element.id == SAVEProAccessPolicy.ProductID.annual
+                let rhsAnnual = rhs.element.isAnnual || rhs.element.id == SAVEProAccessPolicy.ProductID.annual
+                if lhsAnnual != rhsAnnual {
+                    return lhsAnnual
+                }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
+    }
+
+    /// Builds a plan from raw decimal price inputs and a currency format style.
+    /// Shared by both StoreKit mapping and `#if DEBUG` fixtures/tests.
+    static func make(
+        id: String,
+        price: Decimal,
+        displayPrice: String,
+        formatStyle: Decimal.FormatStyle.Currency,
+        renewalPeriodCount: Int,
+        renewalPeriodUnit: RenewalUnit,
+        freeTrialDays: Int?,
+        monthlyReferencePrice: Decimal?
+    ) -> SavvyPaywallPlan {
+        let isAnnual = id == SAVEProAccessPolicy.ProductID.annual
+            || (renewalPeriodUnit == .year && renewalPeriodCount == 1)
+        let monthlyEquivalent = isAnnual
+            ? formattedMonthlyEquivalent(annualPrice: price, formatStyle: formatStyle)
+            : nil
+        let savings = isAnnual
+            ? monthlyReferencePrice.flatMap { savingsPercent(annualPrice: price, monthlyPrice: $0) }
+            : nil
+
+        return SavvyPaywallPlan(
+            id: id,
+            isAnnual: isAnnual,
+            displayPrice: displayPrice,
+            monthlyEquivalentPrice: monthlyEquivalent,
+            savingsPercent: savings,
+            freeTrialDays: freeTrialDays,
+            renewalPeriodCount: max(renewalPeriodCount, 1),
+            renewalPeriodUnit: renewalPeriodUnit,
+            isBestValue: isAnnual
+        )
+    }
+
+    /// Maps StoreKit 2 `Product` instances into sorted `SavvyPaywallPlan` values.
+    static func from(products: [Product]) -> [SavvyPaywallPlan] {
+        let monthlyReference = products.first { product in
+            if product.id == SAVEProAccessPolicy.ProductID.monthly { return true }
+            if let period = product.subscription?.subscriptionPeriod {
+                return period.unit == .month && period.value == 1
+            }
+            return false
+        }?.price
+
+        let plans = products.map { product -> SavvyPaywallPlan in
+            let subscriptionPeriod = product.subscription?.subscriptionPeriod
+            let periodUnit: RenewalUnit
+            let periodCount: Int
+
+            if let subscriptionPeriod {
+                periodCount = max(subscriptionPeriod.value, 1)
+                periodUnit = Self.renewalUnit(from: subscriptionPeriod.unit)
+            } else if product.id == SAVEProAccessPolicy.ProductID.annual {
+                periodCount = 1
+                periodUnit = .year
+            } else {
+                periodCount = 1
+                periodUnit = .month
+            }
+
+            let introTrialDays: Int?
+            if let intro = product.subscription?.introductoryOffer,
+               intro.paymentMode == .freeTrial {
+                let introUnit = Self.renewalUnit(from: intro.period.unit)
+                introTrialDays = freeTrialDays(
+                    periodCount: intro.period.value * max(intro.periodCount, 1),
+                    unit: introUnit
+                )
+            } else {
+                introTrialDays = nil
+            }
+
+            return SavvyPaywallPlan.make(
+                id: product.id,
+                price: product.price,
+                displayPrice: product.displayPrice,
+                formatStyle: product.priceFormatStyle,
+                renewalPeriodCount: periodCount,
+                renewalPeriodUnit: periodUnit,
+                freeTrialDays: introTrialDays,
+                monthlyReferencePrice: monthlyReference
+            )
+        }
+
+        return sortAnnualFirst(plans)
+    }
+
+    private static func renewalUnit(from unit: Product.SubscriptionPeriod.Unit) -> RenewalUnit {
+        switch unit {
+        case .day:
+            return .day
+        case .week:
+            return .week
+        case .month:
+            return .month
+        case .year:
+            return .year
+        @unknown default:
+            return .month
+        }
+    }
+}
+
+/// Errors surfaced when subscription plans cannot be retrieved from StoreKit.
+nonisolated enum SavvyPaywallLoadError: LocalizedError, Equatable, Sendable {
+    case storeUnavailable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .storeUnavailable(let message):
+            return message
+        }
+    }
+}
+
+/// StoreKit + entitlement boundary consumed by `SavvyPaywallViewModel`.
+@MainActor
+protocol SavvyPaywallStoreClient {
+    var currentTier: SaveProTier { get }
+    var isPurchasingAvailable: Bool { get }
+    func loadPlans() async throws -> [SavvyPaywallPlan]
+    func purchase(productID: String) async -> SaveStoreKitService.PurchaseOutcome
+    func restorePurchases() async -> SaveStoreKitService.PurchaseOutcome
+}
+
+/// Production bridge over `SaveStoreKitService.shared`, `SaveEntitlementStore.shared`,
+/// and `SAVEProAccessPolicy`.
+///
+/// Never grants Pro locally: `.success` is returned only when StoreKit and backend
+/// verification succeed, followed by an authoritative `SaveEntitlementStore.refresh()`.
+@MainActor
+final class LiveSavvyPaywallStoreClient: SavvyPaywallStoreClient {
+    private let storeKit: SaveStoreKitService
+    private let entitlements: SaveEntitlementStore
+    private let purchasingAvailableProvider: () -> Bool
+
+    init(
+        storeKit: SaveStoreKitService = .shared,
+        entitlements: SaveEntitlementStore = .shared,
+        purchasingAvailable: @escaping () -> Bool = { SAVEProAccessPolicy.purchasingIsAvailable }
+    ) {
+        self.storeKit = storeKit
+        self.entitlements = entitlements
+        self.purchasingAvailableProvider = purchasingAvailable
+    }
+
+    var currentTier: SaveProTier {
+        entitlements.tier
+    }
+
+    var isPurchasingAvailable: Bool {
+        purchasingAvailableProvider()
+    }
+
+    func loadPlans() async throws -> [SavvyPaywallPlan] {
+        await storeKit.loadProducts()
+        if storeKit.products.isEmpty, let error = storeKit.lastError {
+            throw SavvyPaywallLoadError.storeUnavailable(error)
+        }
+        return SavvyPaywallPlan.from(products: storeKit.products)
+    }
+
+    func purchase(productID: String) async -> SaveStoreKitService.PurchaseOutcome {
+        guard isPurchasingAvailable else { return .unavailable }
+        guard let product = storeKit.products.first(where: { $0.id == productID }) else {
+            return .unavailable
+        }
+        let outcome = await storeKit.purchase(product)
+        if outcome == .success {
+            await entitlements.refresh()
+        }
+        return outcome
+    }
+
+    func restorePurchases() async -> SaveStoreKitService.PurchaseOutcome {
+        guard isPurchasingAvailable else { return .unavailable }
+        let outcome = await storeKit.restorePurchases()
+        if outcome == .success {
+            await entitlements.refresh()
+        }
+        return outcome
+    }
+}
+
+#if DEBUG
+/// Deterministic QA & SwiftUI Preview client supporting all paywall lifecycle states.
+@MainActor
+enum SavvyPaywallPreviewClient: SavvyPaywallStoreClient, Equatable {
+    case loaded
+    case loading
+    case unavailable
+    case purchased
+
+    var currentTier: SaveProTier {
+        self == .purchased ? .pro : .free
+    }
+
+    var isPurchasingAvailable: Bool {
+        self != .unavailable
+    }
+
+    func loadPlans() async throws -> [SavvyPaywallPlan] {
+        switch self {
+        case .loaded, .purchased:
+            return Self.samplePlans()
+        case .loading:
+            try await Task.sleep(for: .seconds(600))
+            return Self.samplePlans()
+        case .unavailable:
+            throw SavvyPaywallLoadError.storeUnavailable("Plans are unavailable right now.")
+        }
+    }
+
+    func purchase(productID: String) async -> SaveStoreKitService.PurchaseOutcome {
+        switch self {
+        case .loaded, .purchased:
+            return .success
+        case .loading:
+            return .pending
+        case .unavailable:
+            return .unavailable
+        }
+    }
+
+    func restorePurchases() async -> SaveStoreKitService.PurchaseOutcome {
+        switch self {
+        case .loaded, .purchased:
+            return .success
+        case .loading:
+            return .pending
+        case .unavailable:
+            return .unavailable
+        }
+    }
+
+    static func samplePlans(
+        currencyCode: String = "USD",
+        locale: Locale = Locale(identifier: "en_US")
+    ) -> [SavvyPaywallPlan] {
+        let annualPrice = Decimal(sign: .plus, exponent: -2, significand: 3999)
+        let monthlyPrice = Decimal(sign: .plus, exponent: -2, significand: 699)
+        let formatStyle = Decimal.FormatStyle.Currency(code: currencyCode, locale: locale)
+
+        let annual = SavvyPaywallPlan.make(
+            id: SAVEProAccessPolicy.ProductID.annual,
+            price: annualPrice,
+            displayPrice: annualPrice.formatted(formatStyle),
+            formatStyle: formatStyle,
+            renewalPeriodCount: 1,
+            renewalPeriodUnit: .year,
+            freeTrialDays: 3,
+            monthlyReferencePrice: monthlyPrice
+        )
+        let monthly = SavvyPaywallPlan.make(
+            id: SAVEProAccessPolicy.ProductID.monthly,
+            price: monthlyPrice,
+            displayPrice: monthlyPrice.formatted(formatStyle),
+            formatStyle: formatStyle,
+            renewalPeriodCount: 1,
+            renewalPeriodUnit: .month,
+            freeTrialDays: nil,
+            monthlyReferencePrice: monthlyPrice
+        )
+        return SavvyPaywallPlan.sortAnnualFirst([annual, monthly])
+    }
+}
+#endif
+
+/// Observable state machine for `SavvyPaywallView`.
+@MainActor
+@Observable
+final class SavvyPaywallViewModel {
+    enum State: Equatable {
+        case loading
+        case loaded(plans: [SavvyPaywallPlan], selectedPlanID: String)
+        case purchasing(plans: [SavvyPaywallPlan], selectedPlanID: String)
+        case purchased
+        case unavailable(String)
+    }
+
+    enum BannerKind: Equatable {
+        case info
+        case warning
+        case error
+    }
+
+    struct StatusBanner: Equatable {
+        let kind: BannerKind
+        let english: String
+        let traditionalChinese: String
+
+        func localized(for language: AppLanguage) -> String {
+            language.localized(english: english, traditionalChinese: traditionalChinese)
+        }
+    }
+
+    let trigger: SavvyPaywallTrigger
+    private let client: any SavvyPaywallStoreClient
+    private let hasPresetPreviewState: Bool
+
+    private(set) var state: State
+    private(set) var statusBanner: StatusBanner?
+    private(set) var isRestoring = false
+
+    init(
+        trigger: SavvyPaywallTrigger,
+        client: (any SavvyPaywallStoreClient)? = nil,
+        previewState: State? = nil
+    ) {
+        self.trigger = trigger
+        self.client = client ?? LiveSavvyPaywallStoreClient()
+        if let previewState {
+            self.state = previewState
+            self.hasPresetPreviewState = true
+        } else {
+            self.state = .loading
+            self.hasPresetPreviewState = false
+        }
+    }
+
+    // MARK: - Derived State
+
+    var plans: [SavvyPaywallPlan] {
+        switch state {
+        case .loaded(let plans, _), .purchasing(let plans, _):
+            return plans
+        case .loading, .purchased, .unavailable:
+            return []
+        }
+    }
+
+    var selectedPlanID: String? {
+        switch state {
+        case .loaded(_, let id), .purchasing(_, let id):
+            return id
+        case .loading, .purchased, .unavailable:
+            return nil
+        }
+    }
+
+    var selectedPlan: SavvyPaywallPlan? {
+        guard let selectedPlanID else { return nil }
+        return plans.first(where: { $0.id == selectedPlanID })
+    }
+
+    var isPurchasing: Bool {
+        if case .purchasing = state { return true }
+        return false
+    }
+
+    /// Close button and interactive swipe dismissal are disabled only during an active purchase.
+    var isDismissDisabled: Bool {
+        isPurchasing
+    }
+
+    var isPurchasingAvailable: Bool {
+        client.isPurchasingAvailable
+    }
+
+    // MARK: - Trigger-Aware Copy
+
+    func headline(language: AppLanguage) -> String {
+        language.localized(
+            english: "Save every place you love",
+            traditionalChinese: "想去的地方，全部存下"
+        )
+    }
+
+    func subtitle(language: AppLanguage) -> String {
+        switch trigger {
+        case .onboardingOffer:
+            return language.localized(
+                english: "Start free with \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places, or unlock unlimited places from day one.",
+                traditionalChinese: "免費版可收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點；升級 Pro 即可從第一天起無限收藏。"
+            )
+        case .passport:
+            return language.localized(
+                english: "Free includes \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places. Upgrade anytime to keep collecting without a cap.",
+                traditionalChinese: "免費版可收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，隨時升級即可不受上限限制繼續收藏。"
+            )
+        case .savedPlaceLimit(let currentCount):
+            let displayCount = currentCount > 0 ? currentCount : SAVEProAccessPolicy.freeSavedPlaceLimit
+            return language.localized(
+                english: "You've saved \(displayCount) places. Keep going.",
+                traditionalChinese: "已存 \(displayCount) 個地點，繼續存下去"
+            )
+        }
+    }
+
+    func limitBadgeText(language: AppLanguage) -> String? {
+        guard case .savedPlaceLimit(let currentCount) = trigger else { return nil }
+        let displayCount = currentCount > 0 ? currentCount : SAVEProAccessPolicy.freeSavedPlaceLimit
+        return language.localized(
+            english: "\(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) free places",
+            traditionalChinese: "已使用 \(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個免費名額"
+        )
+    }
+
+    func primaryCTATitle(language: AppLanguage) -> String {
+        if let trialDays = selectedPlan?.freeTrialDays, trialDays > 0 {
+            return language.localized(
+                english: "Start \(trialDays)-day free trial",
+                traditionalChinese: "開始 \(trialDays) 天免費試用"
+            )
+        }
+        return language.localized(english: "Continue", traditionalChinese: "繼續")
+    }
+
+    // MARK: - Actions
+
+    func loadIfNeeded() async {
+        guard !hasPresetPreviewState else { return }
+        switch state {
+        case .loaded, .purchasing, .purchased:
+            return
+        case .loading, .unavailable:
+            await load()
+        }
+    }
+
+    func load() async {
+        guard !isPurchasing else { return }
+        if client.currentTier == .pro {
+            statusBanner = nil
+            state = .purchased
+            return
+        }
+
+        statusBanner = nil
+        state = .loading
+
+        do {
+            let fetched = try await client.loadPlans()
+            guard !Task.isCancelled else { return }
+
+            if client.currentTier == .pro {
+                state = .purchased
+                return
+            }
+
+            let sorted = SavvyPaywallPlan.sortAnnualFirst(fetched)
+            guard let defaultPlan = sorted.first(where: { $0.id == SAVEProAccessPolicy.ProductID.annual })
+                ?? sorted.first(where: \.isAnnual)
+                ?? sorted.first else {
+                state = .unavailable("Plans are unavailable right now.")
+                return
+            }
+
+            state = .loaded(plans: sorted, selectedPlanID: defaultPlan.id)
+        } catch is CancellationError {
+            return
+        } catch {
+            let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            state = .unavailable(message.isEmpty ? "Plans are unavailable right now." : message)
+        }
+    }
+
+    func retry() async {
+        guard !isPurchasing, state != .purchased else { return }
+        await load()
+    }
+
+    func selectPlan(_ planID: String) {
+        guard case .loaded(let plans, let currentID) = state,
+              plans.contains(where: { $0.id == planID }) else {
+            return
+        }
+        if currentID != planID {
+            state = .loaded(plans: plans, selectedPlanID: planID)
+            statusBanner = nil
+        }
+    }
+
+    @discardableResult
+    func purchaseSelected() async -> Bool {
+        guard case .loaded(let plans, let selectedPlanID) = state, !isRestoring else {
+            return false
+        }
+        guard client.isPurchasingAvailable else {
+            statusBanner = Self.purchasingUnavailableBanner
+            return false
+        }
+
+        statusBanner = nil
+        state = .purchasing(plans: plans, selectedPlanID: selectedPlanID)
+
+        let outcome = await client.purchase(productID: selectedPlanID)
+        switch outcome {
+        case .success:
+            statusBanner = nil
+            state = .purchased
+            return true
+        case .userCancelled:
+            statusBanner = nil
+            state = .loaded(plans: plans, selectedPlanID: selectedPlanID)
+            return false
+        case .pending:
+            statusBanner = StatusBanner(
+                kind: .info,
+                english: "Waiting for approval. Savvy Pro will unlock once confirmed.",
+                traditionalChinese: "等待核准中。核准後將自動開通 Savvy Pro。"
+            )
+            state = .loaded(plans: plans, selectedPlanID: selectedPlanID)
+            return false
+        case .failed(let message):
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallback = trimmed.isEmpty ? "Purchase could not be completed." : trimmed
+            statusBanner = StatusBanner(
+                kind: .error,
+                english: fallback,
+                traditionalChinese: fallback
+            )
+            state = .loaded(plans: plans, selectedPlanID: selectedPlanID)
+            return false
+        case .unavailable:
+            statusBanner = Self.purchasingUnavailableBanner
+            state = .loaded(plans: plans, selectedPlanID: selectedPlanID)
+            return false
+        }
+    }
+
+    @discardableResult
+    func restorePurchases() async -> Bool {
+        guard !isPurchasing, !isRestoring, state != .purchased else { return false }
+        guard client.isPurchasingAvailable else {
+            statusBanner = StatusBanner(
+                kind: .info,
+                english: "Nothing to restore yet. Purchases are not open in this build.",
+                traditionalChinese: "目前沒有可恢復的購買，此版本尚未開放訂閱購買。"
+            )
+            return false
+        }
+
+        isRestoring = true
+        statusBanner = nil
+        defer { isRestoring = false }
+
+        let outcome = await client.restorePurchases()
+        switch outcome {
+        case .success:
+            statusBanner = nil
+            state = .purchased
+            return true
+        case .failed(let message):
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallback = trimmed.isEmpty ? "Restore could not be completed. Please try again." : trimmed
+            statusBanner = StatusBanner(
+                kind: .error,
+                english: fallback,
+                traditionalChinese: fallback
+            )
+            return false
+        case .unavailable:
+            statusBanner = StatusBanner(
+                kind: .info,
+                english: "Nothing to restore yet.",
+                traditionalChinese: "目前沒有可恢復的購買。"
+            )
+            return false
+        case .pending:
+            statusBanner = StatusBanner(
+                kind: .info,
+                english: "Waiting for approval. Savvy Pro will unlock once confirmed.",
+                traditionalChinese: "等待核准中。核准後將自動開通 Savvy Pro。"
+            )
+            return false
+        case .userCancelled:
+            statusBanner = nil
+            return false
+        }
+    }
+
+    private static var purchasingUnavailableBanner: StatusBanner {
+        StatusBanner(
+            kind: .warning,
+            english: "Savvy Pro isn't available for purchase yet. Your \(SAVEProAccessPolicy.freeSavedPlaceLimit) free places are ready to use.",
+            traditionalChinese: "Savvy Pro 尚未開放購買，你可以先免費收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點。"
+        )
+    }
+}

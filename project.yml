@@ -183,6 +183,7 @@ targets:
     sources:
       - path: SAV-EClip
       - path: SAV-EShared/SAVEProductionConfig.swift
+      - path: SAV-EShared/SAVEProAccessPolicy.swift
       - path: SAV-E/Resources/DisplayFont/Caveat-SemiBold.ttf
         buildPhase: resources
       - path: SAV-E/Resources/DisplayFont/Iansui-ClipTitles.ttf
@@ -292,6 +293,7 @@ targets:
       - path: Tests/SAVETests
       # Preserve helper membership that previously existed only in the generated project.
       - path: SAV-EClip/ClipListSavePlanner.swift
+      - path: SAV-EClip/SavvyClipPaywallModels.swift
     dependencies:
       - target: SAVE
       - package: ZIPFoundation
