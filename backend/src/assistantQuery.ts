@@ -518,6 +518,30 @@ const NON_MAINLAND_CITY_ANCHORS: ReadonlyArray<{
   { pattern: /(洛杉磯|洛杉矶|\blos\s+angeles\b)/iu, canonicalKey: "los_angeles", latLng: { latitude: 34.0522, longitude: -118.2437 } },
 ];
 
+const MAINLAND_CHINA_CITY_ANCHORS: ReadonlyArray<{
+  pattern: RegExp;
+  canonicalKey: string;
+  latLng: AssistantLatLng;
+}> = [
+  { pattern: /(上海|\bshanghai\b)/iu, canonicalKey: "shanghai", latLng: { latitude: 31.2304, longitude: 121.4737 } },
+  { pattern: /(北京|\bbeijing\b)/iu, canonicalKey: "beijing", latLng: { latitude: 39.9042, longitude: 116.4074 } },
+  { pattern: /(深圳|\bshenzhen\b)/iu, canonicalKey: "shenzhen", latLng: { latitude: 22.5431, longitude: 114.0579 } },
+  { pattern: /(廣州|广州|\bguangzhou\b)/iu, canonicalKey: "guangzhou", latLng: { latitude: 23.1291, longitude: 113.2644 } },
+  { pattern: /(成都|\bchengdu\b)/iu, canonicalKey: "chengdu", latLng: { latitude: 30.5728, longitude: 104.0668 } },
+  { pattern: /(杭州|\bhangzhou\b)/iu, canonicalKey: "hangzhou", latLng: { latitude: 30.2741, longitude: 120.1551 } },
+  { pattern: /(南京|\bnanjing\b)/iu, canonicalKey: "nanjing", latLng: { latitude: 32.0603, longitude: 118.7969 } },
+  { pattern: /(蘇州|苏州|\bsuzhou\b)/iu, canonicalKey: "suzhou", latLng: { latitude: 31.2989, longitude: 120.5853 } },
+  { pattern: /(重慶|重庆|\bchongqing\b)/iu, canonicalKey: "chongqing", latLng: { latitude: 29.5630, longitude: 106.5516 } },
+  { pattern: /(西安|\bxi'?an\b)/iu, canonicalKey: "xian", latLng: { latitude: 34.3416, longitude: 108.9398 } },
+  { pattern: /(武漢|武汉|\bwuhan\b)/iu, canonicalKey: "wuhan", latLng: { latitude: 30.5928, longitude: 114.3055 } },
+  { pattern: /(廈門|厦门|\bxiamen\b)/iu, canonicalKey: "xiamen", latLng: { latitude: 24.4798, longitude: 118.0894 } },
+];
+
+const ALL_CITY_ANCHORS = [
+  ...NON_MAINLAND_CITY_ANCHORS,
+  ...MAINLAND_CHINA_CITY_ANCHORS,
+];
+
 function findNonMainlandCityAnchor(text: string | undefined): {
   pattern: RegExp;
   canonicalKey: string;
@@ -525,6 +549,15 @@ function findNonMainlandCityAnchor(text: string | undefined): {
 } | undefined {
   if (!text) return undefined;
   return NON_MAINLAND_CITY_ANCHORS.find((entry) => entry.pattern.test(text));
+}
+
+function findAnyCityAnchor(text: string | undefined): {
+  pattern: RegExp;
+  canonicalKey: string;
+  latLng: AssistantLatLng;
+} | undefined {
+  if (!text) return undefined;
+  return ALL_CITY_ANCHORS.find((entry) => entry.pattern.test(text));
 }
 
 export function isInsideMainlandChinaAssistantCoords(latitude: number, longitude: number): boolean {
@@ -553,13 +586,12 @@ function isMainlandChinaPlace(place: AssistantPlaceInput): boolean {
   return false;
 }
 
-function computeNonMainlandCentroid(places: readonly AssistantPlaceInput[]): AssistantLatLng | undefined {
+function computePlacesCentroid(places: readonly AssistantPlaceInput[]): AssistantLatLng | undefined {
   let sumLat = 0;
   let sumLng = 0;
   let count = 0;
   for (const place of places) {
     if (place.latitude === undefined || place.longitude === undefined) continue;
-    if (isMainlandChinaPlace(place)) continue;
     sumLat += place.latitude;
     sumLng += place.longitude;
     count += 1;
@@ -605,47 +637,45 @@ export function resolveAssistantGroundingConfig(
 ): AssistantGroundingConfig {
   // Google Maps grounding terms require clients to render source attribution;
   // gate strictly on explicit client opt-in so older builds never receive unattributed Maps grounding.
+  // Enabled globally across all cities (including Mainland China, Taipei, Japan, Korea, etc.).
   if (request.supportsGroundingSources !== true) {
     return { enableGoogleMaps: false };
   }
-  if (isMainlandChinaAssistantQuery(request)) {
-    return { enableGoogleMaps: false };
-  }
 
-  const queryAnchor = findNonMainlandCityAnchor(request.query);
+  const queryAnchor = findAnyCityAnchor(request.query);
   if (queryAnchor) {
     const matchingPlaces = request.places.filter((place) =>
       queryAnchor.pattern.test([place.city, place.address, place.name].filter(Boolean).join(" ")),
     );
     return {
       enableGoogleMaps: true,
-      latLng: computeNonMainlandCentroid(matchingPlaces) ?? queryAnchor.latLng,
+      latLng: computePlacesCentroid(matchingPlaces) ?? queryAnchor.latLng,
     };
   }
 
   if (request.city) {
-    const cityAnchor = findNonMainlandCityAnchor(request.city);
+    const cityAnchor = findAnyCityAnchor(request.city);
     const cityLower = request.city.toLowerCase();
     const matchingPlaces = request.places.filter((place) =>
       (place.city && place.city.toLowerCase().includes(cityLower))
       || (cityAnchor !== undefined && cityAnchor.pattern.test([place.city, place.address].filter(Boolean).join(" "))),
     );
-    const latLng = computeNonMainlandCentroid(matchingPlaces) ?? cityAnchor?.latLng;
+    const latLng = computePlacesCentroid(matchingPlaces) ?? cityAnchor?.latLng;
     return {
       enableGoogleMaps: true,
       ...(latLng ? { latLng } : {}),
     };
   }
 
-  const overallCentroid = computeNonMainlandCentroid(request.places);
+  const overallCentroid = computePlacesCentroid(request.places);
   if (overallCentroid) {
     return { enableGoogleMaps: true, latLng: overallCentroid };
   }
 
-  // Infer anchor from the most common non-Mainland saved place city when coordinates are absent.
+  // Infer anchor from the most common saved place city when coordinates are absent.
   const counts = new Map<string, { count: number; latLng: AssistantLatLng }>();
   for (const place of request.places) {
-    const anchor = findNonMainlandCityAnchor([place.city, place.address].filter(Boolean).join(" "));
+    const anchor = findAnyCityAnchor([place.city, place.address].filter(Boolean).join(" "));
     if (!anchor) continue;
     const entry = counts.get(anchor.canonicalKey);
     if (entry) entry.count += 1;

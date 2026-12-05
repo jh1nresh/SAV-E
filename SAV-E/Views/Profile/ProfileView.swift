@@ -3,6 +3,16 @@ import PhotosUI
 import UIKit
 
 #if SAVVY_MAIN_APP
+private enum ProfileEditsPalette {
+    static let canvas = Color.white
+    static let card = Color(hex: "F2F2F5")
+    static let surface = Color.white
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "66666B")
+    static let hairline = Color.black.opacity(0.08)
+    static let destructive = Color(hex: "D93025")
+}
+
 private struct CompactProfileAppearanceKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -18,12 +28,8 @@ private extension View {
     func compactProfileCard() -> some View {
         padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            #if SAVVY_MAIN_APP
-            .liveFloatingGlass(in: RoundedRectangle(cornerRadius: 24))
-#else
-            .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).stroke(DateTheme.ink.opacity(0.06)))
-#endif
+            .background(ProfileEditsPalette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(ProfileEditsPalette.hairline, lineWidth: 1))
     }
 }
 
@@ -32,31 +38,50 @@ private struct CompactProfileRow: View {
     let title: String
     var detail: String? = nil
     var destructive = false
+    var isBusy = false
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(destructive ? Color.red : DateTheme.blue)
-                .frame(width: 38, height: 38)
-                .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 12))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(destructive ? ProfileEditsPalette.destructive : ProfileEditsPalette.ink)
+                .frame(width: 36, height: 36)
+                .background(ProfileEditsPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.subheadline.weight(.semibold))
-                    .foregroundStyle(destructive ? Color.red : DateTheme.ink)
+                    .foregroundStyle(destructive ? ProfileEditsPalette.destructive : ProfileEditsPalette.ink)
                 if let detail {
-                    Text(detail).font(.caption).foregroundStyle(DateTheme.muted)
+                    Text(detail).font(.caption).foregroundStyle(ProfileEditsPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                .foregroundStyle(DateTheme.muted).accessibilityHidden(true)
+            if isBusy {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(ProfileEditsPalette.ink)
+            } else {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(ProfileEditsPalette.muted).accessibilityHidden(true)
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .padding(.vertical, 3)
         .contentShape(Rectangle())
     }
+}
+
+private struct OfflineVaultCitySummary: Identifiable, Hashable {
+    let city: String
+    let count: Int
+    var id: String { city }
+}
+
+private enum OfflineVaultLoadState: Equatable {
+    case loaded([Place])
+    case unavailable
 }
 #endif
 
@@ -75,6 +100,9 @@ struct ProfileView: View {
     @State private var draftDisplayName = ""
     @State private var draftAvatarData: Data?
     @State private var localSavedPlaces: [Place] = []
+    @State private var offlineVaultState: OfflineVaultLoadState = .loaded([])
+    @State private var isRestoringPurchases = false
+    @State private var restoreStatusMessage: String?
     var savedPlaces: [Place] = []
     var waitingClues: Int = 0
     var collaborativeLists: [SaveCollaborativeList] = []
@@ -210,23 +238,28 @@ struct ProfileView: View {
 
     private var compactAccountPage: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 Button { editIdentity() } label: {
                     HStack(spacing: 14) {
                         ProfileAvatarView(avatarURLString: viewModel.profile.avatarUrl,
-                                          localAvatarData: viewModel.localAvatarData, size: 60)
-                        VStack(alignment: .leading, spacing: 5) {
+                                          localAvatarData: viewModel.localAvatarData, size: 58)
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(viewModel.identityOwnerID == nil
                                  ? languageSettings.localized(english: "Account details", traditionalChinese: "帳號資料")
                                  : viewModel.profile.displayName)
-                                .font(.title3.weight(.bold)).foregroundStyle(DateTheme.ink)
+                                .font(.title3.weight(.bold)).foregroundStyle(ProfileEditsPalette.ink)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(languageSettings.localized(english: "Edit profile", traditionalChinese: "編輯個人資料"))
-                                .font(.subheadline).foregroundStyle(DateTheme.blue)
+                                .font(.subheadline.weight(.medium)).foregroundStyle(ProfileEditsPalette.muted)
                         }
                         Spacer(minLength: 4)
-                        if viewModel.isLoading { ProgressView() }
-                        else { Image(systemName: "chevron.right").foregroundStyle(DateTheme.muted) }
+                        if viewModel.isLoading {
+                            ProgressView().tint(ProfileEditsPalette.ink)
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ProfileEditsPalette.muted)
+                        }
                     }
                     .compactProfileCard()
                 }
@@ -235,31 +268,90 @@ struct ProfileView: View {
 
                 if let error = viewModel.errorMessage {
                     Label(error, systemImage: "exclamationmark.circle")
-                        .font(.subheadline).foregroundStyle(DateTheme.ink)
+                        .font(.subheadline).foregroundStyle(ProfileEditsPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .compactProfileCard()
                         .accessibilityIdentifier("profile.account.error")
                 }
 
+                offlineTravelVaultCard
+
                 VStack(alignment: .leading, spacing: 6) {
-                    compactHeading(languageSettings.localized(english: "Preferences", traditionalChinese: "偏好設定"))
-                    compactButton(icon: "globe", title: languageSettings.text(.language),
-                                  detail: languageSettings.preference.displayName(language: languageSettings.language),
-                                  identifier: "profile.language") {
-                        SaveHaptics.tap()
-                        showLanguageSettings = true
-                    }
+                    compactHeading(languageSettings.localized(english: "Subscription & Account", traditionalChinese: "訂閱與帳號"))
                     if !passportPlaces.isEmpty {
-                        Divider().overlay(DateTheme.ink.opacity(0.06))
-                        compactButton(icon: "sparkles", title: "Savvy Pro",
-                                      detail: languageSettings.localized(
-                                        english: "Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
-                                        traditionalChinese: "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點"
-                                      ),
-                                      identifier: "profile.pro") {
+                        compactButton(
+                            icon: "sparkles",
+                            title: languageSettings.localized(
+                                english: viewModel.profile.isPremium ? "Manage Subscription" : "Upgrade / Manage Subscription",
+                                traditionalChinese: "升級 / 管理訂閱"
+                            ),
+                            detail: viewModel.profile.isPremium
+                                ? languageSettings.localized(
+                                    english: "Savvy Pro · Unlimited saved places",
+                                    traditionalChinese: "Savvy Pro 無上限"
+                                )
+                                : languageSettings.localized(
+                                    english: "Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
+                                    traditionalChinese: "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點"
+                                ),
+                            identifier: "profile.pro"
+                        ) {
                             SaveHaptics.tap()
                             showProPaywall = true
                         }
+                        Divider().overlay(ProfileEditsPalette.hairline)
+                    }
+                    compactButton(
+                        icon: "arrow.clockwise.circle",
+                        title: languageSettings.localized(english: "Restore Purchases", traditionalChinese: "回復購買"),
+                        detail: restoreStatusMessage ?? languageSettings.localized(
+                            english: "Sync previous Savvy Pro subscriptions from Apple",
+                            traditionalChinese: "從 Apple 同步先前的 Savvy Pro 訂閱"
+                        ),
+                        identifier: "profile.restorePurchases",
+                        isBusy: isRestoringPurchases
+                    ) {
+                        guard !isRestoringPurchases else { return }
+                        SaveHaptics.tap()
+                        Task { await restorePurchasesFromProfile() }
+                    }
+                    .disabled(isRestoringPurchases)
+                    Divider().overlay(ProfileEditsPalette.hairline)
+                    compactButton(
+                        icon: "globe",
+                        title: languageSettings.localized(english: "Language", traditionalChinese: "語言設定"),
+                        detail: languageSettings.preference.displayName(language: languageSettings.language),
+                        identifier: "profile.language"
+                    ) {
+                        SaveHaptics.tap()
+                        showLanguageSettings = true
+                    }
+                    Divider().overlay(ProfileEditsPalette.hairline)
+                    compactButton(
+                        icon: "arrow.right.square",
+                        title: languageSettings.text(.signOut),
+                        identifier: "profile.signOut",
+                        destructive: true
+                    ) {
+                        SaveHaptics.tap()
+                        Task { await viewModel.signOut() }
+                    }
+                    if !PrivyAuthService.shared.isReviewerDemo {
+                        Divider().overlay(ProfileEditsPalette.hairline)
+                        compactButton(
+                            icon: "trash",
+                            title: languageSettings.localized(english: "Delete Account", traditionalChinese: "刪除帳號"),
+                            detail: languageSettings.localized(
+                                english: "Permanently delete your account and saved data",
+                                traditionalChinese: "永久刪除帳號與已儲存資料"
+                            ),
+                            identifier: "profile.deleteAccount",
+                            destructive: true,
+                            isBusy: viewModel.isDeletingAccount
+                        ) {
+                            SaveHaptics.tap()
+                            showDeleteAccountConfirmation = true
+                        }.disabled(viewModel.isDeletingAccount)
                     }
                 }
                 .compactProfileCard()
@@ -271,7 +363,7 @@ struct ProfileView: View {
                     compactButton(icon: "book", title: languageSettings.localized(english: "How to use Savvy", traditionalChinese: "Savvy 使用教學"),
                                   detail: languageSettings.localized(english: "From a clue to a confirmed place", traditionalChinese: "從線索到確認地點"),
                                   identifier: "profile.tutorial") { showTutorial = true }
-                    Divider().overlay(DateTheme.ink.opacity(0.06))
+                    Divider().overlay(ProfileEditsPalette.hairline)
                     NavigationLink {
                         SaveMemoryDebugView(localVaultService: PrivyAuthService.shared.isReviewerDemo
                                             ? ReviewDemoStorage.localVaultService : .shared)
@@ -287,64 +379,269 @@ struct ProfileView: View {
 
                 HStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(passportPlaces.count, format: .number).font(.title2.weight(.semibold)).monospacedDigit()
+                        Text(passportPlaces.count, format: .number).font(.title2.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(ProfileEditsPalette.ink)
                         Text(languageSettings.localized(english: "Saved places", traditionalChinese: "已收藏"))
-                            .font(.caption).foregroundStyle(DateTheme.muted)
+                            .font(.caption).foregroundStyle(ProfileEditsPalette.muted)
                     }
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(passportPlaces.filter { $0.status == .visited }.count, format: .number)
-                            .font(.title2.weight(.semibold)).monospacedDigit()
+                            .font(.title2.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(ProfileEditsPalette.ink)
                         Text(languageSettings.localized(english: "Marked visited", traditionalChinese: "標記去過"))
-                            .font(.caption).foregroundStyle(DateTheme.muted)
+                            .font(.caption).foregroundStyle(ProfileEditsPalette.muted)
                     }
                 }
                 .compactProfileCard()
                 .accessibilityIdentifier("profile.archiveCounts")
+
                 PassportCountingRulesPanel(stats: passportStats)
                 PassportVisibilityPanel(places: visibilityPlaces, onUpdate: updatePlaceVisibility)
                     .id("profile.sharingPrivacy")
-
-                VStack(alignment: .leading, spacing: 6) {
-                    compactHeading(languageSettings.localized(english: "Account", traditionalChinese: "帳號"))
-                    compactButton(icon: "arrow.right.square", title: languageSettings.text(.signOut),
-                                  identifier: "profile.signOut", destructive: true) {
-                        SaveHaptics.tap()
-                        Task { await viewModel.signOut() }
-                    }
-                    if !PrivyAuthService.shared.isReviewerDemo {
-                        Divider().overlay(DateTheme.ink.opacity(0.06))
-                        compactButton(icon: "trash", title: languageSettings.localized(english: "Delete Account", traditionalChinese: "刪除帳號"),
-                                      detail: languageSettings.localized(english: "Permanently delete your account and saved data", traditionalChinese: "永久刪除帳號與已儲存資料"),
-                                      identifier: "profile.deleteAccount", destructive: true) {
-                            SaveHaptics.tap()
-                            showDeleteAccountConfirmation = true
-                        }.disabled(viewModel.isDeletingAccount)
-                    }
-                    if viewModel.isDeletingAccount { ProgressView() }
-                }.compactProfileCard()
             }
             .padding(20)
         }
-        .background(DateTheme.canvas.ignoresSafeArea())
-        .foregroundStyle(DateTheme.ink).tint(DateTheme.blue)
+        .background(ProfileEditsPalette.canvas.ignoresSafeArea())
+        .foregroundStyle(ProfileEditsPalette.ink).tint(ProfileEditsPalette.ink)
         .navigationTitle(languageSettings.localized(english: "Account settings", traditionalChinese: "帳號設定"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(DateTheme.canvas, for: .navigationBar)
+        .toolbarBackground(ProfileEditsPalette.canvas, for: .navigationBar)
         .accessibilityIdentifier("main.account.compact")
     }
 
+    private var offlineVaultCachedPlaces: [Place] {
+        switch offlineVaultState {
+        case .loaded(let places):
+            return places
+        case .unavailable:
+            return []
+        }
+    }
+
+    private var offlineVaultCitySummaries: [OfflineVaultCitySummary] {
+        var counts: [String: Int] = [:]
+        for place in offlineVaultCachedPlaces {
+            let city = Self.offlineVaultCityLabel(for: place, language: languageSettings.language)
+            counts[city, default: 0] += 1
+        }
+        return counts
+            .map { OfflineVaultCitySummary(city: $0.key, count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.city.localizedCaseInsensitiveCompare(rhs.city) == .orderedAscending
+            }
+    }
+
+    private var offlineTravelVaultCard: some View {
+        let isVaultUnavailable = offlineVaultState == .unavailable
+        let cachedPlaces = offlineVaultCachedPlaces
+        let cities = offlineVaultCitySummaries
+        let limit = SAVEProAccessPolicy.freeSavedPlaceLimit
+        let savedCount = passportPlaces.count
+        let quotaProgress = min(1.0, max(0.0, Double(savedCount) / Double(max(1, limit))))
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                Label(
+                    languageSettings.localized(english: "Offline Travel Vault", traditionalChinese: "離線旅遊包狀態"),
+                    systemImage: "airplane.circle.fill"
+                )
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(ProfileEditsPalette.ink)
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    Image(
+                        systemName: isVaultUnavailable
+                            ? "exclamationmark.triangle.fill"
+                            : (cachedPlaces.isEmpty ? "tray" : "checkmark.circle.fill")
+                    )
+                    .font(.caption2.weight(.semibold))
+                    Text(
+                        isVaultUnavailable
+                            ? languageSettings.localized(english: "Unavailable", traditionalChinese: "無法讀取")
+                            : cachedPlaces.isEmpty
+                                ? languageSettings.localized(english: "Not cached", traditionalChinese: "尚未快取")
+                                : languageSettings.localized(
+                                    english: "\(cachedPlaces.count) cached",
+                                    traditionalChinese: "已快取 \(cachedPlaces.count) 筆"
+                                )
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                }
+                .foregroundStyle(isVaultUnavailable ? ProfileEditsPalette.destructive : ProfileEditsPalette.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(ProfileEditsPalette.surface, in: Capsule())
+                .overlay(Capsule().stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
+            }
+
+            Text(
+                isVaultUnavailable
+                    ? languageSettings.localized(
+                        english: "Unable to read local offline storage right now. Try reopening Savvy.",
+                        traditionalChinese: "暫時無法讀取本機離線資料庫，請稍後再試或重新開啟 App。"
+                    )
+                    : cachedPlaces.isEmpty
+                        ? languageSettings.localized(
+                            english: "No places are cached in local offline storage yet. Saved places cache automatically for offline addresses & Show Driver taxi cards.",
+                            traditionalChinese: "目前本機尚未快取離線地點；儲存同步後無網路也能查地址與給司機看大字卡。"
+                        )
+                        : languageSettings.localized(
+                            english: "View saved addresses & Show Driver taxi cards even without internet.",
+                            traditionalChinese: "無網路也能查地址與給司機看大字卡"
+                        )
+            )
+            .font(.caption)
+            .foregroundStyle(ProfileEditsPalette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+
+            if !cities.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(cities) { item in
+                            HStack(spacing: 5) {
+                                Text(item.city)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(ProfileEditsPalette.ink)
+                                Text("\(item.count)")
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(ProfileEditsPalette.muted)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(ProfileEditsPalette.surface, in: Capsule())
+                            .overlay(Capsule().stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+            }
+
+            Divider().overlay(ProfileEditsPalette.hairline)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(languageSettings.localized(english: "Saved Place Quota", traditionalChinese: "收藏額度"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ProfileEditsPalette.muted)
+                    Spacer(minLength: 8)
+                    Text(
+                        viewModel.profile.isPremium
+                            ? languageSettings.localized(english: "Savvy Pro · Unlimited", traditionalChinese: "Savvy Pro 無上限")
+                            : languageSettings.localized(
+                                english: "\(savedCount) / \(limit) saved",
+                                traditionalChinese: "已存 \(savedCount) / \(limit)"
+                            )
+                    )
+                    .font(.caption.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(ProfileEditsPalette.ink)
+                }
+
+                if !viewModel.profile.isPremium {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(ProfileEditsPalette.surface)
+                            Capsule()
+                                .fill(ProfileEditsPalette.ink)
+                                .frame(width: max(savedCount > 0 ? 6 : 0, geo.size.width * quotaProgress))
+                        }
+                    }
+                    .frame(height: 5)
+                }
+            }
+        }
+        .compactProfileCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.offlineVault")
+    }
+
+    private func refreshOfflineVaultSnapshot() {
+        let vault = PrivyAuthService.shared.isReviewerDemo
+            ? ReviewDemoStorage.localVaultService
+            : SaveLocalVaultService.shared
+        do {
+            let loaded = try vault.confirmedPlaces(belongingTo: currentUserID)
+            offlineVaultState = .loaded(loaded)
+        } catch {
+            offlineVaultState = .unavailable
+        }
+    }
+
+    private func restorePurchasesFromProfile() async {
+        isRestoringPurchases = true
+        defer { isRestoringPurchases = false }
+        switch await SaveStoreKitService.shared.restorePurchases() {
+        case .success:
+            await viewModel.loadProfile()
+            restoreStatusMessage = languageSettings.localized(
+                english: "Purchases restored.",
+                traditionalChinese: "已恢復購買。"
+            )
+        case .failed(let message):
+            restoreStatusMessage = message
+        case .unavailable:
+            restoreStatusMessage = languageSettings.localized(
+                english: "Nothing to restore yet.",
+                traditionalChinese: "目前沒有可恢復的購買。"
+            )
+        case .userCancelled, .pending:
+            break
+        }
+    }
+
+    private static func offlineVaultCityLabel(for place: Place, language: AppLanguage) -> String {
+        let addr = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = addr.lowercased()
+        let knownCities: [(match: [String], zh: String, en: String)] = [
+            (["台北市", "臺北市", "taipei"], "台北", "Taipei"),
+            (["新北市", "new taipei"], "新北", "New Taipei"),
+            (["台中市", "臺中市", "taichung"], "台中", "Taichung"),
+            (["台南市", "臺南市", "tainan"], "台南", "Tainan"),
+            (["高雄市", "kaohsiung"], "高雄", "Kaohsiung"),
+            (["上海市", "上海", "shanghai"], "上海", "Shanghai"),
+            (["北京市", "北京", "beijing"], "北京", "Beijing"),
+            (["深圳市", "深圳", "shenzhen"], "深圳", "Shenzhen"),
+            (["廣州市", "广州市", "廣州", "广州", "guangzhou"], "廣州", "Guangzhou"),
+            (["成都市", "成都", "chengdu"], "成都", "Chengdu"),
+            (["杭州市", "杭州", "hangzhou"], "杭州", "Hangzhou"),
+            (["東京", "东京", "tokyo"], "東京", "Tokyo"),
+            (["大阪", "osaka"], "大阪", "Osaka"),
+            (["京都", "kyoto"], "京都", "Kyoto"),
+            (["首爾", "首尔", "seoul"], "首爾", "Seoul"),
+            (["香港", "hong kong"], "香港", "Hong Kong"),
+            (["澳門", "澳门", "macau", "macao"], "澳門", "Macau"),
+            (["新加坡", "singapore"], "新加坡", "Singapore"),
+            (["曼谷", "bangkok"], "曼谷", "Bangkok"),
+            (["倫敦", "伦敦", "london"], "倫敦", "London"),
+            (["巴黎", "paris"], "巴黎", "Paris"),
+            (["紐約", "纽约", "new york"], "紐約", "New York"),
+        ]
+        for entry in knownCities {
+            if entry.match.contains(where: { addr.contains($0) || lowered.contains($0) }) {
+                return language == .traditionalChinese ? entry.zh : entry.en
+            }
+        }
+        let area = place.shareAreaLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !area.isEmpty { return area }
+        return language == .traditionalChinese ? "其他地點" : "Other"
+    }
+
     private func compactHeading(_ title: String) -> some View {
-        Text(title).font(.caption.weight(.semibold)).foregroundStyle(DateTheme.muted)
+        Text(title).font(.caption.weight(.semibold)).foregroundStyle(ProfileEditsPalette.muted)
             .padding(.bottom, 4)
     }
 
     private func compactButton(icon: String, title: String, detail: String? = nil,
-                               identifier: String, destructive: Bool = false,
+                               identifier: String, destructive: Bool = false, isBusy: Bool = false,
                                action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            CompactProfileRow(icon: icon, title: title, detail: detail, destructive: destructive)
+            CompactProfileRow(icon: icon, title: title, detail: detail, destructive: destructive, isBusy: isBusy)
         }.savvyPressFeedback().accessibilityIdentifier(identifier)
     }
 
@@ -646,15 +943,18 @@ struct ProfileView: View {
         .onAppear {
             if requestsConnections { opensConnections = !compactAccountOnly; requestsConnections = false }
             if localSavedPlaces.isEmpty { localSavedPlaces = savedPlaces }
+            refreshOfflineVaultSnapshot()
         }
         .onChange(of: savedPlaces.count) { _, _ in
             localSavedPlaces = savedPlaces
+            refreshOfflineVaultSnapshot()
         }
         .task(id: currentUserID) {
             viewModel.resetForCurrentSession()
             draftAvatarData = nil
             showEditProfile = false
             localSavedPlaces = savedPlaces
+            refreshOfflineVaultSnapshot()
             refreshFieldStreak()
             hasSharedInvite = SavePassportInviteShareStore.shared.hasSharedInvite
             if !compactAccountOnly { inviteURLAvailable = await onLoadMyReferralURL() != nil }
@@ -668,6 +968,7 @@ struct ProfileView: View {
         }
         .onChange(of: savedPlaces) { _, places in
             localSavedPlaces = places
+            refreshOfflineVaultSnapshot()
             refreshFieldStreak()
         }
         .onChange(of: opensConnections) { _, isOpen in
@@ -1985,42 +2286,44 @@ private struct EditProfileSheet: View {
                                               localAvatarData: localAvatarData)
                         PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                             Label(languageSettings.localized(english: "Choose photo", traditionalChinese: "選擇照片"), systemImage: "camera")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(DateTheme.blue)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(ProfileEditsPalette.ink)
                                 .padding(.horizontal, 18).frame(minHeight: 44)
-                                .background(DateTheme.soft, in: Capsule())
+                                .background(ProfileEditsPalette.surface, in: Capsule())
+                                .overlay(Capsule().stroke(ProfileEditsPalette.hairline, lineWidth: 1))
                         }
                         .savvyPressFeedback().disabled(isSaving)
                         .accessibilityIdentifier("profile.editPhoto")
                         Text(languageSettings.localized(
                             english: "Your photo is saved for this account on this device.",
                             traditionalChinese: "照片會保存在這台裝置，僅用於此帳號。"))
-                            .font(.caption).foregroundStyle(DateTheme.muted)
+                            .font(.caption).foregroundStyle(ProfileEditsPalette.muted)
                             .multilineTextAlignment(.center)
-                        if let photoError { Text(photoError).font(.caption).foregroundStyle(Color.red) }
+                        if let photoError { Text(photoError).font(.caption).foregroundStyle(ProfileEditsPalette.destructive) }
                     }
                     .frame(maxWidth: .infinity).compactProfileCard()
 
                     VStack(alignment: .leading, spacing: 12) {
                         Text(languageSettings.text(.passportName))
-                            .font(.caption.weight(.semibold)).foregroundStyle(DateTheme.muted)
+                            .font(.caption.weight(.semibold)).foregroundStyle(ProfileEditsPalette.muted)
                         TextField(languageSettings.text(.name), text: $displayName)
-                            .font(.title3.weight(.semibold)).foregroundStyle(DateTheme.ink)
+                            .font(.title3.weight(.semibold)).foregroundStyle(ProfileEditsPalette.ink)
                             .textInputAutocapitalization(.words).focused($isNameFocused)
                             .padding(.horizontal, 14).frame(minHeight: 52)
-                            .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 14))
+                            .background(ProfileEditsPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(ProfileEditsPalette.hairline, lineWidth: 1))
                             .savvyInputFeedback()
                             .accessibilityIdentifier("profile.editName")
                         if let errorMessage {
-                            Text(errorMessage).font(.subheadline).foregroundStyle(Color.red)
+                            Text(errorMessage).font(.subheadline).foregroundStyle(ProfileEditsPalette.destructive)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else {
                             Text(languageSettings.text(.accountManagedByLogin))
-                                .font(.caption).foregroundStyle(DateTheme.muted)
+                                .font(.caption).foregroundStyle(ProfileEditsPalette.muted)
                         }
                     }.compactProfileCard()
                 }.padding(20)
             }
-            .background(DateTheme.canvas.ignoresSafeArea()).tint(DateTheme.blue)
+            .background(ProfileEditsPalette.canvas.ignoresSafeArea()).tint(ProfileEditsPalette.ink)
             .navigationTitle(languageSettings.localized(english: "Edit profile", traditionalChinese: "編輯個人資料"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2569,21 +2872,21 @@ private struct EditableProfileAvatar: View {
 
     private var avatarInk: Color {
 #if SAVVY_MAIN_APP
-        if compactAppearance { return DateTheme.blue }
+        if compactAppearance { return ProfileEditsPalette.ink }
 #endif
         return .saveInk
     }
 
     private var avatarFill: Color {
 #if SAVVY_MAIN_APP
-        if compactAppearance { return DateTheme.soft }
+        if compactAppearance { return ProfileEditsPalette.surface }
 #endif
         return SaveAtlasPalette.kraft
     }
 
     private var avatarRim: Color {
 #if SAVVY_MAIN_APP
-        if compactAppearance { return DateTheme.surface }
+        if compactAppearance { return ProfileEditsPalette.hairline }
 #endif
         return SaveAtlasPalette.line
     }
@@ -2633,7 +2936,7 @@ private struct ProfileAvatarView: View {
 
     private var avatarRim: Color {
 #if SAVVY_MAIN_APP
-        if compactAppearance { return DateTheme.ink.opacity(0.08) }
+        if compactAppearance { return ProfileEditsPalette.hairline }
 #endif
         return SaveAtlasPalette.line
     }
@@ -2746,9 +3049,9 @@ private struct PassportCountingRulesPanel: View {
         if compactAppearance {
             VStack(alignment: .leading, spacing: 10) {
                 Label(title, systemImage: "info.circle")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(DateTheme.ink)
-                Text(cityRule).font(.caption).foregroundStyle(DateTheme.muted)
-                Text(visitedRule).font(.caption).foregroundStyle(DateTheme.muted)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(ProfileEditsPalette.ink)
+                Text(cityRule).font(.caption).foregroundStyle(ProfileEditsPalette.muted)
+                Text(visitedRule).font(.caption).foregroundStyle(ProfileEditsPalette.muted)
             }.compactProfileCard()
         } else { legacyBody }
 #else
@@ -2832,7 +3135,7 @@ private struct PassportVisibilityPanel: View {
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(languageSettings.localized(english: "Sharing & Privacy", traditionalChinese: "分享與隱私"), systemImage: "hand.raised")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(DateTheme.ink)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(ProfileEditsPalette.ink)
             Button { showsSharedRatings = true } label: {
                 CompactProfileRow(icon: "star",
                                   title: languageSettings.localized(english: "Shared restaurant ratings", traditionalChinese: "已分享的餐廳評分"))
@@ -2842,7 +3145,7 @@ private struct PassportVisibilityPanel: View {
             Text(places.isEmpty
                  ? languageSettings.localized(english: "Save places first, then choose which memories stay private or become shareable links.", traditionalChinese: "先保存地點。私人只自己看；朋友、公開連結與分享推薦依每個地點設定。")
                  : languageSettings.localized(english: "Each place keeps its own setting: private, friends, link, or Origin recommendation. Private notes stay private.", traditionalChinese: "每個地點各自設定：私人、朋友、公開連結或 Origin 推薦；私人筆記維持私密。"))
-                .font(.caption).foregroundStyle(DateTheme.muted)
+                .font(.caption).foregroundStyle(ProfileEditsPalette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(places.prefix(4)) { place in
                 PassportVisibilityRow(place: place, onUpdate: onUpdate)
@@ -2939,21 +3242,21 @@ private struct PassportSharedRatingsSheet: View {
 
     private var ratingsInk: Color {
 #if SAVVY_MAIN_APP
-        if compactAppearance { return DateTheme.ink }
+        if compactAppearance { return ProfileEditsPalette.ink }
 #endif
         return SaveAtlasPalette.forest
     }
 
     private var ratingsSurface: Color {
 #if SAVVY_MAIN_APP
-        if compactAppearance { return DateTheme.surface }
+        if compactAppearance { return ProfileEditsPalette.card }
 #endif
         return SaveAtlasPalette.paper
     }
 
     private var ratingsCanvas: Color {
 #if SAVVY_MAIN_APP
-        if compactAppearance { return DateTheme.canvas }
+        if compactAppearance { return ProfileEditsPalette.canvas }
 #endif
         return SaveAtlasPalette.canvas
     }
@@ -3076,10 +3379,10 @@ private struct PassportVisibilityRow: View {
 #if SAVVY_MAIN_APP
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(place.name).font(.subheadline.weight(.semibold)).foregroundStyle(DateTheme.ink)
+            Text(place.name).font(.subheadline.weight(.semibold)).foregroundStyle(ProfileEditsPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Text(errorMessage ?? selectedVisibility.detailText(language: languageSettings.language))
-                .font(.caption).foregroundStyle(errorMessage == nil ? DateTheme.muted : Color.red)
+                .font(.caption).foregroundStyle(errorMessage == nil ? ProfileEditsPalette.muted : ProfileEditsPalette.destructive)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 Menu {
@@ -3097,16 +3400,18 @@ private struct PassportVisibilityRow: View {
                         Text(selectedVisibility.displayName(language: languageSettings.language))
                         Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
                     }
-                    .font(.subheadline.weight(.medium)).foregroundStyle(DateTheme.blue)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(ProfileEditsPalette.ink)
                     .padding(.horizontal, 14).frame(minHeight: 44)
-                    .background(DateTheme.soft, in: Capsule())
+                    .background(ProfileEditsPalette.surface, in: Capsule())
+                    .overlay(Capsule().stroke(ProfileEditsPalette.hairline, lineWidth: 1))
                 }
                 .disabled(isUpdating).accessibilityIdentifier("profile.visibility.\(place.id)")
                 Spacer(minLength: 4)
                 SavePlaceShareButton(content: .place(place)) {
                     Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(DateTheme.blue).frame(width: 44, height: 44)
-                        .background(DateTheme.soft, in: Circle())
+                        .foregroundStyle(ProfileEditsPalette.ink).frame(width: 44, height: 44)
+                        .background(ProfileEditsPalette.surface, in: Circle())
+                        .overlay(Circle().stroke(ProfileEditsPalette.hairline, lineWidth: 1))
                 }
                 .accessibilityLabel(languageSettings.localized(english: "Share \(place.name)", traditionalChinese: "分享 \(place.name)"))
                 .accessibilityIdentifier("profile.share.\(place.id)")

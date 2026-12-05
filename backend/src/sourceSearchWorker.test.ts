@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AnalysisControlError, withAnalysisUsage, type AnalysisUsageStore } from "./analysisUsage.js";
+import { externalCandidateEvidence } from "./memoryStorage.js";
 import {
   buildSourceRecoveryQueries,
+  buildSourceSearchCandidatePersistenceBody,
   candidatesFromSearchResults,
   defaultFetchMetadataHTML,
   defaultFetchText,
@@ -14,6 +16,7 @@ import {
   parsePersistedSourceResolution,
   resolveSourceDocument,
   runLegacySourceSearchRecovery as runSourceSearchRecovery,
+  runSourceSearchRecovery as runSemanticSourceSearchRecovery,
   sourceResolutionResponseBody,
   searchPublicWebResults,
 } from "./sourceSearchWorker.js";
@@ -1623,4 +1626,155 @@ test("public search unwraps only the search provider's redirect path", async () 
   ].map(link => `<div class="result"><a class="result__a" href="${link}">Example</a></div>`).join("");
   const results = await searchPublicWebResults("site:threads.com Example", async () => html);
   assert.deepEqual(results.map(({url}) => url), [target, foreign, otherPath]);
+});
+
+test("multi-venue social extraction enriches missing placeIds via a single $0 Maps Tools batch call and falls back cleanly on null", async () => {
+  const taipeiVenues = [
+    { name: "興波咖啡 Simple Kaffa", address: "台北市中正區忠孝東路二段27號", expectedId: "ChIJ_taipei_simple_kaffa_1" },
+    { name: "阜杭豆漿", address: "台北市中正區忠孝東路一段108號", expectedId: "ChIJ_taipei_fuhang_2" },
+    { name: "勝王拉麵", address: "台北市中山區林森北路306號", expectedId: "ChIJ_taipei_ramen_3" },
+    { name: "永康牛肉麵", address: "台北市大安區金山南路二段31巷17號", expectedId: "ChIJ_taipei_beef_4" },
+    { name: "阿宗麵線", address: "台北市萬華區峨眉街8-1號", expectedId: "ChIJ_taipei_aychung_5" },
+  ];
+
+  const makeSemanticResult = () => ({
+    status: "ready" as const,
+    extractionKey: "multi-taipei-5",
+    venues: [
+      ...taipeiVenues.map((v) => ({
+        name: { value: v.name, source: "caption" as const, quote: v.name },
+        branch: null,
+        address: { value: v.address, source: "caption" as const, quote: v.address },
+        transport: null,
+        mapStatus: "unverified" as const,
+        matches: [],
+      })),
+      {
+        name: { value: "鼎泰豐 信義店", source: "caption" as const, quote: "鼎泰豐 信義店" },
+        branch: null,
+        address: { value: "台北市大安區信義路二段194號", source: "caption" as const, quote: "信義路二段194號" },
+        transport: null,
+        mapStatus: "matched" as const,
+        matches: [
+          {
+            id: "ChIJ_existing_verified_dtf",
+            name: "鼎泰豐 信義店",
+            address: "台北市大安區信義路二段194號",
+            latitude: 25.0335,
+            longitude: 121.5299,
+          },
+        ],
+      },
+    ],
+  });
+
+  // 1. Happy path: 5 unverified Taipei spots resolved in 1 single batch call; 6th pre-verified spot untouched.
+  const batches: string[][] = [];
+  const enriched = await runSemanticSourceSearchRecovery(
+    {
+      sourceUrl: "https://www.threads.com/@foodie/post/TaipeiTop5",
+      semanticSourceText: taipeiVenues.map((v) => `${v.name} ${v.address}`).join("\n"),
+    },
+    async () => "",
+    async () => [],
+    {
+      sourceDocumentResolver: async (url) => ({
+        html: "",
+        resolution: { originalURL: url, resolvedURL: url, redirectChain: [url], status: "resolved" },
+      }),
+      semanticAnalyzer: async () => makeSemanticResult(),
+      mapsNameResolver: async (names) => {
+        batches.push([...names]);
+        return names.map((input, idx) => ({
+          input,
+          placeId: taipeiVenues[idx]!.expectedId,
+        }));
+      },
+    },
+  );
+
+  assert.equal(batches.length, 1, "all 5 unverified venues must be resolved in 1 single batch call");
+  assert.equal(batches[0]!.length, 5, "already-verified 6th venue must not be re-queried");
+  assert.equal(enriched.errors.length, 0);
+  assert.equal(enriched.candidates.length, 6);
+  for (let i = 0; i < taipeiVenues.length; i += 1) {
+    const candidate = enriched.candidates[i]!;
+    const expectedId = taipeiVenues[i]!.expectedId;
+    assert.equal(candidate.placeId, expectedId);
+    assert.equal(candidate.googlePlaceId, expectedId);
+    assert.equal(candidate.mapUrl, `https://www.google.com/maps/place/?q=place_id:${expectedId}`);
+  }
+  // 6th pre-verified candidate must keep its original verified placeId untouched.
+  assert.equal(enriched.candidates[5]!.placeId, "ChIJ_existing_verified_dtf");
+
+  // Persistence body MUST preserve google_place_id & map_url even when candidate lacks coordinates,
+  // and survive externalCandidateEvidence sanitization.
+  const persistedWithoutCoords = buildSourceSearchCandidatePersistenceBody(
+    enriched.candidates[0]!,
+    "capture-taipei-5",
+    "run-taipei-5",
+  );
+  const sanitizedEvidence = externalCandidateEvidence(persistedWithoutCoords.evidence) as Array<Record<string, unknown>>;
+  const structuredIdentity = sanitizedEvidence.find((entry) => entry.google_place_id === taipeiVenues[0]!.expectedId);
+  assert.deepEqual(structuredIdentity, {
+    google_place_id: taipeiVenues[0]!.expectedId,
+    google_types: [],
+    map_url: `https://www.google.com/maps/place/?q=place_id:${taipeiVenues[0]!.expectedId}`,
+  });
+
+  // 1b. When googlePlaceDetailsResolver is present, newly resolved placeIds lacking coordinates are hydrated
+  // with verified coordinates and preserved through persistence.
+  const hydrated = await runSemanticSourceSearchRecovery(
+    {
+      sourceUrl: "https://www.threads.com/@foodie/post/TaipeiHydrated5",
+      semanticSourceText: taipeiVenues.map((v) => `${v.name} ${v.address}`).join("\n"),
+    },
+    async () => "",
+    async () => [],
+    {
+      sourceDocumentResolver: async (url) => ({
+        html: "",
+        resolution: { originalURL: url, resolvedURL: url, redirectChain: [url], status: "resolved" },
+      }),
+      semanticAnalyzer: async () => makeSemanticResult(),
+      mapsNameResolver: async (names) =>
+        names.map((input, idx) => ({
+          input,
+          placeId: taipeiVenues[idx]!.expectedId,
+        })),
+      googlePlaceDetailsResolver: async (placeId) => ({
+        placeId,
+        latitude: 25.0442,
+        longitude: 121.5248,
+      }),
+    },
+  );
+  assert.equal(hydrated.candidates[0]!.latitude, 25.0442);
+  assert.equal(hydrated.candidates[0]!.longitude, 121.5248);
+  assert.ok(!hydrated.candidates[0]!.missingInfo.includes("Verified coordinates"));
+  const persistedHydrated = buildSourceSearchCandidatePersistenceBody(hydrated.candidates[0]!, "capture-hydrated-5");
+  assert.equal(persistedHydrated.latitude, 25.0442);
+  assert.equal(persistedHydrated.longitude, 121.5248);
+
+  // 2. Fallback path: mapsNameResolver returns null -> 0 errors, all candidates preserved intact.
+  const fallback = await runSemanticSourceSearchRecovery(
+    {
+      sourceUrl: "https://www.instagram.com/p/TaipeiFallback5/",
+      semanticSourceText: taipeiVenues.map((v) => `${v.name} ${v.address}`).join("\n"),
+    },
+    async () => "",
+    async () => [],
+    {
+      sourceDocumentResolver: async (url) => ({
+        html: "",
+        resolution: { originalURL: url, resolvedURL: url, redirectChain: [url], status: "resolved" },
+      }),
+      semanticAnalyzer: async () => makeSemanticResult(),
+      mapsNameResolver: async () => null,
+    },
+  );
+  assert.equal(fallback.errors.length, 0);
+  assert.equal(fallback.candidates.length, 6);
+  assert.equal(fallback.candidates[0]!.placeId, undefined);
+  assert.equal(fallback.candidates[5]!.placeId, "ChIJ_existing_verified_dtf");
 });
