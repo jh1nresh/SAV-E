@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Pool, PoolClient } from "pg";
@@ -1731,6 +1732,8 @@ export function resolveDefaultCanonicalPackPath(
 ): string | undefined {
   const configured = env.SAVE_CANONICAL_PACK_FILE?.trim();
   if (configured) return resolve(configured);
+  const bundled = resolve(process.cwd(), "data/canonical-social-pack.json");
+  if (existsSync(bundled)) return bundled;
   return resolve(process.cwd(), "../../studio/colab/sample_social_place_pack.json");
 }
 
