@@ -1001,7 +1001,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
     }
 
     func testBottomTabOrderAndSavedCoverFullBleedGeometry() throws {
-        XCTAssertEqual(LivePlanningMapRoot.bottomTabOrder, [.mosey, .saved, .map, .trips])
+        XCTAssertEqual(LivePlanningMapRoot.bottomTabOrder, [.saved, .map, .trips])
 
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -1013,11 +1013,9 @@ final class LivePlanningSurfaceTests: XCTestCase {
         )
         let tabPillStart = try XCTUnwrap(mapRootSource.range(of: "private var bottomTabPill: some View"))
         let tabPillSlice = String(mapRootSource[tabPillStart.lowerBound...])
-        let idxMosey = try XCTUnwrap(tabPillSlice.range(of: "\"book.closed\""))
         let idxSaved = try XCTUnwrap(tabPillSlice.range(of: "\"bookmark\""))
         let idxMap = try XCTUnwrap(tabPillSlice.range(of: "\"map\""))
         let idxTrips = try XCTUnwrap(tabPillSlice.range(of: "\"suitcase\""))
-        XCTAssertLessThan(idxMosey.lowerBound, idxSaved.lowerBound)
         XCTAssertLessThan(idxSaved.lowerBound, idxMap.lowerBound)
         XCTAssertLessThan(idxMap.lowerBound, idxTrips.lowerBound)
 

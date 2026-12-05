@@ -1778,13 +1778,340 @@ struct MoseyLiquidGlassSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// Unified bottom-navbar Expandable Liquid Glass control (`rit3zh/expandable-bottom-tabs` pattern)
-/// rendered on the actual bottom `dock` row (`height: 52pt`) across Tab 1 (`紀錄`), Tab 2 (`收藏`), and Tab 4 (`旅程`).
+/// Reusable minimal companion (`90% Edits / 10% Minimal Companion`):
+/// Pure `#111111` circle with two tiny white pill eyes that gently glance toward user input.
 @MainActor
-struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
+struct SavvyMiniCompanionEyes: View {
+    var size: CGFloat = 24
+    var lookingRight: Bool = true
+    var isThinking: Bool = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let eyeWidth = max(2.2, size * 0.115)
+        let eyeHeight = max(4.8, size * 0.27)
+        let spacing = max(3.2, size * 0.16)
+        let glanceX: CGFloat = lookingRight ? size * 0.08 : 0
+        let glanceY: CGFloat = isThinking && !reduceMotion ? -size * 0.05 : 0
+
+        ZStack {
+            Circle()
+                .fill(EditsPalette.ink)
+            HStack(spacing: spacing) {
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: eyeWidth, height: eyeHeight)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: eyeWidth, height: eyeHeight)
+            }
+            .offset(x: glanceX, y: glanceY)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Pure `#111111` right-edge concave-fillet ear shape flush against the trailing screen edge
+/// inside the top Safe Area (zero overlap with system status bar).
+nonisolated struct TopRightConcaveEarShape: Shape {
+    var fillet: CGFloat = 14
+
+    func path(in rect: CGRect) -> Path {
+        let f = min(fillet, rect.height * 0.45)
+        let capRadius = rect.height / 2
+        var p = Path()
+        // Start at top-right outer fillet anchor
+        p.move(to: CGPoint(x: rect.maxX, y: rect.minY - f))
+        // Top concave fillet flowing into top edge
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX - f, y: rect.minY),
+            control: CGPoint(x: rect.maxX, y: rect.minY)
+        )
+        // Top edge to left rounded cap
+        p.addLine(to: CGPoint(x: rect.minX + capRadius, y: rect.minY))
+        // Rounded left semicircular cap
+        p.addArc(
+            center: CGPoint(x: rect.minX + capRadius, y: rect.midY),
+            radius: capRadius,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(90),
+            clockwise: true
+        )
+        // Bottom edge back toward right bezel
+        p.addLine(to: CGPoint(x: rect.maxX - f, y: rect.maxY))
+        // Bottom concave fillet flowing flush into right edge
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.maxY + f),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Expanded `#111111` right-bezel-attached menu shape with rounded left corners and subtle top/bottom fillets.
+nonisolated struct TopRightExpandedEarShape: Shape {
+    var cornerRadius: CGFloat = 24
+    var fillet: CGFloat = 14
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(cornerRadius, rect.height * 0.4, rect.width * 0.4)
+        let f = min(fillet, rect.width * 0.25)
+        var p = Path()
+        p.move(to: CGPoint(x: rect.maxX, y: rect.minY - f))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX - f, y: rect.minY),
+            control: CGPoint(x: rect.maxX, y: rect.minY)
+        )
+        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.minY + r),
+            control: CGPoint(x: rect.minX, y: rect.minY)
+        )
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + r, y: rect.maxY),
+            control: CGPoint(x: rect.minX, y: rect.maxY)
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - f, y: rect.maxY))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.maxY + f),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// V2 Safe-Area top-right pure `#111111` settings ear:
+/// collapsed `44×44` bezel-merged gear ear (`demo.tab.passport`) that smoothly expands
+/// downward and leftward into a crisp monochrome settings & account drawer.
+@MainActor
+struct LiveTopRightSettingsEar: View {
+    @Binding var isExpanded: Bool
+    let pendingReviewCount: Int
+    let onOpenAccount: () -> Void
+    let onOpenPaywall: () -> Void
+    let onOpenReviewInbox: () -> Void
+    var onBeforeExpand: () -> Void = {}
+
+    @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static var earSpring: Animation {
+        .interpolatingSpring(mass: 0.75, stiffness: 250, damping: 21)
+    }
+
+    private var animation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : Self.earSpring
+    }
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            if !isExpanded {
+                Button {
+                    SaveHaptics.tap()
+                    onBeforeExpand()
+                    withAnimation(animation) {
+                        isExpanded = true
+                    }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 44, height: 44)
+                            .offset(x: 1)
+                        if pendingReviewCount > 0 {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 5, height: 5)
+                                .offset(x: -7, y: 9)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .background(TopRightConcaveEarShape().fill(EditsPalette.ink))
+                    .shadow(color: .black.opacity(0.14), radius: 8, x: -2, y: 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityLabel(copy("Settings and account", "設定與帳號"))
+                .accessibilityIdentifier("demo.tab.passport")
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .opacity.combined(with: .scale(scale: 0.86, anchor: .topTrailing))
+                )
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text("SAVVY")
+                            .font(.system(size: 10, weight: .black, design: .rounded))
+                            .tracking(1.8)
+                            .foregroundStyle(Color.white.opacity(0.58))
+                        Spacer(minLength: 4)
+                        Button {
+                            SaveHaptics.tap()
+                            withAnimation(animation) {
+                                isExpanded = false
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.14), in: Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(copy("Close settings", "關閉設定"))
+                        .accessibilityIdentifier("live.settingsEar.close")
+                    }
+                    .padding(.leading, 16)
+                    .padding(.trailing, 4)
+                    .padding(.top, 4)
+
+                    earRow(
+                        icon: "person.crop.circle",
+                        title: copy("Profile & Share", "個人檔案與分享"),
+                        id: "live.settingsEar.profile"
+                    ) {
+                        collapseAndRun(onOpenAccount)
+                    }
+
+                    earRow(
+                        icon: "sparkles",
+                        title: "Savvy Pro",
+                        pill: "500+",
+                        id: "live.settingsEar.pro"
+                    ) {
+                        collapseAndRun(onOpenPaywall)
+                    }
+
+                    earRow(
+                        icon: "airplane",
+                        title: copy("Offline Travel Vault", "離線旅遊包"),
+                        id: "live.settingsEar.vault"
+                    ) {
+                        collapseAndRun(onOpenAccount)
+                    }
+
+                    if pendingReviewCount > 0 {
+                        earRow(
+                            icon: "tray.full",
+                            title: copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"),
+                            pill: "\(pendingReviewCount)",
+                            id: "live.settingsEar.review"
+                        ) {
+                            collapseAndRun(onOpenReviewInbox)
+                        }
+                    }
+
+                    earRow(
+                        icon: "globe",
+                        title: language.language == .traditionalChinese
+                            ? "語言：繁體中文"
+                            : "Language: English",
+                        id: "live.settingsEar.language"
+                    ) {
+                        SaveHaptics.tap()
+                        language.language = language.language == .traditionalChinese
+                            ? .english
+                            : .traditionalChinese
+                    }
+
+                    Divider()
+                        .overlay(Color.white.opacity(0.14))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+
+                    earRow(
+                        icon: "rectangle.portrait.and.arrow.right",
+                        title: copy("Account & Sign Out", "帳號與登出"),
+                        id: "live.settingsEar.account"
+                    ) {
+                        collapseAndRun(onOpenAccount)
+                    }
+                }
+                .padding(.bottom, 12)
+                .frame(width: 236, alignment: .leading)
+                .background(TopRightExpandedEarShape().fill(EditsPalette.ink))
+                .shadow(color: .black.opacity(0.24), radius: 18, x: -4, y: 8)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("live.settingsEar.menu")
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .opacity.combined(with: .scale(scale: 0.78, anchor: .topTrailing))
+                )
+            }
+        }
+        .animation(animation, value: isExpanded)
+    }
+
+    private func collapseAndRun(_ action: @escaping () -> Void) {
+        SaveHaptics.tap()
+        withAnimation(animation) {
+            isExpanded = false
+        }
+        action()
+    }
+
+    private func earRow(
+        icon: String,
+        title: String,
+        pill: String? = nil,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.90))
+                    .frame(width: 22, alignment: .center)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.86)
+                Spacer(minLength: 4)
+                if let pill {
+                    Text(pill)
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.white, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// Unified bottom-navbar Expandable Liquid Glass control (`rit3zh/expandable-bottom-tabs` pattern)
+/// rendered on the actual bottom `dock` row (`height: 52pt`) across all main tabs.
+@MainActor
+struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: View {
     @Binding var mode: LiveDockExpandMode
     let collapsedTabIcon: String
     let primaryIcon: String
+    var primaryBadgeSymbol: String? = nil
     let primaryLabel: String
     let primaryExpandedTitle: String
     var primaryExpandedSubtitle: String? = nil
@@ -1798,12 +2125,108 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
     let secondaryID: String
     let secondaryExpandedID: String
     var dockID: String = "live.dock.expandable"
+    var hidesSecondaryWhenPrimaryExpanded: Bool = false
+    var usesLightPrimaryExpandedSurface: Bool = false
     var onBeforeToggle: () -> Void = {}
     @ViewBuilder let collapsedTabs: () -> CollapsedTabs
+    let customPrimaryExpanded: ((CGFloat) -> PrimaryExpanded)?
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var dockMorphNS
+
+    init(
+        mode: Binding<LiveDockExpandMode>,
+        collapsedTabIcon: String,
+        primaryIcon: String,
+        primaryBadgeSymbol: String? = nil,
+        primaryLabel: String,
+        primaryExpandedTitle: String,
+        primaryExpandedSubtitle: String? = nil,
+        primaryHasIndicator: Bool = false,
+        primaryID: String,
+        primaryExpandedID: String,
+        secondaryIcon: String,
+        secondaryLabel: String,
+        secondaryExpandedTitle: String,
+        secondaryHasIndicator: Bool = false,
+        secondaryID: String,
+        secondaryExpandedID: String,
+        dockID: String = "live.dock.expandable",
+        hidesSecondaryWhenPrimaryExpanded: Bool = false,
+        usesLightPrimaryExpandedSurface: Bool = false,
+        onBeforeToggle: @escaping () -> Void = {},
+        @ViewBuilder collapsedTabs: @escaping () -> CollapsedTabs,
+        @ViewBuilder primaryExpandedContent: @escaping (CGFloat) -> PrimaryExpanded
+    ) {
+        self._mode = mode
+        self.collapsedTabIcon = collapsedTabIcon
+        self.primaryIcon = primaryIcon
+        self.primaryBadgeSymbol = primaryBadgeSymbol
+        self.primaryLabel = primaryLabel
+        self.primaryExpandedTitle = primaryExpandedTitle
+        self.primaryExpandedSubtitle = primaryExpandedSubtitle
+        self.primaryHasIndicator = primaryHasIndicator
+        self.primaryID = primaryID
+        self.primaryExpandedID = primaryExpandedID
+        self.secondaryIcon = secondaryIcon
+        self.secondaryLabel = secondaryLabel
+        self.secondaryExpandedTitle = secondaryExpandedTitle
+        self.secondaryHasIndicator = secondaryHasIndicator
+        self.secondaryID = secondaryID
+        self.secondaryExpandedID = secondaryExpandedID
+        self.dockID = dockID
+        self.hidesSecondaryWhenPrimaryExpanded = hidesSecondaryWhenPrimaryExpanded
+        self.usesLightPrimaryExpandedSurface = usesLightPrimaryExpandedSurface
+        self.onBeforeToggle = onBeforeToggle
+        self.collapsedTabs = collapsedTabs
+        self.customPrimaryExpanded = primaryExpandedContent
+    }
+
+    init(
+        mode: Binding<LiveDockExpandMode>,
+        collapsedTabIcon: String,
+        primaryIcon: String,
+        primaryBadgeSymbol: String? = nil,
+        primaryLabel: String,
+        primaryExpandedTitle: String,
+        primaryExpandedSubtitle: String? = nil,
+        primaryHasIndicator: Bool = false,
+        primaryID: String,
+        primaryExpandedID: String,
+        secondaryIcon: String,
+        secondaryLabel: String,
+        secondaryExpandedTitle: String,
+        secondaryHasIndicator: Bool = false,
+        secondaryID: String,
+        secondaryExpandedID: String,
+        dockID: String = "live.dock.expandable",
+        onBeforeToggle: @escaping () -> Void = {},
+        @ViewBuilder collapsedTabs: @escaping () -> CollapsedTabs
+    ) where PrimaryExpanded == EmptyView {
+        self._mode = mode
+        self.collapsedTabIcon = collapsedTabIcon
+        self.primaryIcon = primaryIcon
+        self.primaryBadgeSymbol = primaryBadgeSymbol
+        self.primaryLabel = primaryLabel
+        self.primaryExpandedTitle = primaryExpandedTitle
+        self.primaryExpandedSubtitle = primaryExpandedSubtitle
+        self.primaryHasIndicator = primaryHasIndicator
+        self.primaryID = primaryID
+        self.primaryExpandedID = primaryExpandedID
+        self.secondaryIcon = secondaryIcon
+        self.secondaryLabel = secondaryLabel
+        self.secondaryExpandedTitle = secondaryExpandedTitle
+        self.secondaryHasIndicator = secondaryHasIndicator
+        self.secondaryID = secondaryID
+        self.secondaryExpandedID = secondaryExpandedID
+        self.dockID = dockID
+        self.hidesSecondaryWhenPrimaryExpanded = false
+        self.usesLightPrimaryExpandedSurface = false
+        self.onBeforeToggle = onBeforeToggle
+        self.collapsedTabs = collapsedTabs
+        self.customPrimaryExpanded = nil
+    }
 
     private var glassAnimation: Animation {
         reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring
@@ -1834,20 +2257,22 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
             let totalWidth = max(240, geo.size.width)
             let circleWidth: CGFloat = 52
             let gap: CGFloat = 6
-            let wideWidth = max(120, totalWidth - circleWidth * 2 - gap * 2)
+            let standardWideWidth = max(120, totalWidth - circleWidth * 2 - gap * 2)
+            let fullWideWidth = max(160, totalWidth - circleWidth - gap)
             let isExpanded = mode != .collapsed
             let isPrimary = mode == .primary
             let isSecondary = mode == .secondary
+            let hideSecondaryNow = isPrimary && hidesSecondaryWhenPrimaryExpanded
 
-            let leftWidth = isExpanded ? circleWidth : wideWidth
-            let primaryWidth = isPrimary ? wideWidth : circleWidth
-            let secondaryWidth = isSecondary ? wideWidth : circleWidth
+            let leftWidth = isExpanded ? circleWidth : standardWideWidth
+            let primaryWidth = isPrimary ? (hideSecondaryNow ? fullWideWidth : standardWideWidth) : circleWidth
+            let secondaryWidth = hideSecondaryNow ? 0 : (isSecondary ? standardWideWidth : circleWidth)
 
-            HStack(spacing: gap) {
-                // Segment 0: Persistent 4-tab strip <-> collapsed active-tab circle (zero if/else remount)
+            HStack(spacing: 0) {
+                // Segment 0: Persistent tab strip <-> collapsed active-tab circle (zero if/else remount)
                 ZStack(alignment: .leading) {
                     collapsedTabs()
-                        .frame(width: wideWidth, height: 52)
+                        .frame(width: standardWideWidth, height: 52)
                         .modifier(DockMorphBlur(isVisible: !isExpanded, reduceMotion: reduceMotion))
 
                     Button {
@@ -1873,12 +2298,22 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                 .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
                 .modifier(DockMorphID(id: "dock.tabs", namespace: dockMorphNS))
 
-                // Segment 1: Persistent primary circle <-> expanded primary pill
+                Spacer().frame(width: gap)
+
+                // Segment 1: Persistent primary circle <-> expanded primary pill / interactive search bar
                 ZStack {
-                    Capsule()
-                        .fill(EditsPalette.ink)
-                        .opacity(isPrimary ? 1 : 0)
-                        .allowsHitTesting(false)
+                    if !usesLightPrimaryExpandedSurface {
+                        Capsule()
+                            .fill(EditsPalette.ink)
+                            .opacity(isPrimary ? 1 : 0)
+                            .allowsHitTesting(false)
+                    } else {
+                        Capsule()
+                            .fill(Color.white.opacity(0.96))
+                            .overlay(Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1))
+                            .opacity(isPrimary ? 1 : 0)
+                            .allowsHitTesting(false)
+                    }
 
                     Button {
                         SaveHaptics.tap()
@@ -1892,7 +2327,12 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(EditsPalette.ink)
                                 .frame(width: circleWidth, height: 52)
-                            if primaryHasIndicator {
+                            if let primaryBadgeSymbol {
+                                Image(systemName: primaryBadgeSymbol)
+                                    .font(.system(size: 8.5, weight: .black))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .offset(x: -10, y: 11)
+                            } else if primaryHasIndicator {
                                 Circle()
                                     .fill(EditsPalette.ink)
                                     .frame(width: 6, height: 6)
@@ -1907,40 +2347,49 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                     .accessibilityIdentifier(primaryID)
                     .modifier(DockMorphBlur(isVisible: !isPrimary, reduceMotion: reduceMotion))
 
-                    Button {
-                        SaveHaptics.tap()
-                        withAnimation(glassAnimation) {
-                            mode.dismiss()
-                        }
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: primaryIcon)
-                                .font(.system(size: 16, weight: .semibold))
-                            Text(primaryExpandedTitle)
-                                .font(.subheadline.weight(.bold))
-                                .lineLimit(1)
-                            if let subtitle = primaryExpandedSubtitle, !subtitle.isEmpty {
-                                Text(subtitle)
-                                    .font(.caption.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.white.opacity(0.82))
-                                    .lineLimit(1)
+                    Group {
+                        if let customPrimaryExpanded {
+                            customPrimaryExpanded(hideSecondaryNow ? fullWideWidth : standardWideWidth)
+                                .frame(width: hideSecondaryNow ? fullWideWidth : standardWideWidth, height: 52)
+                        } else {
+                            Button {
+                                SaveHaptics.tap()
+                                withAnimation(glassAnimation) {
+                                    mode.dismiss()
+                                }
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: primaryIcon)
+                                        .font(.system(size: 16, weight: .semibold))
+                                    Text(primaryExpandedTitle)
+                                        .font(.subheadline.weight(.bold))
+                                        .lineLimit(1)
+                                    if let subtitle = primaryExpandedSubtitle, !subtitle.isEmpty {
+                                        Text(subtitle)
+                                            .font(.caption.weight(.semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Color.white.opacity(0.82))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 14)
+                                .frame(width: standardWideWidth, height: 52)
+                                .contentShape(Capsule())
                             }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback(prominent: true)
+                            .accessibilityIdentifier(primaryExpandedID)
                         }
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 14)
-                        .frame(width: wideWidth, height: 52)
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .savvyPressFeedback(prominent: true)
-                    .accessibilityIdentifier(primaryExpandedID)
                     .modifier(DockMorphBlur(isVisible: isPrimary, reduceMotion: reduceMotion))
                 }
                 .frame(width: primaryWidth, height: 52)
                 .clipShape(Capsule())
                 .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
                 .modifier(DockMorphID(id: "dock.primary", namespace: dockMorphNS))
+
+                Spacer().frame(width: hideSecondaryNow ? 0 : gap)
 
                 // Segment 2: Persistent secondary circle <-> expanded secondary pill
                 ZStack {
@@ -1974,7 +2423,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                     .savvyPressFeedback()
                     .accessibilityLabel(secondaryLabel)
                     .accessibilityIdentifier(secondaryID)
-                    .modifier(DockMorphBlur(isVisible: !isSecondary, reduceMotion: reduceMotion))
+                    .modifier(DockMorphBlur(isVisible: !isSecondary && !hideSecondaryNow, reduceMotion: reduceMotion))
 
                     Button {
                         SaveHaptics.tap()
@@ -1991,7 +2440,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                         }
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 14)
-                        .frame(width: wideWidth, height: 52)
+                        .frame(width: standardWideWidth, height: 52)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -2000,6 +2449,9 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                     .modifier(DockMorphBlur(isVisible: isSecondary, reduceMotion: reduceMotion))
                 }
                 .frame(width: secondaryWidth, height: 52)
+                .opacity(hideSecondaryNow ? 0 : 1)
+                .allowsHitTesting(!hideSecondaryNow)
+                .accessibilityHidden(hideSecondaryNow)
                 .clipShape(Capsule())
                 .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
                 .modifier(DockMorphID(id: "dock.secondary", namespace: dockMorphNS))

@@ -1858,11 +1858,11 @@ final class HistoricalBugPropertyTests: XCTestCase {
     // MARK: - Build 222 Mosey Expandable Liquid Glass, Memory Search & Tab Order Suite
 
     func testMoseyMemorySearchExpandableGlassModesAndTabSwipeOrder() {
-        // 1. LivePlanningMapRoot tabIndex matches real bottom 4-tab order: [.mosey: 0, .saved: 1, .map: 2, .trips: 3]
-        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .mosey), 0)
-        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .saved), 1)
-        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .map), 2)
-        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .trips), 3)
+        // 1. LivePlanningMapRoot tabIndex matches V2 golden 3-tab order: [.saved: 0, .map: 1, .trips/.mosey: 2]
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .saved), 0)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .map), 1)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .trips), 2)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .mosey), 2)
 
         // 2. LiveMoseyGlassBarMode state transitions
         var mode: LiveMoseyGlassBarMode = .collapsed
@@ -2812,6 +2812,442 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let img36 = renderHostedSnapshot(composite36, size: CGSize(width: 1259, height: 884))
         let png36 = try XCTUnwrap(img36.pngData())
         try png36.write(to: outDir.appendingPathComponent("36-map-trips-expandable-and-search.png"))
+    }
+
+    // MARK: - Build 226: V2 Minimal Canvas (Clean Top + 3 Tabs + Settings Ear + Unified Search & Savvy AI)
+
+    func testBuild226UnifiedSearchEngineThreeTabOrderAndMutualExclusion() {
+        // 1. Golden 3 main tabs & .mosey routing compatibility
+        XCTAssertEqual(LivePlanningMapRoot.bottomTabOrder, [.saved, .map, .trips])
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .saved), 0)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .map), 1)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .trips), 2)
+        XCTAssertEqual(LivePlanningMapRoot.tabIndex(for: .mosey), 2)
+
+        // 2. 0ms Local Unified Search across Saved, Memory (sanitized notes), and Trips
+        let now = Date()
+        let taipeiCafe = makePlace(
+            id: UUID(uuidString: "00000000-0000-4000-8000-900000000001")!,
+            name: "Simple Kaffa 興波咖啡",
+            address: "100臺北市中正區忠孝東路二段27號",
+            latitude: 25.0439, longitude: 121.5296,
+            category: .cafe, status: .visited,
+            note: "手沖冠軍超好喝\nSource URL: https://instagram.com/p/private-url-token-999",
+            createdAt: now.addingTimeInterval(-7200)
+        )
+        let taipeiRamen = makePlace(
+            id: UUID(uuidString: "00000000-0000-4000-8000-900000000002")!,
+            name: "醇一拉麵 總店",
+            address: "106台北市大安區延吉街131巷18號",
+            latitude: 25.0419, longitude: 121.5553,
+            category: .food, status: .wantToGo,
+            note: "想吃雞白湯",
+            createdAt: now.addingTimeInterval(-3600)
+        )
+        let shanghaiSpot = makePlace(
+            id: UUID(uuidString: "00000000-0000-4000-8000-900000000003")!,
+            name: "武康大樓 Wukang Mansion",
+            address: "上海市徐匯區淮海中路1850號",
+            latitude: 31.2054, longitude: 121.4366,
+            category: .attraction, status: .visited,
+            note: "必拍老建築",
+            createdAt: now
+        )
+        let places = [taipeiCafe, taipeiRamen, shanghaiSpot]
+
+        // Empty query produces empty results + city-aware quick prompts
+        let emptyResult = LiveUnifiedSearchEngine.search(query: "  ", in: places, language: .traditionalChinese)
+        XCTAssertFalse(emptyResult.hasAnyLocalMatch)
+        let prompts = LiveUnifiedSearchEngine.quickPrompts(for: places, language: .traditionalChinese)
+        XCTAssertEqual(prompts.count, 4)
+        XCTAssertTrue(prompts.contains("上海靜安寺推薦"))
+
+        // Typing "台北" instantly matches Saved (2), Memory (1 visited), and City Trips (1 Taipei)
+        let taipeiResult = LiveUnifiedSearchEngine.search(query: "台北", in: places, language: .traditionalChinese)
+        XCTAssertTrue(taipeiResult.hasAnyLocalMatch)
+        XCTAssertEqual(taipeiResult.savedMatches.count, 2)
+        XCTAssertEqual(taipeiResult.memoryMatches.map(\.id), [taipeiCafe.id])
+        XCTAssertEqual(taipeiResult.cityMatches.map(\.city), [.taipei])
+
+        // Clean personal note matches Memory & Saved
+        let noteResult = LiveUnifiedSearchEngine.search(query: "手沖冠軍", in: places, language: .traditionalChinese)
+        XCTAssertEqual(noteResult.memoryMatches.map(\.id), [taipeiCafe.id])
+
+        // Raw Source URL capture metadata NEVER triggers a match or leaks into AI prompt payload
+        let rawMetaResult = LiveUnifiedSearchEngine.search(query: "private-url-token-999", in: places, language: .traditionalChinese)
+        XCTAssertFalse(rawMetaResult.hasAnyLocalMatch)
+        let aiRequest = LiveUnifiedSearchEngine.buildAssistantRequest(query: "台北咖啡廳", places: places, language: .traditionalChinese)
+        XCTAssertEqual(aiRequest.locale, "zh-Hant")
+        XCTAssertEqual(aiRequest.supportsGroundingSources, true)
+        XCTAssertFalse(aiRequest.places.contains { ($0.note ?? "").contains("private-url-token-999") })
+
+        // 3. Verify Settings Ear & Bottom Dock mutual exclusion state semantics
+        var earExpanded = false
+        var dockMode: LiveDockExpandMode = .primary
+        // Opening Settings Ear dismisses bottom dock
+        earExpanded = true
+        dockMode.dismiss()
+        XCTAssertTrue(earExpanded)
+        XCTAssertEqual(dockMode, .collapsed)
+        // Opening Bottom Dock dismisses Settings Ear
+        earExpanded = false
+        dockMode.toggle(.secondary)
+        XCTAssertFalse(earExpanded)
+        XCTAssertEqual(dockMode, .secondary)
+    }
+
+    private func makeV2ThreeTabBar(selectedIndex: Int) -> some View {
+        let icons = [
+            ("bookmark", "bookmark.fill"),
+            ("map", "map.fill"),
+            ("suitcase", "suitcase.fill"),
+        ]
+        return HStack(spacing: 4) {
+            ForEach(0..<icons.count, id: \.self) { idx in
+                let active = idx == selectedIndex
+                ZStack {
+                    if active {
+                        Capsule().fill(EditsPalette.activePill)
+                    }
+                    Image(systemName: active ? icons[idx].1 : icons[idx].0)
+                        .font(.system(size: 19, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? EditsPalette.ink : EditsPalette.ink.opacity(0.76))
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 42)
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
+    }
+
+    private func makeV2StatusBar() -> some View {
+        HStack {
+            Text("9:41")
+                .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
+            Spacer()
+            HStack(spacing: 5) {
+                Image(systemName: "cellularbars")
+                Image(systemName: "wifi")
+                Image(systemName: "battery.100")
+            }
+            .font(.system(size: 13, weight: .semibold))
+        }
+        .foregroundStyle(EditsPalette.ink)
+        .padding(.horizontal, 24)
+        .frame(height: 44)
+    }
+
+    private func makeV2SavedCanvasFrame(
+        places: [Place],
+        earExpanded: Bool
+    ) -> some View {
+        VStack(spacing: 0) {
+            makeV2StatusBar()
+                .background(Color.white)
+
+            ZStack(alignment: .topTrailing) {
+                LivePlanningLibraryView(
+                    places: places,
+                    isLoading: false,
+                    onOpen: { _ in },
+                    onCapture: {},
+                    sharedQuery: .constant(""),
+                    isActive: true,
+                    isSearchBarVisible: false,
+                    category: nil,
+                    city: .all,
+                    status: nil,
+                    onSelectCategory: { _ in },
+                    onSelectStatus: { _ in }
+                )
+                .padding(.top, 6)
+                .blur(radius: earExpanded ? 3.0 : 0)
+
+                if earExpanded {
+                    Color.black.opacity(0.10)
+                }
+
+                LiveTopRightSettingsEar(
+                    isExpanded: .constant(earExpanded),
+                    pendingReviewCount: 3,
+                    onOpenAccount: {},
+                    onOpenPaywall: {},
+                    onOpenReviewInbox: {}
+                )
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            LiveExpandableBottomDock(
+                mode: .constant(.collapsed),
+                collapsedTabIcon: "bookmark.fill",
+                primaryIcon: "magnifyingglass",
+                primaryBadgeSymbol: "sparkle",
+                primaryLabel: "搜尋與 Savvy AI",
+                primaryExpandedTitle: "搜尋與 Savvy AI",
+                primaryID: "live.ai.open",
+                primaryExpandedID: "live.searchAI.bar",
+                secondaryIcon: "slider.horizontal.3",
+                secondaryLabel: "收藏工具",
+                secondaryExpandedTitle: "收藏工具",
+                secondaryHasIndicator: true,
+                secondaryID: "live.library.add",
+                secondaryExpandedID: "live.saved.dock.tools.expanded",
+                dockID: "live.saved.dock"
+            ) {
+                self.makeV2ThreeTabBar(selectedIndex: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+            .background(Color.white)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    private func makeV2UnifiedJourneyFrame(places: [Place]) -> some View {
+        VStack(spacing: 0) {
+            makeV2StatusBar()
+                .background(Color.white)
+
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 8) {
+                    // Compact centered submode pill switcher tucked cleanly below top Safe Area
+                    HStack(spacing: 2) {
+                        Text("散步足跡")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
+                            .background(EditsPalette.ink, in: Capsule())
+                        Text("城市行程")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
+                    }
+                    .padding(3)
+                    .background(EditsPalette.card, in: Capsule())
+                    .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                    .padding(.top, 6)
+
+                    SavvyMoseyHomeView(
+                        places: places,
+                        isActive: true,
+                        onOpen: { _ in },
+                        onCapture: {},
+                        ownerSubject: "build226-v2-proof"
+                    )
+                    .padding(.horizontal, 16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+                LiveTopRightSettingsEar(
+                    isExpanded: .constant(false),
+                    pendingReviewCount: 0,
+                    onOpenAccount: {},
+                    onOpenPaywall: {},
+                    onOpenReviewInbox: {}
+                )
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            LiveExpandableBottomDock(
+                mode: .constant(.collapsed),
+                collapsedTabIcon: "suitcase.fill",
+                primaryIcon: "magnifyingglass",
+                primaryBadgeSymbol: "sparkle",
+                primaryLabel: "搜尋與 Savvy AI",
+                primaryExpandedTitle: "搜尋與 Savvy AI",
+                primaryID: "live.ai.open",
+                primaryExpandedID: "live.searchAI.bar",
+                secondaryIcon: "sparkles",
+                secondaryLabel: "旅程工具",
+                secondaryExpandedTitle: "旅程工具",
+                secondaryHasIndicator: false,
+                secondaryID: "live.trips.dock.ai",
+                secondaryExpandedID: "live.trips.dock.ai.expanded",
+                dockID: "live.trips.dock"
+            ) {
+                self.makeV2ThreeTabBar(selectedIndex: 2)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+            .background(Color.white)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    private func makeV2SearchAIFrame(
+        places: [Place],
+        query: String,
+        aiState: LiveUnifiedSearchAIState
+    ) -> some View {
+        VStack(spacing: 0) {
+            makeV2StatusBar()
+                .background(Color.white)
+
+            ZStack(alignment: .bottom) {
+                LivePlanningLibraryView(
+                    places: places,
+                    isLoading: false,
+                    onOpen: { _ in },
+                    onCapture: {},
+                    sharedQuery: .constant(""),
+                    isActive: true,
+                    isSearchBarVisible: false,
+                    category: nil,
+                    city: .all,
+                    status: nil,
+                    onSelectCategory: { _ in },
+                    onSelectStatus: { _ in }
+                )
+                .padding(.top, 6)
+                .blur(radius: 3.0)
+
+                Color.black.opacity(0.10)
+
+                LiveUnifiedSearchAIUpwardSheet(
+                    query: query,
+                    places: places,
+                    aiState: aiState,
+                    onSelectPrompt: { _ in },
+                    onAskSavvy: { _ in },
+                    onStopAI: {},
+                    onResetToSearch: {},
+                    onOpenPlace: { _ in },
+                    onOpenCityPlanner: { _ in },
+                    onCaptureURL: { _ in }
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            LiveExpandableBottomDock(
+                mode: .constant(.primary),
+                collapsedTabIcon: "bookmark.fill",
+                primaryIcon: "magnifyingglass",
+                primaryBadgeSymbol: "sparkle",
+                primaryLabel: "搜尋與 Savvy AI",
+                primaryExpandedTitle: "搜尋與 Savvy AI",
+                primaryID: "live.ai.open",
+                primaryExpandedID: "live.searchAI.bar",
+                secondaryIcon: "slider.horizontal.3",
+                secondaryLabel: "收藏工具",
+                secondaryExpandedTitle: "收藏工具",
+                secondaryHasIndicator: false,
+                secondaryID: "live.library.add",
+                secondaryExpandedID: "live.saved.dock.tools.expanded",
+                dockID: "live.saved.dock",
+                hidesSecondaryWhenPrimaryExpanded: true,
+                usesLightPrimaryExpandedSurface: true,
+                collapsedTabs: {
+                    self.makeV2ThreeTabBar(selectedIndex: 0)
+                },
+                primaryExpandedContent: { _ in
+                    LiveUnifiedBottomSearchBar(
+                        query: .constant(query),
+                        aiState: aiState,
+                        onClear: {},
+                        onAskSavvy: {},
+                        onStopAI: {}
+                    )
+                }
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+            .background(Color.white)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    func testCaptureBuild226V2MinimalCanvasVisualProofs() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD226_V2_SCREENSHOTS"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let now = Date()
+        let p1 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000001")!,
+                           name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                           latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                           note: "手沖冠軍豆超香", createdAt: now.addingTimeInterval(-6 * 86_400))
+        let p2 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000002")!,
+                           name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                           latitude: 25.0419, longitude: 121.5553, category: .food, status: .wantToGo,
+                           note: "想吃雞白湯拉麵", createdAt: now.addingTimeInterval(-4 * 86_400))
+        let p3 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000003")!,
+                           name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                           latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .visited,
+                           note: "北歐淺焙拿鐵", createdAt: now.addingTimeInterval(-3 * 86_400))
+        let p4 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000004")!,
+                           name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                           latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited,
+                           note: "小籠包配酸辣湯", createdAt: now.addingTimeInterval(-2 * 86_400))
+        let p5 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000005")!,
+                           name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                           latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                           note: "午後散步拍照", createdAt: now.addingTimeInterval(-1 * 86_400))
+        let p6 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000006")!,
+                           name: "人和館 靜安寺店", address: "上海市靜安區愚園路142號",
+                           latitude: 31.2238, longitude: 121.4459, category: .food, status: .wantToGo,
+                           note: "必點蟹粉拌飯", createdAt: now.addingTimeInterval(-3600))
+        let fixturePlaces = [p1, p2, p3, p4, p5, p6]
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        // Screenshot 38: Clean Empty Top-Left + Safe-Area Right Black Ear (Collapsed / Expanded) + Unified 3-Tab Journey
+        let composite38 = HStack(alignment: .top, spacing: 20) {
+            makeV2SavedCanvasFrame(places: fixturePlaces, earExpanded: false)
+            makeV2SavedCanvasFrame(places: fixturePlaces, earExpanded: true)
+            makeV2UnifiedJourneyFrame(places: fixturePlaces)
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img38 = renderHostedSnapshot(composite38, size: CGSize(width: 1259, height: 884))
+        let png38 = try XCTUnwrap(img38.pngData())
+        try png38.write(to: outDir.appendingPathComponent("38-v2-clean-top-settings-ear-and-3tabs.png"))
+
+        // Screenshot 39: Camille Duprat Bottom Search + Savvy AI (Quick Prompts | 0ms Instant Search | Woken AI Answer)
+        let answeredState = LiveUnifiedSearchAIState.answered(
+            query: "今晚大安區吃什麼",
+            answer: "從你的台北收藏來看，今晚很適合先去大安區的「醇一拉麵 總店」吃濃郁雞白湯，飯後走路或搭車一站去「Simple Kaffa 興波咖啡」喝杯手沖收尾！",
+            matchedPlaceIDs: [p2.id, p1.id],
+            groundingPlaces: [
+                LiveAssistantGroundingPlace(title: "醇一拉麵 總店 · 延吉街", uri: "https://maps.google.com/?q=25.0419,121.5553"),
+                LiveAssistantGroundingPlace(title: "Simple Kaffa 興波咖啡", uri: "https://maps.google.com/?q=25.0439,121.5296")
+            ],
+            detectedURL: nil
+        )
+        let composite39 = HStack(alignment: .top, spacing: 20) {
+            makeV2SearchAIFrame(places: fixturePlaces, query: "", aiState: .idle)
+            makeV2SearchAIFrame(places: fixturePlaces, query: "台北", aiState: .idle)
+            makeV2SearchAIFrame(places: fixturePlaces, query: "今晚大安區吃什麼", aiState: answeredState)
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img39 = renderHostedSnapshot(composite39, size: CGSize(width: 1259, height: 884))
+        let png39 = try XCTUnwrap(img39.pngData())
+        try png39.write(to: outDir.appendingPathComponent("39-v2-bottom-search-and-savvy-ai.png"))
     }
 }
 #endif
