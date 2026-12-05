@@ -383,7 +383,7 @@ struct SaveReferralProfile: Codable, Hashable {
     var featuredPlaces: [Place]
 
     var referralURL: URL? {
-        URL(string: "https://sav-e-app.vercel.app/u/\(handle)?ref=\(referralCode)")
+        URL(string: "https://savvy.jeezlabs.io/u/\(handle)?ref=\(referralCode)")
     }
 
     static func preview(handle: String?, code: String?, lens: SaveSocialLens = .friends) -> SaveReferralProfile {
@@ -491,7 +491,7 @@ enum SaveReferralLink {
 
     static func isReferralLink(_ url: URL) -> Bool {
         if SAVEProductionConfig.supportsCustomURLScheme(url), url.host == "referral" { return true }
-        guard url.scheme == "https", ["sav-e-app.vercel.app"].contains(url.host ?? "") else { return false }
+        guard url.scheme == "https", SAVEProductionConfig.isAcceptedWebShareHost(url.host) else { return false }
         return url.path.hasPrefix("/r/") || url.path.hasPrefix("/u/")
     }
 }

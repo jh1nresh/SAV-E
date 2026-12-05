@@ -577,7 +577,7 @@ struct ClipContentView: View {
         activeSaveRequestID = saveID
         isSaving = true
         defer { if activeSaveRequestID == saveID { isSaving = false } }
-        let url = lastIncomingURL ?? URL(string: "https://sav-e-app.vercel.app/list")!
+        let url = lastIncomingURL ?? URL(string: "https://savvy.jeezlabs.io/list")!
         let shareCode = lastIncomingURL.flatMap(SharedListPayload.shareCode(from:))
         let outcome = await ClipSaveService.saveList(
             drafts: drafts,
@@ -629,7 +629,7 @@ struct ClipContentView: View {
         if let code = draft.friendShareCode {
             // Invalid receipt identities fail closed as a malformed /p route.
             return ClipSaveService.shortCodeHandoffURL(code: code, incomingURL: lastIncomingURL)
-                ?? URL(string: "https://sav-e-app.vercel.app/p")!
+                ?? URL(string: "https://savvy.jeezlabs.io/p")!
         }
         // Actual embedded/list-item shares still strip sender note/rating.
         if let encoded = SharedPlaceData(
@@ -653,7 +653,7 @@ struct ClipContentView: View {
         ).strippingSenderMemory().toURL() {
             return encoded
         }
-        return URL(string: "https://sav-e-app.vercel.app/p")!
+        return URL(string: "https://savvy.jeezlabs.io/p")!
     }
 
     private func openLeftover() {
@@ -879,7 +879,7 @@ struct ClipContentView: View {
             return true
         }
         guard url.scheme == "https",
-              ["sav-e-app.vercel.app"].contains(url.host ?? "") else {
+              SAVEProductionConfig.isAcceptedWebShareHost(url.host) else {
             return false
         }
         return url.path.split(separator: "/").first.map(String.init) == "p"
@@ -890,7 +890,7 @@ struct ClipContentView: View {
             return true
         }
         guard url.scheme == "https",
-              ["sav-e-app.vercel.app"].contains(url.host ?? "") else {
+              SAVEProductionConfig.isAcceptedWebShareHost(url.host) else {
             return false
         }
 
@@ -1038,10 +1038,10 @@ extension ClipContentView {
         case "expired":
             failure = .expired
         case "offline":
-            lastIncomingURL = URL(string: "https://sav-e-app.vercel.app/p/AbC123_x")
+            lastIncomingURL = URL(string: "https://savvy.jeezlabs.io/p/AbC123_x")
             failure = .offline
         case "server":
-            lastIncomingURL = URL(string: "https://sav-e-app.vercel.app/p/AbC123_x")
+            lastIncomingURL = URL(string: "https://savvy.jeezlabs.io/p/AbC123_x")
             failure = .server
         case "malformed":
             failure = .malformed

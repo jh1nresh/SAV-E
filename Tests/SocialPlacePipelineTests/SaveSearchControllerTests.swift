@@ -5594,9 +5594,9 @@ final class SaveSearchControllerTests: XCTestCase {
         XCTAssertTrue(shareText.contains("Kato"))
         XCTAssertTrue(shareText.contains("777 S Alameda St, Los Angeles, CA"))
         XCTAssertTrue(shareText.contains("Source: https://www.instagram.com/reel/kato/"))
-        XCTAssertTrue(shareText.contains("Open in Savvy: https://sav-e-app.vercel.app/p/"))
+        XCTAssertTrue(shareText.contains("Open in Savvy: https://savvy.jeezlabs.io/p/"))
         XCTAssertFalse(shareText.contains("Map fallback: https://maps.apple.com"))
-        XCTAssertEqual(savedPlace.saveShareURL?.host, "sav-e-app.vercel.app")
+        XCTAssertEqual(savedPlace.saveShareURL?.host, "savvy.jeezlabs.io")
         XCTAssertTrue(savedPlace.saveShareURL?.path.hasPrefix("/p/") == true)
     }
 
@@ -5657,9 +5657,9 @@ final class SaveSearchControllerTests: XCTestCase {
         XCTAssertFalse(shareText.contains("google.com"))
         XCTAssertFalse(shareText.contains("token=private"))
         XCTAssertFalse(candidate.saveShareURL?.absoluteString.contains("token=private") == true)
-        XCTAssertTrue(shareText.contains("Open in Savvy: https://sav-e-app.vercel.app/p/"))
+        XCTAssertTrue(shareText.contains("Open in Savvy: https://savvy.jeezlabs.io/p/"))
         XCTAssertFalse(shareText.contains("Map fallback: https://maps.apple.com"))
-        XCTAssertEqual(candidate.saveShareURL?.host, "sav-e-app.vercel.app")
+        XCTAssertEqual(candidate.saveShareURL?.host, "savvy.jeezlabs.io")
         XCTAssertTrue(candidate.saveShareURL?.path.hasPrefix("/p/") == true)
     }
 

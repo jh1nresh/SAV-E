@@ -3462,7 +3462,7 @@ final class MapViewModel: ObservableObject {
         persistCollaborativeLists()
     }
 
-    private static let listShareFallbackURL = URL(string: "https://sav-e-app.vercel.app/list")!
+    private static let listShareFallbackURL = URL(string: "https://savvy.jeezlabs.io/list")!
 
     func selectSocialLens(_ lens: SaveSocialLens) {
         socialLens = lens
