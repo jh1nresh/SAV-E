@@ -2097,6 +2097,93 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testUnifiedProfileSheetStructureShareAndOfflineVaultHonesty() throws {
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let profileSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Views/Profile/ProfileView.swift"),
+            encoding: .utf8
+        )
+
+        // Edits Monochrome Light tokens
+        XCTAssertTrue(profileSource.contains("Color(hex: \"F2F2F5\")"))
+        XCTAssertTrue(profileSource.contains("Color(hex: \"111111\")"))
+        XCTAssertTrue(profileSource.contains("Color(hex: \"6E6E73\")"))
+
+        // Card 1: Identity, inline Saved/Visited counts, Edit button, and ShareLink using LiveProfileShareSummary
+        XCTAssertTrue(profileSource.contains("compactIdentityAndShareCard"))
+        XCTAssertTrue(profileSource.contains("LiveProfileShareSummary.text(places: passportPlaces, language: languageSettings.language)"))
+        XCTAssertTrue(profileSource.contains(".accessibilityIdentifier(\"live.passport.shareProfile\")"))
+        XCTAssertTrue(profileSource.contains(".accessibilityIdentifier(\"profile.edit\")"))
+        XCTAssertTrue(profileSource.contains(".accessibilityIdentifier(\"profile.identity.counts\")"))
+
+        // Card 2: Savvy Pro (preserving B7 !passportPlaces.isEmpty gate) + Honest Offline Travel Vault (local-only)
+        XCTAssertTrue(profileSource.contains("compactProAndVaultCard"))
+        XCTAssertTrue(profileSource.contains("免費 \\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點・升級無限收藏"))
+        XCTAssertTrue(profileSource.contains("let loaded = try vault.confirmedPlaces(belongingTo: currentUserID)"))
+        XCTAssertFalse(profileSource.contains("offlineVaultCachedPlaces.isEmpty ? passportPlaces"))
+
+        // Card 3: Preferences & Account (Language, Sign Out, Delete Account) with ZERO nested "帳號設定" button
+        XCTAssertTrue(profileSource.contains("compactPreferencesAndAccountCard"))
+        let compactRange = try XCTUnwrap(profileSource.range(of: "private var compactAccountPage: some View"))
+        let endRange = try XCTUnwrap(profileSource.range(of: "private var offlineVaultCachedPlaces: [Place]"))
+        let compactSlice = String(profileSource[compactRange.lowerBound..<endRange.lowerBound])
+        XCTAssertFalse(compactSlice.contains("帳號設定"), "Unified Profile sheet must not contain a duplicate nested Account settings entry")
+        XCTAssertTrue(compactSlice.contains("profile.language"))
+        XCTAssertTrue(compactSlice.contains("profile.signOut"))
+        XCTAssertTrue(compactSlice.contains("profile.deleteAccount"))
+    }
+
+    func testBuild225UnifiedProfileSheetComponentProof() async throws {
+        let now = Date(timeIntervalSince1970: 1_733_400_000)
+        let spots: [(String, String, String, Double, Double, PlaceCategory, PlaceStatus)] = [
+            ("00000000-0000-4000-8225-000000000101", "興波咖啡 Simple Kaffa", "台北市中正區忠孝東路二段27號", 25.0442, 121.5295, .cafe, .visited),
+            ("00000000-0000-4000-8225-000000000102", "永康牛肉麵", "台北市大安區金山南路二段31巷17號", 25.0327, 121.5284, .food, .visited),
+            ("00000000-0000-4000-8225-000000000103", "富邦美術館", "台北市信義區松高路79號", 25.0389, 121.5681, .attraction, .wantToGo),
+            ("00000000-0000-4000-8225-000000000104", "鼎泰豐 信義店", "台北市大安區信義路二段194號", 25.0334, 121.5300, .food, .visited),
+            ("00000000-0000-4000-8225-000000000105", "安福路咖啡館", "上海市徐匯區安福路193號", 31.2156, 121.4418, .cafe, .visited),
+            ("00000000-0000-4000-8225-000000000106", "靜安餐酒館", "上海市靜安區延平路98號", 31.2279, 121.4426, .bar, .wantToGo)
+        ]
+        let samplePlaces: [Place] = spots.enumerated().map { idx, s in
+            Place(
+                id: UUID(uuidString: s.0)!,
+                name: s.1,
+                address: s.2,
+                latitude: s.3,
+                longitude: s.4,
+                googlePlaceId: nil,
+                category: s.5,
+                status: s.6,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: now.addingTimeInterval(Double(idx) * 60)
+            )
+        }
+        let cachedPlaces = Array(samplePlaces.prefix(5))
+
+        try await recordComponent("unified-profile-sheet", fullBleed: true) {
+            ProfileView(
+                savedPlaces: samplePlaces,
+                opensAccountSettings: true,
+                compactAccountOnly: true,
+                previewOfflineVaultPlaces: cachedPlaces,
+                requestsConnections: .constant(false)
+            )
+        }
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
         fullBleed: Bool = false,
@@ -2159,7 +2246,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             // Yield to UIKit/SwiftUI so TextField and the lazy collection actually mount.
             let settleDelay: UInt64 = ["map-heat-zones", "map-heat-zones-clean", "map-pins-photos-without-tap"].contains(name)
                 ? 2_200_000_000
-                : (["place-detail", "place-detail-social-taxi-note", "place-detail-clean-private-note", "friends-map", "saved-grid-and-tab-order", "onboarding-cutout-v2", "signin-cutout", "paywall-edits-v2", "trips-gemini-ai-planner"].contains(name) ? 800_000_000 : 150_000_000)
+                : (["place-detail", "place-detail-social-taxi-note", "place-detail-clean-private-note", "friends-map", "saved-grid-and-tab-order", "onboarding-cutout-v2", "signin-cutout", "paywall-edits-v2", "trips-gemini-ai-planner", "unified-profile-sheet"].contains(name) ? 800_000_000 : 150_000_000)
             try await Task.sleep(nanoseconds: settleDelay)
             try await beforeCapture?()
             host.view.setNeedsLayout()
