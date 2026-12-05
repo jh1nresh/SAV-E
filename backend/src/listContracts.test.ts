@@ -344,9 +344,9 @@ test("list formatter keeps the response contract and drops private columns", () 
 });
 
 test("share and referral URLs use the vercel host contracts the app parses", () => {
-  assert.equal(listShareURL("AbC123_x"), "https://sav-e-app.vercel.app/list?c=AbC123_x");
+  assert.equal(listShareURL("AbC123_x"), "https://savvy.jeezlabs.io/list?c=AbC123_x");
   assert.equal(listShareURL("AbC123_x", "https://example.com/list/"), "https://example.com/list?c=AbC123_x");
-  assert.equal(referralShareURL("ref123"), "https://sav-e-app.vercel.app/r/ref123");
+  assert.equal(referralShareURL("ref123"), "https://savvy.jeezlabs.io/r/ref123");
 });
 
 test("lists routes are authenticated and enforce membership ACL in SQL", () => {

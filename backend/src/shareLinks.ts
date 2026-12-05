@@ -91,7 +91,7 @@ export function normalizeSharedPlaceLinkCreate(
   };
 }
 
-export function formatSharedPlaceLink(row: JsonObject, shareBaseURL = "https://sav-e-app.vercel.app/p"): JsonObject {
+export function formatSharedPlaceLink(row: JsonObject, shareBaseURL = "https://savvy.jeezlabs.io/p"): JsonObject {
   const sender = verifiedSender(row);
   return {
     code: row.code,
@@ -106,7 +106,7 @@ export function formatSharedPlaceLink(row: JsonObject, shareBaseURL = "https://s
 
 export function formatPublicSharedPlaceLink(
   row: JsonObject,
-  shareBaseURL = "https://sav-e-app.vercel.app/p",
+  shareBaseURL = "https://savvy.jeezlabs.io/p",
 ): JsonObject {
   const formatted = formatSharedPlaceLink(row, shareBaseURL);
   const payload = objectValue(formatted.payload);

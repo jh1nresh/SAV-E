@@ -153,7 +153,7 @@ test("formatSharedPlaceLink keeps the /p route and replaces embedded payload wit
     created_at: "2026-06-04T00:00:00Z",
   });
 
-  assert.equal(formatted.url, "https://sav-e-app.vercel.app/p/AbC123_x");
+  assert.equal(formatted.url, "https://savvy.jeezlabs.io/p/AbC123_x");
   assert.equal((formatted.payload as Record<string, unknown>).name, "Kato");
   assert.equal(formatted.sender, null);
 });
