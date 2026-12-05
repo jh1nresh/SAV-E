@@ -93,6 +93,7 @@ struct SaveApp: App {
     @StateObject private var languageSettings: AppLanguageSettings
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("savvy.appearanceMode") private var appearanceModeRaw = "light"
     @AppStorage("savvy.deferredBrowseActive") private var isDeferredBrowseActive = false
     @AppStorage("savvy.pendingPostOnboardingPaywall") private var pendingPostOnboardingPaywall = false
     @AppStorage("savvy.hasPresentedPostOnboardingPaywall") private var hasPresentedPostOnboardingPaywall = false
@@ -234,6 +235,7 @@ struct SaveApp: App {
         }
         .environment(\.appLanguageSettings, languageSettings)
         .environment(\.locale, languageSettings.locale)
+        .preferredColorScheme(appearanceModeRaw == "dark" ? .dark : .light)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { languageSettings.refreshSystemLanguage() }
         }
@@ -1321,25 +1323,25 @@ struct AuthLoadingView: View {
 
     @ViewBuilder var body: some View {
         GeometryReader { proxy in
-            ScrollView {
-                VStack(spacing: 8) {
-                    SaveInkEntryBrand(usesBrandTint: true)
-                        .padding(.horizontal, 16)
-                    Group {
-                        if showsOpeningAnimation {
-                            SavvyOriginalOpening(startedAt: openingStartedAt)
-                        } else {
-                            ProgressView()
-                                .tint(AuthEditsPalette.ink)
-                                .accessibilityLabel(languageSettings.text(.opening))
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 380)
+            if showsOpeningAnimation {
+                SavvyOneLineOpeningView()
+                    .frame(maxWidth: .infinity, minHeight: max(380, proxy.size.height))
                     .accessibilityIdentifier("opening.loading")
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        SaveInkEntryBrand(usesBrandTint: true)
+                            .padding(.horizontal, 16)
+                        ProgressView()
+                            .tint(AuthEditsPalette.ink)
+                            .accessibilityLabel(languageSettings.text(.opening))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 380)
+                            .accessibilityIdentifier("opening.loading")
+                    }
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
-                .padding(.vertical, 24)
-                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
         }
         .foregroundStyle(AuthEditsPalette.ink)
@@ -1393,6 +1395,178 @@ private struct SaveInkEntryBrand: View {
             .frame(width: 164)
             .accessibilityLabel("Savvy")
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Pure normalized single-stroke perimeter + loop path for `SavvyOneLineOpeningView` (`03-oneline.mp4`).
+nonisolated struct SavvyOneLineInkPath: Shape {
+    func path(in rect: CGRect) -> Path {
+        guard rect.width > 1, rect.height > 1 else { return Path() }
+        let w = rect.width
+        let h = rect.height
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + w * x, y: rect.minY + h * y)
+        }
+        func addLoop(to p: inout Path, center: CGPoint, radius: CGFloat, startAngle: CGFloat) {
+            let r = radius
+            let steps = 14
+            for i in 1...steps {
+                let a = startAngle + CGFloat(i) / CGFloat(steps) * (.pi * 2.0)
+                let next = CGPoint(x: center.x + cos(a) * r, y: center.y + sin(a) * r)
+                p.addLine(to: next)
+            }
+        }
+
+        var p = Path()
+        // 1. Start near bottom-left and bounce playfully across the bottom walk stage
+        p.move(to: pt(0.06, 0.85))
+        p.addCurve(to: pt(0.24, 0.78), control1: pt(0.10, 0.72), control2: pt(0.18, 0.72))
+        p.addCurve(to: pt(0.46, 0.77), control1: pt(0.30, 0.89), control2: pt(0.38, 0.89))
+        p.addCurve(to: pt(0.70, 0.77), control1: pt(0.54, 0.88), control2: pt(0.62, 0.88))
+        p.addCurve(to: pt(0.88, 0.72), control1: pt(0.78, 0.70), control2: pt(0.86, 0.78))
+
+        // 2. Climb up right perimeter with circular doodle loops
+        p.addCurve(to: pt(0.86, 0.61), control1: pt(0.93, 0.67), control2: pt(0.91, 0.62))
+        addLoop(to: &p, center: pt(0.84, 0.59), radius: min(w, h) * 0.068, startAngle: 0.2)
+        p.addCurve(to: pt(0.87, 0.44), control1: pt(0.94, 0.54), control2: pt(0.94, 0.48))
+        addLoop(to: &p, center: pt(0.84, 0.43), radius: min(w, h) * 0.068, startAngle: 0.25)
+
+        // 3. Sweep across top perimeter (coffee -> heart -> compass loops)
+        p.addCurve(to: pt(0.76, 0.24), control1: pt(0.92, 0.33), control2: pt(0.86, 0.24))
+        addLoop(to: &p, center: pt(0.73, 0.24), radius: min(w, h) * 0.068, startAngle: 0.0)
+        p.addCurve(to: pt(0.50, 0.22), control1: pt(0.65, 0.16), control2: pt(0.57, 0.16))
+        addLoop(to: &p, center: pt(0.48, 0.22), radius: min(w, h) * 0.062, startAngle: -0.2)
+        p.addCurve(to: pt(0.22, 0.25), control1: pt(0.39, 0.16), control2: pt(0.30, 0.17))
+        addLoop(to: &p, center: pt(0.20, 0.25), radius: min(w, h) * 0.064, startAngle: -0.4)
+
+        // 4. Drop down left perimeter and curl gracefully straight into dead center
+        p.addCurve(to: pt(0.16, 0.44), control1: pt(0.11, 0.32), control2: pt(0.10, 0.39))
+        addLoop(to: &p, center: pt(0.17, 0.44), radius: min(w, h) * 0.064, startAngle: .pi * 0.85)
+        p.addCurve(to: pt(0.20, 0.56), control1: pt(0.10, 0.51), control2: pt(0.12, 0.58))
+        addLoop(to: &p, center: pt(0.21, 0.55), radius: min(w, h) * 0.058, startAngle: .pi * 0.75)
+
+        // 5. Final flourish leading into centered Savvy wordmark
+        p.addCurve(to: pt(0.49, 0.50), control1: pt(0.30, 0.52), control2: pt(0.39, 0.54))
+        return p
+    }
+}
+
+/// 100% native 120Hz SwiftUI one-line walking-girl loading animation (`03-oneline.mp4`):
+/// Draws a single continuous `#111111` ink line around the safe perimeter, popping our walking girl
+/// (`MemoryWalkerWalk00` & `MemoryWalkerWalk03`) and playful travel/food doodles in with blur-to-sharp
+/// springs along the way, finishing with a left-to-right brush reveal of `SavvyWordmark` in dead center.
+@MainActor
+struct SavvyOneLineOpeningView: View {
+    var debugProgress: CGFloat? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var animatedProgress: CGFloat = 0
+
+    private struct StickerWaypoint: Identifiable {
+        let id: String
+        let x: CGFloat
+        let y: CGFloat
+        let threshold: CGFloat
+        let emoji: String?
+        let walkerAsset: String?
+        let flipped: Bool
+    }
+
+    private static let waypoints: [StickerWaypoint] = [
+        StickerWaypoint(id: "walker-left", x: 0.16, y: 0.77, threshold: 0.07, emoji: nil, walkerAsset: "MemoryWalkerWalk00", flipped: false),
+        StickerWaypoint(id: "noodle", x: 0.48, y: 0.78, threshold: 0.17, emoji: "🍜", walkerAsset: nil, flipped: false),
+        StickerWaypoint(id: "walker-right", x: 0.84, y: 0.76, threshold: 0.27, emoji: nil, walkerAsset: "MemoryWalkerWalk03", flipped: true),
+        StickerWaypoint(id: "pin", x: 0.84, y: 0.59, threshold: 0.37, emoji: "📍", walkerAsset: nil, flipped: false),
+        StickerWaypoint(id: "cake", x: 0.84, y: 0.43, threshold: 0.47, emoji: "🍰", walkerAsset: nil, flipped: false),
+        StickerWaypoint(id: "coffee", x: 0.73, y: 0.24, threshold: 0.56, emoji: "☕️", walkerAsset: nil, flipped: false),
+        StickerWaypoint(id: "heart-top", x: 0.48, y: 0.22, threshold: 0.63, emoji: "❤️", walkerAsset: nil, flipped: false),
+        StickerWaypoint(id: "compass", x: 0.20, y: 0.25, threshold: 0.70, emoji: "🗺️", walkerAsset: nil, flipped: false),
+        StickerWaypoint(id: "matcha", x: 0.17, y: 0.44, threshold: 0.76, emoji: "🍵", walkerAsset: nil, flipped: false)
+    ]
+
+    private var effectiveProgress: CGFloat {
+        if let debugProgress { return min(max(debugProgress, 0), 1) }
+        return reduceMotion ? 1.0 : animatedProgress
+    }
+
+    private var wordmarkRevealFraction: CGFloat {
+        min(1, max(0, (effectiveProgress - 0.72) / 0.28))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let p = effectiveProgress
+            let wordReveal = wordmarkRevealFraction
+
+            ZStack {
+                AuthEditsPalette.canvas.ignoresSafeArea()
+
+                // Continuous single hand-drawn `#111111` ink line
+                SavvyOneLineInkPath()
+                    .trim(from: 0, to: p)
+                    .stroke(
+                        AuthEditsPalette.ink,
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                    )
+
+                // Waypoint stickers popping in with soft blur-to-sharp spring as ink passes
+                ForEach(Self.waypoints) { wp in
+                    let visible = p >= wp.threshold
+                    Group {
+                        if let asset = wp.walkerAsset {
+                            Image(asset)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 58, height: 74)
+                                .scaleEffect(x: wp.flipped ? -1 : 1, y: 1)
+                        } else if let emoji = wp.emoji {
+                            Text(emoji)
+                                .font(.system(size: 22))
+                                .frame(width: 44, height: 44)
+                                .background(Color.white, in: Circle())
+                                .overlay(Circle().stroke(AuthEditsPalette.ink, lineWidth: 1.8))
+                        }
+                    }
+                    .scaleEffect(visible ? 1.0 : 0.84)
+                    .blur(radius: visible || reduceMotion ? 0 : 6)
+                    .opacity(visible ? 1 : 0)
+                    .animation(
+                        reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.74),
+                        value: visible
+                    )
+                    .position(x: w * wp.x, y: h * wp.y)
+                }
+
+                // Centered `SavvyWordmark` left-to-right brush mask reveal (`progress 0.72 -> 1.0`)
+                Image("SavvyWordmark")
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 172)
+                    .mask(alignment: .leading) {
+                        Rectangle()
+                            .frame(width: 172 * max(0.001, wordReveal))
+                    }
+                    .scaleEffect(wordReveal > 0.05 ? (0.94 + 0.06 * wordReveal) : 0.94)
+                    .opacity(wordReveal > 0.01 ? 1 : 0)
+                    .position(x: w * 0.50, y: h * 0.49)
+                    .accessibilityLabel("Savvy")
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .task(id: reduceMotion) {
+            guard debugProgress == nil else { return }
+            if reduceMotion {
+                animatedProgress = 1.0
+                return
+            }
+            animatedProgress = 0
+            withAnimation(.easeInOut(duration: 1.8)) {
+                animatedProgress = 1.0
+            }
+        }
     }
 }
 

@@ -4774,5 +4774,137 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertNotEqual(typingPose, thinkingPose)
         XCTAssertNotEqual(thinkingPose, happyPose)
     }
+
+    // MARK: - Build 234 PR A: One-Line Loading + Paper-Doll Accordion Streak + Concentric Theme Switcher
+
+    func testBuild234OneLinePathPaperDollStreakAndThemeRippleGeometry() throws {
+        // 1. One-Line Walking-Girl Loading Path generates valid non-empty single-stroke path
+        let inkPath = SavvyOneLineInkPath().path(in: CGRect(x: 0, y: 0, width: 393, height: 844))
+        XCTAssertFalse(inkPath.isEmpty)
+
+        // 2. Paper-Doll Streak Calculator & 3D Accordion Fold Math
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let dec5 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 16)))
+        let dec4 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 15)))
+        let dec3 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14)))
+        // Dec 2 intentionally missed!
+        let dec1 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 12)))
+
+        let places: [Place] = [
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-930000000001")!, name: "Simple Kaffa", address: "台北市中正區", latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited, createdAt: dec4),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-930000000002")!, name: "Fika Fika", address: "台北市中山區", latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .visited, createdAt: dec3),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-930000000003")!, name: "醇一拉麵", address: "台北市大安區", latitude: 25.0419, longitude: 121.5553, category: .food, status: .visited, createdAt: dec1)
+        ]
+
+        // Today (Dec 5) not yet checked in, Dec 4 & Dec 3 consecutive -> active 2-day streak, Dec 2 missed!
+        let summary = LiveMoseyStreakCalculator.compute(places: places, visitDates: [:], today: dec5, windowDays: 14, calendar: cal)
+        XCTAssertEqual(summary.currentStreakDays, 2)
+        XCTAssertEqual(summary.days.count, 14)
+        XCTAssertTrue(summary.days.last?.isToday == true)
+        XCTAssertFalse(summary.days.last?.isVisited == true)
+        let dec2Day = try XCTUnwrap(summary.days.first(where: { $0.dayNumber == 2 }))
+        XCTAssertFalse(dec2Day.isVisited)
+
+        // 3D Accordion fold flattens cleanly in center focus zone & alternates +/- away from center
+        XCTAssertEqual(LiveMoseyStreakCalculator.accordionFoldDegrees(distanceFromCenter: 0, index: 0), 0, accuracy: 0.001)
+        XCTAssertEqual(LiveMoseyStreakCalculator.accordionFoldDegrees(distanceFromCenter: 45, index: 1), 0, accuracy: 0.001)
+        let foldEven = LiveMoseyStreakCalculator.accordionFoldDegrees(distanceFromCenter: 150, index: 2)
+        let foldOdd = LiveMoseyStreakCalculator.accordionFoldDegrees(distanceFromCenter: 150, index: 3)
+        XCTAssertGreaterThan(foldEven, 10)
+        XCTAssertLessThan(foldOdd, -10)
+        XCTAssertEqual(foldEven, -foldOdd, accuracy: 0.001)
+
+        // 3. Concentric Rounded-Rectangle Theme Ripple Geometry
+        let cardRect = CGRect(x: 32, y: 280, width: 156, height: 260)
+        let screen = CGSize(width: 393, height: 844)
+        let start = LiveThemeRippleGeometry.frameAndRadius(from: cardRect, containerSize: screen, progress: 0.0)
+        let mid = LiveThemeRippleGeometry.frameAndRadius(from: cardRect, containerSize: screen, progress: 0.5)
+        let end = LiveThemeRippleGeometry.frameAndRadius(from: cardRect, containerSize: screen, progress: 1.0)
+        XCTAssertEqual(start.rect, cardRect)
+        XCTAssertEqual(start.cornerRadius, LiveThemeRippleGeometry.cardCornerRadius, accuracy: 0.01)
+        XCTAssertGreaterThan(mid.rect.width, start.rect.width)
+        XCTAssertGreaterThan(end.rect.width, screen.width * 2.0)
+        XCTAssertGreaterThan(end.cornerRadius, mid.cornerRadius)
+        XCTAssertTrue(end.rect.contains(CGRect(origin: .zero, size: screen)))
+    }
+
+    func testCaptureBuild234OneLineStreakAndThemeVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD234_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let todayDec5 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 16)))
+        let dec4 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 15)))
+        let dec3 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14)))
+        let dec1 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 13)))
+        let nov30 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 12)))
+
+        let fixturePlaces: [Place] = [
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000001")!,
+                      name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                      latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited, createdAt: dec4),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000003")!,
+                      name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                      latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .visited, createdAt: dec3),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000002")!,
+                      name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                      latitude: 25.0419, longitude: 121.5553, category: .food, status: .visited, createdAt: dec1),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000004")!,
+                      name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                      latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited, createdAt: nov30)
+        ]
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        // 3 full-height 393×844pt frames:
+        // (1) One-Line Walking-Girl Loading ending in `Savvy`
+        // (2) Paper-Doll Accordion Chain Streak with walking girls, missed-day bubble & `今天打卡`
+        // (3) `@AdityaSur11` Dual Preview Card Theme Switcher mid-concentric-expansion!
+        let composite47 = HStack(alignment: .top, spacing: 20) {
+            SavvyOneLineOpeningView(debugProgress: 1.0)
+                .frame(width: 393, height: 844)
+                .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Color.black.opacity(0.14), lineWidth: 1))
+
+            VStack(spacing: 0) {
+                LiveMoseyPaperDollStreakView(
+                    memories: fixturePlaces,
+                    visitDates: [:],
+                    today: todayDec5,
+                    onTapCheckInToday: {},
+                    onOpenCalendar: {},
+                    onSelectVisitedDay: { _ in }
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 64)
+                .padding(.bottom, 16)
+            }
+            .frame(width: 393, height: 844)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Color.black.opacity(0.14), lineWidth: 1))
+
+            LiveThemeSwitcherOverlay(
+                isPresented: .constant(true),
+                appearanceModeRaw: .constant("light"),
+                debugRippleProgress: 0.14,
+                debugRippleTargetDark: true
+            )
+            .frame(width: 393, height: 844)
+            .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Color.black.opacity(0.14), lineWidth: 1))
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img47 = renderHostedSnapshot(composite47, size: CGSize(width: 1259, height: 884))
+        let png47 = try XCTUnwrap(img47.pngData())
+        try png47.write(to: outDir.appendingPathComponent("47-build234-oneline-streak-theme.png"))
+    }
 }
 #endif

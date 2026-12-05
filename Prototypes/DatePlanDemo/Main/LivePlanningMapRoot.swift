@@ -51,6 +51,8 @@ struct LivePlanningMapRoot: View {
     @State private var journeySubmode: LiveJourneySubmode = .mosey
     @Namespace private var journeySubmodeNS
     @State private var settingsEarExpanded = false
+    @State private var themeSwitcherPresented = false
+    @AppStorage("savvy.appearanceMode") private var appearanceModeRaw = "light"
     @State private var unifiedSearchQuery = ""
     @State private var unifiedAIState: LiveUnifiedSearchAIState = .idle
     @State private var unifiedAITask: Task<Void, Never>? = nil
@@ -300,13 +302,14 @@ struct LivePlanningMapRoot: View {
                         Spacer(minLength: 0)
                     }
                 } else {
-                    // Subtle white top-fade for crisp top-left Ampersand clock legibility across all 3 clean tabs
+                    // Subtle adaptive top-fade for crisp top-left Ampersand clock legibility across all 3 clean tabs
+                    let topFadeBase = appearanceModeRaw == "dark" ? Color(hex: "171718") : Color.white
                     VStack(spacing: 0) {
                         LinearGradient(
                             stops: [
-                                .init(color: Color.white.opacity(0.90), location: 0.0),
-                                .init(color: Color.white.opacity(0.42), location: 0.58),
-                                .init(color: Color.white.opacity(0.0), location: 1.0)
+                                .init(color: topFadeBase.opacity(0.90), location: 0.0),
+                                .init(color: topFadeBase.opacity(0.42), location: 0.58),
+                                .init(color: topFadeBase.opacity(0.0), location: 1.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -372,6 +375,7 @@ struct LivePlanningMapRoot: View {
                                 onOpenAccount: { onOpenAccount() },
                                 onOpenPaywall: { showProPaywall = true },
                                 onOpenReviewInbox: { reviewInboxPresented = true },
+                                onOpenThemeSwitcher: { themeSwitcherPresented = true },
                                 onBeforeExpand: {
                                     dismissUnifiedSearchAndKeyboard()
                                 }
@@ -381,13 +385,22 @@ struct LivePlanningMapRoot: View {
                     }
                     .ignoresSafeArea(edges: .top)
                 }
+
+                if themeSwitcherPresented {
+                    LiveThemeSwitcherOverlay(
+                        isPresented: $themeSwitcherPresented,
+                        appearanceModeRaw: $appearanceModeRaw
+                    )
+                    .transition(.opacity)
+                    .zIndex(200)
+                }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .foregroundStyle(EditsPalette.ink)
         }
         .statusBarHidden(destination != .passport)
-        .preferredColorScheme(.light)
-        .environment(\.colorScheme, .light)
+        .preferredColorScheme(appearanceModeRaw == "dark" ? .dark : .light)
+        .environment(\.colorScheme, appearanceModeRaw == "dark" ? .dark : .light)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if destination != .passport {
                 dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
