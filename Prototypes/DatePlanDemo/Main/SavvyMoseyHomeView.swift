@@ -1803,6 +1803,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var dockMorphNS
 
     private var glassAnimation: Animation {
         reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring
@@ -1813,13 +1814,72 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            if mode == .collapsed {
-                collapsedTabs()
-                    .transition(.opacity)
+        Group {
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 6) {
+                    dockRowContent
+                }
+            } else {
+                dockRowContent
+            }
+        }
+        .frame(height: 52)
+        .animation(glassAnimation, value: mode)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(dockID)
+    }
 
-                // Right twin-accessory Liquid Glass capsule: [ primary | secondary ]
-                HStack(spacing: 0) {
+    private var dockRowContent: some View {
+        GeometryReader { geo in
+            let totalWidth = max(240, geo.size.width)
+            let circleWidth: CGFloat = 52
+            let gap: CGFloat = 6
+            let wideWidth = max(120, totalWidth - circleWidth * 2 - gap * 2)
+            let isExpanded = mode != .collapsed
+            let isPrimary = mode == .primary
+            let isSecondary = mode == .secondary
+
+            let leftWidth = isExpanded ? circleWidth : wideWidth
+            let primaryWidth = isPrimary ? wideWidth : circleWidth
+            let secondaryWidth = isSecondary ? wideWidth : circleWidth
+
+            HStack(spacing: gap) {
+                // Segment 0: Persistent 4-tab strip <-> collapsed active-tab circle (zero if/else remount)
+                ZStack(alignment: .leading) {
+                    collapsedTabs()
+                        .frame(width: wideWidth, height: 52)
+                        .modifier(DockMorphBlur(isVisible: !isExpanded, reduceMotion: reduceMotion))
+
+                    Button {
+                        SaveHaptics.tap()
+                        withAnimation(glassAnimation) {
+                            mode.dismiss()
+                        }
+                    } label: {
+                        Image(systemName: collapsedTabIcon)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .frame(width: circleWidth, height: 52)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
+                    .accessibilityLabel(copy("Show navigation tabs", "返回主導覽列"))
+                    .accessibilityIdentifier("\(dockID).collapse")
+                    .modifier(DockMorphBlur(isVisible: isExpanded, reduceMotion: reduceMotion))
+                }
+                .frame(width: leftWidth, height: 52, alignment: .leading)
+                .clipShape(Capsule())
+                .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
+                .modifier(DockMorphID(id: "dock.tabs", namespace: dockMorphNS))
+
+                // Segment 1: Persistent primary circle <-> expanded primary pill
+                ZStack {
+                    Capsule()
+                        .fill(EditsPalette.ink)
+                        .opacity(isPrimary ? 1 : 0)
+                        .allowsHitTesting(false)
+
                     Button {
                         SaveHaptics.tap()
                         onBeforeToggle()
@@ -1831,78 +1891,22 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                             Image(systemName: primaryIcon)
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(EditsPalette.ink)
-                                .frame(width: 44, height: 52)
+                                .frame(width: circleWidth, height: 52)
                             if primaryHasIndicator {
                                 Circle()
                                     .fill(EditsPalette.ink)
                                     .frame(width: 6, height: 6)
-                                    .offset(x: -9, y: 12)
+                                    .offset(x: -11, y: 12)
                             }
                         }
-                        .contentShape(Rectangle())
+                        .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback()
                     .accessibilityLabel(primaryLabel)
                     .accessibilityIdentifier(primaryID)
+                    .modifier(DockMorphBlur(isVisible: !isPrimary, reduceMotion: reduceMotion))
 
-                    Rectangle()
-                        .fill(EditsPalette.hairline)
-                        .frame(width: 0.5, height: 22)
-
-                    Button {
-                        SaveHaptics.tap()
-                        onBeforeToggle()
-                        withAnimation(glassAnimation) {
-                            mode.toggle(.secondary)
-                        }
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: secondaryIcon)
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(EditsPalette.ink)
-                                .frame(width: 44, height: 52)
-                            if secondaryHasIndicator {
-                                Circle()
-                                    .fill(EditsPalette.ink)
-                                    .frame(width: 6, height: 6)
-                                    .offset(x: -9, y: 12)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .savvyPressFeedback()
-                    .accessibilityLabel(secondaryLabel)
-                    .accessibilityIdentifier(secondaryID)
-                }
-                .padding(.horizontal, 4)
-                .frame(height: 52)
-                .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("\(dockID).accessory")
-                .transition(.opacity)
-            } else {
-                // Left morphed 52×52 Liquid Glass circle (collapses back to full 4-tab bar)
-                Button {
-                    SaveHaptics.tap()
-                    withAnimation(glassAnimation) {
-                        mode.dismiss()
-                    }
-                } label: {
-                    Image(systemName: collapsedTabIcon)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(EditsPalette.ink)
-                        .frame(width: 52, height: 52)
-                        .modifier(MoseyLiquidGlassSurface(shape: Circle()))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .savvyPressFeedback()
-                .accessibilityLabel(copy("Show navigation tabs", "返回主導覽列"))
-                .accessibilityIdentifier("\(dockID).collapse")
-
-                if mode == .primary {
                     Button {
                         SaveHaptics.tap()
                         withAnimation(glassAnimation) {
@@ -1925,27 +1929,38 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                         }
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
-                        .background(EditsPalette.ink, in: Capsule())
-                        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+                        .frame(width: wideWidth, height: 52)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier(primaryExpandedID)
+                    .modifier(DockMorphBlur(isVisible: isPrimary, reduceMotion: reduceMotion))
+                }
+                .frame(width: primaryWidth, height: 52)
+                .clipShape(Capsule())
+                .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
+                .modifier(DockMorphID(id: "dock.primary", namespace: dockMorphNS))
+
+                // Segment 2: Persistent secondary circle <-> expanded secondary pill
+                ZStack {
+                    Capsule()
+                        .fill(EditsPalette.ink)
+                        .opacity(isSecondary ? 1 : 0)
+                        .allowsHitTesting(false)
 
                     Button {
                         SaveHaptics.tap()
                         onBeforeToggle()
                         withAnimation(glassAnimation) {
-                            mode = .secondary
+                            mode.toggle(.secondary)
                         }
                     } label: {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: secondaryIcon)
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(EditsPalette.ink)
-                                .frame(width: 52, height: 52)
+                                .frame(width: circleWidth, height: 52)
                             if secondaryHasIndicator {
                                 Circle()
                                     .fill(EditsPalette.ink)
@@ -1953,40 +1968,13 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                                     .offset(x: -11, y: 12)
                             }
                         }
-                        .modifier(MoseyLiquidGlassSurface(shape: Circle()))
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback()
                     .accessibilityLabel(secondaryLabel)
                     .accessibilityIdentifier(secondaryID)
-                } else {
-                    Button {
-                        SaveHaptics.tap()
-                        onBeforeToggle()
-                        withAnimation(glassAnimation) {
-                            mode = .primary
-                        }
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: primaryIcon)
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(EditsPalette.ink)
-                                .frame(width: 52, height: 52)
-                            if primaryHasIndicator {
-                                Circle()
-                                    .fill(EditsPalette.ink)
-                                    .frame(width: 6, height: 6)
-                                    .offset(x: -11, y: 12)
-                            }
-                        }
-                        .modifier(MoseyLiquidGlassSurface(shape: Circle()))
-                        .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .savvyPressFeedback()
-                    .accessibilityLabel(primaryLabel)
-                    .accessibilityIdentifier(primaryID)
+                    .modifier(DockMorphBlur(isVisible: !isSecondary, reduceMotion: reduceMotion))
 
                     Button {
                         SaveHaptics.tap()
@@ -2003,20 +1991,65 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
                         }
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
-                        .background(EditsPalette.ink, in: Capsule())
-                        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+                        .frame(width: wideWidth, height: 52)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier(secondaryExpandedID)
+                    .modifier(DockMorphBlur(isVisible: isSecondary, reduceMotion: reduceMotion))
                 }
+                .frame(width: secondaryWidth, height: 52)
+                .clipShape(Capsule())
+                .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
+                .modifier(DockMorphID(id: "dock.secondary", namespace: dockMorphNS))
             }
+            .frame(width: totalWidth, height: 52, alignment: .leading)
         }
-        .frame(height: 52)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(dockID)
+    }
+}
+
+/// `rit3zh/expandable-bottom-tabs` MorphBlur crossfade inside each persistent capsule:
+/// outgoing content blurs (0 -> 14pt) and contracts (1.0 -> 0.65) while incoming content un-blurs into focus.
+private struct DockMorphBlur: ViewModifier {
+    let isVisible: Bool
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isVisible ? 1 : 0)
+            .scaleEffect(isVisible || reduceMotion ? 1.0 : 0.65)
+            .blur(radius: isVisible || reduceMotion ? 0 : 14)
+            .allowsHitTesting(isVisible)
+            .accessibilityHidden(!isVisible)
+    }
+}
+
+private struct DockMorphID: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffectID(id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+private struct UpwardGlassMorphModifier: ViewModifier {
+    let scale: CGFloat
+    let yOffset: CGFloat
+    let blurRadius: CGFloat
+    let opacityValue: Double
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(scale, anchor: .bottom)
+            .offset(y: yOffset)
+            .blur(radius: blurRadius)
+            .opacity(opacityValue)
     }
 }
 
@@ -2025,6 +2058,30 @@ struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
 struct LiveUpwardGlassSheet<Content: View>: View {
     let identifier: String
     @ViewBuilder let content: () -> Content
+
+    static var openSpring: Animation {
+        .interpolatingSpring(mass: 0.6, stiffness: 140, damping: 15)
+    }
+
+    static var closeSpring: Animation {
+        .interpolatingSpring(mass: 0.6, stiffness: 150, damping: 22)
+    }
+
+    static func upwardTransition(reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion {
+            return .opacity.animation(.easeInOut(duration: 0.2))
+        }
+        return .asymmetric(
+            insertion: .modifier(
+                active: UpwardGlassMorphModifier(scale: 0.92, yOffset: 16, blurRadius: 8, opacityValue: 0),
+                identity: UpwardGlassMorphModifier(scale: 1.0, yOffset: 0, blurRadius: 0, opacityValue: 1)
+            ).animation(openSpring),
+            removal: .modifier(
+                active: UpwardGlassMorphModifier(scale: 0.92, yOffset: 16, blurRadius: 8, opacityValue: 0),
+                identity: UpwardGlassMorphModifier(scale: 1.0, yOffset: 0, blurRadius: 0, opacityValue: 1)
+            ).animation(closeSpring)
+        )
+    }
 
     var body: some View {
         content()

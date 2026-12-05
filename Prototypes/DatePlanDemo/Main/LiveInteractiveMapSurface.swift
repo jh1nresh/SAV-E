@@ -147,7 +147,7 @@ struct LiveInteractiveMapSurface: View {
          ownerSubject: String, sessionGeneration: Int,
          pinImageStore: LiveMapPinImageStore? = nil,
          initialQuickScope: LiveMapQuickScope = .all,
-         showsQuickScopeFilter: Bool = true,
+         showsQuickScopeFilter: Bool = false,
          quickScopeBottomInset: CGFloat? = nil,
          onSelect: @escaping (LiveMapPlace) -> Void,
          onCameraSettled: @escaping (MapCamera, MKCoordinateRegion) -> Void) {

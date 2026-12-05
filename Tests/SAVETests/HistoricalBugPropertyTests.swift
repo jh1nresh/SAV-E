@@ -2185,10 +2185,6 @@ final class HistoricalBugPropertyTests: XCTestCase {
         }
         .padding(.horizontal, 5)
         .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(Color.white.opacity(0.92), in: Capsule())
-        .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
     }
 
     private func makeSavedBottomNavbarFrame(
@@ -2354,6 +2350,7 @@ final class HistoricalBugPropertyTests: XCTestCase {
                         selectedPacing: .constant(.foodie),
                         onStartAIPlan: { _, _, _ in },
                         onManageTrips: {},
+                        onPasteLinkFromClipboard: {},
                         onOpenReviewInbox: {},
                         onCapture: {}
                     )
@@ -2456,6 +2453,365 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let img35 = renderHostedSnapshot(composite35, size: CGSize(width: 1259, height: 884))
         let png35 = try XCTUnwrap(img35.pngData())
         try png35.write(to: outDir.appendingPathComponent("35-trips-expandable-bottom-navbar.png"))
+    }
+
+    // MARK: - Build 225: Unified 4-Tab Expandable Liquid Glass (Map + Trips Search + Persistent Morph)
+
+    func testBuild225TripsInlineSearchAndUnifiedFourTabDock() {
+        let now = Date()
+        let taipeiCafe = makePlace(
+            id: UUID(uuidString: "00000000-0000-4000-8000-800000000001")!,
+            name: "Simple Kaffa 興波咖啡",
+            address: "100臺北市中正區忠孝東路二段27號",
+            latitude: 25.0439, longitude: 121.5296,
+            category: .cafe, status: .visited,
+            note: "手工烘豆超香\nSource URL: https://instagram.com/p/secret-token-xyz",
+            createdAt: now.addingTimeInterval(-3600)
+        )
+        let shanghaiFood = makePlace(
+            id: UUID(uuidString: "00000000-0000-4000-8000-800000000002")!,
+            name: "人和館 靜安寺店",
+            address: "上海市靜安區愚園路142號",
+            latitude: 31.2238, longitude: 121.4459,
+            category: .food, status: .wantToGo,
+            note: "必點蟹粉拌飯",
+            createdAt: now
+        )
+        let places = [taipeiCafe, shanghaiFood]
+
+        // Empty query returns both cities.
+        XCTAssertEqual(
+            LiveTripsHomeView.filteredCitySummaries(from: places, query: "  ", language: .traditionalChinese).map(\.city),
+            [.shanghai, .taipei]
+        )
+
+        // Matches ZH city name (normalizing 臺 -> 台) & EN city name.
+        XCTAssertEqual(
+            LiveTripsHomeView.filteredCitySummaries(from: places, query: "台北", language: .traditionalChinese).map(\.city),
+            [.taipei]
+        )
+        XCTAssertEqual(
+            LiveTripsHomeView.filteredCitySummaries(from: places, query: "shanghai", language: .english).map(\.city),
+            [.shanghai]
+        )
+
+        // Matches place name and clean personal note.
+        XCTAssertEqual(
+            LiveTripsHomeView.filteredCitySummaries(from: places, query: "興波", language: .traditionalChinese).map(\.city),
+            [.taipei]
+        )
+        XCTAssertEqual(
+            LiveTripsHomeView.filteredCitySummaries(from: places, query: "蟹粉拌飯", language: .traditionalChinese).map(\.city),
+            [.shanghai]
+        )
+
+        // Never leaks or matches raw Source URL metadata.
+        XCTAssertTrue(
+            LiveTripsHomeView.filteredCitySummaries(from: places, query: "secret-token-xyz", language: .traditionalChinese).isEmpty
+        )
+        XCTAssertTrue(
+            LiveTripsHomeView.filteredCitySummaries(from: places, query: "instagram.com", language: .english).isEmpty
+        )
+
+        // Verify upward transition helper builds cleanly for both standard and Reduce Motion modes.
+        _ = LiveUpwardGlassSheet<EmptyView>.upwardTransition(reduceMotion: false)
+        _ = LiveUpwardGlassSheet<EmptyView>.upwardTransition(reduceMotion: true)
+    }
+
+    private func makeBuild225MapFrame(mode: LiveDockExpandMode, showsFilterCount: Bool) -> some View {
+        VStack(spacing: 0) {
+            // Map Header: 探索 + Weather + ✨ + Savvy avatar (no floating 全部/想去/🔥 熱議 bar, no floating +)
+            HStack(alignment: .center, spacing: 8) {
+                Text("探索")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("23°")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(EditsPalette.ink)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(Color.white.opacity(0.92), in: Capsule())
+                .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+
+                Image(systemName: "sparkles")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 36, height: 36)
+                ZStack {
+                    Circle().fill(SaveBrandUI.soft)
+                    Text("Savvy")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(SaveBrandUI.accent)
+                }
+                .frame(width: 28, height: 28)
+                .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.22), lineWidth: 0.75))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 52)
+            .background(Color.white.opacity(0.92))
+
+            ZStack(alignment: .bottom) {
+                // Clean map canvas representation showing pins & heat zone glow without any floating filter bar or + FAB
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(hex: "EEF2F0"), Color(hex: "E6ECE8"), Color(hex: "F1F3EE")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    // Subtle street grid lines
+                    Path { p in
+                        for x in stride(from: CGFloat(36), to: 380, by: 64) {
+                            p.move(to: CGPoint(x: x, y: 0))
+                            p.addLine(to: CGPoint(x: x, y: 740))
+                        }
+                        for y in stride(from: CGFloat(48), to: 720, by: 72) {
+                            p.move(to: CGPoint(x: 0, y: y))
+                            p.addLine(to: CGPoint(x: 393, y: y))
+                        }
+                    }
+                    .stroke(Color.white.opacity(0.72), lineWidth: 2)
+
+                    // Trending glow heat zone
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color(hex: "FF5C28").opacity(0.26), Color(hex: "FF5C28").opacity(0.0)],
+                                center: .center,
+                                startRadius: 8,
+                                endRadius: 84
+                            )
+                        )
+                        .frame(width: 168, height: 168)
+                        .offset(x: -44, y: -110)
+
+                    // Crisp saved place pins
+                    VStack(spacing: 2) {
+                        Image(systemName: "cup.and.saucer.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 30, height: 30)
+                            .background(EditsPalette.ink, in: Circle())
+                            .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        Text("Simple Kaffa")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.94), in: Capsule())
+                    }
+                    .offset(x: -54, y: -118)
+
+                    VStack(spacing: 2) {
+                        Image(systemName: "fork.knife")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 30, height: 30)
+                            .background(EditsPalette.ink, in: Circle())
+                            .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        Text("醇一拉麵")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.94), in: Capsule())
+                    }
+                    .offset(x: 68, y: -42)
+                }
+                .blur(radius: mode == .collapsed ? 0 : 3.0)
+
+                if mode != .collapsed {
+                    Color.black.opacity(0.10)
+                    LiveMapUpwardGlassSheet(
+                        mode: mode,
+                        savedOnly: true,
+                        selectedStatus: .wantToGo,
+                        selectedCategory: .cafe,
+                        showsHeatZones: .constant(true),
+                        onSelectSavedOnly: { _ in },
+                        onSelectStatus: { _ in },
+                        onSelectCategory: { _ in },
+                        onResetFilters: {},
+                        onPasteLinkFromClipboard: {},
+                        onCapturePhotoOrManual: {}
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            LiveExpandableBottomDock(
+                mode: .constant(mode),
+                collapsedTabIcon: "map.fill",
+                primaryIcon: "slider.horizontal.3",
+                primaryLabel: "地圖篩選",
+                primaryExpandedTitle: "地圖篩選",
+                primaryExpandedSubtitle: showsFilterCount ? "· 2" : nil,
+                primaryHasIndicator: showsFilterCount,
+                primaryID: "live.map.dock.filter",
+                primaryExpandedID: "live.map.dock.filter.expanded",
+                secondaryIcon: "plus",
+                secondaryLabel: "快速新增",
+                secondaryExpandedTitle: "快速新增",
+                secondaryHasIndicator: false,
+                secondaryID: "live.map.dock.add",
+                secondaryExpandedID: "live.map.dock.add.expanded",
+                dockID: "live.map.dock"
+            ) {
+                self.makeMockBottomTabs(selectedIndex: 2)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+            .background(Color.white)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    private func makeBuild225TripsSearchAndAddFrame(
+        places: [Place],
+        outing: LiveOutingModel
+    ) -> some View {
+        VStack(spacing: 0) {
+            // Clean Trips Header: 旅程 + 🔍 + Savvy avatar (NO duplicate ✨ in header!)
+            HStack(alignment: .center, spacing: 8) {
+                Text("旅程")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Spacer(minLength: 8)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 36, height: 36)
+                    .background(EditsPalette.activePill, in: Circle())
+                ZStack {
+                    Circle().fill(SaveBrandUI.soft)
+                    Text("Savvy")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(SaveBrandUI.accent)
+                }
+                .frame(width: 28, height: 28)
+                .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.22), lineWidth: 0.75))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 52)
+            .background(Color.white)
+
+            ZStack(alignment: .bottom) {
+                LiveTripsHomeView(
+                    places: places,
+                    isLoadingPlaces: false,
+                    outing: outing,
+                    pendingReviewCount: 3,
+                    onOpenListOnMap: { _ in },
+                    onOpenCityOnMap: { _ in },
+                    onOpenCityInSaved: { _ in },
+                    onManageTrips: {},
+                    onOpenReviewInbox: {},
+                    onCapture: {},
+                    isSearchVisible: .constant(true),
+                    searchQuery: .constant("台北")
+                )
+                .padding(.horizontal, 16)
+
+                Color.black.opacity(0.08)
+                LiveTripsUpwardGlassSheet(
+                    mode: .secondary,
+                    places: places,
+                    pendingReviewCount: 3,
+                    selectedCity: .constant(.taipei),
+                    selectedDays: .constant(2),
+                    selectedPacing: .constant(.foodie),
+                    onStartAIPlan: { _, _, _ in },
+                    onManageTrips: {},
+                    onPasteLinkFromClipboard: {},
+                    onOpenReviewInbox: {},
+                    onCapture: {}
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            LiveExpandableBottomDock(
+                mode: .constant(.secondary),
+                collapsedTabIcon: "suitcase.fill",
+                primaryIcon: "sparkles",
+                primaryLabel: "AI 排行程",
+                primaryExpandedTitle: "AI 排行程",
+                primaryHasIndicator: false,
+                primaryID: "live.trips.dock.ai",
+                primaryExpandedID: "live.trips.dock.ai.expanded",
+                secondaryIcon: "plus",
+                secondaryLabel: "旅程新增",
+                secondaryExpandedTitle: "旅程新增",
+                secondaryHasIndicator: true,
+                secondaryID: "live.trips.dock.add",
+                secondaryExpandedID: "live.trips.dock.add.expanded",
+                dockID: "live.trips.dock"
+            ) {
+                self.makeMockBottomTabs(selectedIndex: 3)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
+            .background(Color.white)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    func testCaptureBuild225MapAndTripsExpandableVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD225_NAVBAR_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let now = Date()
+        let fixturePlaces: [Place] = [
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000001")!,
+                      name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                      latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                      createdAt: now.addingTimeInterval(-6 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000002")!,
+                      name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                      latitude: 25.0419, longitude: 121.5553, category: .food, status: .wantToGo,
+                      createdAt: now.addingTimeInterval(-4 * 86_400)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000005")!,
+                      name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                      latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                      createdAt: now.addingTimeInterval(-1 * 86_400)),
+        ]
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+        let outing = LiveOutingModel(ownerSubject: "build225-visual-proof", sessionGeneration: 1)
+
+        // Screenshot 36:
+        // Panel 1: Map Tab Collapsed (Header with ✨, ZERO 全部/想去/🔥 熱議, ZERO floating +, persistent [4 Tabs][🎛️][＋])
+        // Panel 2: Map Tab Expanded Upward Filter Card (LiveMapUpwardGlassSheet + persistent morphed dock)
+        // Panel 3: Trips Tab with Inline 🔍 Search + NO Header ✨ + Redesigned [✨ | ＋] Expanded Add Sheet
+        let composite36 = HStack(alignment: .top, spacing: 20) {
+            makeBuild225MapFrame(mode: .collapsed, showsFilterCount: false)
+            makeBuild225MapFrame(mode: .primary, showsFilterCount: true)
+            makeBuild225TripsSearchAndAddFrame(places: fixturePlaces, outing: outing)
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img36 = renderHostedSnapshot(composite36, size: CGSize(width: 1259, height: 884))
+        let png36 = try XCTUnwrap(img36.pngData())
+        try png36.write(to: outDir.appendingPathComponent("36-map-trips-expandable-and-search.png"))
     }
 }
 #endif
