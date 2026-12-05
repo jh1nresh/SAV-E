@@ -9,14 +9,11 @@ final class SavvyClipOnboardingPaywallTests: XCTestCase {
         let clipPolicy = SavvyClipPolicyConfig.default
         XCTAssertEqual(clipPolicy.freeSavedPlaceLimit, SAVEProAccessPolicy.freeSavedPlaceLimit)
         XCTAssertEqual(clipPolicy.freeSavedPlaceLimit, 500)
-        XCTAssertEqual(clipPolicy.annualProductID, SAVEProAccessPolicy.ProductID.annual)
-        XCTAssertEqual(clipPolicy.monthlyProductID, SAVEProAccessPolicy.ProductID.monthly)
-        XCTAssertEqual(clipPolicy.allProductIDs, SAVEProAccessPolicy.ProductID.all)
-        XCTAssertEqual(clipPolicy.purchasingIsAvailable, SAVEProAccessPolicy.purchasingIsAvailable)
+        XCTAssertEqual(clipPolicy.freeTrialDays, 7)
         XCTAssertFalse(clipPolicy.showsAutomaticLaunchPaywall)
+        XCTAssertEqual(clipPolicy.showsAutomaticLaunchPaywall, SAVEProAccessPolicy.showsAutomaticLaunchPaywall)
         XCTAssertEqual(clipPolicy.termsURL, SAVEProAccessPolicy.Legal.termsURL)
         XCTAssertEqual(clipPolicy.privacyURL, SAVEProAccessPolicy.Legal.privacyURL)
-        XCTAssertEqual(clipPolicy.manageSubscriptionsURL, SAVEProAccessPolicy.Legal.manageSubscriptionsURL)
     }
 
     // MARK: - Language Resolution
@@ -46,317 +43,74 @@ final class SavvyClipOnboardingPaywallTests: XCTestCase {
         XCTAssertEqual(SavvyClipLanguage.traditionalChinese.toggled, .english)
     }
 
-    // MARK: - Clip Onboarding Steps & Visibility Invariants
+    // MARK: - 0-Step Instant Shared Place & Save -> Compact Half-Sheet State Machine
 
-    func testOnboardingStepOrderNavigationAndCounters() {
-        XCTAssertEqual(SavvyClipOnboardingStep.totalSteps, 3)
-        XCTAssertEqual(
-            SavvyClipOnboardingStep.allCases,
-            [.saveFromSocial, .zeroAdConsensus, .galleryAndWalk]
-        )
+    func testInstantSaveStateTransitionsFromReadyToSavedAndTriggersSKOverlay() {
+        var state = SavvyClipInstantSaveState()
+        XCTAssertEqual(state.phase, .ready)
+        XCTAssertFalse(state.isSaved)
+        XCTAssertFalse(state.showsHandoffSheet)
+        XCTAssertFalse(state.presentsAppStoreOverlay)
 
-        XCTAssertNil(SavvyClipOnboardingStep.saveFromSocial.previous)
-        XCTAssertEqual(SavvyClipOnboardingStep.saveFromSocial.next, .zeroAdConsensus)
-        XCTAssertEqual(SavvyClipOnboardingStep.saveFromSocial.stepCounterText, "1 / 3")
+        // 1-tap Save immediately marks saved and presents the compact half-sheet
+        state.tapSave()
+        XCTAssertEqual(state.phase, .saved)
+        XCTAssertTrue(state.isSaved)
+        XCTAssertTrue(state.showsHandoffSheet)
+        XCTAssertFalse(state.presentsAppStoreOverlay)
 
-        XCTAssertEqual(SavvyClipOnboardingStep.zeroAdConsensus.previous, .saveFromSocial)
-        XCTAssertEqual(SavvyClipOnboardingStep.zeroAdConsensus.next, .galleryAndWalk)
-        XCTAssertEqual(SavvyClipOnboardingStep.zeroAdConsensus.stepCounterText, "2 / 3")
+        // Tapping Get Savvy triggers native SKOverlay
+        state.requestAppStoreOverlay()
+        XCTAssertTrue(state.presentsAppStoreOverlay)
 
-        XCTAssertEqual(SavvyClipOnboardingStep.galleryAndWalk.previous, .zeroAdConsensus)
-        XCTAssertNil(SavvyClipOnboardingStep.galleryAndWalk.next)
-        XCTAssertEqual(SavvyClipOnboardingStep.galleryAndWalk.stepCounterText, "3 / 3")
+        // Dismissing sheet preserves saved state and clears overlay
+        state.dismissHandoffSheet()
+        XCTAssertTrue(state.isSaved)
+        XCTAssertFalse(state.showsHandoffSheet)
+        XCTAssertFalse(state.presentsAppStoreOverlay)
+
+        // Initialized directly in handoff-sheet QA state
+        let qaSheetState = SavvyClipInstantSaveState(initiallyShowsHandoffSheet: true)
+        XCTAssertTrue(qaSheetState.isSaved)
+        XCTAssertTrue(qaSheetState.showsHandoffSheet)
+        XCTAssertFalse(qaSheetState.presentsAppStoreOverlay)
     }
 
-    func testOnboardingBilingualCopyIsNonEmptyAndTruthful() {
-        for step in SavvyClipOnboardingStep.allCases {
-            for language in SavvyClipLanguage.allCases {
-                let eyebrow = step.eyebrow(language: language)
-                let title = step.title(language: language)
-                let subtitle = step.subtitle(language: language)
-                let cta = step.primaryCTATitle(language: language)
+    func testFeaturedSharedPlaceAndBilingualCopyAreCompleteAndTruthful() {
+        let place = SavvyClipSharedPlacePreview.featured
+        XCTAssertEqual(place.heroImageName, "ClipHeroCafe")
+        XCTAssertEqual(place.name, "Hidden Moon Café")
+        XCTAssertNotNil(place.appleMapsURL())
+        XCTAssertTrue(place.appleMapsURL()?.absoluteString.contains("maps.apple.com") == true)
 
-                XCTAssertFalse(eyebrow.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                XCTAssertFalse(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                XCTAssertFalse(subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                XCTAssertFalse(cta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
+        for lang in SavvyClipLanguage.allCases {
+            XCTAssertFalse(place.sharerPillText(language: lang).isEmpty)
+            XCTAssertFalse(place.districtCategory(language: lang).isEmpty)
+            XCTAssertFalse(place.consensusBadgeText(language: lang).isEmpty)
+            XCTAssertFalse(place.friendNote(language: lang).isEmpty)
 
-        let limitText = "\(SAVEProAccessPolicy.freeSavedPlaceLimit)"
-        XCTAssertTrue(SavvyClipOnboardingStep.galleryAndWalk.subtitle(language: .english).contains(limitText))
-        XCTAssertTrue(SavvyClipOnboardingStep.galleryAndWalk.subtitle(language: .traditionalChinese).contains(limitText))
-    }
+            XCTAssertFalse(SavvyClipInstantCopy.microContext(language: lang).isEmpty)
+            XCTAssertFalse(SavvyClipInstantCopy.primarySaveButton(isSaved: false, language: lang).isEmpty)
+            XCTAssertFalse(SavvyClipInstantCopy.primarySaveButton(isSaved: true, language: lang).isEmpty)
+            XCTAssertFalse(SavvyClipInstantCopy.openInAppleMaps(language: lang).isEmpty)
 
-    func testOnboardingProPreviewAndFullAppBannerVisibilityMatrix() {
-        XCTAssertFalse(SavvyClipOnboardingStep.shouldShowProPreview(
-            step: .saveFromSocial,
-            showsProPreviewOption: true,
-            hasPaywallHandler: true
-        ))
-        XCTAssertFalse(SavvyClipOnboardingStep.shouldShowProPreview(
-            step: .zeroAdConsensus,
-            showsProPreviewOption: true,
-            hasPaywallHandler: true
-        ))
-        XCTAssertTrue(SavvyClipOnboardingStep.shouldShowProPreview(
-            step: .galleryAndWalk,
-            showsProPreviewOption: true,
-            hasPaywallHandler: true
-        ))
-        XCTAssertFalse(SavvyClipOnboardingStep.shouldShowProPreview(
-            step: .galleryAndWalk,
-            showsProPreviewOption: false,
-            hasPaywallHandler: true
-        ))
-        XCTAssertFalse(SavvyClipOnboardingStep.shouldShowProPreview(
-            step: .galleryAndWalk,
-            showsProPreviewOption: true,
-            hasPaywallHandler: false
-        ))
+            let handoffText = [
+                SavvyClipHandoffCopy.savedPill(language: lang),
+                SavvyClipHandoffCopy.headline(language: lang),
+                SavvyClipHandoffCopy.valueLine(language: lang),
+                SavvyClipHandoffCopy.getAppCTA(language: lang),
+                SavvyClipHandoffCopy.doneButton(language: lang),
+            ].joined(separator: " ")
 
-        XCTAssertFalse(SavvyClipOnboardingStep.shouldShowGetFullAppBanner(
-            step: .saveFromSocial,
-            isFullAppInstalled: false
-        ))
-        XCTAssertFalse(SavvyClipOnboardingStep.shouldShowGetFullAppBanner(
-            step: .zeroAdConsensus,
-            isFullAppInstalled: false
-        ))
-        XCTAssertTrue(SavvyClipOnboardingStep.shouldShowGetFullAppBanner(
-            step: .galleryAndWalk,
-            isFullAppInstalled: false
-        ))
-        XCTAssertFalse(SavvyClipOnboardingStep.shouldShowGetFullAppBanner(
-            step: .galleryAndWalk,
-            isFullAppInstalled: true
-        ))
-    }
-
-    // MARK: - Paywall Plan Pricing Math
-
-    func testMonthlyEquivalentRoundingAndFormatting() {
-        let annual = Decimal(string: "39.99")!
-        XCTAssertEqual(SavvyClipPaywallPlan.monthlyEquivalentDecimal(annualPrice: annual), Decimal(string: "3.33")!)
-
-        let style = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
-        XCTAssertEqual(
-            SavvyClipPaywallPlan.formattedMonthlyEquivalent(annualPrice: annual, formatStyle: style),
-            Decimal(string: "3.33")!.formatted(style)
-        )
-
-        XCTAssertNil(SavvyClipPaywallPlan.monthlyEquivalentDecimal(annualPrice: 0))
-        XCTAssertNil(SavvyClipPaywallPlan.monthlyEquivalentDecimal(annualPrice: -10))
-        XCTAssertNil(SavvyClipPaywallPlan.monthlyEquivalentDecimal(annualPrice: .nan))
-        XCTAssertNil(SavvyClipPaywallPlan.monthlyEquivalentDecimal(annualPrice: Decimal(string: "0.01")!))
-    }
-
-    func testSavingsPercentAndEdgeCases() {
-        let annual = Decimal(string: "39.99")!
-        let monthly = Decimal(string: "6.99")!
-        XCTAssertEqual(SavvyClipPaywallPlan.savingsPercent(annualPrice: annual, monthlyPrice: monthly), 52)
-
-        XCTAssertNil(SavvyClipPaywallPlan.savingsPercent(annualPrice: 0, monthlyPrice: monthly))
-        XCTAssertNil(SavvyClipPaywallPlan.savingsPercent(annualPrice: annual, monthlyPrice: 0))
-        XCTAssertNil(SavvyClipPaywallPlan.savingsPercent(annualPrice: -1, monthlyPrice: monthly))
-        XCTAssertNil(SavvyClipPaywallPlan.savingsPercent(annualPrice: .nan, monthlyPrice: monthly))
-        XCTAssertNil(SavvyClipPaywallPlan.savingsPercent(annualPrice: monthly * 12, monthlyPrice: monthly))
-        XCTAssertNil(SavvyClipPaywallPlan.savingsPercent(annualPrice: monthly * 13, monthlyPrice: monthly))
-        XCTAssertNil(SavvyClipPaywallPlan.savingsPercent(
-            annualPrice: Decimal(string: "119.80")!,
-            monthlyPrice: Decimal(string: "10.00")!
-        ))
-    }
-
-    func testFreeTrialDaysAndAnnualFirstSorting() {
-        XCTAssertEqual(SavvyClipPaywallPlan.freeTrialDays(periodCount: 3, unit: .day), 3)
-        XCTAssertEqual(SavvyClipPaywallPlan.freeTrialDays(periodCount: 2, unit: .week), 14)
-        XCTAssertEqual(SavvyClipPaywallPlan.freeTrialDays(periodCount: 1, unit: .month), 30)
-        XCTAssertEqual(SavvyClipPaywallPlan.freeTrialDays(periodCount: 1, unit: .year), 365)
-        XCTAssertNil(SavvyClipPaywallPlan.freeTrialDays(periodCount: 0, unit: .day))
-
-        let monthly = SavvyClipPaywallPlan(
-            id: SavvyClipPolicyConfig.default.monthlyProductID,
-            isAnnual: false,
-            displayPrice: "$6.99",
-            monthlyEquivalentPrice: nil,
-            savingsPercent: nil,
-            freeTrialDays: nil,
-            renewalPeriodCount: 1,
-            renewalPeriodUnit: .month,
-            isBestValue: false
-        )
-        let annual = SavvyClipPaywallPlan(
-            id: SavvyClipPolicyConfig.default.annualProductID,
-            isAnnual: true,
-            displayPrice: "$39.99",
-            monthlyEquivalentPrice: "$3.33",
-            savingsPercent: 52,
-            freeTrialDays: 3,
-            renewalPeriodCount: 1,
-            renewalPeriodUnit: .year,
-            isBestValue: true
-        )
-
-        let sorted = SavvyClipPaywallPlan.sortAnnualFirst([monthly, annual])
-        XCTAssertEqual(sorted.map(\.id), [annual.id, monthly.id])
-    }
-
-    // MARK: - Paywall ViewModel State Machine
-
-    @MainActor
-    func testViewModelLoadsAnnualPreselectedAndHandlesPlanSelection() async {
-        let client = MockClipStoreClient(plans: SavvyClipPaywallPreviewClient.samplePlans())
-        let vm = SavvyClipPaywallViewModel(trigger: .clipPreview, client: client)
-
-        XCTAssertEqual(vm.state, .loading)
-        await vm.loadIfNeeded()
-
-        XCTAssertEqual(vm.plans.count, 2)
-        XCTAssertEqual(vm.selectedPlanID, SavvyClipPolicyConfig.default.annualProductID)
-        XCTAssertEqual(vm.primaryCTATitle(language: .english), "Start 3-day free trial")
-        XCTAssertEqual(vm.primaryCTATitle(language: .traditionalChinese), "開始 3 天免費試用")
-
-        vm.selectPlan(SavvyClipPolicyConfig.default.monthlyProductID)
-        XCTAssertEqual(vm.selectedPlanID, SavvyClipPolicyConfig.default.monthlyProductID)
-        XCTAssertEqual(vm.primaryCTATitle(language: .english), "Continue")
-        XCTAssertEqual(vm.primaryCTATitle(language: .traditionalChinese), "繼續")
-    }
-
-    @MainActor
-    func testViewModelPurchaseOutcomesAndDismissLock() async {
-        let client = MockClipStoreClient(plans: SavvyClipPaywallPreviewClient.samplePlans())
-        let vm = SavvyClipPaywallViewModel(trigger: .onboardingOffer, client: client)
-        await vm.load()
-
-        client.purchaseOutcome = .userCancelled
-        let cancelled = await vm.purchaseSelected()
-        XCTAssertFalse(cancelled)
-        XCTAssertNil(vm.statusBanner)
-        XCTAssertFalse(vm.isDismissDisabled)
-
-        client.purchaseOutcome = .pending
-        let pending = await vm.purchaseSelected()
-        XCTAssertFalse(pending)
-        XCTAssertEqual(vm.statusBanner?.kind, .info)
-
-        client.purchaseOutcome = .failed("Network interrupted")
-        let failed = await vm.purchaseSelected()
-        XCTAssertFalse(failed)
-        XCTAssertEqual(vm.statusBanner?.kind, .error)
-
-        client.purchaseOutcome = .success
-        let succeeded = await vm.purchaseSelected()
-        XCTAssertTrue(succeeded)
-        XCTAssertEqual(vm.state, .purchased)
-        XCTAssertFalse(vm.isDismissDisabled)
-    }
-
-    @MainActor
-    func testViewModelRespectsPurchasingUnavailableGuardAndRetryRecovery() async {
-        let client = MockClipStoreClient(plans: SavvyClipPaywallPreviewClient.samplePlans())
-        client.isPurchasingAvailable = false
-        let vm = SavvyClipPaywallViewModel(
-            trigger: .savedPlaceLimit(currentCount: SAVEProAccessPolicy.freeSavedPlaceLimit),
-            client: client
-        )
-        await vm.load()
-
-        let blocked = await vm.purchaseSelected()
-        XCTAssertFalse(blocked)
-        XCTAssertEqual(vm.statusBanner?.kind, .warning)
-        XCTAssertEqual(client.purchaseCallCount, 0)
-
-        let restoreBlocked = await vm.restorePurchases()
-        XCTAssertFalse(restoreBlocked)
-        XCTAssertEqual(vm.statusBanner?.kind, .info)
-
-        client.shouldFailLoad = true
-        await vm.load()
-        if case .unavailable = vm.state {
-            // expected
-        } else {
-            XCTFail("Expected unavailable state on load failure")
-        }
-
-        client.shouldFailLoad = false
-        await vm.retry()
-        if case .loaded(let plans, _) = vm.state {
-            XCTAssertEqual(plans.count, 2)
-        } else {
-            XCTFail("Expected retry to recover to loaded state")
+            XCTAssertTrue(handoffText.contains("7"), "Handoff copy (\(lang)) should mention 7-day Savvy Pro trial")
+            XCTAssertFalse(handoffText.contains("$6.99"))
+            XCTAssertFalse(handoffText.contains("$39.99"))
+            XCTAssertFalse(handoffText.localizedCaseInsensitiveContains("AI quota"))
+            XCTAssertFalse(handoffText.localizedCaseInsensitiveContains("AI assist"))
+            XCTAssertFalse(handoffText.contains("次數"))
+            XCTAssertFalse(handoffText.localizedCaseInsensitiveContains("trip planning"))
         }
     }
-
-    @MainActor
-    func testViewModelShortCircuitsWhenAlreadyProAndHandlesRestoreSuccess() async {
-        let proClient = MockClipStoreClient(plans: SavvyClipPaywallPreviewClient.samplePlans())
-        proClient.currentTier = .pro
-        let proVM = SavvyClipPaywallViewModel(trigger: .clipPreview, client: proClient)
-        await proVM.load()
-        XCTAssertEqual(proVM.state, .purchased)
-
-        let restoreClient = MockClipStoreClient(plans: SavvyClipPaywallPreviewClient.samplePlans())
-        restoreClient.restoreOutcome = .success
-        let restoreVM = SavvyClipPaywallViewModel(trigger: .clipPreview, client: restoreClient)
-        await restoreVM.load()
-        let restored = await restoreVM.restorePurchases()
-        XCTAssertTrue(restored)
-        XCTAssertEqual(restoreVM.state, .purchased)
-    }
-
-    @MainActor
-    func testTriggerAwareCopyReferencesFreeLimitAndNoForbiddenTerms() {
-        let limit = SAVEProAccessPolicy.freeSavedPlaceLimit
-        let limitText = "\(limit)"
-        let client = MockClipStoreClient(plans: [])
-        let triggers: [SavvyClipPaywallTrigger] = [
-            .onboardingOffer,
-            .clipPreview,
-            .savedPlaceLimit(currentCount: limit),
-        ]
-
-        for trigger in triggers {
-            let vm = SavvyClipPaywallViewModel(trigger: trigger, client: client)
-            for lang in SavvyClipLanguage.allCases {
-                let text = [
-                    vm.headline(language: lang),
-                    vm.subtitle(language: lang),
-                    vm.continueFreeTitle(language: lang),
-                    vm.limitBadgeText(language: lang) ?? "",
-                ].joined(separator: " ")
-
-                XCTAssertTrue(text.contains(limitText), "Trigger \(trigger) (\(lang)) should state \(limit) free places")
-                XCTAssertFalse(text.localizedCaseInsensitiveContains("AI quota"))
-                XCTAssertFalse(text.localizedCaseInsensitiveContains("AI assist"))
-                XCTAssertFalse(text.localizedCaseInsensitiveContains("trip planning"))
-            }
-        }
-
-        let limitVM = SavvyClipPaywallViewModel(trigger: .savedPlaceLimit(currentCount: limit), client: client)
-        XCTAssertEqual(limitVM.limitBadgeText(language: .english), "\(limit) / \(limit) free places")
-        XCTAssertEqual(limitVM.limitBadgeText(language: .traditionalChinese), "已使用 \(limit) / \(limit) 個免費名額")
-    }
-
-    #if DEBUG
-    @MainActor
-    func testPreviewClientCoversAllLifecycleStates() async throws {
-        let loadedPlans = try await SavvyClipPaywallPreviewClient.loaded.loadPlans()
-        XCTAssertEqual(loadedPlans.count, 2)
-        XCTAssertEqual(loadedPlans.first?.isAnnual, true)
-        XCTAssertEqual(loadedPlans.first?.freeTrialDays, 3)
-        XCTAssertEqual(loadedPlans.first?.savingsPercent, 52)
-        XCTAssertEqual(SavvyClipPaywallPreviewClient.purchased.currentTier, .pro)
-        XCTAssertFalse(SavvyClipPaywallPreviewClient.unavailable.isPurchasingAvailable)
-
-        do {
-            _ = try await SavvyClipPaywallPreviewClient.unavailable.loadPlans()
-            XCTFail("Unavailable preview client should throw")
-        } catch is SavvyClipPaywallLoadError {
-            // expected
-        }
-    }
-    #endif
 
     // MARK: - QA Launch Arguments
 
@@ -366,33 +120,29 @@ final class SavvyClipOnboardingPaywallTests: XCTestCase {
 
         XCTAssertEqual(
             SavvyClipQALaunchMode.resolve(arguments: ["--qa-clip-onboarding", "--qa-lang=en"]),
-            .onboarding(flow: false, language: .english)
+            .instantPlace(showsHandoffSheet: false, language: .english)
         )
         XCTAssertEqual(
             SavvyClipQALaunchMode.resolve(arguments: ["--qa-clip-onboarding-flow", "--qa-lang=zh-Hant"]),
-            .onboarding(flow: true, language: .traditionalChinese)
+            .instantPlace(showsHandoffSheet: false, language: .traditionalChinese)
         )
         XCTAssertEqual(
-            SavvyClipQALaunchMode.resolve(arguments: ["--qa-clip-paywall", "--qa-clip-paywall-state=loading", "--qa-lang=en"]),
-            .paywall(trigger: .clipPreview, previewState: .loading, language: .english)
+            SavvyClipQALaunchMode.resolve(arguments: ["--qa-clip-paywall", "--qa-lang=en"]),
+            .instantPlace(showsHandoffSheet: true, language: .english)
         )
         XCTAssertEqual(
-            SavvyClipQALaunchMode.resolve(arguments: ["--qa-clip-paywall-limit", "--qa-clip-paywall-state=unavailable", "--qa-lang=zh-Hant"]),
-            .paywall(
-                trigger: .savedPlaceLimit(currentCount: SAVEProAccessPolicy.freeSavedPlaceLimit),
-                previewState: .unavailable,
-                language: .traditionalChinese
-            )
+            SavvyClipQALaunchMode.resolve(arguments: ["--qa-clip-paywall-limit", "--qa-lang=zh-Hant"]),
+            .instantPlace(showsHandoffSheet: true, language: .traditionalChinese)
         )
         XCTAssertEqual(
-            SavvyClipQALaunchMode.resolve(arguments: ["--qa-clip-paywall-onboarding", "--qa-clip-paywall-state=purchased", "--qa-lang=en"]),
-            .paywall(trigger: .onboardingOffer, previewState: .purchased, language: .english)
+            SavvyClipQALaunchMode.resolve(arguments: ["--qa-clip-paywall-onboarding", "--qa-lang=en"]),
+            .instantPlace(showsHandoffSheet: true, language: .english)
         )
     }
 
-    // MARK: - Design System & Commercial Truth Source Guardrails
+    // MARK: - Apple HIG App Clip & Editorial Guardrails
 
-    func testClipOnboardingAndPaywallFollowCurrentBrandUIAndNoForbiddenCopy() throws {
+    func testAppClipUsesZeroStepInstantPlaceAndCompactHandoffWithoutWizardOrBillingMatrix() throws {
         let files = [
             "SAV-EClip/SavvyClipBrandTheme.swift",
             "SAV-EClip/SavvyClipPaywallModels.swift",
@@ -416,24 +166,31 @@ final class SavvyClipOnboardingPaywallTests: XCTestCase {
             // Must stay adaptive Light + Dark (never force light mode)
             XCTAssertFalse(content.contains(".preferredColorScheme(.light)"), "\(relative) must support Light and Dark mode")
 
-            // Never hardcode storefront prices in UI or models
+            // Never hardcode storefront prices or forbidden copy
             XCTAssertFalse(content.contains("$6.99"), "\(relative) must not hardcode $6.99")
             XCTAssertFalse(content.contains("$39.99"), "\(relative) must not hardcode $39.99")
-
-            // Never mention AI quota / assists or trip planning
             XCTAssertFalse(content.localizedCaseInsensitiveContains("AI quota"), "\(relative) must not mention AI quota")
             XCTAssertFalse(content.localizedCaseInsensitiveContains("AI assist"), "\(relative) must not mention AI assist")
+            XCTAssertFalse(content.contains("次數"), "\(relative) must not mention 次數")
             XCTAssertFalse(content.localizedCaseInsensitiveContains("trip planning"), "\(relative) must not mention trip planning")
+
+            // Plan A Apple HIG App Clip purity: NO 3-step onboarding wizard and NO full-screen billing matrix
+            XCTAssertFalse(content.contains("stepCounterText"), "\(relative) must not contain multi-step onboarding counter")
+            XCTAssertFalse(content.contains("Restore Purchases"), "\(relative) must not embed subscription billing matrix inside App Clip")
+            XCTAssertFalse(content.contains("0F172E"), "\(relative) must not contain fake dark-navy banner")
+            XCTAssertFalse(content.contains("cup.and.saucer.fill"), "\(relative) must not use placeholder SF Symbol hero art")
         }
 
-        // Verify current SaveBrandUI exact hex tokens & SKOverlay handoff are present
+        // Verify Editorial adaptive palette, real photo hero, SKOverlay handoff, and SAVEProAccessPolicy parity
         XCTAssertTrue(combined.contains("FDEBF2"))
-        XCTAssertTrue(combined.contains("FFFAFD"))
-        XCTAssertTrue(combined.contains("4F43B9"))
-        XCTAssertTrue(combined.contains("231835"))
-        XCTAssertTrue(combined.contains("8481F5"))
+        XCTAssertTrue(combined.contains("181416"))
+        XCTAssertTrue(combined.contains("1C1719"))
+        XCTAssertTrue(combined.contains("F6F1F3"))
+        XCTAssertTrue(combined.contains("F26B7E"))
+        XCTAssertTrue(combined.contains("FF7B8E"))
         XCTAssertTrue(combined.contains("177045"))
         XCTAssertTrue(combined.contains("DEF5E8"))
+        XCTAssertTrue(combined.contains("ClipHeroCafe"))
         XCTAssertTrue(combined.contains("SKOverlay.AppClipConfiguration(position: .bottom)"))
         XCTAssertTrue(combined.contains("SAVEProAccessPolicy"))
     }
@@ -449,36 +206,5 @@ final class SavvyClipOnboardingPaywallTests: XCTestCase {
 
     private func source(at relativePath: String) throws -> String {
         try String(contentsOf: repositoryRoot.appendingPathComponent(relativePath), encoding: .utf8)
-    }
-}
-
-@MainActor
-private final class MockClipStoreClient: SavvyClipPaywallStoreClient {
-    var currentTier: SavvyClipTier = .free
-    var isPurchasingAvailable: Bool = true
-    var plans: [SavvyClipPaywallPlan]
-    var shouldFailLoad = false
-    var purchaseOutcome: SavvyClipPurchaseOutcome = .success
-    var restoreOutcome: SavvyClipPurchaseOutcome = .unavailable
-    private(set) var purchaseCallCount = 0
-
-    init(plans: [SavvyClipPaywallPlan]) {
-        self.plans = plans
-    }
-
-    func loadPlans() async throws -> [SavvyClipPaywallPlan] {
-        if shouldFailLoad {
-            throw SavvyClipPaywallLoadError.storeUnavailable("Store offline")
-        }
-        return plans
-    }
-
-    func purchase(productID: String) async -> SavvyClipPurchaseOutcome {
-        purchaseCallCount += 1
-        return purchaseOutcome
-    }
-
-    func restorePurchases() async -> SavvyClipPurchaseOutcome {
-        restoreOutcome
     }
 }

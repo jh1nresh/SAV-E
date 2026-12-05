@@ -214,18 +214,22 @@ final class SavvyOnboardingTests: XCTestCase {
     func testOnboardingUsesSaveBrandUIAdaptiveThemeAndObeysCommercialTruth() throws {
         let source = try onboardingSource()
 
-        // Cutout Editorial Gallery tokens + real bundled stickers + SavvyWordmark + locked light mode
-        XCTAssertTrue(source.contains("SavvyCutoutEditorialPalette"))
-        XCTAssertTrue(source.contains("F7F5F0"))
-        XCTAssertTrue(source.contains("SavvyCutoutPhotoSticker"))
+        // Current SaveBrandUI full-bleed editorial system + SF Rounded + Liquid Glass + real photography + v3 hooks
+        XCTAssertTrue(source.contains("SaveBrandUI"))
+        XCTAssertTrue(source.contains("design: .rounded"))
+        XCTAssertTrue(source.contains("glassEffect"))
         XCTAssertTrue(source.contains("SavvyWordmark"))
+        XCTAssertTrue(source.contains("SavvyBrandMark"))
+        XCTAssertTrue(source.contains("BundledVenuePhotos"))
+        XCTAssertTrue(source.contains("onboarding.wordSwap"))
+        XCTAssertTrue(source.contains("onboarding.shareCue"))
+        XCTAssertTrue(source.contains("onboarding.starterCount"))
         XCTAssertTrue(source.contains("onboarding.viewPro"))
-        XCTAssertTrue(source.contains(".preferredColorScheme(.light)"))
-        XCTAssertFalse(source.contains("design: .rounded"), "Onboarding must use SF Pro, not SF Rounded")
+        XCTAssertTrue(source.contains("SavvyOnboardingStarterStore"))
 
-        // Zero retired Ink Notebook / Atlas / Doodle / SaveBrandUI soft-pink tokens
+        // Adaptive Light + Dark: never force light mode; zero Ink Notebook / Atlas / Doodle / fake dark banners
         let forbiddenStyles = [
-            "SaveBrandUI",
+            ".preferredColorScheme(.light)",
             "SaveInkPalette",
             "SaveInkType",
             "SaveInkRough",
@@ -234,16 +238,94 @@ final class SavvyOnboardingTests: XCTestCase {
             "SaveAtlasPalette",
             "SaveAtlasType",
             "SaveDoodle",
+            "galleryNightFill",
+            "dash: [6, 5]",
         ]
         for token in forbiddenStyles {
             XCTAssertFalse(source.contains(token), "OnboardingView must not use retired token \(token)")
         }
 
-        // Commercial guardrails: no hardcoded prices, no AI quota, no trip planning
-        let forbiddenCopy = ["$6.99", "$39.99", "AI quota", "AI assist", "trip planning", "Trip planning"]
+        // Commercial guardrails: no hardcoded prices, no AI quota/assist, no trip planning
+        let forbiddenCopy = ["$6.99", "$39.99", "AI quota", "AI assist", "次數", "trip planning", "Trip planning"]
         for token in forbiddenCopy {
             XCTAssertFalse(source.contains(token), "OnboardingView must not contain \(token)")
         }
+    }
+
+    // MARK: - v3 Starter Wall Selection, Persistence & QA Step Hook
+
+    func testStarterSpotToggleAndBilingualCounterLabels() {
+        let spots = OnboardingStarterSpot.taipeiStarters
+        XCTAssertEqual(spots.count, 3)
+
+        var selected: [String] = []
+        XCTAssertEqual(
+            OnboardingStarterSpot.counterLabel(savedCount: selected.count, totalCount: 3, language: .english),
+            "Tap spots to save"
+        )
+        XCTAssertEqual(
+            OnboardingStarterSpot.counterLabel(savedCount: selected.count, totalCount: 3, language: .traditionalChinese),
+            "點擊照片直接收藏"
+        )
+
+        selected = OnboardingStarterSpot.toggle(spots[0].id, in: selected)
+        XCTAssertEqual(selected, [spots[0].id])
+        XCTAssertEqual(
+            OnboardingStarterSpot.counterLabel(savedCount: selected.count, totalCount: 3, language: .english),
+            "1/3 saved"
+        )
+        XCTAssertEqual(
+            OnboardingStarterSpot.counterLabel(savedCount: selected.count, totalCount: 3, language: .traditionalChinese),
+            "已收藏 1/3"
+        )
+
+        selected = OnboardingStarterSpot.toggle(spots[1].id, in: selected)
+        selected = OnboardingStarterSpot.toggle(spots[2].id, in: selected)
+        XCTAssertEqual(selected.count, 3)
+        XCTAssertEqual(
+            OnboardingStarterSpot.counterLabel(savedCount: selected.count, totalCount: 3, language: .english),
+            "3 saved"
+        )
+        XCTAssertEqual(
+            OnboardingStarterSpot.counterLabel(savedCount: selected.count, totalCount: 3, language: .traditionalChinese),
+            "已收藏 3 間"
+        )
+
+        // Tapping an already-saved spot removes it
+        selected = OnboardingStarterSpot.toggle(spots[1].id, in: selected)
+        XCTAssertEqual(selected, [spots[0].id, spots[2].id])
+    }
+
+    func testStarterStorePersistsDeduplicatesAndClears() throws {
+        let suiteName = "SavvyOnboardingStarterStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(SavvyOnboardingStarterStore.load(userDefaults: defaults), [])
+
+        SavvyOnboardingStarterStore.save(
+            spotIDs: ["starter.hidden-moon-cafe", "starter.raohe-pepper-bun", "starter.hidden-moon-cafe"],
+            userDefaults: defaults
+        )
+        XCTAssertEqual(
+            SavvyOnboardingStarterStore.load(userDefaults: defaults),
+            ["starter.hidden-moon-cafe", "starter.raohe-pepper-bun"]
+        )
+
+        SavvyOnboardingStarterStore.save(spotIDs: [], userDefaults: defaults)
+        XCTAssertEqual(SavvyOnboardingStarterStore.load(userDefaults: defaults), [])
+
+        SavvyOnboardingStarterStore.save(spotIDs: ["starter.fubon-art-museum"], userDefaults: defaults)
+        SavvyOnboardingStarterStore.clear(userDefaults: defaults)
+        XCTAssertEqual(SavvyOnboardingStarterStore.load(userDefaults: defaults), [])
+    }
+
+    func testQAStepLaunchArgumentResolution() {
+        XCTAssertEqual(OnboardingView.resolvedInitialStep(arguments: []), .clue)
+        XCTAssertEqual(OnboardingView.resolvedInitialStep(arguments: ["--qa-onboarding-step=1"]), .clue)
+        XCTAssertEqual(OnboardingView.resolvedInitialStep(arguments: ["--qa-onboarding-step=2"]), .candidate)
+        XCTAssertEqual(OnboardingView.resolvedInitialStep(arguments: ["--qa-onboarding-step=3"]), .mapStamp)
+        XCTAssertEqual(OnboardingView.resolvedInitialStep(arguments: ["--qa-onboarding-step=invalid"]), .clue)
     }
 
     private func onboardingSource() throws -> String {

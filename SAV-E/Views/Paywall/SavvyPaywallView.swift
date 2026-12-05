@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// Edits Monochrome Light Savvy Pro paywall (`#FFFFFF` / `#F2F2F5` / `#111111`).
+/// Full-bleed editorial Savvy Pro paywall (`SaveBrandUI`, adaptive Light + Dark).
 ///
-/// Honors commercial truth: Free = `SAVEProAccessPolicy.freeSavedPlaceLimit` saved places; Pro = Unlimited saved places.
-/// Never auto-presents at launch, never grants Pro locally without StoreKit + backend
-/// confirmation, and never hardcodes storefront pricing in production UI.
+/// Honors commercial truth: Free = `SAVEProAccessPolicy.freeSavedPlaceLimit` saved places;
+/// Pro = Unlimited saved places. Never auto-presents at launch, never grants Pro locally
+/// without StoreKit + backend confirmation, and never hardcodes storefront pricing.
 struct SavvyPaywallView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var viewModel: SavvyPaywallViewModel
@@ -31,64 +33,72 @@ struct SavvyPaywallView: View {
         self.onPurchaseSuccess = onPurchaseSuccess
     }
 
-    var body: some View {
-        ZStack {
-            SavvyPaywallEdits.canvas
-                .ignoresSafeArea()
+    private var isPurchased: Bool {
+        if case .purchased = viewModel.state { return true }
+        return false
+    }
 
-            VStack(spacing: 0) {
-                SavvyPaywallTopBar(
-                    isDismissDisabled: viewModel.isDismissDisabled,
-                    onClose: dismissPaywall
-                )
+    var body: some View {
+        GeometryReader { proxy in
+            let viewportWidth = proxy.size.width
+            let fullHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            let heroHeight = min(max(fullHeight * 0.34, 248), 316)
+
+            ZStack(alignment: .topTrailing) {
+                SaveBrandUI.canvas
+                    .ignoresSafeArea()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if case .purchased = viewModel.state {
-                            SavvyPaywallPurchasedCard(onDone: dismissPaywall)
-                                .padding(.top, 12)
-                        } else {
-                            SavvyPaywallHeroVignette(
-                                limitBadgeText: viewModel.limitBadgeText(language: languageSettings.language)
-                            )
+                    VStack(alignment: .leading, spacing: 0) {
+                        SavvyPaywallEditorialHero(
+                            width: viewportWidth,
+                            height: heroHeight,
+                            isPurchased: isPurchased
+                        )
 
-                            headerSection
+                        VStack(alignment: .leading, spacing: 14) {
+                            if isPurchased {
+                                SavvyPaywallPurchasedSection(onDone: dismissPaywall)
+                                    .padding(.top, SaveSpace.xs)
+                            } else {
+                                headerSection
 
-                            SavvyPaywallValueCard()
+                                SavvyPaywallEditorialBenefits()
 
-                            offerSection
+                                offerSection
 
-                            if let banner = viewModel.statusBanner {
-                                SavvyPaywallStatusBanner(banner: banner)
+                                if let banner = viewModel.statusBanner {
+                                    SavvyPaywallStatusBanner(banner: banner)
+                                }
+
+                                bottomActionsSection
                             }
-
-                            SavvyPaywallLegalFooter(
-                                isRestoring: viewModel.isRestoring,
-                                isDisabled: viewModel.isPurchasing,
-                                onRestore: handleRestore
-                            )
-                            .padding(.top, 2)
                         }
+                        .padding(.horizontal, SaveLayout.screenMargin)
+                        .padding(.top, -10)
+                        .padding(.bottom, max(proxy.safeAreaInsets.bottom, SaveSpace.md))
+                        .frame(width: viewportWidth, alignment: .leading)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 6)
-                    .padding(.bottom, 18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(width: viewportWidth, alignment: .leading)
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    stickyBottomDock
-                }
+                .ignoresSafeArea(edges: .top)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("savvyPaywall.scroll")
+
+                // Always-visible floating frosted close control in top-right safe area
+                SavvyPaywallFloatingCloseButton(
+                    isDismissDisabled: viewModel.isDismissDisabled,
+                    onClose: dismissPaywall
+                )
+                .padding(.trailing, SaveSpace.md)
+                .padding(.top, SaveSpace.xs)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("savvyPaywall.scroll")
+            .frame(width: viewportWidth, height: proxy.size.height)
         }
-        .preferredColorScheme(.light)
-        .foregroundStyle(SavvyPaywallEdits.ink)
-        .tint(SavvyPaywallEdits.ink)
-        .presentationBackground(SavvyPaywallEdits.canvas)
+        .foregroundStyle(SaveBrandUI.ink)
+        .presentationBackground(SaveBrandUI.canvas)
         .interactiveDismissDisabled(viewModel.isDismissDisabled)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("savvyPaywall.root")
@@ -97,95 +107,97 @@ struct SavvyPaywallView: View {
         }
     }
 
-    // MARK: - Sticky Bottom Action Dock
-
-    @ViewBuilder
-    private var stickyBottomDock: some View {
-        switch viewModel.state {
-        case .loaded, .purchasing:
-            dockContainer {
-                primaryCTAButton
-                continueFreeButton
-            }
-
-        case .unavailable:
-            dockContainer {
-                retryButton
-                continueFreeButton
-            }
-
-        case .loading:
-            dockContainer {
-                continueFreeButton
-            }
-
-        case .purchased:
-            EmptyView()
-        }
-    }
-
-    private func dockContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 4) {
-            content()
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-        .padding(.bottom, 6)
-        .frame(maxWidth: .infinity)
-        .background(SavvyPaywallEdits.canvas)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(SavvyPaywallEdits.hairline)
-                .frame(height: 0.5)
-        }
-    }
-
-    // MARK: - Sections
+    // MARK: - Editorial Header
 
     private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
+            if let limitBadge = viewModel.limitBadgeText(language: languageSettings.language) {
+                HStack(spacing: 5) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(limitBadge)
+                        .font(.system(.caption, design: .rounded, weight: .bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(SavvyPaywallEditorialColors.coral)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule().fill(SavvyPaywallEditorialColors.coral.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                )
+                .accessibilityIdentifier("savvyPaywall.limitBadge")
+            } else {
+                Text("SAVVY PRO")
+                    .font(.system(.caption, design: .rounded, weight: .black))
+                    .tracking(1.6)
+                    .foregroundStyle(SavvyPaywallEditorialColors.coral)
+            }
+
             Text(viewModel.headline(language: languageSettings.language))
-                .font(.system(size: 26, weight: .bold))
-                .tracking(-0.4)
-                .foregroundStyle(SavvyPaywallEdits.ink)
+                .font(.system(.title, design: .rounded, weight: .black))
+                .foregroundStyle(SaveBrandUI.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("savvyPaywall.headline")
 
             Text(viewModel.subtitle(language: languageSettings.language))
-                .font(.system(size: 14, weight: .regular))
+                .font(.system(.subheadline, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(SavvyPaywallEdits.muted)
+                .foregroundStyle(SaveBrandUI.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("savvyPaywall.subtitle")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    // MARK: - State-Driven Offer Section
+
     @ViewBuilder
     private var offerSection: some View {
         switch viewModel.state {
         case .loading:
-            loadingSection
+            HStack(spacing: SaveSpace.sm) {
+                ProgressView()
+                    .tint(SavvyPaywallEditorialColors.coral)
+                Text(languageSettings.localized(
+                    english: "Loading subscription options…",
+                    traditionalChinese: "正在載入訂閱方案…"
+                ))
+                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .foregroundStyle(SaveBrandUI.muted)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, SaveSpace.md)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("savvyPaywall.loading")
 
         case .unavailable(let message):
             unavailableSection(message: message)
 
         case .loaded(let plans, let selectedPlanID),
              .purchasing(let plans, let selectedPlanID):
-            VStack(spacing: 10) {
-                ForEach(plans) { plan in
-                    SavvyPaywallPlanCard(
-                        plan: plan,
-                        isSelected: plan.id == selectedPlanID,
-                        isDisabled: viewModel.isPurchasing || viewModel.isRestoring,
-                        onSelect: {
-                            SaveHaptics.select()
-                            withAnimation(reduceMotion ? nil : SavvyPaywallEdits.pressAnimation) {
-                                viewModel.selectPlan(plan.id)
-                            }
-                        }
-                    )
+            VStack(alignment: .leading, spacing: 8) {
+                planTilesGrid(plans: plans, selectedPlanID: selectedPlanID)
+
+                if let activePlan = plans.first(where: { $0.id == selectedPlanID }) ?? plans.first {
+                    if let trialDays = activePlan.freeTrialDays, trialDays > 0 {
+                        SavvyPaywallTrialReassuranceStrip(trialDays: trialDays)
+                            .padding(.top, 2)
+                    }
+
+                    Text(SavvyPaywallRenewalCopy.disclosure(
+                        for: activePlan,
+                        language: languageSettings.language
+                    ))
+                    .font(.system(.caption2, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(SaveBrandUI.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("savvyPaywall.renewal.\(activePlan.id)")
                 }
             }
 
@@ -194,30 +206,40 @@ struct SavvyPaywallView: View {
         }
     }
 
-    private var loadingSection: some View {
-        HStack(spacing: 12) {
-            ProgressView()
-                .tint(SavvyPaywallEdits.ink)
-            Text(languageSettings.localized(
-                english: "Loading subscription options…",
-                traditionalChinese: "正在載入訂閱方案…"
-            ))
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(SavvyPaywallEdits.muted)
-            Spacer(minLength: 0)
+    @ViewBuilder
+    private func planTilesGrid(plans: [SavvyPaywallPlan], selectedPlanID: String) -> some View {
+        if dynamicTypeSize.isAccessibilitySize || plans.count != 2 {
+            VStack(spacing: 10) {
+                ForEach(plans) { plan in
+                    planTile(plan, isSelected: plan.id == selectedPlanID)
+                }
+            }
+        } else {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(plans) { plan in
+                    planTile(plan, isSelected: plan.id == selectedPlanID)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .background(
-            SavvyPaywallEdits.surface,
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+    }
+
+    private func planTile(_ plan: SavvyPaywallPlan, isSelected: Bool) -> some View {
+        SavvyPaywallPlanTile(
+            plan: plan,
+            isSelected: isSelected,
+            isDisabled: viewModel.isPurchasing || viewModel.isRestoring,
+            onSelect: {
+                SaveHaptics.select()
+                if reduceMotion {
+                    viewModel.selectPlan(plan.id)
+                } else {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                        viewModel.selectPlan(plan.id)
+                    }
+                }
+            }
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("savvyPaywall.loading")
     }
 
     private func unavailableSection(message: String) -> some View {
@@ -232,39 +254,105 @@ struct SavvyPaywallView: View {
             : "\(trimmed) Check your connection or continue with Free (\(SAVEProAccessPolicy.freeSavedPlaceLimit) places)."
 
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(SavvyPaywallEdits.ink)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(SavvyPaywallEditorialColors.coral)
                 Text(languageSettings.localized(
                     english: headingEnglish,
                     traditionalChinese: "目前無法載入訂閱方案"
                 ))
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(SavvyPaywallEdits.ink)
+                .font(.system(.headline, design: .rounded, weight: .bold))
+                .foregroundStyle(SaveBrandUI.ink)
             }
 
             Text(languageSettings.localized(
                 english: englishBody,
                 traditionalChinese: "請檢查網路連線後再試一次，或先使用免費版（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點）。"
             ))
-            .font(.system(size: 13))
-            .monospacedDigit()
-            .foregroundStyle(SavvyPaywallEdits.muted)
+            .font(.system(.subheadline, design: .rounded))
+            .foregroundStyle(SaveBrandUI.muted)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
+        .padding(.vertical, SaveSpace.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            SavvyPaywallEdits.surface,
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5)
-        )
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("savvyPaywall.unavailable")
+    }
+
+    // MARK: - Bottom Action Cluster
+
+    private var bottomActionsSection: some View {
+        VStack(spacing: 6) {
+            switch viewModel.state {
+            case .loaded, .purchasing:
+                primaryCTAButton
+            case .unavailable:
+                retryButton
+            case .loading, .purchased:
+                EmptyView()
+            }
+
+            continueFreeButton
+
+            SavvyPaywallLegalFooter(
+                isRestoring: viewModel.isRestoring,
+                isDisabled: viewModel.isPurchasing,
+                onRestore: handleRestore
+            )
+        }
+        .padding(.top, 2)
+    }
+
+    private var primaryCTAButton: some View {
+        let arrowCircleFill = colorScheme == .dark
+            ? SaveBrandUI.actionInk.opacity(0.14)
+            : Color.white.opacity(0.18)
+
+        return Button(action: handlePurchase) {
+            HStack(spacing: SaveSpace.sm) {
+                Spacer(minLength: 0)
+
+                if viewModel.isPurchasing {
+                    ProgressView()
+                        .tint(SaveBrandUI.actionInk)
+                    Text(languageSettings.localized(
+                        english: "Confirming…",
+                        traditionalChinese: "確認中…"
+                    ))
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                } else {
+                    Text(viewModel.primaryCTATitle(language: languageSettings.language))
+                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+
+                if !viewModel.isPurchasing {
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 13, weight: .black))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(arrowCircleFill))
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(SaveBrandUI.actionInk)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(SaveBrandUI.action, in: Capsule())
+            .shadow(
+                color: SaveBrandUI.action.opacity(colorScheme == .dark ? 0.30 : 0.24),
+                radius: 14,
+                y: 6
+            )
+            .contentShape(Capsule())
+        }
+        .savvyPressFeedback(prominent: true)
+        .disabled(viewModel.isPurchasing || viewModel.isRestoring)
+        .opacity(viewModel.isRestoring ? 0.6 : 1)
+        .accessibilityIdentifier("savvyPaywall.cta")
     }
 
     private var retryButton: some View {
@@ -272,72 +360,35 @@ struct SavvyPaywallView: View {
             SaveHaptics.tap()
             Task { await viewModel.retry() }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: SaveSpace.xs) {
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 15, weight: .bold))
                 Text(languageSettings.localized(english: "Try again", traditionalChinese: "再試一次"))
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(.headline, design: .rounded, weight: .bold))
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(Color.white)
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(SavvyPaywallEdits.ink, in: Capsule())
+            .foregroundStyle(SaveBrandUI.actionInk)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(SaveBrandUI.action, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(SavvyPaywallPressStyle(reduceMotion: reduceMotion))
+        .savvyPressFeedback(prominent: true)
         .accessibilityIdentifier("savvyPaywall.retry")
-    }
-
-    private var primaryCTAButton: some View {
-        Button(action: handlePurchase) {
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-
-                if viewModel.isPurchasing {
-                    ProgressView()
-                        .tint(Color.white)
-                    Text(languageSettings.localized(
-                        english: "Confirming…",
-                        traditionalChinese: "確認中…"
-                    ))
-                    .font(.system(size: 16, weight: .semibold))
-                } else {
-                    Text(viewModel.primaryCTATitle(language: languageSettings.language))
-                        .font(.system(size: 16, weight: .semibold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .accessibilityHidden(true)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(Color.white)
-            .padding(.horizontal, 18)
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(SavvyPaywallEdits.ink, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(SavvyPaywallPressStyle(reduceMotion: reduceMotion))
-        .disabled(viewModel.isPurchasing || viewModel.isRestoring)
-        .opacity(viewModel.isRestoring ? 0.6 : 1)
-        .accessibilityIdentifier("savvyPaywall.cta")
     }
 
     private var continueFreeButton: some View {
         Button(action: dismissPaywall) {
             Text(languageSettings.localized(
-                english: "Continue with Free · \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
-                traditionalChinese: "繼續使用免費版・\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點"
+                english: "Continue with Free (\(SAVEProAccessPolicy.freeSavedPlaceLimit) places)",
+                traditionalChinese: "繼續使用免費版（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點）"
             ))
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(.footnote, design: .rounded, weight: .semibold))
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.9)
-            .foregroundStyle(SavvyPaywallEdits.muted)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(SaveBrandUI.muted)
+            .frame(maxWidth: .infinity, minHeight: 40)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -381,3 +432,59 @@ struct SavvyPaywallView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Paywall v2 · Passport (Light)") {
+    SavvyPaywallView(
+        trigger: .passport,
+        storeClient: SavvyPaywallPreviewClient.loaded
+    )
+    .environment(\.colorScheme, .light)
+}
+
+#Preview("Paywall v2 · Passport (Dark)") {
+    SavvyPaywallView(
+        trigger: .passport,
+        storeClient: SavvyPaywallPreviewClient.loaded
+    )
+    .environment(\.colorScheme, .dark)
+}
+
+#Preview("Paywall v2 · Limit") {
+    SavvyPaywallView(
+        trigger: .savedPlaceLimit(currentCount: SAVEProAccessPolicy.freeSavedPlaceLimit),
+        storeClient: SavvyPaywallPreviewClient.loaded
+    )
+}
+
+#Preview("Paywall v2 · Onboarding (繁體中文)") {
+    let settings = AppLanguageSettings()
+    settings.language = .traditionalChinese
+    return SavvyPaywallView(
+        trigger: .onboardingOffer,
+        storeClient: SavvyPaywallPreviewClient.loaded
+    )
+    .environment(\.appLanguageSettings, settings)
+}
+
+#Preview("Paywall v2 · Loading") {
+    SavvyPaywallView(
+        trigger: .passport,
+        storeClient: SavvyPaywallPreviewClient.loading
+    )
+}
+
+#Preview("Paywall v2 · Unavailable") {
+    SavvyPaywallView(
+        trigger: .passport,
+        storeClient: SavvyPaywallPreviewClient.unavailable
+    )
+}
+
+#Preview("Paywall v2 · Purchased") {
+    SavvyPaywallView(
+        trigger: .passport,
+        storeClient: SavvyPaywallPreviewClient.purchased
+    )
+}
+#endif

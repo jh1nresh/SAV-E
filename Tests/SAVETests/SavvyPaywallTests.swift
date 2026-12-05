@@ -220,8 +220,8 @@ final class SavvyPaywallTests: XCTestCase {
 
         await viewModel.load()
         XCTAssertEqual(viewModel.selectedPlanID, SAVEProAccessPolicy.ProductID.annual)
-        XCTAssertEqual(viewModel.primaryCTATitle(language: .english), "Start 3-day free trial")
-        XCTAssertEqual(viewModel.primaryCTATitle(language: .traditionalChinese), "開始 3 天免費試用")
+        XCTAssertEqual(viewModel.primaryCTATitle(language: .english), "Start 7-day free trial")
+        XCTAssertEqual(viewModel.primaryCTATitle(language: .traditionalChinese), "開始 7 天免費試用")
 
         viewModel.selectPlan(SAVEProAccessPolicy.ProductID.monthly)
         XCTAssertEqual(viewModel.selectedPlanID, SAVEProAccessPolicy.ProductID.monthly)
@@ -533,7 +533,7 @@ final class SavvyPaywallTests: XCTestCase {
         XCTAssertEqual(loadedVM.plans.count, 2)
         XCTAssertEqual(loadedVM.selectedPlanID, SAVEProAccessPolicy.ProductID.annual)
         XCTAssertEqual(loadedVM.selectedPlan?.savingsPercent, 52)
-        XCTAssertEqual(loadedVM.selectedPlan?.freeTrialDays, 3)
+        XCTAssertEqual(loadedVM.selectedPlan?.freeTrialDays, 7)
 
         let unavailableVM = SavvyPaywallViewModel(
             trigger: .passport,
@@ -579,19 +579,14 @@ final class SavvyPaywallTests: XCTestCase {
         )
         let combined = [viewSource, componentsSource, modelsSource].joined(separator: "\n")
 
-        // Must use Edits Monochrome Light system (SF Pro + .preferredColorScheme(.light))
-        XCTAssertTrue(viewSource.contains("SavvyPaywallEdits.canvas"))
-        XCTAssertTrue(viewSource.contains("SavvyPaywallEdits.ink"))
-        XCTAssertTrue(viewSource.contains(".preferredColorScheme(.light)"))
-        XCTAssertTrue(componentsSource.contains("SavvyPaywallEdits.surface"))
-        XCTAssertTrue(componentsSource.contains("FADCE8"))
-        XCTAssertTrue(componentsSource.contains("4946C7"))
-        XCTAssertFalse(viewSource.contains("design: .rounded"))
-        XCTAssertFalse(componentsSource.contains("design: .rounded"))
+        // Must use current SaveBrandUI system
+        XCTAssertTrue(viewSource.contains("SaveBrandUI.canvas"))
+        XCTAssertTrue(viewSource.contains("SaveBrandUI.action"))
+        XCTAssertTrue(componentsSource.contains("SaveBrandUI.surface"))
+        XCTAssertTrue(componentsSource.contains("SaveBrandUI.brand"))
 
-        // Must never reference retired Ink Notebook / Atlas / Doodle / SaveBrandUI soft-pink tokens
+        // Must never reference retired Ink Notebook / Atlas / Doodle tokens or force light mode
         for forbidden in [
-            "SaveBrandUI",
             "SaveInkPalette",
             "SaveInkType",
             "SaveInkRough",
@@ -599,16 +594,17 @@ final class SavvyPaywallTests: XCTestCase {
             "SaveInkSeed",
             "SaveAtlasPalette",
             "SaveAtlasType",
-            "SaveDoodle"
+            "SaveDoodle",
+            ".preferredColorScheme(.light)"
         ] {
             XCTAssertFalse(
                 combined.contains(forbidden),
-                "Paywall source must not reference retired token: \(forbidden)"
+                "Paywall source must not reference retired or forced-light token: \(forbidden)"
             )
         }
 
-        // Commercial truth: zero hardcoded prices, zero AI quota / trip-planning claims
-        for forbiddenCopy in ["$6.99", "$39.99", "AI quota", "AI assist", "trip planning", "itinerary"] {
+        // Commercial truth: zero hardcoded prices, zero AI quota / assist / trip-planning claims
+        for forbiddenCopy in ["$6.99", "$39.99", "AI quota", "AI assist", "assist", "次數", "trip planning", "itinerary"] {
             XCTAssertFalse(
                 combined.localizedCaseInsensitiveContains(forbiddenCopy),
                 "Paywall source must not contain forbidden commercial copy: \(forbiddenCopy)"
@@ -632,6 +628,58 @@ final class SavvyPaywallTests: XCTestCase {
                 "Paywall must expose accessibility identifier: \(identifier)"
             )
         }
+
+        // v2 Full-Bleed Editorial invariants: real photography hero, zero dark-navy banner or comparison table
+        XCTAssertTrue(componentsSource.contains("OnboardingNightCafe"))
+        XCTAssertTrue(componentsSource.contains("BundledVenuePhotos"))
+        XCTAssertTrue(viewSource.contains("SavvyPaywallEditorialHero"))
+        XCTAssertTrue(viewSource.contains("SavvyPaywallPlanTile"))
+        for bannedV1 in ["galleryNight", "tierComparisonStrip", "SavvyPaywallValueCard", "SavvyPaywallHeroVignette"] {
+            XCTAssertFalse(
+                combined.contains(bannedV1),
+                "Paywall v2 must not keep v1 SaaS template construct: \(bannedV1)"
+            )
+        }
+    }
+
+    @MainActor
+    func testRenewalDisclosureIncludesTrialAndBillingPeriodInBothLanguages() {
+        let annual = Self.makeAnnualPlan()
+        let monthly = Self.makeMonthlyPlan()
+
+        let annualEN = SavvyPaywallRenewalCopy.disclosure(for: annual, language: .english)
+        XCTAssertTrue(annualEN.contains("7 days"))
+        XCTAssertTrue(annualEN.contains(annual.displayPrice))
+        XCTAssertTrue(annualEN.contains("Auto-renews"))
+
+        let annualZH = SavvyPaywallRenewalCopy.disclosure(for: annual, language: .traditionalChinese)
+        XCTAssertTrue(annualZH.contains("7 天"))
+        XCTAssertTrue(annualZH.contains(annual.displayPrice))
+
+        let monthlyEN = SavvyPaywallRenewalCopy.disclosure(for: monthly, language: .english)
+        XCTAssertFalse(monthlyEN.contains("Free for"))
+        XCTAssertTrue(monthlyEN.contains(monthly.displayPrice))
+        XCTAssertTrue(monthlyEN.contains("month"))
+    }
+
+    @MainActor
+    func testTrialReassuranceTimelineComputesReminderDayAndFormatsBilingually() {
+        XCTAssertEqual(SavvyPaywallPlan.trialReminderDay(for: 7), 5)
+        XCTAssertEqual(SavvyPaywallPlan.trialReminderDay(for: 14), 12)
+        XCTAssertEqual(SavvyPaywallPlan.trialReminderDay(for: 3), 1)
+        XCTAssertEqual(SavvyPaywallPlan.trialReminderDay(for: 1), 1)
+        XCTAssertNil(SavvyPaywallPlan.trialReminderDay(for: 0))
+        XCTAssertNil(SavvyPaywallPlan.trialReminderDay(for: -3))
+
+        XCTAssertEqual(
+            SavvyPaywallRenewalCopy.trialTimeline(for: 7, language: .english),
+            "Today: Full access · Day 5: Reminder · Day 7: Renews"
+        )
+        XCTAssertEqual(
+            SavvyPaywallRenewalCopy.trialTimeline(for: 7, language: .traditionalChinese),
+            "今天：立即解鎖 · 第 5 天：提醒 · 第 7 天：續訂"
+        )
+        XCTAssertNil(SavvyPaywallRenewalCopy.trialTimeline(for: 0, language: .english))
     }
 
     // MARK: - Helpers
@@ -647,7 +695,7 @@ final class SavvyPaywallTests: XCTestCase {
             formatStyle: format,
             renewalPeriodCount: 1,
             renewalPeriodUnit: .year,
-            freeTrialDays: 3,
+            freeTrialDays: 7,
             monthlyReferencePrice: monthly
         )
     }

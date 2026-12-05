@@ -90,6 +90,13 @@ nonisolated struct SavvyPaywallPlan: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Computes the transparent reminder milestone day (`trialDays - 2`, clamped to `>= 1`)
+    /// for a positive free-trial duration.
+    static func trialReminderDay(for trialDays: Int) -> Int? {
+        guard trialDays > 0 else { return nil }
+        return max(1, trialDays - 2)
+    }
+
     /// Stable ordering that always places the annual plan before monthly options.
     static func sortAnnualFirst(_ plans: [SavvyPaywallPlan]) -> [SavvyPaywallPlan] {
         plans.enumerated()
@@ -354,7 +361,7 @@ enum SavvyPaywallPreviewClient: SavvyPaywallStoreClient, Equatable {
             formatStyle: formatStyle,
             renewalPeriodCount: 1,
             renewalPeriodUnit: .year,
-            freeTrialDays: 3,
+            freeTrialDays: 7,
             monthlyReferencePrice: monthlyPrice
         )
         let monthly = SavvyPaywallPlan.make(
