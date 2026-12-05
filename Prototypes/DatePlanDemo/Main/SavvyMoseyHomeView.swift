@@ -10,6 +10,7 @@ final class SaveVisitDateStore {
 
     private let defaults: UserDefaults
     private let keyPrefix = "save.mosey.visitDates.v1."
+    private let historyKeyPrefix = "save.mosey.visitDayHistory.v1."
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -18,6 +19,11 @@ final class SaveVisitDateStore {
     private func storageKey(for ownerSubject: String) -> String {
         let trimmed = ownerSubject.trimmingCharacters(in: .whitespacesAndNewlines)
         return keyPrefix + (trimmed.isEmpty ? "anonymous" : trimmed)
+    }
+
+    private func historyStorageKey(for ownerSubject: String) -> String {
+        let trimmed = ownerSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return historyKeyPrefix + (trimmed.isEmpty ? "anonymous" : trimmed)
     }
 
     func allVisitDates(ownerSubject: String) -> [UUID: Date] {
@@ -33,26 +39,66 @@ final class SaveVisitDateStore {
         return result
     }
 
+    /// Account-scoped daily check-in history (`"yyyy-MM-dd"` -> ordered unique place IDs) so checking in
+    /// at the same place on consecutive days preserves every streak day without overwriting yesterday.
+    func allVisitDayHistory(ownerSubject: String) -> [String: [UUID]] {
+        guard let raw = defaults.dictionary(forKey: historyStorageKey(for: ownerSubject)) as? [String: [String]] else {
+            return [:]
+        }
+        var result: [String: [UUID]] = [:]
+        result.reserveCapacity(raw.count)
+        for (dayKey, idStrings) in raw {
+            let ids = idStrings.compactMap(UUID.init(uuidString:))
+            if !ids.isEmpty {
+                result[dayKey] = ids
+            }
+        }
+        return result
+    }
+
     func visitedAt(for placeID: UUID, ownerSubject: String) -> Date? {
         allVisitDates(ownerSubject: ownerSubject)[placeID]
     }
 
-    func recordVisit(for placeID: UUID, at date: Date = Date(), ownerSubject: String) {
+    func recordVisit(for placeID: UUID, at date: Date = Date(), ownerSubject: String, calendar: Calendar = .current) {
         let key = storageKey(for: ownerSubject)
         var raw = (defaults.dictionary(forKey: key) as? [String: Double]) ?? [:]
         raw[placeID.uuidString] = date.timeIntervalSince1970
         defaults.set(raw, forKey: key)
+
+        let hKey = historyStorageKey(for: ownerSubject)
+        var history = (defaults.dictionary(forKey: hKey) as? [String: [String]]) ?? [:]
+        let dayKey = LiveMoseyStreakCalculator.dayKey(for: date, calendar: calendar)
+        var ids = history[dayKey] ?? []
+        if !ids.contains(placeID.uuidString) {
+            ids.append(placeID.uuidString)
+            history[dayKey] = ids
+            defaults.set(history, forKey: hKey)
+        }
     }
 
     func removeVisit(for placeID: UUID, ownerSubject: String) {
         let key = storageKey(for: ownerSubject)
-        guard var raw = defaults.dictionary(forKey: key) as? [String: Double] else { return }
-        raw.removeValue(forKey: placeID.uuidString)
-        defaults.set(raw, forKey: key)
+        if var raw = defaults.dictionary(forKey: key) as? [String: Double] {
+            raw.removeValue(forKey: placeID.uuidString)
+            defaults.set(raw, forKey: key)
+        }
+        let hKey = historyStorageKey(for: ownerSubject)
+        if var history = defaults.dictionary(forKey: hKey) as? [String: [String]] {
+            var updated: [String: [String]] = [:]
+            for (dayKey, ids) in history {
+                let remaining = ids.filter { $0 != placeID.uuidString }
+                if !remaining.isEmpty {
+                    updated[dayKey] = remaining
+                }
+            }
+            defaults.set(updated, forKey: hKey)
+        }
     }
 
     func clear(ownerSubject: String) {
         defaults.removeObject(forKey: storageKey(for: ownerSubject))
+        defaults.removeObject(forKey: historyStorageKey(for: ownerSubject))
     }
 }
 
@@ -519,6 +565,7 @@ struct SavvyMoseyHomeView: View {
     var body: some View {
         let _ = localVisitDatesVersion &+ externalVisitDatesVersion
         let visitDates = visitDateStore.allVisitDates(ownerSubject: ownerSubject)
+        let visitDayHistory = visitDateStore.allVisitDayHistory(ownerSubject: ownerSubject)
         let allMemories = Self.orderedVisitedPlaces(from: places, visitDates: visitDates)
         let badges = Self.cityBadges(from: allMemories)
         let activeBadge = badges.first(where: { $0.id == selectedBadgeIDBinding.wrappedValue && $0.isUnlocked })
@@ -528,9 +575,15 @@ struct SavvyMoseyHomeView: View {
         let activePlace = memories.first(where: { $0.id == activePlaceID }) ?? memories.first
         let checkedInToday = Self.hasCheckedInToday(in: allMemories, visitDates: visitDates)
         let rangePill = Self.walkDateRangePill(for: memories, visitDates: visitDates, language: language.language)
+        let streakSummary = LiveMoseyStreakCalculator.compute(
+            places: allMemories,
+            visitDates: visitDates,
+            visitDayHistory: visitDayHistory
+        )
+        let isStreakMode = effectiveMemoryViewMode == "streak"
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(copy("Your walk", "你的散步"))
                         .font(.system(size: 26, weight: .bold))
@@ -542,14 +595,39 @@ struct SavvyMoseyHomeView: View {
                         .monospacedDigit()
                         .foregroundStyle(EditsPalette.muted)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
+
+                Button {
+                    SaveHaptics.tap()
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.34, dampingFraction: 0.82)) {
+                        memoryViewModeRaw = isStreakMode ? "walk" : "streak"
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("🔥")
+                            .font(.caption2)
+                        Text("\(streakSummary.currentStreakDays) " + copy("d", "天"))
+                            .font(.caption.weight(.bold))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(isStreakMode ? EditsPalette.canvas : EditsPalette.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(isStreakMode ? EditsPalette.ink : EditsPalette.card, in: Capsule())
+                    .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Walk streak", "連續散步"))
+                .accessibilityIdentifier("live.mosey.streakPill")
+
                 Text(rangePill)
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(EditsPalette.ink)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 7)
-                    .background(Color.white, in: Capsule())
+                    .background(EditsPalette.card, in: Capsule())
                     .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
                     .accessibilityIdentifier("live.mosey.dateRange")
             }
@@ -587,6 +665,35 @@ struct SavvyMoseyHomeView: View {
                 }
 
                 cityBadgesGrid(badges)
+            } else if effectiveMemoryViewMode == "streak" {
+                LiveMoseyPaperDollStreakView(
+                    memories: allMemories,
+                    visitDates: visitDates,
+                    visitDayHistory: visitDayHistory,
+                    onTapCheckInToday: {
+                        SaveHaptics.tap()
+                        showCheckInSheetBinding.wrappedValue = true
+                    },
+                    onOpenCalendar: {
+                        SaveHaptics.tap()
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.34, dampingFraction: 0.82)) {
+                            memoryViewModeRaw = "calendar"
+                        }
+                    },
+                    onSelectVisitedDay: { day in
+                        SaveHaptics.tap()
+                        let calDay = LiveMoseyArchCalendarDay(
+                            id: day.id,
+                            date: day.date,
+                            dayNumber: day.dayNumber,
+                            isToday: day.isToday,
+                            places: day.places
+                        )
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.82)) {
+                            selectedCalendarDay = calDay
+                        }
+                    }
+                )
             } else if effectiveMemoryViewMode == "calendar" {
                 if let activeBadge {
                     activeCityFilterBar(badge: activeBadge)
@@ -654,7 +761,6 @@ struct SavvyMoseyHomeView: View {
         }
         .background(EditsPalette.canvas)
         .foregroundStyle(EditsPalette.ink)
-        .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.mosey")
         .sheet(isPresented: showCheckInSheetBinding) {
@@ -1851,16 +1957,16 @@ nonisolated struct SavvyCompanionPose: Equatable, Sendable {
     var eyeVerticalOffset: CGFloat = 0.0
     var isHappyArcs: Bool = false
 
-    /// 3D spherical foreshortening: when looking right (`gazeX > 0`), the near right eye widens (`up to 1.06x`)
-    /// while the far left eye foreshortens (`down to 0.86x`), and symmetrically when looking left.
+    /// 3D spherical foreshortening: when looking right (`gazeX > 0`), the near right eye widens (`up to 1.15x`)
+    /// while the far left eye foreshortens (`down to 0.72x`), and symmetrically when looking left.
     var leftEyeScaleX: CGFloat {
         let gx = max(-1.0, min(1.0, gazeX))
-        return gx >= 0 ? (1.0 - gx * 0.14) : (1.0 + (-gx) * 0.06)
+        return gx >= 0 ? (1.0 - gx * 0.28) : (1.0 + (-gx) * 0.15)
     }
 
     var rightEyeScaleX: CGFloat {
         let gx = max(-1.0, min(1.0, gazeX))
-        return gx >= 0 ? (1.0 + gx * 0.06) : (1.0 - (-gx) * 0.14)
+        return gx >= 0 ? (1.0 + gx * 0.15) : (1.0 - (-gx) * 0.28)
     }
 
     /// Gentle horizontal squish when eyelids close into a blink so blinks feel soft and organic.
@@ -1910,18 +2016,19 @@ nonisolated struct SavvyCompanionPose: Equatable, Sendable {
     }
 
     /// 4 distinct Grokbot reading/scanning saccade keyframes for `.thinking` ("在看東西 / 查你的收藏"):
-    /// 0: up-right squint | 1: up-left squint | 2: down-right glance | 3: up-center wide "got it!"
+    /// 0: up-right curious squint (`0.58x`, `+8°`) | 1: up-left squint (`0.64x`, `-7.5°`) |
+    /// 2: down-right glance (`0.94x`, `+4.5°`) | 3: up-center wide "aha!" (`1.20x`, `0°`)
     static func forReadingStep(_ step: Int) -> SavvyCompanionPose {
         let normalized = ((step % 4) + 4) % 4
         switch normalized {
         case 0:
-            return SavvyCompanionPose(gazeX: 0.85, gazeY: -0.58, eyeHeightScale: 0.78, headTiltDegrees: 5.5, eyeVerticalOffset: -0.10)
+            return SavvyCompanionPose(gazeX: 0.90, gazeY: -0.64, eyeHeightScale: 0.58, headTiltDegrees: 8.0, eyeVerticalOffset: -0.10)
         case 1:
-            return SavvyCompanionPose(gazeX: -0.78, gazeY: -0.52, eyeHeightScale: 0.82, headTiltDegrees: -5.0, eyeVerticalOffset: -0.06)
+            return SavvyCompanionPose(gazeX: -0.86, gazeY: -0.58, eyeHeightScale: 0.64, headTiltDegrees: -7.5, eyeVerticalOffset: -0.06)
         case 2:
-            return SavvyCompanionPose(gazeX: 0.68, gazeY: 0.32, eyeHeightScale: 0.95, headTiltDegrees: 3.0, eyeVerticalOffset: 0.08)
+            return SavvyCompanionPose(gazeX: 0.78, gazeY: 0.42, eyeHeightScale: 0.94, headTiltDegrees: 4.5, eyeVerticalOffset: 0.08)
         default:
-            return SavvyCompanionPose(gazeX: 0.10, gazeY: -0.68, eyeHeightScale: 1.08, headTiltDegrees: 0.0, eyeVerticalOffset: -0.14)
+            return SavvyCompanionPose(gazeX: 0.08, gazeY: -0.72, eyeHeightScale: 1.20, headTiltDegrees: 0.0, eyeVerticalOffset: -0.14)
         }
     }
 }
@@ -1975,11 +2082,11 @@ struct SavvyMiniCompanionEyes: View {
 
     var body: some View {
         let displayPose = reduceMotion ? SavvyCompanionPose.staticPose(for: mood) : pose
-        let eyeWidth = max(2.2, size * 0.115)
-        let baseEyeHeight = max(4.8, size * 0.27)
-        let spacing = max(3.0, size * 0.16) * displayPose.spacingScale
-        let offsetX = displayPose.gazeX * (size * 0.125)
-        let offsetY = displayPose.gazeY * (size * 0.095) + displayPose.eyeVerticalOffset * (size * 0.03)
+        let eyeWidth = max(2.8, size * 0.145)
+        let baseEyeHeight = max(6.0, size * 0.34)
+        let spacing = max(3.2, size * 0.17) * displayPose.spacingScale
+        let offsetX = displayPose.gazeX * (size * 0.21)
+        let offsetY = displayPose.gazeY * (size * 0.17) + displayPose.eyeVerticalOffset * (size * 0.03)
 
         ZStack {
             Circle()
@@ -1988,11 +2095,11 @@ struct SavvyMiniCompanionEyes: View {
             if displayPose.isHappyArcs {
                 HStack(spacing: max(3.0, size * 0.15)) {
                     HappyCompanionEyeArc()
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.7, size * 0.085), lineCap: .round))
-                        .frame(width: max(4.8, size * 0.22), height: max(3.2, size * 0.14))
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.9, size * 0.092), lineCap: .round))
+                        .frame(width: max(5.2, size * 0.24), height: max(3.4, size * 0.15))
                     HappyCompanionEyeArc()
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.7, size * 0.085), lineCap: .round))
-                        .frame(width: max(4.8, size * 0.22), height: max(3.2, size * 0.14))
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.9, size * 0.092), lineCap: .round))
+                        .frame(width: max(5.2, size * 0.24), height: max(3.4, size * 0.15))
                 }
                 .offset(x: offsetX, y: offsetY)
             } else {
@@ -2018,6 +2125,7 @@ struct SavvyMiniCompanionEyes: View {
             }
         }
         .frame(width: size, height: size)
+        .clipShape(Circle())
         .scaleEffect(reduceMotion ? 1.0 : displayPose.headScale)
         .rotationEffect(.degrees(reduceMotion ? 0 : displayPose.headTiltDegrees))
         .onChange(of: typingPulse) { _, newPulse in
@@ -2485,6 +2593,7 @@ struct LiveTopRightSettingsEar: View {
     let onOpenAccount: () -> Void
     let onOpenPaywall: () -> Void
     let onOpenReviewInbox: () -> Void
+    var onOpenThemeSwitcher: () -> Void = {}
     var onBeforeExpand: () -> Void = {}
 
     @Environment(\.appLanguageSettings) private var language
@@ -2580,11 +2689,19 @@ struct LiveTopRightSettingsEar: View {
                     }
 
                     earRow(
+                        title: copy("Theme", "外觀主題"),
+                        id: "live.settingsEar.theme",
+                        staggerIndex: pendingReviewCount > 0 ? 4 : 3
+                    ) {
+                        collapseAndRun(onOpenThemeSwitcher)
+                    }
+
+                    earRow(
                         title: language.language == .traditionalChinese
                             ? "語言：繁體中文"
                             : "Language: EN",
                         id: "live.settingsEar.language",
-                        staggerIndex: pendingReviewCount > 0 ? 4 : 3
+                        staggerIndex: pendingReviewCount > 0 ? 5 : 4
                     ) {
                         SaveHaptics.tap()
                         language.language = language.language == .traditionalChinese
@@ -2595,7 +2712,7 @@ struct LiveTopRightSettingsEar: View {
                     earRow(
                         title: copy("Account & Sign Out", "帳號與登出"),
                         id: "live.settingsEar.account",
-                        staggerIndex: pendingReviewCount > 0 ? 5 : 4
+                        staggerIndex: pendingReviewCount > 0 ? 6 : 5
                     ) {
                         collapseAndRun(onOpenAccount)
                     }
@@ -3179,6 +3296,671 @@ struct LiveMoseyArchDayDetailOverlay: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.mosey.calendar.detail")
+    }
+}
+
+// MARK: - Build 234: `08-zoomies.mp4` Paper-Doll Accordion Chain Streak (`LiveMoseyPaperDollStreakView`)
+
+/// Pure, unit-testable streak & 3D paper-doll accordion fold calculator.
+@MainActor
+enum LiveMoseyStreakCalculator {
+    struct StreakDay: Identifiable, Equatable {
+        let id: String
+        let date: Date
+        let weekdayInitial: String
+        let dayNumber: Int
+        let isVisited: Bool
+        let isToday: Bool
+        let places: [Place]
+    }
+
+    struct StreakSummary: Equatable {
+        let currentStreakDays: Int
+        let visitedCountInWindow: Int
+        let days: [StreakDay]
+    }
+
+    private static let weekdayLetters = ["S", "M", "T", "W", "T", "F", "S"]
+
+    static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    static func compute(
+        places: [Place],
+        visitDates: [UUID: Date],
+        visitDayHistory: [String: [UUID]] = [:],
+        today: Date = Date(),
+        windowDays: Int = 14,
+        calendar: Calendar = .current
+    ) -> StreakSummary {
+        let todayStart = calendar.startOfDay(for: today)
+        let placesByID = Dictionary(uniqueKeysWithValues: places.map { ($0.id, $0) })
+        var byKey: [String: [Place]] = [:]
+        var seenPerDay: [String: Set<UUID>] = [:]
+
+        // 1. Seed from durable day-keyed check-in history (preserves same-place consecutive-day check-ins!)
+        for (dayKey, ids) in visitDayHistory {
+            for id in ids {
+                guard let place = placesByID[id], place.status == .visited else { continue }
+                if seenPerDay[dayKey, default: []].insert(id).inserted {
+                    byKey[dayKey, default: []].append(place)
+                }
+            }
+        }
+
+        // 2. Merge latest per-place visit dates / createdAt timestamps for full backward compatibility
+        for place in places where place.status == .visited {
+            let effectiveDate = visitDates[place.id] ?? place.createdAt
+            let k = dayKey(for: effectiveDate, calendar: calendar)
+            if seenPerDay[k, default: []].insert(place.id).inserted {
+                byKey[k, default: []].append(place)
+            }
+        }
+
+        // Current consecutive walk streak (counting backwards from today, or yesterday if today not yet checked in)
+        let todayKey = dayKey(for: todayStart, calendar: calendar)
+        var cursor = byKey[todayKey] != nil
+            ? todayStart
+            : (calendar.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart)
+        var streak = 0
+        while streak < 3650 {
+            let k = dayKey(for: cursor, calendar: calendar)
+            guard byKey[k] != nil else { break }
+            streak += 1
+            guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = prev
+        }
+
+        // Chronological paper-doll chain ending on Today
+        let span = max(7, windowDays)
+        var days: [StreakDay] = []
+        days.reserveCapacity(span)
+        var visitedInWindow = 0
+        for offset in stride(from: -(span - 1), through: 0, by: 1) {
+            guard let date = calendar.date(byAdding: .day, value: offset, to: todayStart) else { continue }
+            let k = dayKey(for: date, calendar: calendar)
+            let dayPlaces = byKey[k] ?? []
+            let visited = !dayPlaces.isEmpty
+            if visited { visitedInWindow += 1 }
+            let weekdayIdx = max(0, min(6, calendar.component(.weekday, from: date) - 1))
+            days.append(
+                StreakDay(
+                    id: k,
+                    date: date,
+                    weekdayInitial: weekdayLetters[weekdayIdx],
+                    dayNumber: calendar.component(.day, from: date),
+                    isVisited: visited,
+                    isToday: offset == 0,
+                    places: dayPlaces
+                )
+            )
+        }
+
+        return StreakSummary(
+            currentStreakDays: streak,
+            visitedCountInWindow: visitedInWindow,
+            days: days
+        )
+    }
+
+    /// Alternating 3D Y-axis paper-doll accordion fold angle:
+    /// Flattens cleanly to `0°` inside the center focus zone (`|distance| <= 55pt`), then folds
+    /// symmetrically in alternating `+ / -` directions as dolls move away from center.
+    static func accordionFoldDegrees(distanceFromCenter: CGFloat, index: Int) -> Double {
+        let absDist = abs(distanceFromCenter)
+        let deadZone: CGFloat = 55
+        guard absDist > deadZone else { return 0 }
+        let excess = absDist - deadZone
+        let magnitude = min(56.0, Double(excess) * 0.28)
+        let sign: Double = (index % 2 == 0) ? 1.0 : -1.0
+        return sign * magnitude
+    }
+}
+
+/// Interactive `08-zoomies.mp4`-inspired 3D Paper-Doll Accordion Chain Streak view using our walking girl
+/// (`MemoryWalkerWalk00`): visited full-color dolls, missed-day translucent dolls with witty speech bubble,
+/// far-right Today dashed cutout, and bottom `今天打卡` + Calendar + Share controls.
+@MainActor
+struct LiveMoseyPaperDollStreakView: View {
+    let memories: [Place]
+    let visitDates: [UUID: Date]
+    var visitDayHistory: [String: [UUID]] = [:]
+    var today: Date = Date()
+    let onTapCheckInToday: () -> Void
+    let onOpenCalendar: () -> Void
+    let onSelectVisitedDay: (LiveMoseyStreakCalculator.StreakDay) -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private func shareMessage(for summary: LiveMoseyStreakCalculator.StreakSummary) -> String {
+        if language.language == .english {
+            return "My Savvy walk streak: \(summary.currentStreakDays) days (\(memories.count) footprints)!"
+        }
+        return "我在 Savvy 已經連續散步打卡 \(summary.currentStreakDays) 天（累計 \(memories.count) 個足跡）！"
+    }
+
+    var body: some View {
+        let summary = LiveMoseyStreakCalculator.compute(
+            places: memories,
+            visitDates: visitDates,
+            visitDayHistory: visitDayHistory,
+            today: today
+        )
+        let missedDayID = summary.days.last(where: { !$0.isVisited && !$0.isToday })?.id
+        let isDark = colorScheme == .dark
+
+        VStack(alignment: .leading, spacing: 14) {
+            // Bold top display streak counter (`08-zoomies.mp4`)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(copy("Walk streak", "連續散步"))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(summary.currentStreakDays)")
+                        .font(.system(size: 62, weight: .black, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(EditsPalette.ink)
+                    Text(copy(summary.currentStreakDays == 1 ? "day" : "days", "天"))
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(EditsPalette.ink)
+                }
+            }
+            .accessibilityIdentifier("live.mosey.streak.counter")
+
+            // Interactive Horizontal 3D Paper-Doll Accordion Chain
+            GeometryReader { outerGeo in
+                let centerX = outerGeo.frame(in: .named("savvy.streak.accordion")).midX
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: -6) {
+                            ForEach(Array(summary.days.enumerated()), id: \.element.id) { idx, day in
+                                paperDollCard(
+                                    day: day,
+                                    index: idx,
+                                    centerX: centerX,
+                                    showsMissedBubble: day.id == missedDayID,
+                                    isDark: isDark
+                                )
+                                .id(day.id)
+                            }
+                        }
+                        .padding(.horizontal, max(24, (outerGeo.size.width - 104) / 2))
+                        .padding(.top, 42)
+                        .padding(.bottom, 12)
+                    }
+                    .coordinateSpace(name: "savvy.streak.accordion")
+                    .onAppear {
+                        if let focusID = missedDayID ?? summary.days.last?.id {
+                            proxy.scrollTo(focusID, anchor: .center)
+                        }
+                    }
+                }
+            }
+            .frame(height: 244)
+
+            // Subtitle below accordion chain
+            HStack {
+                Spacer(minLength: 0)
+                Text(copy(
+                    "\(summary.visitedCountInWindow) walk days in the last 2 weeks",
+                    "近 14 天散步了 \(summary.visitedCountInWindow) 天"
+                ))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(EditsPalette.muted)
+                Spacer(minLength: 0)
+            }
+
+            Spacer(minLength: 0)
+
+            // Bottom action bar: Calendar | Centered `#111111` `今天打卡` pill | Share
+            HStack(spacing: 12) {
+                Button(action: onOpenCalendar) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: 46, height: 46)
+                        .background(EditsPalette.card, in: Circle())
+                        .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Open arch calendar", "打開拱門月曆"))
+                .accessibilityIdentifier("live.mosey.streak.openCalendar")
+
+                Button(action: onTapCheckInToday) {
+                    Text(copy("Walked today", "今天打卡"))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(EditsPalette.canvas)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityIdentifier("live.mosey.streak.checkInToday")
+
+                ShareLink(item: shareMessage(for: summary)) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: 46, height: 46)
+                        .background(EditsPalette.card, in: Circle())
+                        .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Share walk streak", "分享連續散步"))
+                .accessibilityIdentifier("live.mosey.streak.share")
+            }
+            .padding(.bottom, 6)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.mosey.streak")
+    }
+
+    private func paperDollCard(
+        day: LiveMoseyStreakCalculator.StreakDay,
+        index: Int,
+        centerX: CGFloat,
+        showsMissedBubble: Bool,
+        isDark: Bool
+    ) -> some View {
+        let paperFill = isDark ? Color(hex: "262629") : Color(hex: "F6F3EC")
+        let paperStroke = isDark ? Color.white.opacity(0.22) : EditsPalette.ink.opacity(0.16)
+
+        return GeometryReader { geo in
+            let midX = geo.frame(in: .named("savvy.streak.accordion")).midX
+            let dist = midX - centerX
+            let fold = reduceMotion
+                ? 0.0
+                : LiveMoseyStreakCalculator.accordionFoldDegrees(distanceFromCenter: dist, index: index)
+
+            Button {
+                if day.isVisited {
+                    onSelectVisitedDay(day)
+                } else if day.isToday {
+                    onTapCheckInToday()
+                }
+            } label: {
+                ZStack(alignment: .top) {
+                    // Witty black-bordered speech bubble on missed gap day (`08-zoomies.mp4`)
+                    if showsMissedBubble {
+                        VStack(spacing: 0) {
+                            Text(copy("Missed a walk day", "這天沒出門找吃的耶"))
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(isDark ? Color.white : Color(hex: "111111"))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(isDark ? Color(hex: "242426") : Color.white, in: Capsule())
+                                .overlay(Capsule().stroke(EditsPalette.ink, lineWidth: 1.5))
+                            MoseyBubbleTail()
+                                .fill(isDark ? Color(hex: "242426") : Color.white)
+                                .overlay(MoseyBubbleTail().stroke(EditsPalette.ink, lineWidth: 1.5))
+                                .frame(width: 10, height: 6)
+                        }
+                        .offset(y: -38)
+                        .zIndex(5)
+                    }
+
+                    // Paper-doll silhouette card with connecting outstretched hands at mid-height
+                    ZStack {
+                        // Left & right connecting hands bridging adjacent dolls in the accordion chain
+                        HStack(spacing: 0) {
+                            Capsule()
+                                .fill(day.isVisited ? paperFill : Color.clear)
+                                .overlay(
+                                    Capsule().stroke(
+                                        paperStroke,
+                                        style: day.isVisited ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 2])
+                                    )
+                                )
+                                .frame(width: 14, height: 10)
+                            Spacer(minLength: 0)
+                            Capsule()
+                                .fill(day.isVisited ? paperFill : Color.clear)
+                                .overlay(
+                                    Capsule().stroke(
+                                        paperStroke,
+                                        style: day.isVisited ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 2])
+                                    )
+                                )
+                                .frame(width: 14, height: 10)
+                        }
+                        .offset(y: -16)
+
+                        VStack(spacing: 6) {
+                            Image("MemoryWalkerWalk00")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 72, height: 112)
+                                .saturation(day.isVisited ? 1.0 : 0.0)
+                                .opacity(day.isVisited ? 1.0 : (day.isToday ? 0.42 : 0.30))
+
+                            if day.isToday && !day.isVisited {
+                                Text(copy("Today", "今天"))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(EditsPalette.canvas)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2.5)
+                                    .background(EditsPalette.ink, in: Capsule())
+                            } else {
+                                HStack(spacing: 3) {
+                                    Text(day.weekdayInitial)
+                                        .font(.system(size: 10, weight: .black))
+                                        .foregroundStyle(day.isVisited ? EditsPalette.ink : EditsPalette.muted)
+                                    Text("\(day.dayNumber)")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(EditsPalette.muted)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 12)
+                        .frame(width: 92, height: 164)
+                        .background(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .fill(day.isVisited ? paperFill : paperFill.opacity(0.45))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .stroke(
+                                    day.isToday && !day.isVisited ? EditsPalette.ink.opacity(0.65) : paperStroke,
+                                    style: day.isVisited
+                                        ? StrokeStyle(lineWidth: 1.2)
+                                        : StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                                )
+                        )
+                    }
+                    .shadow(color: .black.opacity(day.isVisited ? 0.08 : 0.02), radius: 6, y: 3)
+                }
+            }
+            .buttonStyle(.plain)
+            .rotation3DEffect(
+                .degrees(fold),
+                axis: (x: 0, y: 1, z: 0),
+                perspective: 0.45
+            )
+            .frame(width: 98, height: 184)
+        }
+        .frame(width: 98, height: 184)
+        .accessibilityIdentifier("live.mosey.streak.day.\(day.id)")
+    }
+}
+
+// MARK: - Build 234: `@AdityaSur11` Concentric Rounded-Rectangle Theme Switcher
+
+/// Pure geometry helper computing concentric rounded-rectangle ripple bounds from a clicked preview card.
+nonisolated enum LiveThemeRippleGeometry {
+    static let cardCornerRadius: CGFloat = 26
+    static let expandedCornerRadius: CGFloat = 56
+
+    static func frameAndRadius(
+        from cardRect: CGRect,
+        containerSize: CGSize,
+        progress rawProgress: CGFloat
+    ) -> (rect: CGRect, cornerRadius: CGFloat) {
+        let t = min(max(rawProgress, 0), 1)
+        let maxDim = max(containerSize.width, containerSize.height)
+        let targetSide = maxDim * 2.25
+        let w = cardRect.width + (targetSide - cardRect.width) * t
+        let h = cardRect.height + (targetSide - cardRect.height) * t
+        let rect = CGRect(
+            x: cardRect.midX - w / 2,
+            y: cardRect.midY - h / 2,
+            width: w,
+            height: h
+        )
+        let radius = cardCornerRadius + (expandedCornerRadius - cardCornerRadius) * t
+        return (rect, radius)
+    }
+}
+
+private struct ThemePreviewCardFrameKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+/// Full-screen `@AdityaSur11` Concentric Rounded-Rectangle Theme Switcher:
+/// Displays two side-by-side miniature Savvy UI preview cards (`深色模式` | `淺色模式`); tapping a card
+/// expands a concentric rounded rectangle straight from the clicked card's exact bounds behind both cards
+/// (`0.55s easeOut`), sweeping across the entire screen to switch the app between Light and Dark!
+@MainActor
+struct LiveThemeSwitcherOverlay: View {
+    @Binding var isPresented: Bool
+    @Binding var appearanceModeRaw: String
+    var debugRippleProgress: CGFloat? = nil
+    var debugRippleTargetDark: Bool? = nil
+
+    @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var cardFrames: [String: CGRect] = [:]
+    @State private var rippleOriginRect: CGRect? = nil
+    @State private var rippleTargetDark: Bool = false
+    @State private var rippleProgress: CGFloat = 0
+    @State private var isTransitioning = false
+
+    private static let darkCanvas = Color(hex: "171718")
+    private static let lightCanvas = Color.white
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var isDark: Bool {
+        appearanceModeRaw == "dark"
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let currentCanvas = isDark ? Self.darkCanvas : Self.lightCanvas
+            let activeProgress = debugRippleProgress ?? (isTransitioning ? rippleProgress : 0)
+            let activeTargetDark = debugRippleTargetDark ?? (isTransitioning ? rippleTargetDark : isDark)
+            let headerDark = (isTransitioning || debugRippleProgress != nil) ? (activeProgress > 0.28 ? activeTargetDark : isDark) : isDark
+            let labelDark = (isTransitioning || debugRippleProgress != nil) ? (activeProgress > 0.04 ? activeTargetDark : isDark) : isDark
+            let headerInk = headerDark ? Color(hex: "F5F5F7") : Color(hex: "111111")
+            let activeInk = labelDark ? Color(hex: "F5F5F7") : Color(hex: "111111")
+            let mutedInk = headerDark ? Color(hex: "98989D") : Color(hex: "6E6E73")
+
+            ZStack {
+                currentCanvas.ignoresSafeArea()
+
+                // Concentric rounded-rectangle ripple layer expanding BEHIND both preview cards
+                if let activeRipple = resolvedRipple(containerSize: geo.size) {
+                    let rippleColor = activeRipple.targetDark ? Self.darkCanvas : Self.lightCanvas
+                    RoundedRectangle(cornerRadius: activeRipple.cornerRadius, style: .continuous)
+                        .fill(rippleColor)
+                        .frame(width: activeRipple.rect.width, height: activeRipple.rect.height)
+                        .position(x: activeRipple.rect.midX, y: activeRipple.rect.midY)
+                        .allowsHitTesting(false)
+                }
+
+                VStack(spacing: 0) {
+                    // Header bar with top-right crisp `✕` dismiss
+                    HStack {
+                        Text(copy("Appearance", "外觀主題"))
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(headerInk)
+                        Spacer(minLength: 0)
+                        Button {
+                            SaveHaptics.tap()
+                            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.30, dampingFraction: 0.84)) {
+                                isPresented = false
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(headerInk)
+                                .frame(width: 36, height: 36)
+                                .background(
+                                    (headerDark ? Color(hex: "242426") : Color(hex: "F2F2F5")),
+                                    in: Circle()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(copy("Close appearance switcher", "關閉外觀主題"))
+                        .accessibilityIdentifier("live.themeSwitcher.close")
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.top, 64)
+
+                    Spacer(minLength: 24)
+
+                    // Side-by-side miniature Savvy UI preview cards (`深色模式` left | `淺色模式` right)
+                    HStack(alignment: .top, spacing: 18) {
+                        previewCard(mode: "dark", title: copy("Dark", "深色模式"), labelInk: activeInk)
+                        previewCard(mode: "light", title: copy("Light", "淺色模式"), labelInk: activeInk)
+                    }
+                    .padding(.horizontal, 22)
+
+                    Spacer(minLength: 20)
+
+                    Text(copy("Tap a card to sweep the whole app", "點擊卡片切換全 App 淺色與深色主題"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mutedInk)
+                        .padding(.bottom, 42)
+                }
+            }
+            .coordinateSpace(name: "savvy.theme.switcher")
+            .onPreferenceChange(ThemePreviewCardFrameKey.self) { frames in
+                cardFrames = frames
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.themeSwitcher")
+    }
+
+    private func resolvedRipple(containerSize: CGSize) -> (rect: CGRect, cornerRadius: CGFloat, targetDark: Bool)? {
+        if let debugProgress = debugRippleProgress {
+            let targetDark = debugRippleTargetDark ?? true
+            let fallbackRect = CGRect(
+                x: targetDark ? 32 : containerSize.width - 188,
+                y: containerSize.height * 0.34,
+                width: 156,
+                height: 260
+            )
+            let origin = cardFrames[targetDark ? "dark" : "light"] ?? fallbackRect
+            let geom = LiveThemeRippleGeometry.frameAndRadius(from: origin, containerSize: containerSize, progress: debugProgress)
+            return (geom.rect, geom.cornerRadius, targetDark)
+        }
+        guard let origin = rippleOriginRect, isTransitioning else { return nil }
+        let geom = LiveThemeRippleGeometry.frameAndRadius(from: origin, containerSize: containerSize, progress: rippleProgress)
+        return (geom.rect, geom.cornerRadius, rippleTargetDark)
+    }
+
+    private func previewCard(mode: String, title: String, labelInk: Color) -> some View {
+        let cardIsDark = mode == "dark"
+        let isSelected = (debugRippleTargetDark.map { $0 == cardIsDark }) ?? (appearanceModeRaw == mode)
+        let bg = cardIsDark ? Color(hex: "171718") : Color.white
+        let tile = cardIsDark ? Color(hex: "242426") : Color(hex: "F2F2F5")
+        let bar = cardIsDark ? Color(hex: "323236") : Color(hex: "E4E4E8")
+        let border = isSelected
+            ? (cardIsDark ? Color.white.opacity(0.85) : Color(hex: "111111"))
+            : (cardIsDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+
+        return Button {
+            selectTheme(mode)
+        } label: {
+            VStack(spacing: 12) {
+                // Miniature Savvy UI Wireframe
+                VStack(spacing: 9) {
+                    // Mini Dynamic Island
+                    Capsule()
+                        .fill(Color.black)
+                        .frame(width: 44, height: 11)
+                        .padding(.top, 8)
+
+                    // Mini 2×2 Saved Photo Card Grid
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                        ForEach(0..<4, id: \.self) { idx in
+                            VStack(alignment: .leading, spacing: 4) {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(idx % 2 == 0 ? tile : bar)
+                                    .frame(height: 54)
+                                Capsule()
+                                    .fill(bar)
+                                    .frame(width: idx % 2 == 0 ? 44 : 34, height: 5)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+
+                    Spacer(minLength: 4)
+
+                    // Mini Floating Liquid Glass Bottom Dock
+                    HStack(spacing: 5) {
+                        Capsule().fill(tile).frame(height: 18)
+                        Circle().fill(tile).frame(width: 18, height: 18)
+                        Circle().fill(tile).frame(width: 18, height: 18)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+                }
+                .frame(width: 156, height: 260)
+                .background(bg, in: RoundedRectangle(cornerRadius: LiveThemeRippleGeometry.cardCornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LiveThemeRippleGeometry.cardCornerRadius, style: .continuous)
+                        .stroke(border, lineWidth: isSelected ? 2.5 : 1)
+                )
+                .shadow(color: .black.opacity(isSelected ? 0.18 : 0.08), radius: isSelected ? 16 : 8, y: 6)
+                .background(
+                    GeometryReader { cardGeo in
+                        Color.clear.preference(
+                            key: ThemePreviewCardFrameKey.self,
+                            value: [mode: cardGeo.frame(in: .named("savvy.theme.switcher"))]
+                        )
+                    }
+                )
+
+                // `@AdityaSur11` detail: only the active card displays its crisp label underneath
+                Text(title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(labelInk)
+                    .opacity(isSelected ? 1 : 0)
+                    .frame(height: 20)
+            }
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("live.themeSwitcher.\(mode)")
+    }
+
+    private func selectTheme(_ targetMode: String) {
+        guard targetMode != appearanceModeRaw, !isTransitioning else { return }
+        SaveHaptics.tap()
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                appearanceModeRaw = targetMode
+            }
+            return
+        }
+        rippleOriginRect = cardFrames[targetMode]
+        rippleTargetDark = (targetMode == "dark")
+        rippleProgress = 0
+        isTransitioning = true
+        withAnimation(.easeOut(duration: 0.55)) {
+            rippleProgress = 1.0
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(540))
+            appearanceModeRaw = targetMode
+            isTransitioning = false
+            rippleOriginRect = nil
+            rippleProgress = 0
+        }
     }
 }
 
