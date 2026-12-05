@@ -2787,22 +2787,71 @@ struct LiveTripsHomeView: View {
     var onOpenPlace: ((Place) -> Void)? = nil
     var onImportStarterPack: (() -> Void)? = nil
     var isImportingStarterPack: Bool = false
+    var isSearchVisible: Binding<Bool> = .constant(false)
+    var searchQuery: Binding<String> = .constant("")
 
     @State private var isReviewBannerExpanded = false
     @State private var planningCity: LiveCityFilter?
+    @FocusState private var isSearchFieldFocused: Bool
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Deterministic filter matching city name (EN/ZH), saved place name, address, or clean personal note
+    /// (never raw `Source URL:` capture metadata).
+    static func filteredCitySummaries(
+        from places: [Place],
+        query: String,
+        language: AppLanguage
+    ) -> [LiveTripCitySummary] {
+        let allSummaries = LiveTripCitySummary.build(from: places)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return allSummaries }
+        let normalized = trimmed.replacingOccurrences(of: "臺", with: "台")
+        return allSummaries.filter { summary in
+            let enName = summary.city.displayName(language: .english)
+            let zhName = summary.city.displayName(language: .traditionalChinese).replacingOccurrences(of: "臺", with: "台")
+            if enName.localizedStandardContains(normalized) || zhName.localizedStandardContains(normalized) {
+                return true
+            }
+            return places.contains { place in
+                guard summary.city.matches(place: place) else { return false }
+                let cleanName = place.name.replacingOccurrences(of: "臺", with: "台")
+                let cleanAddress = place.address.replacingOccurrences(of: "臺", with: "台")
+                if cleanName.localizedStandardContains(normalized) || cleanAddress.localizedStandardContains(normalized) {
+                    return true
+                }
+                let cleanNote = LivePlaceNotePersistence.split(rawNote: place.note).personalNote
+                    .replacingOccurrences(of: "臺", with: "台")
+                if !cleanNote.isEmpty, cleanNote.localizedStandardContains(normalized) {
+                    return true
+                }
+                return false
+            }
+        }
+    }
+
     var body: some View {
-        let citySummaries = LiveTripCitySummary.build(from: places)
-        let isEmpty = citySummaries.isEmpty && !isLoadingPlaces
+        let trimmedQuery = searchQuery.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allSummaries = LiveTripCitySummary.build(from: places)
+        let citySummaries = Self.filteredCitySummaries(
+            from: places,
+            query: trimmedQuery,
+            language: language.language
+        )
+        let isEmpty = allSummaries.isEmpty && !isLoadingPlaces
+        let isSearchEmpty = !trimmedQuery.isEmpty && citySummaries.isEmpty && !isLoadingPlaces
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if pendingReviewCount > 0 {
+                if isSearchVisible.wrappedValue {
+                    tripsInlineSearchBar
+                }
+                if pendingReviewCount > 0 && trimmedQuery.isEmpty {
                     collapsibleReviewBanner
                 }
                 if isEmpty {
                     emptyState
+                } else if isSearchEmpty {
+                    tripsEmptySearchState(query: trimmedQuery)
                 } else {
                     cityCollectionsSection(citySummaries)
                 }
@@ -2810,6 +2859,12 @@ struct LiveTripsHomeView: View {
             .padding(.top, 8).padding(.bottom, 92)
         }
         .scrollIndicators(.hidden).foregroundStyle(EditsPalette.ink)
+        .onChange(of: isSearchVisible.wrappedValue) { _, visible in
+            isSearchFieldFocused = visible
+            if !visible {
+                searchQuery.wrappedValue = ""
+            }
+        }
         .sheet(item: $planningCity) { city in
             LiveCityDayPlannerSheet(
                 city: city,
@@ -2824,6 +2879,82 @@ struct LiveTripsHomeView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.trips")
+    }
+
+    private var tripsInlineSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(EditsPalette.muted)
+            TextField(
+                copy("Search cities or places…", "搜尋城市或地點…"),
+                text: searchQuery
+            )
+            .font(.subheadline)
+            .foregroundStyle(EditsPalette.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
+            .focused($isSearchFieldFocused)
+            .accessibilityIdentifier("live.trips.search.field")
+
+            if !searchQuery.wrappedValue.isEmpty {
+                Button {
+                    searchQuery.wrappedValue = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(EditsPalette.muted)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copy("Clear search", "清除搜尋"))
+                .accessibilityIdentifier("live.trips.search.clear")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.trips.search.bar")
+    }
+
+    private func tripsEmptySearchState(query: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(copy("No trips matching “\(query)”", "找不到符合「\(query)」的旅程"))
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(EditsPalette.ink)
+            Text(copy("Try searching by city name, neighborhood, or saved place.",
+                      "試試改用城市名稱、區域或收藏的店名搜尋。"))
+                .font(.caption)
+                .foregroundStyle(EditsPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                searchQuery.wrappedValue = ""
+            } label: {
+                Text(copy("Clear search", "清除搜尋"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 36)
+                    .background(EditsPalette.ink, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: true)
+            .accessibilityIdentifier("live.trips.search.emptyClear")
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(LiveLibraryCard())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.trips.search.empty")
     }
 
     private var collapsibleReviewBanner: some View {
@@ -4247,7 +4378,7 @@ struct LiveSavedUpwardGlassSheet: View {
 
 /// Floating upward Liquid Glass sheet for Tab 4 (`旅程`):
 /// - `.primary`: Gemini AI Quick Planner Card (City + 1/2/3 Days + Pacing + Auto-Trigger CTA)
-/// - `.secondary`: Trips Tools Menu (Manage Shared Lists / Share City Map Link / Pending Clues / Add Place)
+/// - `.secondary`: Trips Add & Manage Menu (Shared Trips / Paste Link / Manual Search / Pending Clues)
 @MainActor
 struct LiveTripsUpwardGlassSheet: View {
     let mode: LiveDockExpandMode
@@ -4258,6 +4389,7 @@ struct LiveTripsUpwardGlassSheet: View {
     @Binding var selectedPacing: LiveTripAIPacing
     let onStartAIPlan: (LiveCityFilter, Int, LiveTripAIPacing) -> Void
     let onManageTrips: () -> Void
+    let onPasteLinkFromClipboard: () -> Void
     let onOpenReviewInbox: () -> Void
     let onCapture: () -> Void
     var onImportStarterPack: (() -> Void)? = nil
@@ -4435,68 +4567,43 @@ struct LiveTripsUpwardGlassSheet: View {
             }
 
         case .secondary:
-            let shareURL: URL? = resolvedCity.flatMap {
-                LiveCityTripShareBuilder.shareURL(for: $0, places: places, language: language.language)
-            }
-            let fallbackShareText = LiveProfileShareSummary.text(places: places, language: language.language)
-            LiveUpwardGlassSheet(identifier: "live.trips.glass.tools") {
+            LiveUpwardGlassSheet(identifier: "live.trips.glass.add") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(copy("Trips tools", "旅程工具"), systemImage: "suitcase.fill")
+                    Label(copy("Add & manage trips", "旅程新增與管理"), systemImage: "plus.circle.fill")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(EditsPalette.ink)
                         .padding(.bottom, 2)
 
                     tripsToolRow(
-                        icon: "person.2",
-                        title: copy("Create / manage shared lists", "新增 / 管理共編清單"),
-                        id: "live.trips.glass.tools.team",
+                        icon: "person.2.fill",
+                        title: copy("Create / manage shared trips", "建立 / 管理共編行程"),
+                        id: "live.trips.glass.add.team",
                         action: onManageTrips
                     )
 
-                    if let shareURL, let city = resolvedCity {
-                        ShareLink(
-                            item: shareURL,
-                            subject: Text(city.displayName(language: language.language))
-                        ) {
-                            tripsToolRowLabel(
-                                icon: "square.and.arrow.up",
-                                title: copy("Share city map link", "分享城市地圖連結"),
-                                badgeCount: nil
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .savvyPressFeedback()
-                        .accessibilityIdentifier("live.trips.glass.tools.share")
-                    } else {
-                        ShareLink(
-                            item: fallbackShareText,
-                            subject: Text(copy("My Savvy Map", "我的 Savvy 地圖"))
-                        ) {
-                            tripsToolRowLabel(
-                                icon: "square.and.arrow.up",
-                                title: copy("Share city map link", "分享城市地圖連結"),
-                                badgeCount: nil
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .savvyPressFeedback()
-                        .accessibilityIdentifier("live.trips.glass.tools.share")
-                    }
-
                     tripsToolRow(
-                        icon: "tray.full",
-                        title: copy("Pending clues inbox", "待確認線索收件匣"),
-                        badgeCount: pendingReviewCount > 0 ? pendingReviewCount : nil,
-                        id: "live.trips.glass.tools.review",
-                        action: onOpenReviewInbox
+                        icon: "link.badge.plus",
+                        title: copy("Paste link into list", "貼上連結存進清單"),
+                        id: "live.trips.glass.add.paste",
+                        action: onPasteLinkFromClipboard
                     )
 
                     tripsToolRow(
-                        icon: "plus",
-                        title: copy("Add place to list", "新增地點到清單"),
-                        id: "live.trips.glass.tools.add",
+                        icon: "magnifyingglass",
+                        title: copy("Search & add place", "手動搜尋新增地點"),
+                        id: "live.trips.glass.add.manual",
                         action: onCapture
                     )
+
+                    if pendingReviewCount > 0 {
+                        tripsToolRow(
+                            icon: "tray.full",
+                            title: copy("Pending clues", "待確認線索"),
+                            badgeCount: pendingReviewCount,
+                            id: "live.trips.glass.add.review",
+                            action: onOpenReviewInbox
+                        )
+                    }
                 }
             }
         }
@@ -4551,6 +4658,282 @@ struct LiveTripsUpwardGlassSheet: View {
         .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
         .contentShape(Rectangle())
+    }
+}
+
+/// Floating upward Liquid Glass sheet for Tab 3 (`地圖` / Explore):
+/// - `.primary`: Map Filter Card (Scope: All / Saved only + Status + Category + Heat Zones Toggle + Reset)
+/// - `.secondary`: Quick Add Menu (Explicit-tap Paste Link / Import Screenshot / Manual Search)
+@MainActor
+struct LiveMapUpwardGlassSheet: View {
+    let mode: LiveDockExpandMode
+    let savedOnly: Bool
+    let selectedStatus: PlaceStatus?
+    let selectedCategory: PlaceCategory?
+    @Binding var showsHeatZones: Bool
+    let onSelectSavedOnly: (Bool) -> Void
+    let onSelectStatus: (PlaceStatus?) -> Void
+    let onSelectCategory: (PlaceCategory?) -> Void
+    let onResetFilters: () -> Void
+    let onPasteLinkFromClipboard: () -> Void
+    let onCapturePhotoOrManual: () -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var hasActiveFilters: Bool {
+        savedOnly || selectedStatus != nil || selectedCategory != nil || !showsHeatZones
+    }
+
+    var body: some View {
+        switch mode {
+        case .collapsed:
+            EmptyView()
+        case .primary:
+            LiveUpwardGlassSheet(identifier: "live.map.glass.filter") {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label(copy("Map filter", "地圖篩選"), systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        Spacer(minLength: 4)
+                        if hasActiveFilters {
+                            Button {
+                                SaveHaptics.tap()
+                                onResetFilters()
+                            } label: {
+                                Text(copy("Reset", "重設"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(EditsPalette.card, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("live.map.glass.filter.reset")
+                        }
+                    }
+
+                    // Scope: All spots / My saves only
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(copy("Scope", "顯示範圍"))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(EditsPalette.muted)
+                        HStack(spacing: 8) {
+                            scopeChip(
+                                title: copy("All places", "全部地點"),
+                                selected: !savedOnly,
+                                id: "live.map.glass.scope.all"
+                            ) { onSelectSavedOnly(false) }
+                            scopeChip(
+                                title: copy("Saved only", "只看我的收藏"),
+                                selected: savedOnly,
+                                id: "live.map.glass.scope.saved"
+                            ) { onSelectSavedOnly(true) }
+                        }
+                    }
+
+                    // Status: All / Want to go / Visited
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(copy("Status", "造訪狀態"))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(EditsPalette.muted)
+                        HStack(spacing: 8) {
+                            scopeChip(
+                                title: copy("All", "全部"),
+                                selected: selectedStatus == nil,
+                                id: "live.map.glass.status.all"
+                            ) { onSelectStatus(nil) }
+                            scopeChip(
+                                title: copy("Want to go", "想去"),
+                                selected: selectedStatus == .wantToGo,
+                                id: "live.map.glass.status.want"
+                            ) { onSelectStatus(selectedStatus == .wantToGo ? nil : .wantToGo) }
+                            scopeChip(
+                                title: copy("Visited", "去過"),
+                                selected: selectedStatus == .visited,
+                                id: "live.map.glass.status.visited"
+                            ) { onSelectStatus(selectedStatus == .visited ? nil : .visited) }
+                        }
+                    }
+
+                    // Category chips
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(copy("Category", "分類"))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(EditsPalette.muted)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                categoryChip(
+                                    title: copy("All", "全部"),
+                                    icon: nil,
+                                    selected: selectedCategory == nil,
+                                    id: "live.map.glass.cat.all"
+                                ) { onSelectCategory(nil) }
+                                ForEach(PlaceCategory.allCases, id: \.self) { category in
+                                    categoryChip(
+                                        title: category.displayName(language: language.language),
+                                        icon: category.iconName,
+                                        selected: selectedCategory == category,
+                                        id: "live.map.glass.cat.\(category.rawValue)"
+                                    ) {
+                                        onSelectCategory(selectedCategory == category ? nil : category)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Heat zones glow toggle
+                    HStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 28, height: 28)
+                                .background(EditsPalette.card, in: Circle())
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(copy("Trending glow zones", "熱議區光暈"))
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                Text(copy("Highlight popular clusters on map", "在地圖上顯示熱門聚集光暈"))
+                                    .font(.caption2)
+                                    .foregroundStyle(EditsPalette.muted)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: $showsHeatZones)
+                            .labelsHidden()
+                            .tint(EditsPalette.ink)
+                            .accessibilityLabel(copy("Trending glow zones", "熱議區光暈"))
+                            .accessibilityIdentifier("live.map.glass.heatZones")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                    )
+                }
+            }
+
+        case .secondary:
+            LiveUpwardGlassSheet(identifier: "live.map.glass.add") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(copy("Quick add", "快速新增"), systemImage: "plus.circle.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.bottom, 2)
+
+                    addMenuRow(
+                        icon: "link.badge.plus",
+                        title: copy("Paste IG / Threads / Maps link", "貼上 IG / Threads / Maps 連結"),
+                        subtitle: copy("Reads clipboard only when you tap", "點一下才讀取剪貼簿連結"),
+                        id: "live.map.glass.add.paste",
+                        action: onPasteLinkFromClipboard
+                    )
+                    addMenuRow(
+                        icon: "photo.on.rectangle.angled",
+                        title: copy("Import screenshot or photo", "從截圖 / 照片匯入"),
+                        subtitle: copy("Extract place clues for review", "從截圖擷取地點線索待確認"),
+                        id: "live.map.glass.add.photo",
+                        action: onCapturePhotoOrManual
+                    )
+                    addMenuRow(
+                        icon: "magnifyingglass",
+                        title: copy("Search & add manually", "手動搜尋新增"),
+                        subtitle: copy("Search by place name or address", "輸入店名或地址精準收藏"),
+                        id: "live.map.glass.add.manual",
+                        action: onCapturePhotoOrManual
+                    )
+                }
+            }
+        }
+    }
+
+    private func scopeChip(title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .foregroundStyle(selected ? Color.white : EditsPalette.ink)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: selected ? 1 : 0.75))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: selected)
+        .accessibilityIdentifier(id)
+    }
+
+    private func categoryChip(title: String, icon: String?, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 4) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                Text(title)
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(selected ? Color.white : EditsPalette.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+            .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: selected ? 1 : 0.75))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: selected)
+        .accessibilityIdentifier(id)
+    }
+
+    private func addMenuRow(icon: String, title: String, subtitle: String, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 34, height: 34)
+                    .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(EditsPalette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.muted)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 46)
+            .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityIdentifier(id)
     }
 }
 #endif
