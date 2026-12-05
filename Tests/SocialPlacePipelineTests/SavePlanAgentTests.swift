@@ -739,6 +739,34 @@ final class SavePlanAgentTests: XCTestCase {
         XCTAssertEqual(decoded.changedDays?.first?.stops.first?.ref, "s:1")
     }
 
+    func testSegregatedMultiDayDraftRejectsAllFoodDayWhenOtherChangedDayHasExcessActivities() throws {
+        let f1 = place("Ramen", category: .food)
+        let f2 = place("Sushi", category: .food)
+        let s1 = place("Museum", category: .attraction)
+        let s2 = place("Park", category: .attraction)
+        let places = [f1, f2, s1, s2]
+        // Exhausting all 4 places into [all-food Day 1, all-sight Day 2] must be rejected so categories redistribute.
+        XCTAssertThrowsError(try validate(decision([[f1, f2], [s1, s2]]), places: places))
+        let balanced = try validate(decision([[s1, f1], [s2, f2]]), places: places)
+        XCTAssertEqual(balanced.draft?.itineraryDays.count, 2)
+    }
+
+    func testEmptyAutoSearchOnCapRejectionConsumesSearchBudgetOnce() async throws {
+        let f1 = place("Ramen", category: .food)
+        let f2 = place("Sushi", category: .food)
+        let f3 = place("Hotpot", category: .food)
+        let overstuffed = decision([[f1, f2, f3]])
+        let trimmed = decision([[f1, f2]])
+        let replies = try [json(overstuffed), json(trimmed)]
+        var calls = 0, searches = 0
+        var runner = agent { _ in defer { calls += 1 }; return replies[calls] }
+        runner.search = { _, _ in searches += 1; return [] }
+        let result = try await respond(runner, places: [f1, f2, f3], query: "幫我排台北一天")
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(searches, 1, "An empty auto-search on cap rejection must still consume the once-per-turn search budget.")
+        XCTAssertEqual(result.draft?.placeIds, [f1.id.uuidString, f2.id.uuidString])
+    }
+
     func testFoodHeavyLargeInventoryPreservesSavedAttractionsPastCap() {
         let restaurants = (1...90).map { place("Restaurant \($0)", category: .food) }
         let attractions = (1...3).map { place("Museum \($0)", category: .attraction) }

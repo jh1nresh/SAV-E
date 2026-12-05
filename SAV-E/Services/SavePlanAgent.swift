@@ -319,13 +319,13 @@ struct SavePlanAgent {
                    let decision = decodedDecision,
                    let autoFeedback = await Self.autoFillMissingOnRejection(
                     decision: decision, error: error, area: decision.area, draft: draft,
-                    inventory: &inventory, categoryIntent: categoryIntent, search: search
+                    inventory: &inventory, searched: &searched, categoryIntent: categoryIntent, search: search
                    ) {
                     try Task.checkCancellation()
-                    searched = true
                     feedback = autoFeedback
                     continue
                 }
+                try Task.checkCancellation()
                 feedback = "The proposed action was NOT applied. Correct this validation error: \(error). Return one complete corrected decision."
             }
         }
@@ -604,6 +604,7 @@ struct SavePlanAgent {
         let hasUnusedFood = !inventory.unusedRefs(inArea: area, categories: [.food], excluding: usedRefs).isEmpty
         let changedDaySet = Set(dayIDs)
         let standardCaps = ItineraryPlanValidator.standardDailyCategoryCaps
+        var changedDayCounts: [Int: [PlaceCategory: Int]] = [:]
         for day in days where changedDaySet.contains(day.dayNumber) {
             var counts: [PlaceCategory: Int] = [:]
             for stop in day.stops {
@@ -612,11 +613,21 @@ struct SavePlanAgent {
                     counts[category, default: 0] += 1
                 }
             }
+            changedDayCounts[day.dayNumber] = counts
+        }
+        for day in days where changedDaySet.contains(day.dayNumber) {
+            let counts = changedDayCounts[day.dayNumber] ?? [:]
             let foodCount = counts[.food, default: 0]
             let cafeCount = counts[.cafe, default: 0]
             let barCount = counts[.bar, default: 0]
             let foodDrinkCount = foodCount + cafeCount + barCount
             let activityCount = counts[.attraction, default: 0] + counts[.shopping, default: 0]
+            let canRedistributeActivity = changedDayCounts.contains { otherDay, otherCounts in
+                otherDay != day.dayNumber && (otherCounts[.attraction, default: 0] + otherCounts[.shopping, default: 0]) >= 2
+            }
+            let canRedistributeFood = changedDayCounts.contains { otherDay, otherCounts in
+                otherDay != day.dayNumber && otherCounts[.food, default: 0] >= 2
+            }
             if !categoryIntent.allowsFoodHeavy, let maxFood = standardCaps[.food], foodCount > maxFood {
                 throw reject("Day \(day.dayNumber) has \(foodCount) food stops; keep meals to at most \(maxFood) food stops per day unless the user asked for a food-focused trip. Balance with attraction/shopping stops (use search if inventory lacks them).")
             }
@@ -626,12 +637,12 @@ struct SavePlanAgent {
             if !categoryIntent.allowsFoodHeavy, !categoryIntent.allowsMultipleBars, let maxBar = standardCaps[.bar], barCount > maxBar {
                 throw reject("Day \(day.dayNumber) has \(barCount) bars; keep bars to at most \(maxBar) per day unless the user asked for multiple bars.")
             }
-            if !categoryIntent.allowsFoodHeavy, foodDrinkCount >= 2, activityCount == 0, hasUnusedActivity {
-                throw reject("Day \(day.dayNumber) only schedules food/drink stops even though attraction/shopping places are available in inventory. Pair meals with at least one attraction/shopping stop on Day \(day.dayNumber).")
+            if !categoryIntent.allowsFoodHeavy, foodDrinkCount >= 2, activityCount == 0, hasUnusedActivity || canRedistributeActivity {
+                throw reject("Day \(day.dayNumber) only schedules food/drink stops even though attraction/shopping places are available in inventory or can be redistributed from another day. Pair meals with at least one attraction/shopping stop on Day \(day.dayNumber).")
             }
             let needsMeal = activityCount >= 3 || (previousDraft == nil && activityCount >= 2)
-            if !categoryIntent.allowsNoFood, needsMeal, foodCount == 0, cafeCount == 0, hasUnusedFood {
-                throw reject("Day \(day.dayNumber) schedules \(activityCount) activity stops with no meal stop even though food places are available in inventory. Include a food stop on Day \(day.dayNumber).")
+            if !categoryIntent.allowsNoFood, needsMeal, foodCount == 0, cafeCount == 0, hasUnusedFood || canRedistributeFood {
+                throw reject("Day \(day.dayNumber) schedules \(activityCount) activity stops with no meal stop even though food places are available in inventory or can be redistributed from another day. Include a food stop on Day \(day.dayNumber).")
             }
         }
         let assumptions = (decision.assumptions ?? []).filter { !$0.isEmpty }.prefix(4).map { String($0.prefix(180)) }
@@ -685,7 +696,7 @@ struct SavePlanAgent {
 
     private static func autoFillMissingOnRejection(
         decision: SavePlanAgentDecision, error: Error, area: String?, draft: SaveAIResponse?,
-        inventory: inout Inventory, categoryIntent: CategoryIntent, search: Search
+        inventory: inout Inventory, searched: inout Bool, categoryIntent: CategoryIntent, search: Search
     ) async -> String? {
         guard decision.action == "draft", let area, !area.isEmpty else { return nil }
         let reason = String(describing: error)
@@ -698,6 +709,7 @@ struct SavePlanAgent {
                 .first(where: { SavePlanDraftBuilder.matches(area: area, place: $0) }) else {
             return nil
         }
+        searched = true
         let found = await search(anchor, missing)
         let nearbyFound = TripGapLocalOptionsService.diversify(
             found.filter { Inventory.isNearby($0, anchor: anchor) },
