@@ -534,6 +534,221 @@ final class SavePlanAgentTests: XCTestCase {
         XCTAssertEqual(result.draft?.itineraryDays.count, 7)
         XCTAssertEqual(result.draft?.placeIds, [a.id.uuidString])
     }
+
+    func testDailyCategoryCapsAndBalanceInvariants() throws {
+        let foods = (1...4).map { place("Food \($0)", category: .food) }
+        let cafes = (1...2).map { place("Cafe \($0)", category: .cafe) }
+        let bars = (1...2).map { place("Bar \($0)", category: .bar) }
+        let sights = (1...3).map { place("Sight \($0)", category: .attraction) }
+        let shop = place("Market", category: .shopping)
+        let all = foods + cafes + bars + sights + [shop]
+
+        // Rejects >2 food, >1 cafe, >1 bar on a normal trip.
+        XCTAssertThrowsError(try validate(decision([[foods[0], foods[1], foods[2], sights[0]]]), places: all))
+        XCTAssertThrowsError(try validate(decision([[cafes[0], cafes[1], sights[0]]]), places: all))
+        XCTAssertThrowsError(try validate(decision([[bars[0], bars[1], sights[0]]]), places: all))
+
+        // Rejects all-food/drink days when unused activities exist in inventory.
+        XCTAssertThrowsError(try validate(decision([[foods[0], cafes[0]]]), places: all))
+        XCTAssertThrowsError(try validate(decision([[foods[0], foods[1]]]), places: all))
+
+        // Rejects all-activity days when unused food exists in inventory.
+        XCTAssertThrowsError(try validate(decision([[sights[0], sights[1]]]), places: all))
+        XCTAssertThrowsError(try validate(decision([[sights[0], sights[1], sights[2]]]), places: all))
+
+        // Accepts balanced combinations mixing meals and activities.
+        let balanced = try validate(decision([[sights[0], foods[0], cafes[0], shop, foods[1]]]), places: all)
+        XCTAssertEqual(balanced.draft?.itineraryDays[0].stops.count, 5)
+
+        // Respects explicit user overrides (food tour, cafe hopping, bar crawl, no-food sightseeing).
+        let foodIntent = SavePlanAgent.CategoryIntent.from(query: "台北美食一日遊")
+        let foodInventory = SavePlanAgent.Inventory(savedPlaces: all, candidates: [], draft: nil, anchorID: nil)
+        XCTAssertNoThrow(try SavePlanAgent.validate(decision([[foods[0], foods[1], foods[2]]]),
+            request: nil, draft: nil, inventory: foodInventory, anchorID: nil, language: .traditionalChinese, categoryIntent: foodIntent))
+
+        let cafeIntent = SavePlanAgent.CategoryIntent.from(query: "想跑咖，排兩家咖啡廳")
+        XCTAssertNoThrow(try SavePlanAgent.validate(decision([[sights[0], cafes[0], cafes[1]]]),
+            request: nil, draft: nil, inventory: foodInventory, anchorID: nil, language: .traditionalChinese, categoryIntent: cafeIntent))
+
+        let noFoodIntent = SavePlanAgent.CategoryIntent.from(query: "純景點，不要排吃的")
+        XCTAssertNoThrow(try SavePlanAgent.validate(decision([[sights[0], sights[1], sights[2]]]),
+            request: nil, draft: nil, inventory: foodInventory, anchorID: nil, language: .traditionalChinese, categoryIntent: noFoodIntent))
+    }
+
+    func testFoodOnlyVaultAutoSearchesActivitiesAndBalancesDraft() async throws {
+        let f1 = place("Ramen", category: .food)
+        let f2 = place("Dumpling", category: .food)
+        let cafe = place("Roaster", category: .cafe)
+        let museum = SaveMapCandidate(id: "public-museum", title: "National Museum", subtitle: "Taipei",
+                                      latitude: 25.041, longitude: 121.541, category: .attraction)
+        let allFoodDraft = decision([[f1, cafe, f2]])
+        var balancedDraft = decision([[f1, cafe, f2]])
+        balancedDraft.changedDays?[0].stops.insert(.init(ref: "c:public-museum", start: 540, duration: 45), at: 0)
+
+        let replies = try [json(allFoodDraft), json(balancedDraft)]
+        var calls = 0, searches = 0
+        var searchedCategories: Set<PlaceCategory> = []
+        var runner = agent { prompt in
+            defer { calls += 1 }
+            if calls == 0 {
+                XCTAssertTrue(prompt.contains("areaCategoryBalance"))
+                XCTAssertTrue(prompt.contains("attraction"))
+            } else {
+                XCTAssertTrue(prompt.contains("c:public-museum"))
+                XCTAssertTrue(prompt.contains("unbalanced and missing"))
+            }
+            return replies[calls]
+        }
+        runner.search = { _, categories in
+            searches += 1
+            searchedCategories = categories
+            return [museum]
+        }
+        let result = try await respond(runner, places: [f1, f2, cafe], query: "幫我排台北一天行程")
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(searches, 1)
+        XCTAssertEqual(searchedCategories, [.attraction, .shopping])
+        XCTAssertEqual(result.draft?.itineraryDays[0].stops.first?.mapCandidate?.id, "public-museum")
+    }
+
+    func testAttractionOnlyVaultAutoSearchesFoodAndBalancesDraft() async throws {
+        let m1 = place("Museum", category: .attraction)
+        let m2 = place("Park", category: .attraction)
+        let m3 = place("Gallery", category: .attraction)
+        let bistro = SaveMapCandidate(id: "public-bistro", title: "Neighborhood Bistro", subtitle: "Taipei",
+                                      latitude: 25.041, longitude: 121.541, category: .food)
+        let noFoodDraft = decision([[m1, m2, m3]])
+        var balancedDraft = decision([[m1, m2]])
+        balancedDraft.changedDays?[0].stops.insert(.init(ref: "c:public-bistro", start: 720, duration: 60), at: 1)
+        balancedDraft.changedDays?[0].stops[2].start = 840
+
+        let replies = try [json(noFoodDraft), json(balancedDraft)]
+        var calls = 0, searches = 0
+        var searchedCategories: Set<PlaceCategory> = []
+        var runner = agent { prompt in
+            defer { calls += 1 }
+            if calls == 1 { XCTAssertTrue(prompt.contains("c:public-bistro")) }
+            return replies[calls]
+        }
+        runner.search = { _, categories in
+            searches += 1
+            searchedCategories = categories
+            return [bistro]
+        }
+        let result = try await respond(runner, places: [m1, m2, m3], query: "台北一日遊")
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(searches, 1)
+        XCTAssertEqual(searchedCategories, [.food])
+        XCTAssertTrue(result.draft?.itineraryDays[0].stops.contains { $0.mapCandidate?.id == "public-bistro" } ?? false)
+    }
+
+    func testStayOnlyVaultAutoSearchesBothActivitiesAndFood() async throws {
+        let hotel = place("Grand Hotel", category: .stay)
+        let park = SaveMapCandidate(id: "park", title: "Riverside Park", subtitle: "Taipei",
+                                    latitude: 25.041, longitude: 121.541, category: .attraction)
+        let diner = SaveMapCandidate(id: "diner", title: "Local Diner", subtitle: "Taipei",
+                                     latitude: 25.042, longitude: 121.541, category: .food)
+        let stayOnly = decision([[hotel]])
+        var balanced = decision([[hotel]])
+        balanced.changedDays?[0].stops.append(.init(ref: "c:park", start: 720, duration: 60))
+        balanced.changedDays?[0].stops.append(.init(ref: "c:diner", start: 840, duration: 60))
+
+        let replies = try [json(stayOnly), json(balanced)]
+        var calls = 0
+        var searchedCategories: Set<PlaceCategory> = []
+        var runner = agent { _ in defer { calls += 1 }; return replies[calls] }
+        runner.search = { _, categories in
+            searchedCategories = categories
+            return [park, diner]
+        }
+        let result = try await respond(runner, places: [hotel], query: "台北一天")
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(searchedCategories, [.attraction, .shopping, .food])
+        XCTAssertEqual(result.draft?.itineraryDays[0].stops.count, 3)
+    }
+
+    func testAutoSearchEmptyResultKeepsDraftWithHonestGapNoteAndNoExtraLLMCall() async throws {
+        let f1 = place("Noodle Shop", category: .food)
+        let f2 = place("Hotpot", category: .food)
+        let allFoodDraft = try json(decision([[f1, f2]]))
+        var calls = 0, searches = 0
+        var runner = agent { _ in calls += 1; return allFoodDraft }
+        runner.search = { _, _ in searches += 1; return [] }
+        let result = try await respond(runner, places: [f1, f2], query: "台北一天")
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(searches, 1)
+        XCTAssertEqual(result.draft?.placeIds, [f1.id.uuidString, f2.id.uuidString])
+        XCTAssertTrue(result.message.contains("公開景點"))
+    }
+
+    func testCapRejectionOnFoodOnlyVaultTriggersAutoActivitySearch() async throws {
+        let f1 = place("Ramen", category: .food)
+        let f2 = place("Sushi", category: .food)
+        let f3 = place("Hotpot", category: .food)
+        let museum = SaveMapCandidate(id: "cap-museum", title: "City Museum", subtitle: "Taipei",
+                                      latitude: 25.041, longitude: 121.541, category: .attraction)
+        let overstuffedFood = decision([[f1, f2, f3]])
+        var repaired = decision([[f1, f2]])
+        repaired.changedDays?[0].stops.insert(.init(ref: "c:cap-museum", start: 540, duration: 45), at: 0)
+
+        let replies = try [json(overstuffedFood), json(repaired)]
+        var calls = 0, searches = 0
+        var runner = agent { prompt in
+            defer { calls += 1 }
+            if calls == 1 { XCTAssertTrue(prompt.contains("c:cap-museum")) }
+            return replies[calls]
+        }
+        runner.search = { _, categories in
+            searches += 1
+            XCTAssertEqual(categories, [.attraction, .shopping])
+            return [museum]
+        }
+        let result = try await respond(runner, places: [f1, f2, f3], query: "幫我排台北一天")
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(searches, 1)
+        XCTAssertEqual(result.draft?.itineraryDays[0].stops.first?.mapCandidate?.id, "cap-museum")
+    }
+
+    func testDecisionResponseSchemaMatchesCodableContract() throws {
+        let body = SaveAIService.planDecisionBody(for: "Plan Taipei")
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(body))
+        let config = try XCTUnwrap(body["generationConfig"] as? [String: Any])
+        XCTAssertEqual(config["responseMimeType"] as? String, "application/json")
+        let schema = try XCTUnwrap(config["responseSchema"] as? [String: Any])
+        XCTAssertEqual(schema["type"] as? String, "OBJECT")
+        XCTAssertEqual(Set(schema["required"] as? [String] ?? []), ["action", "message"])
+
+        let properties = try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
+        let expectedKeys: Set<String> = [
+            "action", "message", "area", "days", "pace", "startMinutes", "endMinutes",
+            "transport", "assumptions", "changedDays", "searchAnchor", "searchCategories", "releaseAnchor"
+        ]
+        XCTAssertEqual(Set(properties.keys), expectedKeys)
+        XCTAssertEqual(properties["action"]?["enum"] as? [String], ["draft", "ask", "search"])
+        XCTAssertEqual(properties["pace"]?["enum"] as? [String], ["relaxed", "balanced", "packed"])
+        XCTAssertEqual(properties["transport"]?["enum"] as? [String], ["walking", "transit", "driving"])
+        let searchCategoryItems = try XCTUnwrap(properties["searchCategories"]?["items"] as? [String: Any])
+        XCTAssertEqual(Set(searchCategoryItems["enum"] as? [String] ?? []), Set(PlaceCategory.allCases.map(\.rawValue)))
+
+        // Sample JSON matching the schema must decode cleanly into SavePlanAgentDecision.
+        let sample = """
+        {"action":"draft","message":"OK","area":"Taipei","days":1,"pace":"balanced","startMinutes":null,"endMinutes":null,"transport":"walking","assumptions":[],"changedDays":[{"day":1,"stops":[{"ref":"s:1","start":600,"duration":60}]}],"searchAnchor":null,"searchCategories":null,"releaseAnchor":false}
+        """
+        let decoded = try JSONDecoder().decode(SavePlanAgentDecision.self, from: Data(sample.utf8))
+        XCTAssertEqual(decoded.action, "draft")
+        XCTAssertEqual(decoded.changedDays?.first?.stops.first?.ref, "s:1")
+    }
+
+    func testFoodHeavyLargeInventoryPreservesSavedAttractionsPastCap() {
+        let restaurants = (1...90).map { place("Restaurant \($0)", category: .food) }
+        let attractions = (1...3).map { place("Museum \($0)", category: .attraction) }
+        let inventory = SavePlanAgent.Inventory(savedPlaces: restaurants + attractions, candidates: [], draft: nil,
+                                                anchorID: nil, preferredAreas: ["Taipei"])
+        XCTAssertEqual(inventory.saved.count, 80)
+        for museum in attractions {
+            XCTAssertNotNil(inventory.saved["s:" + museum.id.uuidString], "Saved attractions must not be truncated behind 80 restaurants")
+        }
+    }
 }
 
 /// Opt-in synthetic provider evaluation; default CI never makes paid/live model calls.
@@ -562,10 +777,7 @@ final class SavePlanAgentLiveEvaluation: XCTestCase {
         }
         var captures: [String] = []
         let agent = SavePlanAgent(generate: { prompt in
-            let response = try await transport.generateContent(body: [
-                "contents": [["role": "user", "parts": [["text": prompt]]]],
-                "generationConfig": ["temperature": 0.2, "maxOutputTokens": 4096, "responseMimeType": "application/json"]
-            ])
+            let response = try await transport.generateContent(body: SaveAIService.planDecisionBody(for: prompt))
             let candidates = response["candidates"] as? [[String: Any]]
             let content = candidates?.first?["content"] as? [String: Any]
             let parts = content?["parts"] as? [[String: Any]]
