@@ -4818,6 +4818,41 @@ struct LiveMapUpwardGlassSheet: View {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(EditsPalette.hairline, lineWidth: 0.75)
                     )
+
+                    // Compact Quick Add strip inside Map Tool Card
+                    HStack(spacing: 8) {
+                        Button {
+                            SaveHaptics.tap()
+                            onPasteLinkFromClipboard()
+                        } label: {
+                            Label(copy("Paste link", "貼上連結"), systemImage: "link.badge.plus")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(Color.white.opacity(0.92), in: Capsule())
+                                .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                        .accessibilityIdentifier("live.map.glass.filter.paste")
+
+                        Button {
+                            SaveHaptics.tap()
+                            onCapturePhotoOrManual()
+                        } label: {
+                            Label(copy("Add place", "新增地點"), systemImage: "plus")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .foregroundStyle(Color.white)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(EditsPalette.ink, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback(prominent: true)
+                        .accessibilityIdentifier("live.map.glass.filter.add")
+                    }
                 }
             }
 
@@ -4933,6 +4968,1168 @@ struct LiveMapUpwardGlassSheet: View {
         }
         .buttonStyle(.plain)
         .savvyPressFeedback()
+        .accessibilityIdentifier(id)
+    }
+}
+
+// MARK: - Build 226 V2 Minimal Canvas: Unified 0ms Search + Savvy AI & Contextual Tool Sheets
+
+/// Pure, 0ms synchronous local search engine spanning Saved, Memory (visited + sanitized notes),
+/// and City Trips. Strictly strips machine-imported `Source URL:` / `Venue name:` / `Highlight:`
+/// metadata via `LivePlaceNotePersistence.split(rawNote:)` so raw URLs never match or leak.
+struct LiveUnifiedSearchResult: Equatable {
+    let query: String
+    let savedMatches: [Place]
+    let memoryMatches: [Place]
+    let cityMatches: [LiveTripCitySummary]
+
+    var hasAnyLocalMatch: Bool {
+        !savedMatches.isEmpty || !memoryMatches.isEmpty || !cityMatches.isEmpty
+    }
+}
+
+enum LiveUnifiedSearchEngine {
+    static func quickPrompts(for places: [Place], language: AppLanguage) -> [String] {
+        let cities = Set(LiveTripCitySummary.build(from: places).map(\.city))
+        if language == .english {
+            var prompts = [
+                "Dinner spots in Taipei tonight",
+                "Quiet cafes I haven't visited",
+                "Plan a 2-day foodie route"
+            ]
+            if cities.contains(.shanghai) {
+                prompts.append("Best spots around Jing'an, Shanghai")
+            } else {
+                prompts.append("Hidden gems from my saves")
+            }
+            return prompts
+        } else {
+            var prompts = [
+                "今晚大安區吃什麼",
+                "台北安靜咖啡廳",
+                "台北 2 天吃貨行程"
+            ]
+            if cities.contains(.shanghai) {
+                prompts.append("上海靜安寺推薦")
+            } else {
+                prompts.append("還沒去過的口袋名單")
+            }
+            return prompts
+        }
+    }
+
+    static func search(query: String, in places: [Place], language: AppLanguage) -> LiveUnifiedSearchResult {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return LiveUnifiedSearchResult(query: "", savedMatches: [], memoryMatches: [], cityMatches: [])
+        }
+        let normalized = trimmed.replacingOccurrences(of: "臺", with: "台")
+        let sorted = places.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+
+        func matchesPlace(_ place: Place) -> Bool {
+            let cleanName = place.name.replacingOccurrences(of: "臺", with: "台")
+            let cleanAddress = place.address.replacingOccurrences(of: "臺", with: "台")
+            if cleanName.localizedStandardContains(normalized)
+                || cleanAddress.localizedStandardContains(normalized)
+                || place.category.displayName(language: .traditionalChinese).localizedStandardContains(normalized)
+                || place.category.displayName(language: .english).localizedStandardContains(normalized) {
+                return true
+            }
+            let cleanNote = LivePlaceNotePersistence.split(rawNote: place.note).personalNote
+                .replacingOccurrences(of: "臺", with: "台")
+            return !cleanNote.isEmpty && cleanNote.localizedStandardContains(normalized)
+        }
+
+        let saved = Array(sorted.filter(matchesPlace).prefix(4))
+        let memory = Array(sorted.filter { $0.status == .visited && matchesPlace($0) }.prefix(3))
+        let cities = Array(LiveTripsHomeView.filteredCitySummaries(from: places, query: trimmed, language: language).prefix(3))
+        return LiveUnifiedSearchResult(
+            query: trimmed,
+            savedMatches: saved,
+            memoryMatches: memory,
+            cityMatches: cities
+        )
+    }
+
+    static func buildAssistantRequest(
+        query: String,
+        places: [Place],
+        language: AppLanguage
+    ) -> SaveAssistantQueryRequest {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let locale = language == .english ? "en" : "zh-Hant"
+        let inputs: [SaveAssistantPlaceInput] = places
+            .sorted {
+                if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+            .prefix(80)
+            .map { place in
+                let cleanNote = LivePlaceNotePersistence.split(rawNote: place.note).personalNote
+                let detectedCity = LiveCityFilter.detect(
+                    address: place.address,
+                    coordinate: place.hasValidCoordinate ? place.coordinate : nil
+                )?.displayName(language: language)
+                return SaveAssistantPlaceInput(
+                    id: place.id.uuidString,
+                    name: place.name,
+                    address: place.address,
+                    city: detectedCity,
+                    category: place.category.rawValue,
+                    status: place.status == .visited ? "visited" : "want_to_go",
+                    note: cleanNote.isEmpty ? nil : String(cleanNote.prefix(160))
+                )
+            }
+        let detectedCity = LiveCityFilter.allCases
+            .first(where: { $0 != .all && (trimmed.localizedStandardContains($0.displayName(language: .traditionalChinese)) || trimmed.localizedStandardContains($0.displayName(language: .english))) })?
+            .displayName(language: language)
+        return SaveAssistantQueryRequest(
+            query: trimmed,
+            locale: locale,
+            city: detectedCity,
+            places: inputs,
+            supportsGroundingSources: true
+        )
+    }
+}
+
+/// State machine for the Camille Duprat style Unified Search + Savvy AI upward card.
+enum LiveUnifiedSearchAIState: Equatable {
+    case idle
+    case thinking(query: String, phase: Int)
+    case answered(
+        query: String,
+        answer: String,
+        matchedPlaceIDs: [UUID],
+        groundingPlaces: [LiveAssistantGroundingPlace],
+        detectedURL: String?
+    )
+    case failed(query: String, message: String)
+
+    var isThinking: Bool {
+        if case .thinking = self { return true }
+        return false
+    }
+}
+
+/// Interactive Camille Duprat style bottom search bar embedded directly inside Segment 1 of `LiveExpandableBottomDock`:
+/// Left = `SavvyMiniCompanionEyes`, Center = `TextField`, Right = `✕` clear + `#111111` `✨ 問 Savvy` (or red-square stop).
+@MainActor
+struct LiveUnifiedBottomSearchBar: View {
+    @Binding var query: String
+    let aiState: LiveUnifiedSearchAIState
+    var focusBinding: FocusState<Bool>.Binding? = nil
+    let onClear: () -> Void
+    let onAskSavvy: () -> Void
+    let onStopAI: () -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(spacing: 8) {
+            SavvyMiniCompanionEyes(
+                size: 26,
+                lookingRight: !trimmed.isEmpty || aiState.isThinking,
+                isThinking: aiState.isThinking
+            )
+
+            Group {
+                if let focusBinding {
+                    TextField(copy("Search places, notes, or ask Savvy…", "搜尋地點、筆記，或問 Savvy…"), text: $query)
+                        .focused(focusBinding)
+                } else {
+                    TextField(copy("Search places, notes, or ask Savvy…", "搜尋地點、筆記，或問 Savvy…"), text: $query)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(EditsPalette.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
+            .onSubmit {
+                if !trimmed.isEmpty { onAskSavvy() }
+            }
+            .accessibilityIdentifier("live.searchAI.field")
+
+            if aiState.isThinking {
+                Button {
+                    SaveHaptics.tap()
+                    onStopAI()
+                } label: {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(Color.white)
+                        .frame(width: 11, height: 11)
+                        .frame(width: 32, height: 32)
+                        .background(Color(hex: "E53935"), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityLabel(copy("Stop Savvy AI", "停止 Savvy AI"))
+                .accessibilityIdentifier("live.searchAI.stop")
+            } else if !trimmed.isEmpty {
+                Button {
+                    SaveHaptics.tap()
+                    onClear()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(EditsPalette.muted)
+                        .frame(width: 28, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copy("Clear search", "清除搜尋"))
+                .accessibilityIdentifier("live.searchAI.clear")
+
+                Button {
+                    SaveHaptics.tap()
+                    onAskSavvy()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(copy("Ask AI", "問 Savvy"))
+                            .font(.caption.weight(.bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 11)
+                    .frame(height: 34)
+                    .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityIdentifier("live.searchAI.ask")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 9)
+        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.bar")
+    }
+}
+
+/// Camille Duprat style upward Liquid Glass Search + Savvy AI floating card anchored directly above the bottom navbar.
+@MainActor
+struct LiveUnifiedSearchAIUpwardSheet: View {
+    let query: String
+    let places: [Place]
+    let aiState: LiveUnifiedSearchAIState
+    let onSelectPrompt: (String) -> Void
+    let onAskSavvy: (String) -> Void
+    let onStopAI: () -> Void
+    let onResetToSearch: () -> Void
+    let onOpenPlace: (Place) -> Void
+    let onOpenCityPlanner: (LiveCityFilter) -> Void
+    let onCaptureURL: (String) -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        LiveUpwardGlassSheet(identifier: "live.searchAI.sheet") {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch aiState {
+                    case .thinking(let activeQuery, let phase):
+                        thinkingContent(query: activeQuery, phase: phase)
+                    case .answered(let activeQuery, let answer, let matchedIDs, let grounding, let detectedURL):
+                        answeredContent(
+                            query: activeQuery,
+                            answer: answer,
+                            matchedIDs: matchedIDs,
+                            grounding: grounding,
+                            detectedURL: detectedURL
+                        )
+                    case .failed(let activeQuery, let message):
+                        failedContent(query: activeQuery, message: message)
+                    case .idle:
+                        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed.isEmpty {
+                            emptyPromptsContent
+                        } else {
+                            instantLocalResultsContent(query: trimmed)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 410)
+        }
+    }
+
+    private var emptyPromptsContent: some View {
+        let prompts = LiveUnifiedSearchEngine.quickPrompts(for: places, language: language.language)
+        let recent = Array(places.sorted { $0.createdAt > $1.createdAt }.prefix(3))
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                SavvyMiniCompanionEyes(size: 22, lookingRight: false)
+                Text(copy("Search your map or ask Savvy", "搜尋你的收藏，或直接問 Savvy"))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Spacer(minLength: 4)
+            }
+
+            // City-aware quick prompt chips
+            VStack(alignment: .leading, spacing: 6) {
+                Text(copy("Try asking", "試試這樣問"))
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(EditsPalette.muted)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(prompts, id: \.self) { prompt in
+                        Button {
+                            SaveHaptics.tap()
+                            onSelectPrompt(prompt)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                Text(prompt)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.84)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                            .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                    }
+                }
+            }
+
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(copy("Recent saves", "最近收藏"))
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(EditsPalette.muted)
+                    ForEach(recent) { place in
+                        placeResultRow(place: place, subtitleOverride: nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func instantLocalResultsContent(query trimmed: String) -> some View {
+        let result = LiveUnifiedSearchEngine.search(query: trimmed, in: places, language: language.language)
+        return VStack(alignment: .leading, spacing: 11) {
+            if !result.savedMatches.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(copy("Your Saved (\(result.savedMatches.count))", "你的收藏 (\(result.savedMatches.count))"))
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(EditsPalette.muted)
+                    ForEach(result.savedMatches) { place in
+                        placeResultRow(place: place, subtitleOverride: nil)
+                    }
+                }
+            }
+
+            if !result.memoryMatches.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(copy("Walk Footprints (\(result.memoryMatches.count))", "散步足跡 (\(result.memoryMatches.count))"))
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(EditsPalette.muted)
+                    ForEach(result.memoryMatches) { place in
+                        let note = LivePlaceNotePersistence.split(rawNote: place.note).personalNote
+                        placeResultRow(place: place, subtitleOverride: note.isEmpty ? nil : note)
+                    }
+                }
+            }
+
+            if !result.cityMatches.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(copy("City Trips", "城市行程"))
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(EditsPalette.muted)
+                    ForEach(result.cityMatches) { summary in
+                        Button {
+                            SaveHaptics.tap()
+                            onOpenCityPlanner(summary.city)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "suitcase.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .frame(width: 32, height: 32)
+                                    .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(summary.city.displayName(language: language.language))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                    Text(copy("\(summary.totalCount) saved · Plan route", "\(summary.totalCount) 間收藏 · 排行程"))
+                                        .font(.caption2)
+                                        .monospacedDigit()
+                                        .foregroundStyle(EditsPalette.muted)
+                                }
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.muted)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 44)
+                            .background(Color.white.opacity(0.90), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                    }
+                }
+            }
+
+            if !result.hasAnyLocalMatch {
+                Text(copy("No local matches for “\(trimmed)” yet.", "本機收藏中尚未找到「\(trimmed)」。"))
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.muted)
+            }
+
+            // Always offer 1-tap Gemini AI escalation row at bottom
+            Button {
+                SaveHaptics.tap()
+                onAskSavvy(trimmed)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13, weight: .bold))
+                    Text(copy("Ask Savvy AI about “\(trimmed)”", "讓 Savvy AI 幫你找「\(trimmed)」"))
+                        .font(.subheadline.weight(.bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.right")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(EditsPalette.ink, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: true)
+            .accessibilityIdentifier("live.searchAI.escalateRow")
+        }
+    }
+
+    private func thinkingContent(query activeQuery: String, phase: Int) -> some View {
+        let bubbleText = phase % 2 == 0
+            ? copy("Scanning your saved places…", "正在翻你的收藏…")
+            : copy("Comparing venues & routes…", "比對地點與路線…")
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                SavvyMiniCompanionEyes(size: 36, lookingRight: true, isThinking: true)
+                // Mosey-matched crisp black-bordered speech bubble
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(EditsPalette.ink)
+                    Text(bubbleText)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(EditsPalette.ink, lineWidth: 1.5)
+                )
+                Spacer(minLength: 4)
+            }
+
+            HStack {
+                Text("「\(activeQuery)」")
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button {
+                    SaveHaptics.tap()
+                    onStopAI()
+                } label: {
+                    HStack(spacing: 5) {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(Color.white)
+                            .frame(width: 9, height: 9)
+                        Text(copy("Stop", "停止"))
+                            .font(.caption.weight(.bold))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Color(hex: "E53935"), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("live.searchAI.thinkingStop")
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.thinking")
+    }
+
+    private func answeredContent(
+        query activeQuery: String,
+        answer: String,
+        matchedIDs: [UUID],
+        grounding: [LiveAssistantGroundingPlace],
+        detectedURL: String?
+    ) -> some View {
+        let byID = Dictionary(uniqueKeysWithValues: places.map { ($0.id, $0) })
+        let matchedPlaces = matchedIDs.compactMap { byID[$0] }
+        let validGrounding: [(place: LiveAssistantGroundingPlace, url: URL)] = grounding.compactMap { item in
+            guard let url = URL(string: item.uri),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else { return nil }
+            return (item, url)
+        }
+
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 8) {
+                SavvyMiniCompanionEyes(size: 26, lookingRight: false)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(copy("Savvy AI Recommendation", "Savvy AI 推薦"))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                    Text(activeQuery)
+                        .font(.caption2)
+                        .foregroundStyle(EditsPalette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    SaveHaptics.tap()
+                    onResetToSearch()
+                } label: {
+                    Text(copy("Ask more", "繼續問"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(EditsPalette.card, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("live.searchAI.askMore")
+            }
+
+            // Mosey-matched monochrome recommendation card
+            Text(answer)
+                .font(.subheadline)
+                .foregroundStyle(EditsPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(EditsPalette.ink, lineWidth: 1.25)
+                )
+
+            if !matchedPlaces.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(copy("From your saves", "來自你的收藏"))
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(EditsPalette.muted)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(matchedPlaces) { place in
+                                Button {
+                                    SaveHaptics.tap()
+                                    onOpenPlace(place)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: place.category.iconName)
+                                            .font(.system(size: 11, weight: .semibold))
+                                        Text(place.name)
+                                            .font(.caption.weight(.bold))
+                                            .lineLimit(1)
+                                        Image(systemName: "arrow.up.right")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .opacity(0.7)
+                                    }
+                                    .foregroundStyle(Color.white)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 36)
+                                    .background(EditsPalette.ink, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .savvyPressFeedback(prominent: true)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !validGrounding.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(copy("Google Maps grounding", "Google Maps 參考地點"))
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(EditsPalette.muted)
+                    ForEach(validGrounding.prefix(3), id: \.place.id) { row in
+                        HStack(spacing: 8) {
+                            Link(destination: row.url) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "mappin.and.ellipse")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .frame(width: 26, height: 26)
+                                        .background(EditsPalette.card, in: Circle())
+                                    Text(verbatim: row.place.title)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.muted)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                            }
+                            Button {
+                                SaveHaptics.tap()
+                                onCaptureURL(row.place.uri)
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(Color.white)
+                                    .frame(width: 30, height: 30)
+                                    .background(EditsPalette.ink, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+                    }
+                }
+            }
+
+            if let detectedURL, !detectedURL.isEmpty {
+                Button {
+                    SaveHaptics.tap()
+                    onCaptureURL(detectedURL)
+                } label: {
+                    Label(copy("Extract places from link", "解析此連結中的地點線索"), systemImage: "link.badge.plus")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.answered")
+    }
+
+    private func failedContent(query activeQuery: String, message: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "wifi.slash")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(EditsPalette.ink)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    SaveHaptics.tap()
+                    onAskSavvy(activeQuery)
+                } label: {
+                    Text(copy("Retry", "重試"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    SaveHaptics.tap()
+                    onResetToSearch()
+                } label: {
+                    Text(copy("Back to search", "回本機搜尋"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(Color.white, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func placeResultRow(place: Place, subtitleOverride: String?) -> some View {
+        Button {
+            SaveHaptics.tap()
+            onOpenPlace(place)
+        } label: {
+            HStack(spacing: 10) {
+                LiveSavedPlaceCover(place: place)
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(place.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                    Text(subtitleOverride ?? place.address)
+                        .font(.caption2)
+                        .foregroundStyle(EditsPalette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text(place.status == .visited ? copy("Visited", "去過") : copy("Want", "想去"))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(place.status == .visited ? Color.white : EditsPalette.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(place.status == .visited ? EditsPalette.ink : EditsPalette.card, in: Capsule())
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 46)
+            .background(Color.white.opacity(0.90), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+    }
+}
+
+/// V2 Tab 1 (`收藏`) unified upward tool sheet:
+/// Quick Filters (`城市 / 狀態 / 分類 + 重設`) + compact bottom quick-capture strip (`貼上連結`, `截圖`, `手動新增`).
+@MainActor
+struct LiveSavedV2ToolsUpwardSheet: View {
+    let selectedCity: LiveCityFilter
+    let selectedStatus: PlaceStatus?
+    let selectedCategory: PlaceCategory?
+    let pendingReviewCount: Int
+    let onSelectCity: (LiveCityFilter) -> Void
+    let onSelectStatus: (PlaceStatus?) -> Void
+    let onSelectCategory: (PlaceCategory?) -> Void
+    let onResetFilters: () -> Void
+    let onPasteLinkFromClipboard: () -> Void
+    let onCapturePhotoOrManual: () -> Void
+    let onOpenReviewInbox: () -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var hasAnyFilter: Bool {
+        selectedCity != .all || selectedStatus != nil || selectedCategory != nil
+    }
+
+    var body: some View {
+        LiveUpwardGlassSheet(identifier: "live.saved.glass.tools") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Label(copy("Saved tools", "收藏工具"), systemImage: "slider.horizontal.3")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                    Spacer(minLength: 4)
+                    if pendingReviewCount > 0 {
+                        Button {
+                            SaveHaptics.tap()
+                            onOpenReviewInbox()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tray.full")
+                                    .font(.caption2.weight(.bold))
+                                Text("\(pendingReviewCount)")
+                                    .font(.caption2.weight(.bold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(EditsPalette.ink, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("live.saved.glass.tools.review")
+                    }
+                    if hasAnyFilter {
+                        Button {
+                            SaveHaptics.tap()
+                            onResetFilters()
+                        } label: {
+                            Text(copy("Reset", "重設"))
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(EditsPalette.card, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("live.saved.glass.tools.reset")
+                    }
+                }
+
+                // City chips
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(LiveCityFilter.allCases) { option in
+                            chip(
+                                title: option == .all ? copy("All cities", "全部城市") : option.displayName(language: language.language),
+                                isSelected: selectedCity == option
+                            ) { onSelectCity(option) }
+                        }
+                    }
+                }
+
+                // Status chips
+                HStack(spacing: 8) {
+                    chip(title: copy("All", "全部"), isSelected: selectedStatus == nil, expand: true) { onSelectStatus(nil) }
+                    chip(title: copy("Want to go", "想去"), isSelected: selectedStatus == .wantToGo, expand: true) {
+                        onSelectStatus(selectedStatus == .wantToGo ? nil : .wantToGo)
+                    }
+                    chip(title: copy("Visited", "去過"), isSelected: selectedStatus == .visited, expand: true) {
+                        onSelectStatus(selectedStatus == .visited ? nil : .visited)
+                    }
+                }
+
+                // Category chips
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        chip(title: copy("All", "全部分類"), isSelected: selectedCategory == nil) { onSelectCategory(nil) }
+                        ForEach(PlaceCategory.allCases, id: \.self) { category in
+                            chip(
+                                title: category.displayName(language: language.language),
+                                isSelected: selectedCategory == category
+                            ) { onSelectCategory(selectedCategory == category ? nil : category) }
+                        }
+                    }
+                }
+
+                Divider().overlay(EditsPalette.hairline)
+
+                // Compact Quick Capture strip (explicit-tap clipboard read only)
+                HStack(spacing: 8) {
+                    quickCapturePill(icon: "link.badge.plus", title: copy("Paste link", "貼上連結"), prominent: true, id: "live.saved.glass.capture.paste", action: onPasteLinkFromClipboard)
+                    quickCapturePill(icon: "photo", title: copy("Screenshot", "截圖"), prominent: false, id: "live.saved.glass.capture.photo", action: onCapturePhotoOrManual)
+                    quickCapturePill(icon: "plus", title: copy("Manual", "手動新增"), prominent: false, id: "live.saved.glass.capture.manual", action: onCapturePhotoOrManual)
+                }
+            }
+        }
+    }
+
+    private func chip(title: String, isSelected: Bool, expand: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: expand ? .infinity : nil, minHeight: 34)
+                .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                .overlay(Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: isSelected)
+    }
+
+    private func quickCapturePill(icon: String, title: String, prominent: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .bold))
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+            .foregroundStyle(prominent ? Color.white : EditsPalette.ink)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(prominent ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+            .overlay(Capsule().stroke(prominent ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: prominent)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// V2 Tab 3 (`旅程` Unified Journey & Memory Hub) upward tool sheet:
+/// Top quick-action strip (`✎ 快速打卡今天` + `🏅 城市護照 (N)` + `＋ 共編 / 新增`),
+/// plus compact Gemini AI Quick Planner (and inline 2×2 City Passport grid switcher!).
+@MainActor
+struct LiveJourneyV2ToolsUpwardSheet: View {
+    let places: [Place]
+    let badges: [LiveCityBadge]
+    let activeBadge: LiveCityBadge?
+    let pendingReviewCount: Int
+    @Binding var selectedCity: LiveCityFilter?
+    @Binding var selectedDays: Int
+    @Binding var selectedPacing: LiveTripAIPacing
+    let onQuickCheckInToday: () -> Void
+    let onSelectCityBadge: (String?) -> Void
+    let onViewAllBadges: () -> Void
+    let onManageTrips: () -> Void
+    let onStartAIPlan: (LiveCityFilter, Int, LiveTripAIPacing) -> Void
+    let onCapture: () -> Void
+
+    @State private var showingPassportGrid = false
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        let unlockedCount = badges.filter(\.isUnlocked).count
+        let summaries = LiveTripCitySummary.build(from: places)
+        let resolvedCity = selectedCity.flatMap { chosen in
+            summaries.contains(where: { $0.city == chosen }) ? chosen : nil
+        } ?? summaries.first?.city
+
+        LiveUpwardGlassSheet(identifier: "live.journey.glass.tools") {
+            VStack(alignment: .leading, spacing: 12) {
+                // Top quick-action strip
+                HStack(spacing: 6) {
+                    quickTile(icon: "pencil", title: copy("Today", "今天打卡"), active: false, id: "live.journey.tools.checkin") {
+                        onQuickCheckInToday()
+                    }
+                    quickTile(
+                        icon: "medal.fill",
+                        title: copy("Passport (\(unlockedCount))", "護照 (\(unlockedCount))"),
+                        active: showingPassportGrid || activeBadge != nil,
+                        id: "live.journey.tools.passport"
+                    ) {
+                        showingPassportGrid.toggle()
+                    }
+                    quickTile(icon: "plus", title: copy("Shared / Add", "共編 / 新增"), active: false, id: "live.journey.tools.add") {
+                        onManageTrips()
+                    }
+                }
+
+                Divider().overlay(EditsPalette.hairline)
+
+                if showingPassportGrid {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label(copy("City Passport", "城市護照"), systemImage: "medal.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(EditsPalette.ink)
+                            Spacer(minLength: 4)
+                            if activeBadge != nil {
+                                Button {
+                                    SaveHaptics.tap()
+                                    onSelectCityBadge(nil)
+                                } label: {
+                                    Text(copy("All", "全部"))
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(EditsPalette.card, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Button(action: onViewAllBadges) {
+                                Text(copy("All badges →", "全部徽章 →"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                            ForEach(badges) { badge in
+                                let isSelected = activeBadge?.id == badge.id
+                                Button {
+                                    guard badge.isUnlocked else { return }
+                                    SaveHaptics.tap()
+                                    onSelectCityBadge(isSelected ? nil : badge.id)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text(badge.code)
+                                            .font(.caption.weight(.black))
+                                        Text(badge.displayName(language: language.language))
+                                            .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                        Spacer(minLength: 2)
+                                        Text(badge.isUnlocked ? "\(badge.visitedCount)" : "🔒")
+                                            .font(.caption2.weight(.bold))
+                                            .monospacedDigit()
+                                    }
+                                    .foregroundStyle(isSelected ? Color.white : (badge.isUnlocked ? EditsPalette.ink : EditsPalette.muted))
+                                    .padding(.horizontal, 10)
+                                    .frame(maxWidth: .infinity, minHeight: 42)
+                                    .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!badge.isUnlocked)
+                            }
+                        }
+                    }
+                } else {
+                    // Compact Gemini AI Quick Plan
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label(copy("Gemini AI Quick Plan", "Gemini AI 快排"), systemImage: "sparkles")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(EditsPalette.ink)
+                            Spacer(minLength: 4)
+                            Text(copy("From your saves", "依你的收藏排程"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+
+                        if summaries.isEmpty {
+                            Button(action: onCapture) {
+                                Text(copy("Save a few places to start planning", "先收藏幾個地點，就能用 Gemini 排行程"))
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(Color.white)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(EditsPalette.ink, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(summaries) { summary in
+                                        let selected = resolvedCity == summary.city
+                                        Button {
+                                            SaveHaptics.tap()
+                                            selectedCity = summary.city
+                                        } label: {
+                                            Text("\(summary.city.displayName(language: language.language)) · \(summary.totalCount)")
+                                                .font(.caption.weight(.semibold))
+                                                .monospacedDigit()
+                                                .foregroundStyle(selected ? Color.white : EditsPalette.ink)
+                                                .padding(.horizontal, 12)
+                                                .frame(minHeight: 34)
+                                                .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                                                .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                ForEach([1, 2, 3], id: \.self) { count in
+                                    let selected = selectedDays == count
+                                    Button {
+                                        SaveHaptics.tap()
+                                        selectedDays = count
+                                    } label: {
+                                        Text(copy("\(count)D", "\(count) 天"))
+                                            .font(.caption.weight(.semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(selected ? Color.white : EditsPalette.ink)
+                                            .frame(maxWidth: .infinity, minHeight: 34)
+                                            .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                                            .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                ForEach(LiveTripAIPacing.allCases) { option in
+                                    let selected = selectedPacing == option
+                                    Button {
+                                        SaveHaptics.tap()
+                                        selectedPacing = option
+                                    } label: {
+                                        Text(option.title(language: language.language))
+                                            .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.84)
+                                            .foregroundStyle(selected ? Color.white : EditsPalette.ink)
+                                            .frame(maxWidth: .infinity, minHeight: 34)
+                                            .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                                            .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            if let city = resolvedCity {
+                                Button {
+                                    SaveHaptics.tap()
+                                    onStartAIPlan(city, selectedDays, selectedPacing)
+                                } label: {
+                                    Label(copy("Start planning with Gemini", "開始用 Gemini 排行程"), systemImage: "sparkles")
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(Color.white)
+                                        .frame(maxWidth: .infinity, minHeight: 46)
+                                        .background(EditsPalette.ink, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .savvyPressFeedback(prominent: true)
+                                .accessibilityIdentifier("live.journey.tools.ai.start")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func quickTile(icon: String, title: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .bold))
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(active ? Color.white : EditsPalette.ink)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(active ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+            .overlay(Capsule().stroke(active ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: active)
         .accessibilityIdentifier(id)
     }
 }
