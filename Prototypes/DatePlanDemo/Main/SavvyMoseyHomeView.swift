@@ -1832,11 +1832,98 @@ struct MoseyLiquidGlassSurface<S: Shape>: ViewModifier {
 }
 
 /// Grokbot-style expressive mood for `SavvyMiniCompanionEyes`.
-enum SavvyCompanionMood: Equatable {
+enum SavvyCompanionMood: String, Equatable, Hashable {
     case idle
     case typing
     case thinking
     case happy
+}
+
+/// Pure, unit-testable Grokbot / Pixar saccade pose model for `SavvyMiniCompanionEyes`.
+/// Encodes normalized gaze (`-1...1`), 3D spherical head foreshortening (`leftEyeScaleX` vs `rightEyeScaleX`),
+/// expressive lid height (`eyeHeightScale`), subtle head tilt, and one-shot happy scale pop.
+nonisolated struct SavvyCompanionPose: Equatable, Sendable {
+    var gazeX: CGFloat
+    var gazeY: CGFloat
+    var eyeHeightScale: CGFloat
+    var headTiltDegrees: Double
+    var headScale: CGFloat = 1.0
+    var eyeVerticalOffset: CGFloat = 0.0
+    var isHappyArcs: Bool = false
+
+    /// 3D spherical foreshortening: when looking right (`gazeX > 0`), the near right eye widens (`up to 1.06x`)
+    /// while the far left eye foreshortens (`down to 0.86x`), and symmetrically when looking left.
+    var leftEyeScaleX: CGFloat {
+        let gx = max(-1.0, min(1.0, gazeX))
+        return gx >= 0 ? (1.0 - gx * 0.14) : (1.0 + (-gx) * 0.06)
+    }
+
+    var rightEyeScaleX: CGFloat {
+        let gx = max(-1.0, min(1.0, gazeX))
+        return gx >= 0 ? (1.0 + gx * 0.06) : (1.0 - (-gx) * 0.14)
+    }
+
+    /// Gentle horizontal squish when eyelids close into a blink so blinks feel soft and organic.
+    var pupilSquish: CGFloat {
+        let closedAmount = max(0.0, 1.0 - min(1.0, eyeHeightScale))
+        return 1.0 + closedAmount * 0.12
+    }
+
+    /// Subtle spherical spacing tightening as eyes turn toward the edge of the circular head.
+    var spacingScale: CGFloat {
+        1.0 - min(1.0, abs(gazeX)) * 0.10
+    }
+
+    /// Returns a blinked copy preserving current gaze direction and head tilt.
+    func blinking() -> SavvyCompanionPose {
+        var copy = self
+        copy.eyeHeightScale = 0.10
+        return copy
+    }
+
+    /// Expressive static pose used for initial render and strict `accessibilityReduceMotion` mode.
+    static func staticPose(for mood: SavvyCompanionMood) -> SavvyCompanionPose {
+        switch mood {
+        case .idle:
+            return SavvyCompanionPose(gazeX: 0, gazeY: 0, eyeHeightScale: 1.0, headTiltDegrees: 0)
+        case .typing:
+            return SavvyCompanionPose(gazeX: 0.78, gazeY: -0.08, eyeHeightScale: 1.06, headTiltDegrees: 2.0)
+        case .thinking:
+            return forReadingStep(0)
+        case .happy:
+            return SavvyCompanionPose(gazeX: 0, gazeY: -0.08, eyeHeightScale: 1.0, headTiltDegrees: 0, isHappyArcs: true)
+        }
+    }
+
+    /// Smooth left-to-right word-tracking eye progression as the user types (NO head bounce!).
+    static func typingScanPose(pulse: Int) -> SavvyCompanionPose {
+        let step = abs(pulse) % 6
+        let progress = CGFloat(step) / 5.0
+        let scanX: CGFloat = 0.55 + progress * (0.88 - 0.55)
+        return SavvyCompanionPose(
+            gazeX: scanX,
+            gazeY: -0.08,
+            eyeHeightScale: 1.06,
+            headTiltDegrees: 1.5 + Double(progress) * 1.5,
+            headScale: 1.0
+        )
+    }
+
+    /// 4 distinct Grokbot reading/scanning saccade keyframes for `.thinking` ("在看東西 / 查你的收藏"):
+    /// 0: up-right squint | 1: up-left squint | 2: down-right glance | 3: up-center wide "got it!"
+    static func forReadingStep(_ step: Int) -> SavvyCompanionPose {
+        let normalized = ((step % 4) + 4) % 4
+        switch normalized {
+        case 0:
+            return SavvyCompanionPose(gazeX: 0.85, gazeY: -0.58, eyeHeightScale: 0.78, headTiltDegrees: 5.5, eyeVerticalOffset: -0.10)
+        case 1:
+            return SavvyCompanionPose(gazeX: -0.78, gazeY: -0.52, eyeHeightScale: 0.82, headTiltDegrees: -5.0, eyeVerticalOffset: -0.06)
+        case 2:
+            return SavvyCompanionPose(gazeX: 0.68, gazeY: 0.32, eyeHeightScale: 0.95, headTiltDegrees: 3.0, eyeVerticalOffset: 0.08)
+        default:
+            return SavvyCompanionPose(gazeX: 0.10, gazeY: -0.68, eyeHeightScale: 1.08, headTiltDegrees: 0.0, eyeVerticalOffset: -0.14)
+        }
+    }
 }
 
 nonisolated private struct HappyCompanionEyeArc: Shape {
@@ -1851,13 +1938,13 @@ nonisolated private struct HappyCompanionEyeArc: Shape {
     }
 }
 
-/// Lively Grokbot-style minimal companion (`90% Edits / 10% Minimal Companion`):
-/// Pure `#111111` circle with expressive white eyes:
-/// - `.idle`: natural periodic blink (~3.2s, 110ms squash) + organic look-around
-/// - `.typing`: right-glancing curious eyes with micro-bounce on `typingPulse`
-/// - `.thinking`: smooth left-right scanning gaze + playful `±5°` tilt & gentle bob
-/// - `.happy`: crisp curved `^ ^` happy eyes
-/// Honors `accessibilityReduceMotion` with static crisp eyes.
+/// Lively Grokbot / Pixar minimal companion (`90% Edits / 10% Minimal Companion`):
+/// Pure `#111111` spherical head with 120Hz spring-driven saccade & reading choreography (ZERO sine waves!):
+/// - `.idle`: calm gaze holds -> smooth lid blinks -> snappy glance toward search input -> occasional double-blink
+/// - `.typing`: smooth left-to-right eye scan across typed text (NO jarring head bounce!)
+/// - `.thinking`: expressive saccade-and-hold reading choreography (up-right squint -> up-left -> curious blink -> down-right -> up-center)
+/// - `.happy`: crisp one-shot spring pop (`1.0 -> 1.09 -> 1.0`) into warm `^ ^` curved happy eyes
+/// Honors `accessibilityReduceMotion` strictly with static expressive poses and zero timers.
 @MainActor
 struct SavvyMiniCompanionEyes: View {
     var size: CGFloat = 24
@@ -1865,89 +1952,40 @@ struct SavvyMiniCompanionEyes: View {
     var typingPulse: Int = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var bounceScale: CGFloat = 1.0
+    @State private var pose: SavvyCompanionPose
 
     init(size: CGFloat = 24, mood: SavvyCompanionMood = .idle, typingPulse: Int = 0) {
         self.size = size
         self.mood = mood
         self.typingPulse = typingPulse
+        self._pose = State(initialValue: SavvyCompanionPose.staticPose(for: mood))
     }
 
     init(size: CGFloat = 24, lookingRight: Bool, isThinking: Bool = false) {
+        let resolvedMood: SavvyCompanionMood = isThinking ? .thinking : (lookingRight ? .typing : .idle)
         self.size = size
-        self.mood = isThinking ? .thinking : (lookingRight ? .typing : .idle)
+        self.mood = resolvedMood
         self.typingPulse = 0
+        self._pose = State(initialValue: SavvyCompanionPose.staticPose(for: resolvedMood))
+    }
+
+    private var choreographyTaskID: String {
+        "\(mood.rawValue)-\(reduceMotion)"
     }
 
     var body: some View {
-        let needsTimeline = !reduceMotion && (mood == .idle || mood == .thinking)
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !needsTimeline)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            faceContent(time: t)
-        }
-        .onChange(of: typingPulse) { _, _ in
-            guard !reduceMotion, mood == .typing else { return }
-            withAnimation(.spring(response: 0.16, dampingFraction: 0.52)) {
-                bounceScale = 1.14
-            }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(90))
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
-                    bounceScale = 1.0
-                }
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private func faceContent(time t: TimeInterval) -> some View {
+        let displayPose = reduceMotion ? SavvyCompanionPose.staticPose(for: mood) : pose
         let eyeWidth = max(2.2, size * 0.115)
         let baseEyeHeight = max(4.8, size * 0.27)
-        let spacing = max(3.2, size * 0.16)
-
-        // Compute organic blink + gaze offsets
-        let blinkCycle = t.truncatingRemainder(dividingBy: 3.2)
-        let isBlinking = !reduceMotion && mood == .idle && blinkCycle > 3.09
-        let blinkScaleY: CGFloat = isBlinking ? 0.16 : 1.0
-
-        let gazeX: CGFloat = {
-            if reduceMotion { return mood == .typing ? size * 0.07 : 0 }
-            switch mood {
-            case .idle:
-                return CGFloat(sin(t * 0.85)) * min(1.8, size * 0.075)
-            case .typing:
-                return min(2.4, size * 0.092)
-            case .thinking:
-                return CGFloat(sin(t * 4.2)) * min(2.4, size * 0.095)
-            case .happy:
-                return 0
-            }
-        }()
-
-        let gazeY: CGFloat = {
-            if reduceMotion { return 0 }
-            switch mood {
-            case .idle:
-                return CGFloat(cos(t * 0.6)) * min(0.7, size * 0.025)
-            case .typing:
-                return -min(0.6, size * 0.025)
-            case .thinking:
-                return -min(1.4, size * 0.055) + CGFloat(sin(t * 5.2)) * min(0.9, size * 0.035)
-            case .happy:
-                return -size * 0.02
-            }
-        }()
-
-        let headTilt: Double = (!reduceMotion && mood == .thinking) ? sin(t * 3.1) * 5.0 : 0
-        let headBob: CGFloat = (!reduceMotion && mood == .thinking) ? CGFloat(cos(t * 4.6)) * min(1.2, size * 0.045) : 0
-        let typingHeightBoost: CGFloat = mood == .typing ? 1.12 : 1.0
+        let spacing = max(3.0, size * 0.16) * displayPose.spacingScale
+        let offsetX = displayPose.gazeX * (size * 0.125)
+        let offsetY = displayPose.gazeY * (size * 0.095) + displayPose.eyeVerticalOffset * (size * 0.03)
 
         ZStack {
             Circle()
                 .fill(EditsPalette.ink)
 
-            if mood == .happy {
+            if displayPose.isHappyArcs {
                 HStack(spacing: max(3.0, size * 0.15)) {
                     HappyCompanionEyeArc()
                         .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.7, size * 0.085), lineCap: .round))
@@ -1956,25 +1994,158 @@ struct SavvyMiniCompanionEyes: View {
                         .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.7, size * 0.085), lineCap: .round))
                         .frame(width: max(4.8, size * 0.22), height: max(3.2, size * 0.14))
                 }
-                .offset(x: gazeX, y: gazeY)
+                .offset(x: offsetX, y: offsetY)
             } else {
                 HStack(spacing: spacing) {
                     Capsule()
                         .fill(Color.white)
-                        .frame(width: eyeWidth * (mood == .typing ? 1.08 : 1.0), height: baseEyeHeight * typingHeightBoost)
-                        .scaleEffect(x: 1.0, y: blinkScaleY, anchor: .center)
+                        .frame(width: eyeWidth, height: baseEyeHeight)
+                        .scaleEffect(
+                            x: displayPose.leftEyeScaleX * displayPose.pupilSquish,
+                            y: displayPose.eyeHeightScale,
+                            anchor: .center
+                        )
                     Capsule()
                         .fill(Color.white)
-                        .frame(width: eyeWidth * (mood == .typing ? 1.08 : 1.0), height: baseEyeHeight * typingHeightBoost)
-                        .scaleEffect(x: 1.0, y: blinkScaleY, anchor: .center)
+                        .frame(width: eyeWidth, height: baseEyeHeight)
+                        .scaleEffect(
+                            x: displayPose.rightEyeScaleX * displayPose.pupilSquish,
+                            y: displayPose.eyeHeightScale,
+                            anchor: .center
+                        )
                 }
-                .offset(x: gazeX, y: gazeY)
+                .offset(x: offsetX, y: offsetY)
             }
         }
         .frame(width: size, height: size)
-        .scaleEffect(reduceMotion ? 1.0 : bounceScale)
-        .rotationEffect(.degrees(headTilt))
-        .offset(y: headBob)
+        .scaleEffect(reduceMotion ? 1.0 : displayPose.headScale)
+        .rotationEffect(.degrees(reduceMotion ? 0 : displayPose.headTiltDegrees))
+        .onChange(of: typingPulse) { _, newPulse in
+            guard !reduceMotion, mood == .typing else { return }
+            withAnimation(.spring(response: 0.20, dampingFraction: 0.82)) {
+                pose = SavvyCompanionPose.typingScanPose(pulse: newPulse)
+            }
+        }
+        .task(id: choreographyTaskID) {
+            await runChoreography()
+        }
+        .accessibilityHidden(true)
+    }
+
+    @MainActor
+    private func sleepMs(_ milliseconds: Int) async -> Bool {
+        do {
+            try await Task.sleep(for: .milliseconds(milliseconds))
+            return !Task.isCancelled
+        } catch {
+            return false
+        }
+    }
+
+    @MainActor
+    private func performBlink(returningTo target: SavvyCompanionPose, closeMs: Int = 65, openMs: Int = 85) async -> Bool {
+        withAnimation(.easeIn(duration: Double(closeMs) / 1000.0)) {
+            pose = target.blinking()
+        }
+        guard await sleepMs(closeMs) else { return false }
+        withAnimation(.easeOut(duration: Double(openMs) / 1000.0)) {
+            pose = target
+        }
+        return await sleepMs(openMs)
+    }
+
+    @MainActor
+    private func runChoreography() async {
+        guard !reduceMotion else {
+            pose = SavvyCompanionPose.staticPose(for: mood)
+            return
+        }
+
+        switch mood {
+        case .idle:
+            let center = SavvyCompanionPose.staticPose(for: .idle)
+            let rightGlance = SavvyCompanionPose(gazeX: 0.65, gazeY: 0.05, eyeHeightScale: 1.0, headTiltDegrees: 2.5)
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                pose = center
+            }
+            while !Task.isCancelled {
+                guard await sleepMs(1900) else { return }
+                guard await performBlink(returningTo: center, closeMs: 65, openMs: 85) else { return }
+                guard await sleepMs(1100) else { return }
+
+                // Snappy saccade glancing right toward search input, then hold still
+                withAnimation(.spring(response: 0.18, dampingFraction: 0.78)) {
+                    pose = rightGlance
+                }
+                guard await sleepMs(850) else { return }
+
+                // Dart back to center and hold calmly
+                withAnimation(.spring(response: 0.18, dampingFraction: 0.78)) {
+                    pose = center
+                }
+                guard await sleepMs(2200) else { return }
+
+                // Playful double-blink
+                guard await performBlink(returningTo: center, closeMs: 65, openMs: 85) else { return }
+                guard await sleepMs(95) else { return }
+                guard await performBlink(returningTo: center, closeMs: 60, openMs: 80) else { return }
+            }
+
+        case .typing:
+            let initial = SavvyCompanionPose.typingScanPose(pulse: typingPulse)
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) {
+                pose = initial
+            }
+            while !Task.isCancelled {
+                guard await sleepMs(3400) else { return }
+                let current = pose
+                guard await performBlink(returningTo: current, closeMs: 60, openMs: 80) else { return }
+            }
+
+        case .thinking:
+            let saccadeSpring = Animation.spring(response: 0.19, dampingFraction: 0.74)
+            while !Task.isCancelled {
+                // 1. Up-right curious reading squint -> HOLD 580ms
+                let step0 = SavvyCompanionPose.forReadingStep(0)
+                withAnimation(saccadeSpring) { pose = step0 }
+                guard await sleepMs(580) else { return }
+
+                // 2. Snappy dart up-left -> HOLD 520ms
+                let step1 = SavvyCompanionPose.forReadingStep(1)
+                withAnimation(saccadeSpring) { pose = step1 }
+                guard await sleepMs(520) else { return }
+
+                // 3. Quick curious blink
+                guard await performBlink(returningTo: step1, closeMs: 60, openMs: 80) else { return }
+
+                // 4. Down-right scan -> HOLD 480ms
+                let step2 = SavvyCompanionPose.forReadingStep(2)
+                withAnimation(saccadeSpring) { pose = step2 }
+                guard await sleepMs(480) else { return }
+
+                // 5. Up-center wide-eyed "hmm, got it!" -> HOLD 420ms
+                let step3 = SavvyCompanionPose.forReadingStep(3)
+                withAnimation(saccadeSpring) { pose = step3 }
+                guard await sleepMs(420) else { return }
+            }
+
+        case .happy:
+            let popPose = SavvyCompanionPose(
+                gazeX: 0,
+                gazeY: -0.08,
+                eyeHeightScale: 1.0,
+                headTiltDegrees: 0,
+                headScale: 1.09,
+                isHappyArcs: true
+            )
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.62)) {
+                pose = popPose
+            }
+            guard await sleepMs(160) else { return }
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.72)) {
+                pose = SavvyCompanionPose.staticPose(for: .happy)
+            }
+        }
     }
 }
 

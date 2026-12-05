@@ -4707,5 +4707,72 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png45 = try XCTUnwrap(img45.pngData())
         try png45.write(to: outDir.appendingPathComponent("45-build231-true-ampersand-bezel-ear.png"))
     }
+
+    // MARK: - Build 233: Grokbot / Pixar Saccade & Reading Eye Choreography
+
+    func testBuild233GrokbotCompanionPoseForeshorteningAndSaccadeKeyframes() {
+        // 1. 3D spherical head foreshortening invariants:
+        //    gazeX > 0 => near right eye wider than far left eye; gazeX < 0 => near left eye wider than far right eye
+        let lookRight = SavvyCompanionPose.forReadingStep(0) // up-right (0.85, -0.58)
+        let lookLeft = SavvyCompanionPose.forReadingStep(1)  // up-left (-0.78, -0.52)
+        let lookDownRight = SavvyCompanionPose.forReadingStep(2) // down-right (0.68, 0.32)
+        let lookUpCenter = SavvyCompanionPose.forReadingStep(3)  // up-center (0.10, -0.68)
+
+        XCTAssertGreaterThan(lookRight.gazeX, 0)
+        XCTAssertGreaterThan(lookRight.rightEyeScaleX, lookRight.leftEyeScaleX)
+        XCTAssertGreaterThan(lookRight.rightEyeScaleX, 1.0)
+        XCTAssertLessThan(lookRight.leftEyeScaleX, 1.0)
+        XCTAssertLessThan(lookRight.eyeHeightScale, 0.85, "Step 0 uses curious reading squint")
+        XCTAssertGreaterThan(lookRight.headTiltDegrees, 0)
+
+        XCTAssertLessThan(lookLeft.gazeX, 0)
+        XCTAssertGreaterThan(lookLeft.leftEyeScaleX, lookLeft.rightEyeScaleX)
+        XCTAssertGreaterThan(lookLeft.leftEyeScaleX, 1.0)
+        XCTAssertLessThan(lookLeft.rightEyeScaleX, 1.0)
+        XCTAssertLessThan(lookLeft.headTiltDegrees, 0)
+
+        // All 4 reading steps are distinct keyframes and wrap modulo 4
+        let readingKeyframes = [lookRight, lookLeft, lookDownRight, lookUpCenter]
+        for i in 0..<readingKeyframes.count {
+            for j in (i + 1)..<readingKeyframes.count {
+                XCTAssertNotEqual(readingKeyframes[i], readingKeyframes[j])
+            }
+        }
+        XCTAssertEqual(SavvyCompanionPose.forReadingStep(4), lookRight)
+        XCTAssertEqual(SavvyCompanionPose.forReadingStep(-1), lookUpCenter)
+        XCTAssertGreaterThan(lookUpCenter.eyeHeightScale, 1.0, "Step 3 opens wide ('got it!')")
+
+        // 2. Blinking preserves gaze & tilt while closing lid cleanly with subtle squish
+        let blinked = lookLeft.blinking()
+        XCTAssertEqual(blinked.gazeX, lookLeft.gazeX, accuracy: 0.0001)
+        XCTAssertEqual(blinked.gazeY, lookLeft.gazeY, accuracy: 0.0001)
+        XCTAssertEqual(blinked.headTiltDegrees, lookLeft.headTiltDegrees, accuracy: 0.0001)
+        XCTAssertEqual(blinked.eyeHeightScale, 0.10, accuracy: 0.001)
+        XCTAssertGreaterThan(blinked.pupilSquish, 1.05)
+
+        // 3. Typing scans smoothly rightward across pulses with ZERO whole-head bounce
+        let type0 = SavvyCompanionPose.typingScanPose(pulse: 0)
+        let type3 = SavvyCompanionPose.typingScanPose(pulse: 3)
+        let type5 = SavvyCompanionPose.typingScanPose(pulse: 5)
+        XCTAssertEqual(type0.headScale, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(type5.headScale, 1.0, accuracy: 0.0001)
+        XCTAssertLessThan(type0.gazeX, type3.gazeX)
+        XCTAssertLessThan(type3.gazeX, type5.gazeX)
+        XCTAssertEqual(type0.gazeX, 0.55, accuracy: 0.01)
+        XCTAssertEqual(type5.gazeX, 0.88, accuracy: 0.01)
+
+        // 4. All 4 moods produce distinct static poses (for Reduce Motion & initial render)
+        let idlePose = SavvyCompanionPose.staticPose(for: .idle)
+        let typingPose = SavvyCompanionPose.staticPose(for: .typing)
+        let thinkingPose = SavvyCompanionPose.staticPose(for: .thinking)
+        let happyPose = SavvyCompanionPose.staticPose(for: .happy)
+        XCTAssertEqual(idlePose.leftEyeScaleX, idlePose.rightEyeScaleX, accuracy: 0.0001)
+        XCTAssertEqual(idlePose.gazeX, 0, accuracy: 0.0001)
+        XCTAssertTrue(happyPose.isHappyArcs)
+        XCTAssertFalse(idlePose.isHappyArcs)
+        XCTAssertNotEqual(idlePose, typingPose)
+        XCTAssertNotEqual(typingPose, thinkingPose)
+        XCTAssertNotEqual(thinkingPose, happyPose)
+    }
 }
 #endif
