@@ -1682,5 +1682,177 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png26 = try XCTUnwrap(img26.pngData())
         try png26.write(to: outDir.appendingPathComponent("26-memory-badges-and-slim-profile.png"))
     }
+
+    // MARK: - Build 221 Mosey Horizontal Gallery Walk & Today Check-In Suite
+
+    func testMoseyVisitDateStoreAccountScopingChronologicalOrderTodayCheckInAndSpeechBubbleSanitization() throws {
+        let suiteName = "com.wanderly.tests.visitDateStore.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = SaveVisitDateStore(defaults: defaults)
+
+        let idA = UUID(uuidString: "00000000-0000-4000-8000-300000000001")!
+        let idB = UUID(uuidString: "00000000-0000-4000-8000-300000000002")!
+        let idC = UUID(uuidString: "00000000-0000-4000-8000-300000000003")!
+
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+        let twoDaysAgo = now.addingTimeInterval(-2 * 86_400)
+        let fiveDaysAgo = now.addingTimeInterval(-5 * 86_400)
+        let tenDaysAgo = now.addingTimeInterval(-10 * 86_400)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        // 1. Account scoping: Alice's visit dates never leak to Bob
+        store.recordVisit(for: idA, at: twoDaysAgo, ownerSubject: "alice")
+        XCTAssertNotNil(store.visitedAt(for: idA, ownerSubject: "alice"))
+        XCTAssertNil(store.visitedAt(for: idA, ownerSubject: "bob"))
+        store.recordVisit(for: idB, at: now, ownerSubject: "bob")
+        XCTAssertEqual(store.allVisitDates(ownerSubject: "alice").count, 1)
+        XCTAssertEqual(store.allVisitDates(ownerSubject: "bob").count, 1)
+        store.clear(ownerSubject: "bob")
+        XCTAssertTrue(store.allVisitDates(ownerSubject: "bob").isEmpty)
+        XCTAssertEqual(store.allVisitDates(ownerSubject: "alice").count, 1)
+
+        // 2. Chronological ordering + Today check-in state transition
+        // idC was created earliest (10 days ago), then checked in TODAY -> must sort LAST (far right).
+        let placeA = makePlace(id: idA, name: "Simple Kaffa", address: "台北市中正區忠孝東路二段27號",
+                               latitude: 25.0439, longitude: 121.5296, status: .visited, createdAt: fiveDaysAgo)
+        let placeB = makePlace(id: idB, name: "鼎泰豐 新生店", address: "台北市中正區信義路二段277號",
+                               latitude: 25.0337, longitude: 121.5326, status: .visited, createdAt: twoDaysAgo)
+        var placeC = makePlace(id: idC, name: "醇一拉麵 總店", address: "台北市大安區延吉街131巷18號",
+                               latitude: 25.0419, longitude: 121.5553, status: .wantToGo, createdAt: tenDaysAgo)
+
+        let beforeVisitDates = store.allVisitDates(ownerSubject: "alice")
+        XCTAssertFalse(SavvyMoseyHomeView.hasCheckedInToday(
+            in: [placeA, placeB], visitDates: beforeVisitDates, now: now, calendar: calendar
+        ))
+
+        // Provenance: placeB has no recorded visitedAt -> must keep explicit "Saved "/"收藏於 " prefix
+        XCTAssertTrue(SavvyMoseyHomeView.cardDateLabel(for: placeB, visitDates: beforeVisitDates, language: .english, now: now, calendar: calendar).hasPrefix("Saved "))
+        XCTAssertTrue(SavvyMoseyHomeView.cardDateLabel(for: placeB, visitDates: beforeVisitDates, language: .traditionalChinese, now: now, calendar: calendar).hasPrefix("收藏於 "))
+
+        // Perform Today check-in on placeC
+        placeC.status = .visited
+        store.recordVisit(for: idC, at: now, ownerSubject: "alice")
+        let afterVisitDates = store.allVisitDates(ownerSubject: "alice")
+        let ordered = SavvyMoseyHomeView.orderedVisitedPlaces(from: [placeA, placeB, placeC], visitDates: afterVisitDates)
+        XCTAssertEqual(ordered.map(\.id).last, idC, "Today's check-in must sit at the far right of the walk wall")
+        XCTAssertTrue(SavvyMoseyHomeView.hasCheckedInToday(
+            in: ordered, visitDates: afterVisitDates, now: now, calendar: calendar
+        ))
+        XCTAssertEqual(SavvyMoseyHomeView.cardDateLabel(for: placeC, visitDates: afterVisitDates, language: .traditionalChinese, now: now, calendar: calendar), "今天")
+        XCTAssertEqual(SavvyMoseyHomeView.cardDateLabel(for: placeC, visitDates: afterVisitDates, language: .english, now: now, calendar: calendar), "Today")
+
+        // 3. Speech bubble strictly strips legacy machine-imported metadata (Source URL:, Venue name:, Highlight:)
+        var legacyOnly = placeA
+        legacyOnly.note = """
+        Source URL: https://www.instagram.com/p/DdIe-3-j9QU/?stkn=abc123
+        Venue name: 醇一拉麵 總店
+        Highlight
+        : 環境明亮乾淨又溫馨
+        Highlight: Recommended item: ☀️ 鴨鰹櫛醬油
+        """
+        let legacyBubble = SavvyMoseyHomeView.speechBubbleCopy(for: legacyOnly)
+        XCTAssertEqual(legacyBubble.title, legacyOnly.name)
+        XCTAssertNil(legacyBubble.note, "Raw machine-imported metadata must never leak into the walker speech bubble")
+
+        var mixedNote = placeC
+        mixedNote.note = "鴨鰹醬油超濃，下次點溏心蛋！\n\nSource URL: https://www.instagram.com/p/DdIe-3-j9QU/"
+        let mixedBubble = SavvyMoseyHomeView.speechBubbleCopy(for: mixedNote)
+        XCTAssertEqual(mixedBubble.title, mixedNote.name)
+        XCTAssertEqual(mixedBubble.note, "鴨鰹醬油超濃，下次點溏心蛋！")
+        XCTAssertFalse(mixedBubble.note?.contains("instagram.com") ?? false)
+    }
+
+    func testCaptureMoseyWalkGalleryAndTodayCheckInVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_MOSEY_WALK_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let suiteName = "com.wanderly.tests.moseyVisualProof.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = SaveVisitDateStore(defaults: defaults)
+        let owner = "visual-proof-owner"
+        let now = Date()
+
+        let id1 = UUID(uuidString: "00000000-0000-4000-8000-400000000001")!
+        let id2 = UUID(uuidString: "00000000-0000-4000-8000-400000000002")!
+        let id3 = UUID(uuidString: "00000000-0000-4000-8000-400000000003")!
+        let id4 = UUID(uuidString: "00000000-0000-4000-8000-400000000004")!
+
+        var p1 = makePlace(id: id1, name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                           latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                           createdAt: now.addingTimeInterval(-6 * 86_400))
+        p1.note = "早點來才不用排隊，皺皺蜂蜜蛋糕必點！\n\nSource URL: https://www.instagram.com/p/example/"
+
+        var p2 = makePlace(id: id2, name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                           latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                           createdAt: now.addingTimeInterval(-3 * 86_400))
+        p2.note = "轉角陽光太好拍了"
+
+        let p3 = makePlace(id: id3, name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                           latitude: 25.0419, longitude: 121.5553, category: .food, status: .wantToGo,
+                           createdAt: now.addingTimeInterval(-2 * 86_400))
+        let p4 = makePlace(id: id4, name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                           latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .wantToGo,
+                           createdAt: now.addingTimeInterval(-1 * 86_400))
+
+        store.recordVisit(for: id1, at: now.addingTimeInterval(-6 * 86_400), ownerSubject: owner)
+        store.recordVisit(for: id2, at: now.addingTimeInterval(-2 * 86_400), ownerSubject: owner)
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        // Panel 1: Staggered horizontal gallery walk (museum-mat HIGH + scalloped postage-stamp LOW) + MoseyWalker speech bubble
+        // Panel 2: Walk wall showing signature dashed "今天 / Today" check-in card with top-right pencil badge
+        // Panel 3: Today Check-In Sheet ("今天去哪打卡")
+        let composite30 = HStack(alignment: .top, spacing: 20) {
+            SavvyMoseyHomeView(
+                places: [p1, p2, p3, p4],
+                isActive: true,
+                onOpen: { _ in },
+                onCapture: {},
+                ownerSubject: owner,
+                visitDateStore: store
+            )
+            .padding(16)
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            SavvyMoseyHomeView(
+                places: [p2, p3, p4],
+                isActive: true,
+                onOpen: { _ in },
+                onCapture: {},
+                ownerSubject: owner,
+                visitDateStore: store
+            )
+            .padding(16)
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            LiveMoseyCheckInSheet(
+                places: [p1, p2, p3, p4],
+                onCheckIn: { _, _ in },
+                onCaptureNew: {},
+                onClose: {}
+            )
+            .frame(width: 393, height: 820)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img30 = renderHostedSnapshot(composite30, size: CGSize(width: 1259, height: 860))
+        let png30 = try XCTUnwrap(img30.pngData())
+        try png30.write(to: outDir.appendingPathComponent("30-mosey-walk-gallery-and-today-checkin.png"))
+    }
 }
 #endif

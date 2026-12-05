@@ -1,6 +1,61 @@
 #if SAVVY_MAIN_APP
 import SwiftUI
 
+/// Account-scoped persistence for real user check-in timestamps (`visitedAt`).
+/// Never leaks timestamps across accounts; falls back cleanly to `Place.createdAt`
+/// with explicit `"Saved"` provenance for older visited places without a recorded check-in.
+@MainActor
+final class SaveVisitDateStore {
+    static let shared = SaveVisitDateStore()
+
+    private let defaults: UserDefaults
+    private let keyPrefix = "save.mosey.visitDates.v1."
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    private func storageKey(for ownerSubject: String) -> String {
+        let trimmed = ownerSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return keyPrefix + (trimmed.isEmpty ? "anonymous" : trimmed)
+    }
+
+    func allVisitDates(ownerSubject: String) -> [UUID: Date] {
+        guard let raw = defaults.dictionary(forKey: storageKey(for: ownerSubject)) as? [String: Double] else {
+            return [:]
+        }
+        var result: [UUID: Date] = [:]
+        result.reserveCapacity(raw.count)
+        for (key, seconds) in raw {
+            guard let id = UUID(uuidString: key), seconds.isFinite else { continue }
+            result[id] = Date(timeIntervalSince1970: seconds)
+        }
+        return result
+    }
+
+    func visitedAt(for placeID: UUID, ownerSubject: String) -> Date? {
+        allVisitDates(ownerSubject: ownerSubject)[placeID]
+    }
+
+    func recordVisit(for placeID: UUID, at date: Date = Date(), ownerSubject: String) {
+        let key = storageKey(for: ownerSubject)
+        var raw = (defaults.dictionary(forKey: key) as? [String: Double]) ?? [:]
+        raw[placeID.uuidString] = date.timeIntervalSince1970
+        defaults.set(raw, forKey: key)
+    }
+
+    func removeVisit(for placeID: UUID, ownerSubject: String) {
+        let key = storageKey(for: ownerSubject)
+        guard var raw = defaults.dictionary(forKey: key) as? [String: Double] else { return }
+        raw.removeValue(forKey: placeID.uuidString)
+        defaults.set(raw, forKey: key)
+    }
+
+    func clear(ownerSubject: String) {
+        defaults.removeObject(forKey: storageKey(for: ownerSubject))
+    }
+}
+
 /// City passport stamp summary derived purely from confirmed visited places.
 struct LiveMemoryPassportStamp: Identifiable, Equatable {
     let city: LiveCityFilter
@@ -8,7 +63,7 @@ struct LiveMemoryPassportStamp: Identifiable, Equatable {
     var id: String { city.rawValue }
 }
 
-/// Top-level segment for the Memory (`紀錄`) tab: photo timeline vs collectible city passport badges.
+/// Top-level segment for the Memory (`紀錄`) tab: horizontal gallery walk vs collectible city passport badges.
 enum LiveMemorySegment: String, CaseIterable, Identifiable, Equatable {
     case timeline
     case badges
@@ -108,7 +163,9 @@ struct SavvyMoseyHomeView: View {
     let isActive: Bool
     let onOpen: (Place) -> Void
     let onCapture: () -> Void
-    private let initialSegment: LiveMemorySegment
+    let ownerSubject: String
+    let visitDateStore: SaveVisitDateStore
+    let onCheckIn: (@MainActor (Place, String?) async throws -> Void)?
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -116,23 +173,31 @@ struct SavvyMoseyHomeView: View {
     @State private var selectedSegment: LiveMemorySegment
     @State private var selectedBadgeID: String?
     @State private var activePlaceID: UUID?
+    @State private var viewportWidth: CGFloat = 0
     @State private var isWalking = false
     @State private var walkingLeft = false
     @State private var lastScrollOffset: CGFloat?
     @State private var settleTask: Task<Void, Never>?
+    @State private var showCheckInSheet = false
+    @State private var visitDatesVersion = 0
 
     init(
         places: [Place],
         isActive: Bool,
         onOpen: @escaping (Place) -> Void,
         onCapture: @escaping () -> Void,
+        ownerSubject: String = "local",
+        visitDateStore: SaveVisitDateStore = .shared,
+        onCheckIn: (@MainActor (Place, String?) async throws -> Void)? = nil,
         initialSegment: LiveMemorySegment = .timeline
     ) {
         self.places = places
         self.isActive = isActive
         self.onOpen = onOpen
         self.onCapture = onCapture
-        self.initialSegment = initialSegment
+        self.ownerSubject = ownerSubject
+        self.visitDateStore = visitDateStore
+        self.onCheckIn = onCheckIn
         self._selectedSegment = State(initialValue: initialSegment)
     }
 
@@ -152,17 +217,83 @@ struct SavvyMoseyHomeView: View {
 
     private static let monthDayFormatter: DateFormatter = {
         let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "MMM d"
         return fmt
     }()
 
-    static func orderedVisitedPlaces(from places: [Place]) -> [Place] {
+    static func effectiveWalkDate(for place: Place, visitDates: [UUID: Date]) -> Date {
+        visitDates[place.id] ?? place.createdAt
+    }
+
+    /// Chronological ordering (`oldest -> newest`) so `Today` sits naturally at the far right of the walk wall.
+    static func orderedVisitedPlaces(from places: [Place], visitDates: [UUID: Date] = [:]) -> [Place] {
         places
             .filter { $0.status == .visited }
-            .sorted {
-                if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
-                return $0.id.uuidString < $1.id.uuidString
+            .sorted { lhs, rhs in
+                let lhsDate = effectiveWalkDate(for: lhs, visitDates: visitDates)
+                let rhsDate = effectiveWalkDate(for: rhs, visitDates: visitDates)
+                if lhsDate != rhsDate { return lhsDate < rhsDate }
+                return lhs.id.uuidString < rhs.id.uuidString
             }
+    }
+
+    static func hasCheckedInToday(
+        in visitedPlaces: [Place],
+        visitDates: [UUID: Date],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        visitedPlaces.contains { place in
+            guard let visitedAt = visitDates[place.id] else { return false }
+            return calendar.isDate(visitedAt, inSameDayAs: now)
+        }
+    }
+
+    /// Returns clean speech bubble copy, strictly stripping machine-imported `Source URL:` / `Venue name:` / `Highlight:`
+    /// metadata via `LivePlaceNotePersistence.split(rawNote:)` so raw URLs never leak above the walker.
+    static func speechBubbleCopy(for place: Place) -> (title: String, note: String?) {
+        let split = LivePlaceNotePersistence.split(rawNote: place.note)
+        let cleanLine = split.personalNote
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty })
+        return (place.name, cleanLine)
+    }
+
+    static func cardDateLabel(
+        for place: Place,
+        visitDates: [UUID: Date],
+        language: AppLanguage,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        if let visitedAt = visitDates[place.id] {
+            if calendar.isDate(visitedAt, inSameDayAs: now) {
+                return language == .english ? "Today" : "今天"
+            }
+            return formattedMonthDay(for: visitedAt)
+        }
+        // Fallback timestamps come from Place.createdAt (save date); keep provenance explicit.
+        let formatted = formattedMonthDay(for: place.createdAt)
+        return language == .english ? "Saved \(formatted)" : "收藏於 \(formatted)"
+    }
+
+    static func walkDateRangePill(
+        for visitedPlaces: [Place],
+        visitDates: [UUID: Date],
+        language: AppLanguage,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        let todayText = language == .english ? "Today" : "今天"
+        guard let first = visitedPlaces.first else { return todayText }
+        let startDate = effectiveWalkDate(for: first, visitDates: visitDates)
+        if calendar.isDate(startDate, inSameDayAs: now) {
+            return todayText
+        }
+        let startLabel = formattedMonthDay(for: startDate)
+        return language == .english ? "\(startLabel) – \(todayText)" : "\(startLabel) – \(todayText)"
     }
 
     static func passportStamps(from visitedPlaces: [Place]) -> [LiveMemoryPassportStamp] {
@@ -199,6 +330,11 @@ struct SavvyMoseyHomeView: View {
             return "tokyo"
         }
         return nil
+    }
+
+    static func cityCode(for place: Place) -> String? {
+        guard let cityID = detectBadgeCityID(for: place) else { return nil }
+        return showcaseCities.first(where: { $0.id == cityID })?.code
     }
 
     /// Builds collectible city badges with unlocked cities first (highest visited count first),
@@ -239,63 +375,41 @@ struct SavvyMoseyHomeView: View {
         language.localized(english: en, traditionalChinese: zh)
     }
 
-    private func dateLabel(for date: Date) -> String {
-        if Calendar.current.isDateInToday(date) {
-            return copy("Today", "今天")
-        }
-        return Self.formattedMonthDay(for: date)
-    }
-
-    // Place.createdAt records saving, not a visit. Keep that provenance explicit.
-    private func walkDateRangeLabel(count: Int) -> String {
-        "\(count) " + copy("footprints · ordered by save date", "個足跡・依收藏日期排列")
-    }
-
     var body: some View {
-        let allMemories = Self.orderedVisitedPlaces(from: places)
+        let _ = visitDatesVersion
+        let visitDates = visitDateStore.allVisitDates(ownerSubject: ownerSubject)
+        let allMemories = Self.orderedVisitedPlaces(from: places, visitDates: visitDates)
         let badges = Self.cityBadges(from: allMemories)
         let unlockedBadgeCount = badges.filter(\.isUnlocked).count
         let activeBadge = badges.first(where: { $0.id == selectedBadgeID && $0.isUnlocked })
         let memories = Self.filterVisitedPlaces(allMemories, by: activeBadge?.id)
-        let timelineMemories = Array(memories.reversed())
-        let activePlace = memories.first(where: { $0.id == activePlaceID }) ?? timelineMemories.first
+        let activePlace = memories.first(where: { $0.id == activePlaceID }) ?? memories.first
+        let checkedInToday = Self.hasCheckedInToday(in: allMemories, visitDates: visitDates)
+        let rangePill = Self.walkDateRangePill(for: memories, visitDates: visitDates, language: language.language)
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(copy("Your\nwalk", "你的\n散步"))
-                        .font(.system(size: 28, weight: .bold))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy("Your walk", "你的散步"))
+                        .font(.system(size: 26, weight: .bold))
                         .tracking(-0.4)
-                        .lineSpacing(-1)
                         .foregroundStyle(EditsPalette.ink)
-                    Text(walkDateRangeLabel(count: allMemories.count))
-                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Text("\(allMemories.count) " + copy("footprints", "個足跡"))
+                        .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(EditsPalette.muted)
                 }
-                Spacer()
-                Button {
-                    if selectedSegment == .badges {
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                            selectedSegment = .timeline
-                        }
-                    } else if let first = timelineMemories.first {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.65)) {
-                            activePlaceID = first.id
-                        }
-                    }
-                } label: {
-                    Image(systemName: "shoeprints.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(EditsPalette.ink)
-                        .frame(width: 52, height: 44)
-                        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(EditsPalette.hairline, lineWidth: 1)
-                        )
-                }
-                .savvyPressFeedback()
+                Spacer(minLength: 8)
+                Text(rangePill)
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(EditsPalette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.white, in: Capsule())
+                    .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
+                    .accessibilityIdentifier("live.mosey.dateRange")
             }
 
             segmentControl(unlockedCount: unlockedBadgeCount)
@@ -307,124 +421,16 @@ struct SavvyMoseyHomeView: View {
                     activeCityFilterBar(badge: activeBadge)
                 }
 
-                if allMemories.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Image(systemName: "figure.walk")
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(EditsPalette.ink)
-                        Text(copy("Your footprints start here", "從第一個腳印開始"))
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(EditsPalette.ink)
-                        Text(copy("Mark a saved place as visited to collect city passport badges along your walk.",
-                                  "把收藏地點標記為去過，就會解鎖城市護照徽章並留下照片時間軸。"))
-                            .font(.subheadline)
-                            .foregroundStyle(EditsPalette.muted)
-                        Button(action: onCapture) {
-                            Text(copy("Add a place", "新增地點"))
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Color.white)
-                                .padding(.horizontal, 18)
-                                .frame(minHeight: 44)
-                                .background(EditsPalette.ink, in: Capsule())
-                        }
-                        .savvyPressFeedback(prominent: true)
-                        .padding(.top, 4)
-                    }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
-                    Spacer()
-                } else {
-                    let columns = dynamicTypeSize.isAccessibilitySize
-                        ? [GridItem(.flexible())]
-                        : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVGrid(columns: columns, spacing: 10) {
-                            ForEach(timelineMemories) { place in
-                                passportPhotoCard(place)
-                            }
-                        }
-                        .padding(.top, 4)
-                        .padding(.bottom, 12)
-                        .onGeometryChange(for: CGFloat.self) { geometry in
-                            -geometry.frame(in: .named("mosey.scroll")).minY
-                        } action: { offset in
-                            guard isActive else { return }
-                            defer { lastScrollOffset = offset }
-                            guard let previous = lastScrollOffset, abs(offset - previous) > 1.5 else { return }
-                            walkingLeft = offset < previous
-                            isWalking = true
-                            settleTask?.cancel()
-                            settleTask = Task { @MainActor in
-                                do { try await Task.sleep(for: .seconds(0.22)) }
-                                catch { return }
-                                guard !Task.isCancelled else { return }
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                                    isWalking = false
-                                }
-                            }
-                        }
-                    }
-                    .coordinateSpace(name: "mosey.scroll")
-                    .accessibilityIdentifier("live.mosey.cards")
-                }
+                horizontalWalkGallery(
+                    memories: memories,
+                    visitDates: visitDates,
+                    activePlace: activePlace,
+                    checkedInToday: checkedInToday
+                )
 
-                // Keep the frame clock inside the walker, outside the collection/date work.
-                GeometryReader { geo in
-                    ZStack(alignment: .bottom) {
-                        VStack(spacing: 5) {
-                            Rectangle()
-                                .fill(EditsPalette.ink)
-                                .frame(height: 1.5)
-                            Path { p in
-                                for x in stride(from: CGFloat(12), to: geo.size.width - 12, by: 26) {
-                                    p.move(to: CGPoint(x: x, y: 0))
-                                    p.addLine(to: CGPoint(x: x + 10, y: 0))
-                                }
-                            }
-                            .stroke(EditsPalette.muted.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                            .frame(height: 2)
-                        }
-                        .padding(.bottom, 2)
+                Spacer(minLength: 0)
 
-                        VStack(alignment: .center, spacing: 3) {
-                            if !isWalking || reduceMotion, let active = activePlace {
-                                Button {
-                                    onOpen(active)
-                                } label: {
-                                    VStack(spacing: 0) {
-                                        HStack(spacing: 5) {
-                                            Text(active.name)
-                                                .font(.system(size: 12, weight: .semibold))
-                                                .lineLimit(1)
-                                            Text("→")
-                                                .font(.system(size: 11, weight: .semibold))
-                                        }
-                                        .foregroundStyle(Color.white)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                                        MoseyBubbleTail()
-                                            .fill(EditsPalette.ink)
-                                            .frame(width: 10, height: 6)
-                                    }
-                                }
-                                .savvyPressFeedback()
-                                .accessibilityIdentifier("live.mosey.caption")
-                                .transition(reduceMotion ? .identity : .opacity)
-                            }
-
-                            MoseyWalker(isWalking: isWalking, walkingLeft: walkingLeft,
-                                        isActive: isActive, reduceMotion: reduceMotion)
-                                .frame(width: 86, height: 110)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .bottom)
-                        .offset(y: -6)
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
-                }
-                .frame(height: 146)
+                walkerStage(activePlace: activePlace)
             }
         }
         .background(EditsPalette.canvas)
@@ -432,17 +438,449 @@ struct SavvyMoseyHomeView: View {
         .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.mosey")
+        .sheet(isPresented: $showCheckInSheet) {
+            LiveMoseyCheckInSheet(
+                places: places,
+                onCheckIn: { place, note in
+                    if let onCheckIn {
+                        try await onCheckIn(place, note)
+                    }
+                    visitDateStore.recordVisit(for: place.id, at: Date(), ownerSubject: ownerSubject)
+                    visitDatesVersion &+= 1
+                    activePlaceID = place.id
+                    selectedBadgeID = nil
+                },
+                onCaptureNew: {
+                    showCheckInSheet = false
+                    onCapture()
+                },
+                onClose: { showCheckInSheet = false }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
         .onChange(of: isActive) { _, active in
             if !active { stopWalking(); lastScrollOffset = nil }
         }
+        .onChange(of: ownerSubject) { _, _ in
+            visitDatesVersion &+= 1
+            activePlaceID = nil
+            selectedBadgeID = nil
+        }
         .onDisappear { stopWalking() }
     }
+
+    // MARK: - Horizontal Staggered Gallery Wall
+
+    private func horizontalWalkGallery(
+        memories: [Place],
+        visitDates: [UUID: Date],
+        activePlace: Place?,
+        checkedInToday: Bool
+    ) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .center, spacing: 14) {
+                ForEach(Array(memories.enumerated()), id: \.element.id) { idx, place in
+                    staggeredGalleryColumn(
+                        place: place,
+                        index: idx,
+                        visitDates: visitDates,
+                        isActive: activePlace?.id == place.id
+                    )
+                }
+
+                todayCheckInColumn(
+                    checkedInToday: checkedInToday,
+                    isEmptyWalk: memories.isEmpty,
+                    staggerTop: memories.count % 2 == 0
+                )
+            }
+            .padding(.leading, 6)
+            .padding(.trailing, 14)
+            .padding(.vertical, 6)
+            .onGeometryChange(for: MoseyScrollSample.self) { geometry in
+                MoseyScrollSample(
+                    offset: -geometry.frame(in: .named("mosey.scroll")).minX,
+                    travel: max(1, geometry.size.width - viewportWidth)
+                )
+            } action: { sample in
+                guard isActive, viewportWidth > 0 else { return }
+                defer { lastScrollOffset = sample.offset }
+                guard let previous = lastScrollOffset,
+                      abs(sample.offset - previous) > 0.25 else { return }
+                walkingLeft = sample.offset < previous
+                if let index = sample.index(count: memories.count) {
+                    activePlaceID = memories[index].id
+                }
+                isWalking = true
+                settleTask?.cancel()
+                settleTask = Task { @MainActor in
+                    do { try await Task.sleep(for: .seconds(0.22)) }
+                    catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        isWalking = false
+                    }
+                }
+            }
+        }
+        .coordinateSpace(name: "mosey.scroll")
+        .accessibilityIdentifier("live.mosey.cards")
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            viewportWidth = width
+            lastScrollOffset = nil
+            stopWalking()
+        }
+    }
+
+    private func staggeredGalleryColumn(
+        place: Place,
+        index: Int,
+        visitDates: [UUID: Date],
+        isActive: Bool
+    ) -> some View {
+        let isTopAligned = index % 2 == 0
+        let frameStyle = MoseyGalleryFrameStyle.style(for: index)
+        let dateText = Self.cardDateLabel(for: place, visitDates: visitDates, language: language.language)
+
+        return VStack(spacing: 12) {
+            if !isTopAligned {
+                galleryMiniAccent(for: place, index: index)
+                    .frame(height: 54, alignment: .bottom)
+            }
+
+            VStack(spacing: 8) {
+                framedGalleryCard(place: place, style: frameStyle, isActive: isActive)
+                Text(dateText)
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(isActive ? EditsPalette.ink : EditsPalette.muted)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("live.mosey.savedDate.\(place.id.uuidString)")
+            }
+
+            if isTopAligned {
+                galleryMiniAccent(for: place, index: index)
+                    .frame(height: 54, alignment: .top)
+            }
+        }
+        .frame(width: 162, height: 318, alignment: .center)
+    }
+
+    private func framedGalleryCard(
+        place: Place,
+        style: MoseyGalleryFrameStyle,
+        isActive: Bool
+    ) -> some View {
+        Button {
+            activePlaceID = place.id
+            onOpen(place)
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                LiveSavedPlaceCover(place: place)
+                    .frame(width: 142, height: 188)
+                    .clipped()
+
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.10), .black.opacity(0.68)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+
+                Text(place.name)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+                    .accessibilityIdentifier("live.mosey.name.\(place.id.uuidString)")
+            }
+            .frame(width: 142, height: 188)
+            .clipShape(RoundedRectangle(cornerRadius: style.innerCornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: style.innerCornerRadius, style: .continuous)
+                    .stroke(EditsPalette.ink.opacity(style == .blushMat ? 0.85 : 0.14), lineWidth: style == .blushMat ? 1 : 0.75)
+            )
+            .padding(style.matPadding)
+            .background {
+                switch style {
+                case .museumMat:
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.white)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(EditsPalette.ink, lineWidth: isActive ? 2.2 : 1.5)
+                        )
+                case .postageStamp:
+                    MoseyPostageStampShape(scallopRadius: 4.5, scallopSpacing: 14)
+                        .fill(Color.white)
+                        .overlay(
+                            MoseyPostageStampShape(scallopRadius: 4.5, scallopSpacing: 14)
+                                .stroke(EditsPalette.ink, lineWidth: isActive ? 2.2 : 1.6)
+                        )
+                case .blushMat:
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(hex: "FADCE8"))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(EditsPalette.ink, lineWidth: isActive ? 2.2 : 1.5)
+                        )
+                }
+            }
+            .shadow(color: .black.opacity(isActive ? 0.10 : 0.04), radius: isActive ? 10 : 5, y: 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: isActive)
+        .accessibilityIdentifier("live.mosey.card.\(place.id.uuidString)")
+        .accessibilityHint(copy("Open place details", "開啟地點詳細資訊"))
+    }
+
+    private func galleryMiniAccent(for place: Place, index: Int) -> some View {
+        let code = Self.cityCode(for: place)
+        let symbol: String = switch place.category {
+        case .food: "fork.knife"
+        case .cafe: "cup.and.saucer.fill"
+        case .bar: "wineglass.fill"
+        case .attraction: "star.fill"
+        case .stay: "bed.double.fill"
+        case .shopping: "bag.fill"
+        }
+        let isCircular = index % 2 == 1
+
+        return HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(EditsPalette.ink)
+            if let code {
+                Text(code)
+                    .font(.caption2.weight(.black))
+                    .tracking(0.8)
+                    .foregroundStyle(EditsPalette.ink)
+            }
+        }
+        .padding(.horizontal, isCircular ? 12 : 11)
+        .padding(.vertical, 8)
+        .background(
+            Group {
+                if isCircular {
+                    Capsule().fill(Color.white)
+                } else {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(EditsPalette.card)
+                }
+            }
+        )
+        .overlay(
+            Group {
+                if isCircular {
+                    Capsule().stroke(EditsPalette.ink.opacity(0.85), lineWidth: 1.4)
+                } else {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(EditsPalette.ink.opacity(0.85), lineWidth: 1.4)
+                }
+            }
+        )
+        .accessibilityHidden(true)
+    }
+
+    private func todayCheckInColumn(
+        checkedInToday: Bool,
+        isEmptyWalk: Bool,
+        staggerTop: Bool
+    ) -> some View {
+        VStack(spacing: 12) {
+            if !staggerTop {
+                Spacer().frame(height: 54)
+            }
+
+            VStack(spacing: 8) {
+                Button {
+                    SaveHaptics.tap()
+                    showCheckInSheet = true
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        VStack(spacing: 12) {
+                            Image(systemName: checkedInToday ? "plus.circle" : "figure.walk")
+                                .font(.system(size: 32, weight: .regular))
+                                .foregroundStyle(EditsPalette.ink.opacity(0.28))
+                            VStack(spacing: 4) {
+                                Text(checkedInToday
+                                     ? copy("Log another stop", "再記一站")
+                                     : (isEmptyWalk
+                                        ? copy("Start your walk", "今天去哪了？")
+                                        : copy("Check in today", "今天去哪了？")))
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .multilineTextAlignment(.center)
+                                Text(copy("Pick from Saved places", "從想去清單打卡"))
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(EditsPalette.muted)
+                                    .multilineTextAlignment(.center)
+                            }
+                        }
+                        .padding(14)
+                        .frame(width: 154, height: 202)
+                        .background(Color(hex: "F5F5F7"), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(
+                                    EditsPalette.ink.opacity(0.32),
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])
+                                )
+                        )
+
+                        // Top-right circular pencil/plus badge matching 01-mosey.mp4 frame_03
+                        ZStack {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 36, height: 36)
+                                .overlay(Circle().stroke(EditsPalette.ink, lineWidth: 1.5))
+                                .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+                            Image(systemName: checkedInToday ? "plus" : "pencil")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(EditsPalette.ink)
+                        }
+                        .frame(width: 44, height: 44)
+                        .offset(x: 8, y: -10)
+                    }
+                    .padding(.top, 8)
+                    .padding(.trailing, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Check in today", "今天去哪打卡"))
+                .accessibilityIdentifier("live.mosey.todayCheckIn")
+
+                Text(copy("Today", "今天"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.muted)
+            }
+
+            if staggerTop {
+                Spacer().frame(height: 54)
+            }
+        }
+        .frame(width: 166, height: 318, alignment: .center)
+    }
+
+    // MARK: - Walker Stage + Bordered Speech Bubble
+
+    private func walkerStage(activePlace: Place?) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 5) {
+                    Rectangle()
+                        .fill(EditsPalette.ink)
+                        .frame(height: 1.5)
+                    Path { p in
+                        for x in stride(from: CGFloat(12), to: geo.size.width - 12, by: 26) {
+                            p.move(to: CGPoint(x: x, y: 0))
+                            p.addLine(to: CGPoint(x: x + 10, y: 0))
+                        }
+                    }
+                    .stroke(EditsPalette.muted.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .frame(height: 2)
+                }
+                .padding(.bottom, 2)
+
+                VStack(alignment: .center, spacing: 3) {
+                    if !isWalking || reduceMotion {
+                        speechBubbleButton(activePlace: activePlace)
+                            .transition(reduceMotion ? .identity : .opacity)
+                    }
+
+                    MoseyWalker(
+                        isWalking: isWalking,
+                        walkingLeft: walkingLeft,
+                        isActive: isActive,
+                        reduceMotion: reduceMotion
+                    )
+                    .frame(width: 96, height: 122)
+                }
+                .frame(maxWidth: .infinity, alignment: .bottom)
+                .offset(y: -6)
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+        }
+        .frame(height: 178)
+    }
+
+    @ViewBuilder
+    private func speechBubbleButton(activePlace: Place?) -> some View {
+        if let active = activePlace {
+            let bubble = Self.speechBubbleCopy(for: active)
+            Button {
+                onOpen(active)
+            } label: {
+                VStack(spacing: 0) {
+                    VStack(alignment: .center, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(bubble.title)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .lineLimit(1)
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+                        if let note = bubble.note {
+                            Text(note)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(EditsPalette.muted)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: 276)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(EditsPalette.ink, lineWidth: 1.5)
+                    )
+                    MoseyBorderedBubbleTail()
+                        .offset(y: -1.5)
+                }
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback()
+            .accessibilityIdentifier("live.mosey.caption")
+        } else {
+            Button {
+                SaveHaptics.tap()
+                showCheckInSheet = true
+            } label: {
+                VStack(spacing: 0) {
+                    Text(copy("Tap Today to log your first stop", "點一下「今天」記錄第一站"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(EditsPalette.ink, lineWidth: 1.5)
+                        )
+                    MoseyBorderedBubbleTail()
+                        .offset(y: -1.5)
+                }
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback()
+            .accessibilityIdentifier("live.mosey.caption")
+        }
+    }
+
+    // MARK: - Segment Control & City Badges
 
     private func segmentControl(unlockedCount: Int) -> some View {
         HStack(spacing: 4) {
             segmentButton(
                 segment: .timeline,
-                title: copy("Timeline", "時間軸"),
+                title: copy("Walk", "散步牆"),
                 badgeCount: nil,
                 id: "live.mosey.segment.timeline"
             )
@@ -525,7 +963,7 @@ struct SavvyMoseyHomeView: View {
                 }
                 .foregroundStyle(Color.white)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 36)
+                .frame(minHeight: 34)
                 .background(EditsPalette.ink, in: Capsule())
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -630,7 +1068,7 @@ struct SavvyMoseyHomeView: View {
             .buttonStyle(.plain)
             .savvyPressFeedback()
             .accessibilityIdentifier("live.mosey.badge.\(badge.id)")
-            .accessibilityHint(copy("Filter timeline by \(badge.englishName)", "於時間軸篩選\(badge.traditionalChineseName)足跡"))
+            .accessibilityHint(copy("Filter walk wall by \(badge.englishName)", "於散步牆篩選\(badge.traditionalChineseName)足跡"))
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 8) {
@@ -680,74 +1118,382 @@ struct SavvyMoseyHomeView: View {
         }
     }
 
-    private func passportPhotoCard(_ place: Place) -> some View {
-        let isActive = activePlaceID == place.id
-        let cityLabel = LiveCityFilter.detect(
-            address: place.address,
-            coordinate: place.hasValidCoordinate ? place.coordinate : nil
-        )?.displayName(language: language.language)
-
-        return Button {
-            activePlaceID = place.id
-            onOpen(place)
-        } label: {
-            Color.clear
-                .aspectRatio(3.0 / 4.0, contentMode: .fit)
-                .overlay {
-                    LiveSavedPlaceCover(place: place)
-                }
-                .overlay(alignment: .bottom) {
-                    LinearGradient(
-                        colors: [.clear, .black.opacity(0.16), .black.opacity(0.72)],
-                        startPoint: .center,
-                        endPoint: .bottom
-                    )
-                }
-                .overlay(alignment: .topLeading) {
-                    Text(copy("Saved ", "收藏於 ") + dateLabel(for: place.createdAt))
-                        .font(.caption2.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.56), in: Capsule())
-                        .padding(8)
-                        .accessibilityIdentifier("live.mosey.savedDate.\(place.id.uuidString)")
-                }
-                .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let cityLabel {
-                            Text(cityLabel)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.84))
-                        }
-                        Text(place.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                            .multilineTextAlignment(.leading)
-                            .accessibilityIdentifier("live.mosey.name.\(place.id.uuidString)")
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 10)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(isActive ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isActive ? 2 : 0.75)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .savvyPressFeedback(prominent: isActive)
-        .accessibilityIdentifier("live.mosey.card.\(place.id.uuidString)")
-        .accessibilityHint(copy("Open place details", "開啟地點詳細資訊"))
-    }
-
     private func stopWalking() {
         settleTask?.cancel()
         settleTask = nil
         isWalking = false
+    }
+}
+
+// MARK: - Today Check-In Sheet
+
+@MainActor
+struct LiveMoseyCheckInSheet: View {
+    let places: [Place]
+    let onCheckIn: @MainActor (Place, String?) async throws -> Void
+    let onCaptureNew: () -> Void
+    let onClose: () -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+    @State private var query = ""
+    @State private var selectedPlaceID: UUID?
+    @State private var personalNote = ""
+    @State private var isSubmitting = false
+    @State private var submitError: String?
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var filteredWantToGo: [Place] {
+        filter(places.filter { $0.status == .wantToGo })
+    }
+
+    private var filteredVisited: [Place] {
+        filter(places.filter { $0.status == .visited })
+    }
+
+    private func filter(_ items: [Place]) -> [Place] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sorted = items.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+        guard !q.isEmpty else { return sorted }
+        return sorted.filter {
+            $0.name.localizedCaseInsensitiveContains(q)
+                || $0.address.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private var selectedPlace: Place? {
+        guard let selectedPlaceID else { return nil }
+        return places.first(where: { $0.id == selectedPlaceID })
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(EditsPalette.muted)
+                            TextField(
+                                copy("Search your saved places…", "搜尋你想去的地點…"),
+                                text: $query
+                            )
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(EditsPalette.muted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+                        .accessibilityIdentifier("live.mosey.checkin.search")
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(copy("Today's note (optional)", "今天的心得（選填）"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(EditsPalette.muted)
+                            TextField(
+                                copy("Write a short note for today…", "寫一句今天的心得（選填）"),
+                                text: $personalNote
+                            )
+                            .font(.subheadline)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+                            .accessibilityIdentifier("live.mosey.checkin.note")
+                        }
+
+                        if let submitError {
+                            Label(submitError, systemImage: "exclamationmark.circle")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color(hex: "D93025"))
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+
+                        if !filteredWantToGo.isEmpty {
+                            sectionHeader(copy("Want to go", "想去清單"), count: filteredWantToGo.count)
+                            VStack(spacing: 8) {
+                                ForEach(filteredWantToGo) { place in
+                                    placeSelectionRow(place)
+                                }
+                            }
+                        }
+
+                        if !filteredVisited.isEmpty {
+                            sectionHeader(copy("Already visited · log again", "已去過・再次打卡"), count: filteredVisited.count)
+                            VStack(spacing: 8) {
+                                ForEach(filteredVisited) { place in
+                                    placeSelectionRow(place)
+                                }
+                            }
+                        }
+
+                        if filteredWantToGo.isEmpty && filteredVisited.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(copy("No matching saved places", "找不到符合的收藏地點"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                Text(copy("Capture a new link or place first, then check in here.", "先匯入或新增一個地點，就能馬上在這裡打卡。"))
+                                    .font(.caption)
+                                    .foregroundStyle(EditsPalette.muted)
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+
+                        Button(action: onCaptureNew) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                Text(copy("Capture a new spot", "新增其他地點"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.muted)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 48)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                        .accessibilityIdentifier("live.mosey.checkin.captureNew")
+                    }
+                    .padding(16)
+                }
+
+                VStack(spacing: 0) {
+                    Divider().overlay(EditsPalette.hairline)
+                    Button {
+                        guard let place = selectedPlace, !isSubmitting else { return }
+                        submitError = nil
+                        isSubmitting = true
+                        let note = LivePlaceNotePersistence.normalize(personalNote)
+                        Task { @MainActor in
+                            defer { isSubmitting = false }
+                            do {
+                                try await onCheckIn(place, note)
+                                SaveHaptics.tap()
+                                onClose()
+                            } catch {
+                                submitError = error.localizedDescription
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isSubmitting {
+                                ProgressView().tint(.white).controlSize(.small)
+                            }
+                            Text(copy("Check in", "打卡"))
+                                .font(.headline.weight(.bold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(
+                            (selectedPlace == nil || isSubmitting) ? EditsPalette.ink.opacity(0.32) : EditsPalette.ink,
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback(prominent: true)
+                    .disabled(selectedPlace == nil || isSubmitting)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .accessibilityIdentifier("live.mosey.checkin.confirm")
+                }
+                .background(Color.white)
+            }
+            .background(Color.white)
+            .navigationTitle(copy("Check in today", "今天去哪打卡"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarBackground(Color.white, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(copy("Close", "關閉"), action: onClose)
+                        .accessibilityIdentifier("live.mosey.checkin.close")
+                }
+            }
+        }
+        .tint(EditsPalette.ink)
+        .foregroundStyle(EditsPalette.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.mosey.checkin.sheet")
+    }
+
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(EditsPalette.muted)
+            Text("\(count)")
+                .font(.caption2.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(EditsPalette.muted)
+        }
+        .padding(.top, 4)
+    }
+
+    private func placeSelectionRow(_ place: Place) -> some View {
+        let isSelected = selectedPlaceID == place.id
+        return Button {
+            SaveHaptics.tap()
+            selectedPlaceID = place.id
+            if personalNote.isEmpty {
+                let existing = LivePlaceNotePersistence.split(rawNote: place.note).personalNote
+                if !existing.isEmpty { personalNote = existing }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                LiveSavedPlaceCover(place: place)
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                    Text(place.address)
+                        .font(.caption)
+                        .foregroundStyle(EditsPalette.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isSelected ? EditsPalette.ink : EditsPalette.muted.opacity(0.45))
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+            .background(isSelected ? Color.white : EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1.5 : 0.75)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityIdentifier("live.mosey.checkin.row.\(place.id.uuidString)")
+    }
+}
+
+// MARK: - Gallery Frame & Speech Bubble Shapes
+
+private enum MoseyGalleryFrameStyle {
+    case museumMat
+    case postageStamp
+    case blushMat
+
+    static func style(for index: Int) -> MoseyGalleryFrameStyle {
+        switch abs(index) % 3 {
+        case 0: return .museumMat
+        case 1: return .postageStamp
+        default: return .blushMat
+        }
+    }
+
+    var matPadding: CGFloat {
+        switch self {
+        case .museumMat: return 7
+        case .postageStamp: return 11
+        case .blushMat: return 7
+        }
+    }
+
+    var innerCornerRadius: CGFloat {
+        switch self {
+        case .museumMat: return 10
+        case .postageStamp: return 8
+        case .blushMat: return 10
+        }
+    }
+}
+
+nonisolated private struct MoseyPostageStampShape: Shape {
+    let scallopRadius: CGFloat
+    let scallopSpacing: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let inset: CGFloat = scallopRadius * 0.55
+        let box = rect.insetBy(dx: inset, dy: inset)
+
+        func addEdge(from start: CGPoint, to end: CGPoint) {
+            let dx = end.x - start.x
+            let dy = end.y - start.y
+            let length = hypot(dx, dy)
+            guard length > scallopSpacing else {
+                path.addLine(to: end)
+                return
+            }
+            let count = max(2, Int((length / scallopSpacing).rounded()))
+            let ux = dx / length
+            let uy = dy / length
+            // Outward normal for clockwise traversal in SwiftUI coordinates (y downward)
+            let nx = uy
+            let ny = -ux
+            let step = length / CGFloat(count)
+            for i in 0..<count {
+                let p0 = CGPoint(x: start.x + ux * (CGFloat(i) * step), y: start.y + uy * (CGFloat(i) * step))
+                let p1 = CGPoint(x: start.x + ux * (CGFloat(i + 1) * step), y: start.y + uy * (CGFloat(i + 1) * step))
+                let mid = CGPoint(x: (p0.x + p1.x) * 0.5 + nx * scallopRadius, y: (p0.y + p1.y) * 0.5 + ny * scallopRadius)
+                path.addQuadCurve(to: p1, control: mid)
+            }
+        }
+
+        let tl = CGPoint(x: box.minX, y: box.minY)
+        let tr = CGPoint(x: box.maxX, y: box.minY)
+        let br = CGPoint(x: box.maxX, y: box.maxY)
+        let bl = CGPoint(x: box.minX, y: box.maxY)
+
+        path.move(to: tl)
+        addEdge(from: tl, to: tr)
+        addEdge(from: tr, to: br)
+        addEdge(from: br, to: bl)
+        addEdge(from: bl, to: tl)
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct MoseyBorderedBubbleTail: View {
+    var body: some View {
+        ZStack {
+            MoseyBubbleTail()
+                .fill(Color.white)
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 0))
+                p.addLine(to: CGPoint(x: 6.5, y: 8))
+                p.addLine(to: CGPoint(x: 13, y: 0))
+            }
+            .stroke(EditsPalette.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 13, height: 8)
     }
 }
 
