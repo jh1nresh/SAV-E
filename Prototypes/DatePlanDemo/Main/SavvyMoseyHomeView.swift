@@ -1997,28 +1997,96 @@ nonisolated struct TopRightCornerCutoutShape: Shape {
     }
 }
 
+/// Stepped Dynamic-Island-safe pure `#000000` top-right bezel cutout shape:
+/// - Top neck (`y = 0 .. neckHeight`) stays strictly `neckWidth` (`54pt`) wide so it clears
+///   Dynamic Island by >75pt on every iPhone.
+/// - Below `neckHeight` (cleanly below Dynamic Island), curves leftward via an inner concave
+///   fillet into the compact `196pt` rounded-left menu body, flowing back into the right bezel.
+nonisolated struct TopRightSteppedExpandedEarShape: Shape {
+    var neckWidth: CGFloat = 54
+    var neckHeight: CGFloat = 52
+    var topFillet: CGFloat = 10
+    var innerFillet: CGFloat = 14
+    var bodyTopLeftRadius: CGFloat = 22
+    var bottomLeftRadius: CGFloat = 24
+    var bottomFillet: CGFloat = 10
+
+    func path(in rect: CGRect) -> Path {
+        let nw = min(neckWidth, rect.width * 0.45)
+        let nh = min(neckHeight, rect.height * 0.45)
+        let neckLeftX = rect.maxX - nw
+        let tf = min(topFillet, nw * 0.35, nh * 0.35)
+        let inf = min(innerFillet, nh * 0.4, max(0, (neckLeftX - rect.minX) * 0.25))
+        let tlr = min(bodyTopLeftRadius, (rect.height - nh) * 0.4, max(0, neckLeftX - rect.minX - inf))
+        let blr = min(bottomLeftRadius, (rect.height - nh) * 0.45, rect.width * 0.45)
+        let bf = min(bottomFillet, rect.width * 0.22)
+
+        var p = Path()
+        // Top concave fillet flowing into top bezel (minY = 0)
+        p.move(to: CGPoint(x: neckLeftX - tf, y: rect.minY))
+        p.addQuadCurve(
+            to: CGPoint(x: neckLeftX, y: rect.minY + tf),
+            control: CGPoint(x: neckLeftX, y: rect.minY)
+        )
+        // Narrow neck vertical edge clearing Dynamic Island
+        p.addLine(to: CGPoint(x: neckLeftX, y: nh - inf))
+        // Smooth inner concave fillet stepping leftward below Dynamic Island
+        p.addQuadCurve(
+            to: CGPoint(x: neckLeftX - inf, y: nh),
+            control: CGPoint(x: neckLeftX, y: nh)
+        )
+        // Menu body top edge leftward to rounded top-left corner
+        p.addLine(to: CGPoint(x: rect.minX + tlr, y: nh))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: nh + tlr),
+            control: CGPoint(x: rect.minX, y: nh)
+        )
+        // Menu body left edge down to rounded bottom-left corner
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - blr))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + blr, y: rect.maxY),
+            control: CGPoint(x: rect.minX, y: rect.maxY)
+        )
+        // Bottom edge rightward into concave bezel fillet
+        p.addLine(to: CGPoint(x: rect.maxX - bf, y: rect.maxY))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.maxY + bf),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
+        )
+        // Right bezel edge back to top-right
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.closeSubpath()
+        return p
+    }
+}
+
 /// Legacy alias kept compiling for any external callers.
 nonisolated struct TopRightConcaveEarShape: Shape {
-    var fillet: CGFloat = 16
+    var fillet: CGFloat = 10
     func path(in rect: CGRect) -> Path {
-        TopRightCornerCutoutShape(bottomLeftRadius: 30, fillet: fillet).path(in: rect)
+        TopRightCornerCutoutShape(bottomLeftRadius: 20, fillet: fillet).path(in: rect)
     }
 }
 
 /// Legacy alias kept compiling for any external callers.
 nonisolated struct TopRightExpandedEarShape: Shape {
-    var cornerRadius: CGFloat = 30
-    var fillet: CGFloat = 16
+    var cornerRadius: CGFloat = 24
+    var fillet: CGFloat = 10
     func path(in rect: CGRect) -> Path {
-        TopRightCornerCutoutShape(bottomLeftRadius: cornerRadius, fillet: fillet).path(in: rect)
+        TopRightSteppedExpandedEarShape(bottomLeftRadius: cornerRadius, bottomFillet: fillet).path(in: rect)
     }
 }
 
-/// Ampersand-style top-right pure `#000000` bezel corner cutout (`(top: 0, right: 0)`):
-/// covers the right battery/Wi-Fi cluster when collapsed (`72 × max(54, topInset + 2)`, `demo.tab.passport`)
-/// and smoothly morphs downward & leftward right beside Dynamic Island (`244pt` wide) when expanded.
+/// Jewel-like Ampersand top-right pure `#000000` bezel corner cutout (`(top: 0, right: 0)`):
+/// - Collapsed: compact `48×44pt` corner ear (`demo.tab.passport`) ending flush with/above Dynamic Island bottom.
+/// - Expanded: stepped Dynamic-Island-safe cutout (`54pt` top neck framing `✕` -> `196pt` sleek menu body below island).
 @MainActor
 struct LiveTopRightSettingsEar: View {
+    static let collapsedWidth: CGFloat = 48
+    static let collapsedHeight: CGFloat = 44
+    static let expandedNeckWidth: CGFloat = 54
+    static let expandedMenuWidth: CGFloat = 196
+
     @Binding var isExpanded: Bool
     let pendingReviewCount: Int
     var topSafeAreaInset: CGFloat = 54
@@ -2034,6 +2102,10 @@ struct LiveTopRightSettingsEar: View {
         .interpolatingSpring(mass: 0.75, stiffness: 250, damping: 21)
     }
 
+    static func expandedNeckHeight(for topSafeAreaInset: CGFloat) -> CGFloat {
+        max(50, topSafeAreaInset - 2)
+    }
+
     private var animation: Animation {
         reduceMotion ? .easeInOut(duration: 0.2) : Self.earSpring
     }
@@ -2043,8 +2115,7 @@ struct LiveTopRightSettingsEar: View {
     }
 
     var body: some View {
-        let collapsedHeight = max(54, topSafeAreaInset + 2)
-        let iconTopPadding = max(10, topSafeAreaInset - 38)
+        let neckHeight = Self.expandedNeckHeight(for: topSafeAreaInset)
 
         ZStack(alignment: .topTrailing) {
             if !isExpanded {
@@ -2057,21 +2128,20 @@ struct LiveTopRightSettingsEar: View {
                 } label: {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: "gearshape")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Color.white)
-                            .frame(width: 72, height: collapsedHeight, alignment: .center)
-                            .padding(.top, max(4, iconTopPadding * 0.45))
-                            .padding(.leading, 4)
+                            .frame(width: Self.collapsedWidth, height: Self.collapsedHeight, alignment: .center)
+                            .offset(x: 1, y: 2)
                         if pendingReviewCount > 0 {
                             Circle()
                                 .fill(Color.white)
-                                .frame(width: 5, height: 5)
-                                .offset(x: -18, y: max(15, iconTopPadding + 3))
+                                .frame(width: 4.5, height: 4.5)
+                                .offset(x: -10, y: 12)
                         }
                     }
-                    .frame(width: 72, height: collapsedHeight)
-                    .background(TopRightCornerCutoutShape(bottomLeftRadius: 30, fillet: 16).fill(Color.black))
-                    .shadow(color: .black.opacity(0.16), radius: 8, x: -2, y: 3)
+                    .frame(width: Self.collapsedWidth, height: Self.collapsedHeight)
+                    .background(TopRightCornerCutoutShape(bottomLeftRadius: 20, fillet: 10).fill(Color.black))
+                    .shadow(color: .black.opacity(0.15), radius: 6, x: -1, y: 2)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2084,13 +2154,10 @@ struct LiveTopRightSettingsEar: View {
                         : .opacity.combined(with: .scale(scale: 0.86, anchor: .topTrailing))
                 )
             } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text("SAVVY")
-                            .font(.system(size: 10, weight: .black, design: .rounded))
-                            .tracking(1.8)
-                            .foregroundStyle(Color.white.opacity(0.58))
-                        Spacer(minLength: 4)
+                VStack(alignment: .leading, spacing: 0) {
+                    // Narrow top neck (`54pt` wide) framing ONLY the `✕` close button — clears Dynamic Island completely
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
                         Button {
                             SaveHaptics.tap()
                             withAnimation(animation) {
@@ -2098,87 +2165,112 @@ struct LiveTopRightSettingsEar: View {
                             }
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(Color.white)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 28, height: 28)
                                 .background(Color.white.opacity(0.14), in: Circle())
-                                .frame(width: 44, height: 44)
+                                .frame(width: Self.expandedNeckWidth, height: neckHeight, alignment: .center)
+                                .offset(y: 3)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(copy("Close settings", "關閉設定"))
                         .accessibilityIdentifier("live.settingsEar.close")
                     }
-                    .padding(.leading, 18)
-                    .padding(.trailing, 8)
-                    .padding(.top, max(12, topSafeAreaInset - 36))
+                    .frame(height: neckHeight)
 
-                    earRow(
-                        icon: "person.crop.circle",
-                        title: copy("Profile & Share", "個人檔案與分享"),
-                        id: "live.settingsEar.profile"
-                    ) {
-                        collapseAndRun(onOpenAccount)
-                    }
+                    // Sleek compact `196pt` menu body strictly BELOW Dynamic Island
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("SAVVY")
+                            .font(.system(size: 9.5, weight: .black, design: .rounded))
+                            .tracking(1.6)
+                            .foregroundStyle(Color.white.opacity(0.50))
+                            .padding(.horizontal, 14)
+                            .padding(.top, 10)
+                            .padding(.bottom, 4)
 
-                    earRow(
-                        icon: "sparkles",
-                        title: "Savvy Pro",
-                        pill: "500+",
-                        id: "live.settingsEar.pro"
-                    ) {
-                        collapseAndRun(onOpenPaywall)
-                    }
-
-                    earRow(
-                        icon: "airplane",
-                        title: copy("Offline Travel Vault", "離線旅遊包"),
-                        id: "live.settingsEar.vault"
-                    ) {
-                        collapseAndRun(onOpenAccount)
-                    }
-
-                    if pendingReviewCount > 0 {
                         earRow(
-                            icon: "tray.full",
-                            title: copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"),
-                            pill: "\(pendingReviewCount)",
-                            id: "live.settingsEar.review"
+                            icon: "person.crop.circle",
+                            title: copy("Profile & Share", "個人檔案與分享"),
+                            id: "live.settingsEar.profile"
                         ) {
-                            collapseAndRun(onOpenReviewInbox)
+                            collapseAndRun(onOpenAccount)
+                        }
+
+                        earDivider
+
+                        earRow(
+                            icon: "sparkles",
+                            title: "Savvy Pro",
+                            pill: "500+",
+                            id: "live.settingsEar.pro"
+                        ) {
+                            collapseAndRun(onOpenPaywall)
+                        }
+
+                        earDivider
+
+                        earRow(
+                            icon: "airplane",
+                            title: copy("Offline Vault", "離線旅遊包"),
+                            id: "live.settingsEar.vault"
+                        ) {
+                            collapseAndRun(onOpenAccount)
+                        }
+
+                        if pendingReviewCount > 0 {
+                            earDivider
+                            earRow(
+                                icon: "tray.full",
+                                title: copy("To review", "待確認線索"),
+                                pill: "\(pendingReviewCount)",
+                                id: "live.settingsEar.review"
+                            ) {
+                                collapseAndRun(onOpenReviewInbox)
+                            }
+                        }
+
+                        earDivider
+
+                        earRow(
+                            icon: "globe",
+                            title: language.language == .traditionalChinese
+                                ? "語言：繁體中文"
+                                : "Language: EN",
+                            id: "live.settingsEar.language"
+                        ) {
+                            SaveHaptics.tap()
+                            language.language = language.language == .traditionalChinese
+                                ? .english
+                                : .traditionalChinese
+                        }
+
+                        earDivider
+
+                        earRow(
+                            icon: "rectangle.portrait.and.arrow.right",
+                            title: copy("Account & Sign Out", "帳號與登出"),
+                            id: "live.settingsEar.account"
+                        ) {
+                            collapseAndRun(onOpenAccount)
                         }
                     }
-
-                    earRow(
-                        icon: "globe",
-                        title: language.language == .traditionalChinese
-                            ? "語言：繁體中文"
-                            : "Language: English",
-                        id: "live.settingsEar.language"
-                    ) {
-                        SaveHaptics.tap()
-                        language.language = language.language == .traditionalChinese
-                            ? .english
-                            : .traditionalChinese
-                    }
-
-                    Divider()
-                        .overlay(Color.white.opacity(0.14))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
-
-                    earRow(
-                        icon: "rectangle.portrait.and.arrow.right",
-                        title: copy("Account & Sign Out", "帳號與登出"),
-                        id: "live.settingsEar.account"
-                    ) {
-                        collapseAndRun(onOpenAccount)
-                    }
+                    .padding(.bottom, 10)
                 }
-                .padding(.bottom, 14)
-                .frame(width: 244, alignment: .leading)
-                .background(TopRightCornerCutoutShape(bottomLeftRadius: 30, fillet: 16).fill(Color.black))
-                .shadow(color: .black.opacity(0.28), radius: 20, x: -4, y: 10)
+                .frame(width: Self.expandedMenuWidth, alignment: .leading)
+                .background(
+                    TopRightSteppedExpandedEarShape(
+                        neckWidth: Self.expandedNeckWidth,
+                        neckHeight: neckHeight,
+                        topFillet: 10,
+                        innerFillet: 14,
+                        bodyTopLeftRadius: 22,
+                        bottomLeftRadius: 24,
+                        bottomFillet: 10
+                    )
+                    .fill(Color.black)
+                )
+                .shadow(color: .black.opacity(0.26), radius: 18, x: -4, y: 8)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("live.settingsEar.menu")
                 .transition(
@@ -2189,6 +2281,13 @@ struct LiveTopRightSettingsEar: View {
             }
         }
         .animation(animation, value: isExpanded)
+    }
+
+    private var earDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.10))
+            .frame(height: 0.5)
+            .padding(.horizontal, 14)
     }
 
     private func collapseAndRun(_ action: @escaping () -> Void) {
@@ -2207,29 +2306,30 @@ struct LiveTopRightSettingsEar: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 9) {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.90))
-                    .frame(width: 22, alignment: .center)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .frame(width: 18, alignment: .center)
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.86)
                 Spacer(minLength: 4)
                 if let pill {
                     Text(pill)
-                        .font(.caption2.weight(.bold))
+                        .font(.system(size: 10.5, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(EditsPalette.ink)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
                         .background(Color.white, in: Capsule())
                 }
             }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
