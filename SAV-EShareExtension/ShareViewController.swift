@@ -45,83 +45,116 @@ struct ParsedPlace {
 }
 
 private enum SaveTheme {
-    // Target-local twins of the production Atlas tokens. Extensions cannot
-    // import the main app target, so these values must stay aligned with
-    // SaveAtlasPalette in Color+Theme.swift.
-    static let cream = Color(hex: "FDF8F3")
-    static let coral = Color(hex: "F26B4A")
-    static let yellow = coral
-    static let sky = Color(hex: "B5E3F5")
-    static let mint = Color(hex: "D6E8C4")
-    static let pink = Color(hex: "F0CFA1")
-    static let forest = Color(hex: "0E4A33")
-    static let muted = Color(hex: "62594F")
-    static let line = Color(hex: "A68F78")
-    static let ink = Color(hex: "2E2117")
-    static let paper = Color(hex: "FFFDF7")
+    // Target-local twins of the unified Edits monochrome light tokens.
+    static let canvas = Color(hex: "FFFFFF")
+    static let surface = Color(hex: "F2F2F5")
+    static let hairline = Color(hex: "E5E5EA")
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "6E6E73")
+    static let brandFill = Color(hex: "FADCE8")
+    static let brandInk = Color(hex: "4946C7")
+}
+
+private enum ShareDisplayHost {
+    /// Extracts a compact display host (e.g. `instagram.com`, `threads.net`, `maps.google.com`)
+    /// so raw multi-hundred-character URLs with tracking query strings are never shown in UI.
+    static func compactHost(from rawURL: String?) -> String? {
+        guard let rawURL else { return nil }
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              var host = url.host?.lowercased(),
+              !host.isEmpty else { return nil }
+        if host.hasPrefix("www.") {
+            host = String(host.dropFirst(4))
+        } else if host.hasPrefix("m.") {
+            host = String(host.dropFirst(2))
+        }
+        return host
+    }
+
+    static func sanitizeDisplayLine(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("https://") || lower.hasPrefix("http://"),
+           let host = compactHost(from: trimmed) {
+            return host
+        }
+        return trimmed
+    }
 }
 
 private enum ShareAtlasType {
     static func display(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font {
-        rounded(size, weight: .semibold, relativeTo: style)
+        .system(size: size, weight: .bold)
     }
 
     static func strong(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font {
-        rounded(size, weight: .bold, relativeTo: style)
+        .system(size: size, weight: .semibold)
     }
 
     static func body(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font {
-        rounded(size, weight: .medium, relativeTo: style)
-    }
-
-    private static func rounded(
-        _ size: CGFloat,
-        weight: UIFont.Weight,
-        relativeTo style: Font.TextStyle
-    ) -> Font {
-        let systemFont = UIFont.systemFont(ofSize: size, weight: weight)
-        let descriptor = systemFont.fontDescriptor.withDesign(.rounded) ?? systemFont.fontDescriptor
-        return Font(UIFont(descriptor: descriptor, size: size))
+        .system(size: size, weight: .regular)
     }
 }
 
 private struct ShareScrapbookBackground: View {
     var body: some View {
-        SaveTheme.cream
-            .overlay {
-                Canvas { context, size in
-                    let spacing: CGFloat = 18
-                    for x in stride(from: CGFloat(8), through: size.width, by: spacing) {
-                        for y in stride(from: CGFloat(8), through: size.height, by: spacing) {
-                            let rect = CGRect(x: x, y: y, width: 2.2, height: 2.2)
-                            context.fill(Path(ellipseIn: rect), with: .color(SaveTheme.ink.opacity(0.10)))
-                        }
-                    }
-                }
-                .allowsHitTesting(false)
-            }
+        SaveTheme.canvas
+    }
+}
+
+private struct ShareBrandWordmarkPill: View {
+    var body: some View {
+        Text("Savvy")
+            .font(.system(size: 13, weight: .bold))
+            .tracking(-0.2)
+            .foregroundStyle(SaveTheme.brandInk)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(SaveTheme.brandFill, in: Capsule())
+            .accessibilityLabel("Savvy")
+    }
+}
+
+private struct ShareHostBadge: View {
+    var host: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "link")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(SaveTheme.muted)
+            Text(host)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(SaveTheme.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(SaveTheme.canvas, in: Capsule())
+        .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
     }
 }
 
 private struct ShareStatusPill: View {
     var text: String
-    var fill: Color = SaveTheme.sky
+    var prominent: Bool = false
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             Circle()
-                .fill(SaveTheme.mint)
-                .frame(width: 8, height: 8)
-                .overlay(Circle().stroke(SaveTheme.forest.opacity(0.42), lineWidth: 1))
+                .fill(prominent ? SaveTheme.canvas : SaveTheme.ink)
+                .frame(width: 6, height: 6)
             Text(text)
-                .font(ShareAtlasType.strong(12))
-                .foregroundColor(SaveTheme.forest)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(prominent ? SaveTheme.canvas : SaveTheme.ink)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(fill.opacity(0.78))
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(SaveTheme.line.opacity(0.48), lineWidth: 1))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(prominent ? SaveTheme.ink : SaveTheme.surface, in: Capsule())
+        .overlay(Capsule().stroke(prominent ? Color.clear : SaveTheme.hairline, lineWidth: 0.5))
     }
 }
 
@@ -130,95 +163,55 @@ private struct ShareBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption.weight(.black))
-            .foregroundColor(SaveTheme.ink)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background(SaveTheme.pink)
-            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .stroke(SaveTheme.ink, lineWidth: 1.4)
-            )
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(SaveTheme.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(SaveTheme.canvas, in: Capsule())
+            .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
     }
 }
 
 private struct ShareScrapbookButton: View {
     var title: String
-    var fill: Color
     var systemImage: String
-    var foregroundColor: Color = SaveTheme.ink
+    var isPrimary: Bool = true
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
-                    .font(.subheadline.weight(.black))
+                    .font(.system(size: 14, weight: .semibold))
                 Text(title)
-                    .font(ShareAtlasType.strong(16))
+                    .font(.system(size: 15, weight: .semibold))
             }
-            .foregroundColor(foregroundColor)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 13)
-            .background(fill)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(isPrimary ? SaveTheme.canvas : SaveTheme.ink)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(isPrimary ? SaveTheme.ink : SaveTheme.surface,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(SaveTheme.ink.opacity(0.22), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isPrimary ? Color.clear : SaveTheme.hairline, lineWidth: 0.5)
             )
-            .shadow(color: SaveTheme.ink.opacity(0.06), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
     }
 }
 
-private struct ShareMiniSticker: View {
+private struct ShareCategoryGlyph: View {
     var systemImage: String
-    var fill: Color
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 18, weight: .black))
-            .foregroundColor(SaveTheme.ink)
-            .frame(width: 42, height: 42)
-            .background(fill)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(SaveTheme.ink)
+            .frame(width: 40, height: 40)
+            .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(SaveTheme.line.opacity(0.48), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
             )
-            .shadow(color: SaveTheme.ink.opacity(0.06), radius: 4, y: 2)
-    }
-}
-
-private struct ShareStickerStack: View {
-    var category: String
-
-    var body: some View {
-        ZStack {
-            ShareMiniSticker(systemImage: "sparkles", fill: SaveTheme.pink)
-                .rotationEffect(.degrees(10))
-                .offset(x: -34, y: 6)
-            ShareMiniSticker(systemImage: iconName, fill: SaveTheme.yellow)
-                .rotationEffect(.degrees(-8))
-            ShareMiniSticker(systemImage: "mappin.and.ellipse", fill: SaveTheme.sky)
-                .scaleEffect(0.82)
-                .rotationEffect(.degrees(12))
-                .offset(x: 31, y: 28)
-        }
-        .frame(width: 92, height: 82)
-    }
-
-    private var iconName: String {
-        switch category {
-        case "cafe": return "cup.and.saucer.fill"
-        case "bar": return "wineglass.fill"
-        case "attraction": return "star.fill"
-        case "stay": return "bed.double.fill"
-        case "shopping": return "bag.fill"
-        default: return "fork.knife"
-        }
     }
 }
 
@@ -227,28 +220,21 @@ private struct ShareEvidenceReceipt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Evidence")
-                    .font(ShareAtlasType.strong(13))
-                    .foregroundColor(SaveTheme.forest)
-                Spacer()
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.black))
-                    .foregroundColor(SaveTheme.muted)
-            }
+            Text("Evidence")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SaveTheme.muted)
 
             ShareEvidenceRow(text: "Source link available", isComplete: candidate.sourceURL != nil)
             ShareEvidenceRow(text: "Place name detected", isComplete: !candidate.candidateName.isEmpty && !candidate.isSourceOnly)
             ShareEvidenceRow(text: candidate.address.isEmpty ? "Address still needed" : "Address found", isComplete: !candidate.address.isEmpty)
         }
-        .padding(14)
-        .background(SaveTheme.paper.opacity(0.94))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(SaveTheme.line.opacity(0.42), lineWidth: 1)
+                .stroke(SaveTheme.hairline, lineWidth: 0.5)
         )
-        .shadow(color: SaveTheme.ink.opacity(0.05), radius: 4, y: 2)
     }
 }
 
@@ -259,12 +245,12 @@ private struct ShareEvidenceRow: View {
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: isComplete ? "checkmark.circle.fill" : "circle.dashed")
-                .font(.caption.weight(.black))
-                .foregroundColor(SaveTheme.ink)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isComplete ? SaveTheme.ink : SaveTheme.muted)
                 .frame(width: 18)
             Text(text)
-                .font(ShareAtlasType.body(12))
-                .foregroundColor(SaveTheme.muted)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(isComplete ? SaveTheme.ink : SaveTheme.muted)
             Spacer()
         }
     }
@@ -274,20 +260,19 @@ private struct ShareCheckingStepRow: View {
     var systemImage: String
     var title: String
     var subtitle: String
-    var fill: Color
     var isActive: Bool = false
 
     var body: some View {
-        HStack(spacing: 11) {
-            ShareFlatSticker(systemImage: systemImage, fill: fill)
+        HStack(spacing: 12) {
+            ShareCategoryGlyph(systemImage: systemImage)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(ShareAtlasType.strong(14))
-                    .foregroundColor(SaveTheme.ink)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(SaveTheme.ink)
                 Text(subtitle)
-                    .font(ShareAtlasType.body(12))
-                    .foregroundColor(SaveTheme.muted)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(SaveTheme.muted)
                     .lineLimit(2)
             }
 
@@ -299,35 +284,16 @@ private struct ShareCheckingStepRow: View {
                     .scaleEffect(0.82)
             } else {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.black))
-                    .foregroundColor(SaveTheme.ink)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SaveTheme.ink)
             }
         }
-        .padding(10)
-        .background(SaveTheme.cream)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(12)
+        .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(SaveTheme.line.opacity(0.36), lineWidth: 1)
+                .stroke(SaveTheme.hairline, lineWidth: 0.5)
         )
-    }
-}
-
-private struct ShareFlatSticker: View {
-    var systemImage: String
-    var fill: Color
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.system(size: 17, weight: .black))
-            .foregroundColor(SaveTheme.ink)
-            .frame(width: 40, height: 40)
-            .background(fill)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(SaveTheme.line.opacity(0.42), lineWidth: 1)
-            )
     }
 }
 
@@ -335,24 +301,23 @@ private struct ShareCaptureFooter: View {
     var text: String = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "確認後保存至 Savvy" : "Confirm to save to Savvy"
 
     var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "tray.and.arrow.down.fill")
-                .font(.caption.weight(.black))
+        HStack(spacing: 8) {
+            Image(systemName: "tray.and.arrow.down")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SaveTheme.muted)
             Text(text)
-                .font(ShareAtlasType.strong(12))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(SaveTheme.muted)
                 .lineLimit(1)
-                .minimumScaleFactor(0.82)
+                .minimumScaleFactor(0.85)
             Spacer(minLength: 8)
-
         }
-        .foregroundColor(SaveTheme.ink)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
         .padding(.horizontal, 14)
-        .background(SaveTheme.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(SaveTheme.line.opacity(0.42), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(SaveTheme.hairline, lineWidth: 0.5)
         )
     }
 }
@@ -520,55 +485,67 @@ struct ShareExtensionView: View {
                 } else if let error = parseError {
                     VStack(spacing: 16) {
                         Image(systemName: "link.badge.plus")
-                            .font(.system(size: 28, weight: .bold))
-                            .foregroundStyle(SaveTheme.coral)
-                            .frame(width: 64, height: 64)
-                            .background(SaveTheme.coral.opacity(0.14), in: Circle())
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(SaveTheme.ink)
+                            .frame(width: 56, height: 56)
+                            .background(SaveTheme.canvas, in: Circle())
+                            .overlay(Circle().stroke(SaveTheme.hairline, lineWidth: 0.5))
                         Text(isSocialAnalysis ? shareText("分析未完成", "Analysis incomplete") : "Savvy needs one more clue")
-                            .font(ShareAtlasType.display(25, relativeTo: .title2))
-                            .foregroundColor(SaveTheme.ink)
+                            .font(ShareAtlasType.display(21, relativeTo: .title3))
+                            .foregroundStyle(SaveTheme.ink)
+                        if let host = ShareDisplayHost.compactHost(from: sharedURL) {
+                            ShareHostBadge(host: host)
+                        }
                         Text(error)
                             .font(ShareAtlasType.body(14))
-                            .foregroundColor(SaveTheme.muted)
+                            .foregroundStyle(SaveTheme.muted)
                             .multilineTextAlignment(.center)
                             .lineSpacing(3)
                         if isSocialAnalysis {
                             if offersAnalysisRetry {
-                            Button(shareText("重新分析", "Retry analysis")) {
-                                if rotateAnalysisIDOnRetry {
-                                    analysisID = UUID()
-                                    rotateAnalysisIDOnRetry = false
+                                ShareScrapbookButton(
+                                    title: shareText("重新分析", "Retry analysis"),
+                                    systemImage: "arrow.clockwise",
+                                    isPrimary: true
+                                ) {
+                                    if rotateAnalysisIDOnRetry {
+                                        analysisID = UUID()
+                                        rotateAnalysisIDOnRetry = false
+                                    }
+                                    analysisAttempt += 1
                                 }
-                                analysisAttempt += 1
-                            }
-                                .buttonStyle(.borderedProminent)
-                                .tint(SaveTheme.coral)
                                 .accessibilityIdentifier("share.capture.retryAnalysis")
                             }
-                            Button(shareText("先保存來源", "Keep source")) { keepSocialSource() }
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier("share.capture.keepSource")
+                            ShareScrapbookButton(
+                                title: shareText("先保存來源", "Keep source"),
+                                systemImage: "bookmark",
+                                isPrimary: false,
+                                action: keepSocialSource
+                            )
+                            .accessibilityIdentifier("share.capture.keepSource")
                         } else if canKeepSharedWebSource {
-                            Button(shareText("先保存來源", "Keep source")) { keepSharedWebSource() }
-                                .buttonStyle(.borderedProminent)
-                                .tint(SaveTheme.coral)
-                                .accessibilityIdentifier("share.capture.keepSource")
+                            ShareScrapbookButton(
+                                title: shareText("先保存來源", "Keep source"),
+                                systemImage: "bookmark",
+                                isPrimary: true,
+                                action: keepSharedWebSource
+                            )
+                            .accessibilityIdentifier("share.capture.keepSource")
                         }
                         Text((isSocialAnalysis || canKeepSharedWebSource) ? shareText("來源尚未加入地圖。", "No place has been added to your map.") : "Try sharing a map link, a clearer caption, or a frame with the place name.")
                             .font(ShareAtlasType.body(12))
-                            .foregroundColor(SaveTheme.muted)
+                            .foregroundStyle(SaveTheme.muted)
                             .multilineTextAlignment(.center)
                     }
-                    .padding(24)
-                    .background(SaveTheme.paper)
+                    .padding(20)
+                    .frame(maxWidth: .infinity)
+                    .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(SaveTheme.ink.opacity(0.28), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(SaveTheme.hairline, lineWidth: 0.5)
                     )
-                    .cornerRadius(18)
-                    .shadow(color: SaveTheme.ink.opacity(0.06), radius: 6, y: 2)
+                    .padding(.horizontal, 18)
                     .frame(maxHeight: .infinity)
-                    .padding(.horizontal, 20)
                     .accessibilityIdentifier("share.capture.error")
                 } else if socialSelection != nil {
                     SharePlaceSelectionView(selection: Binding(
@@ -583,12 +560,10 @@ struct ShareExtensionView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                if socialSelection != nil { SharePlaceSelectionView.canvas.ignoresSafeArea() }
-                else { ShareScrapbookBackground().ignoresSafeArea() }
-            }
-            .navigationTitle("Savvy ✨")
+            .background(SaveTheme.canvas.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarBackground(SaveTheme.canvas, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(socialSelection?.completed.isEmpty == false ? shareText("完成", "Done") : shareText("取消", "Cancel")) {
@@ -598,14 +573,17 @@ struct ShareExtensionView: View {
                             extensionContext?.cancelRequest(withError: NSError(domain: "com.save", code: 0))
                         }
                     }
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(SaveTheme.ink)
+                }
+                ToolbarItem(placement: .principal) {
+                    ShareBrandWordmarkPill()
                 }
             }
         }
-        .background {
-                if socialSelection != nil { SharePlaceSelectionView.canvas.ignoresSafeArea() }
-                else { ShareScrapbookBackground().ignoresSafeArea() }
-            }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .preferredColorScheme(.light)
+        .tint(SaveTheme.ink)
+        .background(SaveTheme.canvas.ignoresSafeArea())
         .task(id: analysisAttempt) {
             // Saving during analysis cancels this task; its replacement must not restart work.
             guard !isSaved else { return }
@@ -622,75 +600,71 @@ struct ShareExtensionView: View {
     private var checkingPlaceCluesView: some View {
         VStack(spacing: 14) {
             HStack {
-                Text("SAVVY CAPTURE")
-                    .font(ShareAtlasType.strong(11))
-                    .tracking(0.9)
-                    .foregroundColor(SaveTheme.coral)
+                if let host = ShareDisplayHost.compactHost(from: sharedURL) {
+                    ShareHostBadge(host: host)
+                }
                 Spacer()
-                ShareStatusPill(text: "Checking place clues")
+                ShareStatusPill(text: shareText("解析地點線索中", "Checking place clues"))
             }
-            .padding(.top, 2)
+            .padding(.top, 4)
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
-                    ShareFlatSticker(systemImage: "magnifyingglass", fill: SaveTheme.yellow)
+                    ShareCategoryGlyph(systemImage: "magnifyingglass")
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Reading the shared post")
-                            .font(ShareAtlasType.display(25, relativeTo: .title2))
-                            .foregroundColor(SaveTheme.ink)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(shareText("正在讀取分享內容", "Reading the shared post"))
+                            .font(ShareAtlasType.display(20, relativeTo: .title3))
+                            .foregroundStyle(SaveTheme.ink)
                             .fixedSize(horizontal: false, vertical: true)
 
                         Text("Savvy is looking for a real place name before it creates a review card.")
-                            .font(ShareAtlasType.body(14))
-                            .foregroundColor(SaveTheme.muted)
-                            .lineSpacing(3)
+                            .font(ShareAtlasType.body(13))
+                            .foregroundStyle(SaveTheme.muted)
+                            .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
                 ShareBadge(text: "No map pin until the place is confirmed")
 
-                VStack(spacing: 9) {
+                VStack(spacing: 8) {
                     ShareCheckingStepRow(
                         systemImage: "link",
                         title: "Source received",
-                        subtitle: shareText("已收到連結；保存後才能稍後處理。", "Link received. Keep it to continue later."),
-                        fill: SaveTheme.sky
+                        subtitle: shareText("已收到連結；保存後才能稍後處理。", "Link received. Keep it to continue later.")
                     )
                     ShareCheckingStepRow(
                         systemImage: "text.magnifyingglass",
                         title: "Finding place names",
                         subtitle: "Captions, handles, and visible clues are being checked.",
-                        fill: SaveTheme.pink,
                         isActive: true
                     )
                     ShareCheckingStepRow(
                         systemImage: "rectangle.stack.badge.plus",
                         title: "Review Candidate next",
-                        subtitle: "Possible places wait in Review before saving.",
-                        fill: SaveTheme.mint
+                        subtitle: "Possible places wait in Review before saving."
                     )
                 }
             }
-            .padding(18)
-            .background(SaveTheme.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(16)
+            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(SaveTheme.sky, style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
             )
 
             if isSocialAnalysis {
-                Button(shareText("先保存，稍後在 Savvy 處理", "Keep source for later in Savvy")) {
-                    keepSocialSource()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(SaveTheme.coral)
+                ShareScrapbookButton(
+                    title: shareText("先保存，稍後在 Savvy 處理", "Keep source for later in Savvy"),
+                    systemImage: "bookmark",
+                    isPrimary: true,
+                    action: keepSocialSource
+                )
                 .accessibilityIdentifier("share.capture.keepWhileAnalyzing")
                 Text(shareText("只保留來源線索，尚未加入地圖。", "Keeps the source clue without adding a place to your map."))
                     .font(ShareAtlasType.body(12))
-                    .foregroundColor(SaveTheme.muted)
+                    .foregroundStyle(SaveTheme.muted)
                     .multilineTextAlignment(.center)
             }
 
@@ -715,25 +689,24 @@ struct ShareExtensionView: View {
         VStack(spacing: 14) {
             ShareStatusPill(
                 text: savedSourceOnly ? (Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "來源線索已保存" : "Source clue saved") : savedReviewCandidateCount == nil ? "Map Stamp saved" : "Added to Review",
-                fill: savedSourceOnly ? SaveTheme.yellow : savedReviewCandidateCount == nil ? SaveTheme.mint : SaveTheme.sky
+                prominent: true
             )
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
-                    ShareMiniSticker(
-                        systemImage: savedReviewCandidateCount == nil ? "checkmark.seal.fill" : "tray.and.arrow.down.fill",
-                        fill: savedReviewCandidateCount == nil ? SaveTheme.mint : SaveTheme.yellow
+                    ShareCategoryGlyph(
+                        systemImage: savedReviewCandidateCount == nil ? "checkmark.seal.fill" : "tray.and.arrow.down.fill"
                     )
 
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(savedConfirmationTitle)
-                            .font(ShareAtlasType.display(24, relativeTo: .title2))
-                            .foregroundColor(SaveTheme.ink)
+                            .font(ShareAtlasType.display(20, relativeTo: .title3))
+                            .foregroundStyle(SaveTheme.ink)
                             .lineLimit(2)
 
                         Text(savedConfirmationSubtitle)
-                            .font(ShareAtlasType.body(14))
-                            .foregroundColor(SaveTheme.muted)
+                            .font(ShareAtlasType.body(13))
+                            .foregroundStyle(SaveTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -751,26 +724,23 @@ struct ShareExtensionView: View {
                     }
                 }
                 .padding(12)
-                .background(SaveTheme.sky.opacity(0.30))
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(SaveTheme.sky, style: StrokeStyle(lineWidth: 1, dash: [4]))
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(SaveTheme.hairline, lineWidth: 0.5)
                 )
 
                 Text("Closing in a moment...")
-                    .font(ShareAtlasType.strong(11))
-                    .foregroundColor(SaveTheme.muted)
+                    .font(ShareAtlasType.strong(12))
+                    .foregroundStyle(SaveTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
-            .padding(18)
-            .background(SaveTheme.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(16)
+            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(SaveTheme.line.opacity(0.42), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
             )
-            .shadow(color: SaveTheme.ink.opacity(0.06), radius: 6, y: 2)
 
             Spacer(minLength: 8)
 
@@ -807,101 +777,90 @@ struct ShareExtensionView: View {
     private func placePreview(_ place: ParsedPlace) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("SAVVY CAPTURE")
-                    .font(ShareAtlasType.strong(11))
-                    .tracking(0.9)
-                    .foregroundColor(SaveTheme.coral)
+                if let host = ShareDisplayHost.compactHost(from: sharedURL) {
+                    ShareHostBadge(host: host)
+                }
                 Spacer()
-                ShareStatusPill(text: "Map Stamp ready", fill: SaveTheme.mint)
+                ShareStatusPill(text: "Map Stamp ready", prominent: true)
             }
 
-            ZStack(alignment: .topTrailing) {
-                VStack(alignment: .leading, spacing: 13) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(place.name)
-                            .font(ShareAtlasType.display(25, relativeTo: .title2))
-                            .foregroundColor(SaveTheme.ink)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
+                    ShareCategoryGlyph(systemImage: iconForCategory(selectedCategory))
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(ShareDisplayHost.sanitizeDisplayLine(place.name))
+                            .font(ShareAtlasType.display(21, relativeTo: .title3))
+                            .foregroundStyle(SaveTheme.ink)
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        Text(place.address.isEmpty ? "Address confirmed from source" : place.address)
-                            .font(ShareAtlasType.body(14))
-                            .foregroundColor(SaveTheme.muted)
-
-                        HStack(spacing: 6) {
-                            Image(systemName: "mappin.and.ellipse")
-                                .font(.caption.weight(.black))
-                            Text("Ready to save as a Map Stamp")
-                                .font(.caption.weight(.black))
-                        }
-                        .foregroundColor(SaveTheme.ink)
+                        Text(place.address.isEmpty ? "Address confirmed from source" : ShareDisplayHost.sanitizeDisplayLine(place.address))
+                            .font(ShareAtlasType.body(13))
+                            .foregroundStyle(SaveTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                }
 
-                    if !place.dishes.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 7) {
-                                ForEach(place.dishes, id: \.self) { dish in
-                                    Text(dish)
-                                        .font(.caption.weight(.black))
-                                        .foregroundColor(SaveTheme.ink)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(SaveTheme.pink)
-                                        .clipShape(Capsule())
-                                        .overlay(Capsule().stroke(SaveTheme.ink, lineWidth: 1.2))
-                                }
+                if !place.dishes.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(place.dishes, id: \.self) { dish in
+                                Text(dish)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(SaveTheme.ink)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(SaveTheme.canvas, in: Capsule())
+                                    .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
                             }
                         }
                     }
+                }
 
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Category")
-                        .font(.caption.weight(.black))
-                        .foregroundColor(SaveTheme.ink.opacity(0.72))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SaveTheme.muted)
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(categories, id: \.self) { cat in
+                                let selected = cat == selectedCategory
                                 Button(action: { selectedCategory = cat }) {
                                     HStack(spacing: 5) {
                                         Image(systemName: iconForCategory(cat))
-                                            .font(.caption2.weight(.black))
+                                            .font(.system(size: 11, weight: .semibold))
                                         Text(cat.capitalized)
                                     }
-                                    .font(.caption.weight(.black))
-                                    .foregroundColor(SaveTheme.ink)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
-                                    .background(cat == selectedCategory ? SaveTheme.yellow : SaveTheme.cream)
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(SaveTheme.ink, lineWidth: 1.4))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(selected ? SaveTheme.canvas : SaveTheme.ink)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(selected ? SaveTheme.ink : SaveTheme.canvas, in: Capsule())
+                                    .overlay(Capsule().stroke(selected ? Color.clear : SaveTheme.hairline, lineWidth: 0.5))
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                     }
-
-                    ShareScrapbookButton(
-                        title: "Save Map Stamp",
-                        fill: SaveTheme.coral,
-                        systemImage: "checkmark.seal.fill",
-                        foregroundColor: .white,
-                        action: savePlace
-                    )
-                    .accessibilityIdentifier("share.capture.saveMapStamp")
-                        .padding(.top, 2)
                 }
-                .padding(18)
-                .background(SaveTheme.paper)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(SaveTheme.line.opacity(0.42), lineWidth: 1)
-                )
-                .shadow(color: SaveTheme.ink.opacity(0.06), radius: 6, y: 2)
 
-                ShareStickerStack(category: selectedCategory)
-                    .offset(x: -12, y: -16)
+                ShareScrapbookButton(
+                    title: "Save Map Stamp",
+                    systemImage: "checkmark.seal.fill",
+                    isPrimary: true,
+                    action: savePlace
+                )
+                .accessibilityIdentifier("share.capture.saveMapStamp")
+                .padding(.top, 2)
             }
+            .padding(16)
+            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
+            )
 
             Spacer(minLength: 8)
 
@@ -915,15 +874,6 @@ struct ShareExtensionView: View {
         let primaryCandidate = candidates.first
 
         return VStack(spacing: 14) {
-            HStack {
-                Text("SAVVY CAPTURE")
-                    .font(ShareAtlasType.strong(11))
-                    .tracking(0.9)
-                    .foregroundColor(SaveTheme.coral)
-                Spacer()
-            }
-            .padding(.top, 2)
-
             if let candidate = primaryCandidate, candidates.count == 1 {
                 singleCandidateResult(candidate)
             } else {
@@ -940,124 +890,130 @@ struct ShareExtensionView: View {
 
     private func singleCandidateResult(_ candidate: PendingReviewCandidate) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            ShareStatusPill(
-                text: candidate.isSourceOnly ? "Source clue" : "Review Candidate",
-                fill: candidate.isSourceOnly ? SaveTheme.coral : SaveTheme.sky
-            )
+            HStack {
+                if let host = ShareDisplayHost.compactHost(from: candidate.sourceURL ?? sharedURL) {
+                    ShareHostBadge(host: host)
+                }
+                Spacer()
+                ShareStatusPill(
+                    text: candidate.isSourceOnly ? "Source clue" : "Review Candidate",
+                    prominent: !candidate.isSourceOnly
+                )
+            }
 
-            ZStack(alignment: .topTrailing) {
-                VStack(alignment: .leading, spacing: 13) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(candidate.candidateName)
-                            .font(ShareAtlasType.display(25, relativeTo: .title2))
-                            .foregroundColor(SaveTheme.ink)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
+                    ShareCategoryGlyph(systemImage: iconForCategory(candidate.category))
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(ShareDisplayHost.sanitizeDisplayLine(candidate.candidateName))
+                            .font(ShareAtlasType.display(21, relativeTo: .title3))
+                            .foregroundStyle(SaveTheme.ink)
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        Text(candidateLocationSubtitle(candidate))
-                            .font(ShareAtlasType.body(14))
-                            .foregroundColor(SaveTheme.muted)
+                        Text(ShareDisplayHost.sanitizeDisplayLine(candidateLocationSubtitle(candidate)))
+                            .font(ShareAtlasType.body(13))
+                            .foregroundStyle(SaveTheme.muted)
 
-                        HStack(spacing: 6) {
-                            Image(systemName: "camera.fill")
-                                .font(.caption.weight(.black))
+                        HStack(spacing: 5) {
+                            Image(systemName: "link")
+                                .font(.system(size: 11, weight: .semibold))
                             Text(sourceLine(candidate))
-                                .font(.caption.weight(.black))
+                                .font(.system(size: 12, weight: .medium))
                         }
-                        .foregroundColor(SaveTheme.ink)
+                        .foregroundStyle(SaveTheme.muted)
                     }
-
-                    ShareBadge(text: candidate.reviewState == "analysis_pending" ? semanticPendingLabel
-                        : candidate.isSourceOnly ? "Source clue"
-                        : candidate.address.isEmpty ? "Almost ready · 1 clue missing" : "Ready to review")
-
-                    Text(candidateExplanation(candidate))
-                        .font(ShareAtlasType.body(14))
-                        .lineSpacing(3)
-                        .foregroundColor(SaveTheme.ink.opacity(0.78))
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    VStack(spacing: 8) {
-                        ShareScrapbookButton(
-                            title: candidate.isSourceOnly ? "Keep Source Clue" : "Add to Review",
-                            fill: SaveTheme.coral,
-                            systemImage: candidate.isSourceOnly ? "link" : "tray.and.arrow.down.fill",
-                            foregroundColor: .white,
-                            action: saveReviewCandidates
-                        )
-                        .accessibilityIdentifier("share.capture.addToReview")
-
-                        Text(candidate.isSourceOnly
-                            ? "Savvy will preserve the source without adding a map pin."
-                            : "Confirm the exact place in Savvy before it becomes a Map Stamp.")
-                            .font(ShareAtlasType.body(12))
-                            .foregroundColor(SaveTheme.ink.opacity(0.68))
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 2)
                 }
-                .padding(18)
-                .background(SaveTheme.paper)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(SaveTheme.line.opacity(0.42), lineWidth: 1)
-                )
-                .shadow(color: SaveTheme.ink.opacity(0.06), radius: 6, y: 2)
 
-                ShareStickerStack(category: candidate.category)
-                    .offset(x: -12, y: -16)
+                ShareBadge(text: candidate.reviewState == "analysis_pending" ? semanticPendingLabel
+                    : candidate.isSourceOnly ? "Source clue"
+                    : candidate.address.isEmpty ? "Almost ready · 1 clue missing" : "Ready to review")
+
+                Text(candidateExplanation(candidate))
+                    .font(ShareAtlasType.body(13))
+                    .lineSpacing(2)
+                    .foregroundStyle(SaveTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(spacing: 8) {
+                    ShareScrapbookButton(
+                        title: candidate.isSourceOnly ? "Keep Source Clue" : "Add to Review",
+                        systemImage: candidate.isSourceOnly ? "link" : "tray.and.arrow.down.fill",
+                        isPrimary: true,
+                        action: saveReviewCandidates
+                    )
+                    .accessibilityIdentifier("share.capture.addToReview")
+
+                    Text(candidate.isSourceOnly
+                        ? "Savvy will preserve the source without adding a map pin."
+                        : "Confirm the exact place in Savvy before it becomes a Map Stamp.")
+                        .font(ShareAtlasType.body(12))
+                        .foregroundStyle(SaveTheme.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, 2)
             }
+            .padding(16)
+            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
+            )
 
             ShareEvidenceReceipt(candidate: candidate)
         }
     }
 
     private func multipleCandidatesResult(_ candidates: [PendingReviewCandidate]) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
-            ShareStatusPill(text: "\(candidates.count) clues found", fill: SaveTheme.sky)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                if let host = ShareDisplayHost.compactHost(from: candidates.first?.sourceURL ?? sharedURL) {
+                    ShareHostBadge(host: host)
+                }
+                Spacer()
+                ShareStatusPill(text: "\(candidates.count) clues found")
+            }
 
             VStack(alignment: .leading, spacing: 12) {
                 Text("Choose what to add to Review")
-                    .font(ShareAtlasType.display(23, relativeTo: .title3))
-                    .foregroundColor(SaveTheme.ink)
+                    .font(ShareAtlasType.display(20, relativeTo: .title3))
+                    .foregroundStyle(SaveTheme.ink)
 
                 Text("These are clues from this share. Nothing becomes a Map Stamp until you confirm it in Savvy.")
-                    .font(ShareAtlasType.body(14))
-                    .foregroundColor(SaveTheme.ink.opacity(0.76))
+                    .font(ShareAtlasType.body(13))
+                    .foregroundStyle(SaveTheme.muted)
 
                 ForEach(Array(candidates.prefix(4).enumerated()), id: \.offset) { _, candidate in
                     Button {
                         saveReviewCandidates([candidate])
                     } label: {
                         HStack(spacing: 10) {
-                            ShareMiniSticker(systemImage: iconForCategory(candidate.category), fill: SaveTheme.yellow)
+                            ShareCategoryGlyph(systemImage: iconForCategory(candidate.category))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(candidate.candidateName)
-                                    .font(.subheadline.weight(.black))
-                                    .foregroundColor(SaveTheme.ink)
+                                Text(ShareDisplayHost.sanitizeDisplayLine(candidate.candidateName))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(SaveTheme.ink)
                                     .lineLimit(2)
-                                Text(candidate.address.isEmpty ? "Address still needed" : candidate.address)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundColor(SaveTheme.ink.opacity(0.62))
+                                Text(candidate.address.isEmpty ? "Address still needed" : ShareDisplayHost.sanitizeDisplayLine(candidate.address))
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundStyle(SaveTheme.muted)
                                     .lineLimit(2)
                             }
                             Spacer()
                             Text("Review")
-                                .font(ShareAtlasType.strong(11))
-                                .foregroundColor(SaveTheme.ink)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(SaveTheme.mint)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(SaveTheme.ink, lineWidth: 1.2))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(SaveTheme.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(SaveTheme.surface, in: Capsule())
+                                .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
                         }
                         .padding(10)
-                        .background(SaveTheme.cream)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(SaveTheme.ink, lineWidth: 1.6)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(SaveTheme.hairline, lineWidth: 0.5)
                         )
                     }
                     .buttonStyle(.plain)
@@ -1065,21 +1021,18 @@ struct ShareExtensionView: View {
 
                 ShareScrapbookButton(
                     title: "Add all \(candidates.count) to Review",
-                    fill: SaveTheme.coral,
                     systemImage: "tray.and.arrow.down.fill",
-                    foregroundColor: .white,
+                    isPrimary: true,
                     action: saveReviewCandidates
                 )
                 .accessibilityIdentifier("share.capture.addAllToReview")
             }
             .padding(16)
-            .background(SaveTheme.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(SaveTheme.line.opacity(0.42), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
             )
-            .shadow(color: SaveTheme.ink.opacity(0.06), radius: 6, y: 2)
         }
     }
 
@@ -1196,18 +1149,17 @@ struct ShareExtensionView: View {
                     .foregroundColor(SaveTheme.ink)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(SaveTheme.paper)
-                    .cornerRadius(999)
+                    .background(SaveTheme.canvas, in: Capsule())
                 Text(diagnostic.primaryActionLabel)
                     .font(.caption)
                     .fontWeight(.semibold)
-                    .foregroundColor(SaveTheme.ink)
+                    .foregroundStyle(SaveTheme.ink)
                 Spacer()
             }
 
             Text(diagnostic.consumerSummary)
                 .font(.caption)
-                .foregroundColor(SaveTheme.ink)
+                .foregroundStyle(SaveTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let queries = diagnostic.suggestedSearchQueries, !queries.isEmpty {
@@ -1222,17 +1174,17 @@ struct ShareExtensionView: View {
                     if !diagnostic.nextBestClue.isEmpty {
                         Text(diagnostic.nextBestClue)
                             .font(.caption)
-                            .foregroundColor(SaveTheme.ink)
+                            .foregroundStyle(SaveTheme.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             .font(.caption)
-            .foregroundColor(SaveTheme.ink)
+            .foregroundStyle(SaveTheme.ink)
         }
-        .padding(12)
-        .background(SaveTheme.pink.opacity(0.6))
-        .cornerRadius(16)
+        .padding(14)
+        .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SaveTheme.hairline, lineWidth: 0.5))
     }
 
     private func shareDiagnosticSection(_ title: String, items: [String]) -> some View {
