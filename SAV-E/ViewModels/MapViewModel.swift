@@ -794,8 +794,26 @@ final class MapViewModel: ObservableObject {
     private var importedPendingKeys: Set<String> = []
     private var didRequestInitialLocation = false
     private var isLoadingPlaces = false
-    private var hasLoadedPlaces = false
+    @Published private(set) var hasLoadedPlaces = false
     @Published private var savedCollectionLoaded = false
+
+    /// True while the active session's places are still bootstrapping on cold launch,
+    /// preventing 0-place starter empty states from flashing before `loadPlaces()` runs.
+    static func isBootstrappingPlaces(
+        isLoading: Bool,
+        hasLoadedPlaces: Bool,
+        placesIsEmpty: Bool
+    ) -> Bool {
+        isLoading || (!hasLoadedPlaces && placesIsEmpty)
+    }
+
+    var isBootstrappingPlaces: Bool {
+        Self.isBootstrappingPlaces(
+            isLoading: isLoading,
+            hasLoadedPlaces: hasLoadedPlaces,
+            placesIsEmpty: places.isEmpty
+        )
+    }
     private var savedCollectionOwner: String?
     private var savedCollectionGeneration = 0
     /// A finished fetch attempt is not evidence that the collection is empty.

@@ -2664,6 +2664,86 @@ final class LivePlanningSurfaceTests: XCTestCase {
 #endif
     }
 
+    func testColdLaunchBootstrapGateAndUnclippedOpeningProgressBar() async throws {
+        // 1. Pure bootstrap gate truth table
+        XCTAssertTrue(
+            MapViewModel.isBootstrappingPlaces(isLoading: false, hasLoadedPlaces: false, placesIsEmpty: true),
+            "Cold launch before loadPlaces() runs must stay in loading state so 0-place starter card never flashes"
+        )
+        XCTAssertTrue(
+            MapViewModel.isBootstrappingPlaces(isLoading: true, hasLoadedPlaces: false, placesIsEmpty: true)
+        )
+        XCTAssertFalse(
+            MapViewModel.isBootstrappingPlaces(isLoading: false, hasLoadedPlaces: true, placesIsEmpty: true),
+            "Genuine 0-place user must see the starter card once initial load completes"
+        )
+        XCTAssertFalse(
+            MapViewModel.isBootstrappingPlaces(isLoading: false, hasLoadedPlaces: false, placesIsEmpty: false),
+            "Populated places must display immediately"
+        )
+        XCTAssertFalse(
+            MapViewModel.isBootstrappingPlaces(isLoading: false, hasLoadedPlaces: true, placesIsEmpty: false)
+        )
+        XCTAssertTrue(
+            MapViewModel.isBootstrappingPlaces(isLoading: true, hasLoadedPlaces: true, placesIsEmpty: false)
+        )
+
+        // 2. Real MapViewModel lifecycle with isolated empty vault
+        let vaultDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cold-launch-bootstrap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vaultDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vaultDir) }
+        let vault = SaveLocalVaultService(overrideVaultURL: vaultDir.appendingPathComponent("vault.json"))
+        let mapVM = MapViewModel(saveLocalVaultService: vault, usesRemotePersistence: false)
+
+        XCTAssertFalse(mapVM.hasLoadedPlaces)
+        XCTAssertTrue(mapVM.places.isEmpty)
+        XCTAssertTrue(mapVM.isBootstrappingPlaces)
+
+        // Populating places immediately clears bootstrap gate
+        mapVM.places = [fixtures[0]]
+        XCTAssertFalse(mapVM.isBootstrappingPlaces)
+
+        // Genuine 0-place completion: after loadPlaces() runs on empty vault, hasLoadedPlaces becomes true
+        mapVM.places = []
+        await mapVM.loadPlaces()
+        XCTAssertTrue(mapVM.hasLoadedPlaces)
+        XCTAssertFalse(mapVM.isLoading)
+        XCTAssertFalse(mapVM.isBootstrappingPlaces)
+
+        // 3. Source contracts for LivePlanningMapRoot, AuthLoadingView, and SakugaOpening/opening.css
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(mapRootSource.contains("mapVM.isLoading || (!mapVM.hasLoadedPlaces && mapVM.places.isEmpty)"))
+        XCTAssertTrue(mapRootSource.contains("isLoadingPlaces: placesStillBootstrapping"))
+        XCTAssertTrue(mapRootSource.contains("isLoading: placesStillBootstrapping"))
+
+        let saveAppSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/App/SaveApp.swift"),
+            encoding: .utf8
+        )
+        let authStart = try XCTUnwrap(saveAppSource.range(of: "struct AuthLoadingView: View"))
+        let authEnd = try XCTUnwrap(saveAppSource.range(of: "private var originalLoading: some View"))
+        let authSlice = String(saveAppSource[authStart.lowerBound..<authEnd.lowerBound])
+        XCTAssertTrue(authSlice.contains(".frame(height: 380)"))
+        XCTAssertFalse(authSlice.contains(".clipped()"), "AuthLoadingView must not clip the skewed SakugaOpening progress bar")
+        XCTAssertFalse(authSlice.contains(".frame(maxWidth: 400).padding(.horizontal, 16)"))
+
+        let openingCSS = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Resources/SakugaOpening/opening.css"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(openingCSS.contains("--sk-progress-width:min(236px,calc(100vw - 96px))"))
+        XCTAssertTrue(openingCSS.contains("margin-top:0"))
+        XCTAssertFalse(openingCSS.contains("margin-top:-25px"))
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
         fullBleed: Bool = false,
