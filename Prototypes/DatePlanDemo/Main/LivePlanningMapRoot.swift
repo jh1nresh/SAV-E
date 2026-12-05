@@ -281,7 +281,7 @@ struct LivePlanningMapRoot: View {
                         .accessibilityHidden(destination != .map)
                 }
 
-                // Tab 3: Unified Journey & Memory Hub (散步足跡 | 城市行程)
+                // Tab 3: Unified Journey & Memory Hub (zero header switch — controlled cleanly from bottom List Menu)
                 unifiedJourneyPage(width: geometry.size.width, height: geometry.size.height)
                     .blur(radius: (isCanvasBlurred && (destination == .trips || destination == .mosey)) ? 3.0 : 0)
                     .offset(x: pageOffset(for: .trips, width: geometry.size.width))
@@ -300,7 +300,7 @@ struct LivePlanningMapRoot: View {
                         Spacer(minLength: 0)
                     }
                 } else {
-                    // Subtle white top-fade for crisp iOS status bar legibility across all 3 clean tabs
+                    // Subtle white top-fade for crisp top-left Ampersand clock legibility across all 3 clean tabs
                     VStack(spacing: 0) {
                         LinearGradient(
                             stops: [
@@ -317,6 +317,28 @@ struct LivePlanningMapRoot: View {
                         .accessibilityHidden(true)
                         Spacer(minLength: 0)
                     }
+
+                    // Ampersand-style live clock left of Dynamic Island + Map Weather tucked cleanly below it
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 0) {
+                            LiveAmpersandStatusClock(
+                                isShiftedLeft: settingsEarExpanded,
+                                topSafeAreaInset: geometry.safeAreaInsets.top
+                            )
+                            Spacer(minLength: 0)
+                        }
+                        if destination == .map {
+                            LiveMapWeatherCard(
+                                area: weatherArea,
+                                forecast: appliedWeatherArea == weatherArea ? mapForecast : nil
+                            )
+                            .id(weatherArea)
+                            .padding(.leading, 16)
+                            .padding(.top, max(18, geometry.safeAreaInsets.top - 28))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .ignoresSafeArea(edges: .top)
                 }
 
                 if settingsEarExpanded {
@@ -338,7 +360,7 @@ struct LivePlanningMapRoot: View {
                     unifiedBottomGlassOverlay
                 }
 
-                // Safe-Area Top-Right Black Settings Ear (flush to trailing edge, strictly below status bar)
+                // Ampersand-style Top-Right Black Corner Cutout flush to (top: 0, right: 0)
                 if destination != .passport {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) {
@@ -346,28 +368,24 @@ struct LivePlanningMapRoot: View {
                             LiveTopRightSettingsEar(
                                 isExpanded: $settingsEarExpanded,
                                 pendingReviewCount: pendingReviewCount,
+                                topSafeAreaInset: geometry.safeAreaInsets.top,
                                 onOpenAccount: { onOpenAccount() },
                                 onOpenPaywall: { showProPaywall = true },
                                 onOpenReviewInbox: { reviewInboxPresented = true },
                                 onBeforeExpand: {
-                                    unifiedSearchFocused = false
-                                    cancelUnifiedAI()
-                                    if bottomDockMode != .collapsed {
-                                        withAnimation(moseyGlassAnimation) {
-                                            bottomDockMode.dismiss()
-                                        }
-                                    }
+                                    dismissUnifiedSearchAndKeyboard()
                                 }
                             )
                         }
-                        .padding(.top, 4)
                         Spacer(minLength: 0)
                     }
+                    .ignoresSafeArea(edges: .top)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .foregroundStyle(EditsPalette.ink)
         }
+        .statusBarHidden(destination != .passport)
         .preferredColorScheme(.light)
         .environment(\.colorScheme, .light)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -375,6 +393,17 @@ struct LivePlanningMapRoot: View {
                 dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .simultaneousGesture(pageSwipe)
                     .padding(.horizontal, 16).padding(.vertical, 6)
+            }
+        }
+        .onChange(of: bottomDockMode) { _, mode in
+            if mode == .primary {
+                if !unifiedAIState.isThinking {
+                    unifiedSearchFocused = true
+                }
+            } else {
+                unifiedSearchFocused = false
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                cancelUnifiedAI()
             }
         }
         .onAppear {
@@ -683,7 +712,7 @@ struct LivePlanningMapRoot: View {
                         Spacer()
                         mapControls
                     }
-                    .padding(.bottom, 66)
+                    .padding(.bottom, 14)
                 }
             }
             // The root safeAreaInset already reserves the dock height.
@@ -1291,19 +1320,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private func unifiedJourneyPage(width: CGFloat, height: CGFloat) -> some View {
-        VStack(spacing: 8) {
-            // Compact centered pill switcher below top Safe Area (zero top-left clutter)
-            HStack(spacing: 2) {
-                journeySubmodeButton(.mosey, title: copy("Walk Footprints", "散步足跡"))
-                journeySubmodeButton(.trips, title: copy("City Trips", "城市行程"))
-            }
-            .padding(3)
-            .background(EditsPalette.card, in: Capsule())
-            .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
-            .padding(.top, 8)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("live.journey.submodePicker")
-
+        Group {
             if journeySubmode == .mosey {
                 SavvyMoseyHomeView(
                     places: mapVM.places,
@@ -1325,10 +1342,12 @@ struct LivePlanningMapRoot: View {
                     visitDatesVersion: moseyVisitDatesVersion
                 )
                 .padding(.horizontal, 16)
+                .padding(.top, 8)
                 .padding(.bottom, 10)
             } else {
                 tripsPage
                     .padding(.horizontal, 16)
+                    .padding(.top, 8)
                     .padding(.bottom, 10)
             }
         }
@@ -1336,55 +1355,9 @@ struct LivePlanningMapRoot: View {
         .background(EditsPalette.canvas.ignoresSafeArea())
     }
 
-    private func journeySubmodeButton(_ submode: LiveJourneySubmode, title: String) -> some View {
-        let isSelected = journeySubmode == submode
-        return Button {
-            SaveHaptics.tap()
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.34, dampingFraction: 0.80)) {
-                journeySubmode = submode
-            }
-        } label: {
-            Text(title)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 34)
-                .background {
-                    if isSelected {
-                        Capsule()
-                            .fill(EditsPalette.ink)
-                            .matchedGeometryEffect(id: "journeySubmodePill", in: journeySubmodeNS)
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("live.journey.submode.\(submode.rawValue)")
-    }
-
     private var mapControls: some View {
-        VStack(spacing: 8) {
-            Button {
-                searchDetent = .medium
-                searchPresented = true
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(EditsPalette.ink)
-                    .frame(width: 40, height: 40)
-                    .background(Color.white.opacity(0.94), in: Circle())
-                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .savvyPressFeedback()
-            .accessibilityLabel(copy("Search map", "搜尋地圖"))
-            .accessibilityIdentifier("live.search")
-
-            LiveMapLocationControl(position: $camera, ownerSubject: ownerSubject,
-                                   sessionGeneration: sessionGeneration)
-        }
+        LiveMapLocationControl(position: $camera, ownerSubject: ownerSubject,
+                               sessionGeneration: sessionGeneration)
     }
 
     private var tripsPage: some View {
@@ -1690,6 +1663,17 @@ struct LivePlanningMapRoot: View {
         }
     }
 
+    private func dismissUnifiedSearchAndKeyboard() {
+        unifiedSearchFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        cancelUnifiedAI()
+        if bottomDockMode != .collapsed {
+            withAnimation(moseyGlassAnimation) {
+                bottomDockMode.dismiss()
+            }
+        }
+    }
+
     private func cancelUnifiedAI() {
         unifiedAITask?.cancel()
         unifiedAITask = nil
@@ -1766,11 +1750,7 @@ struct LivePlanningMapRoot: View {
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    unifiedSearchFocused = false
-                    cancelUnifiedAI()
-                    withAnimation(moseyGlassAnimation) {
-                        bottomDockMode.dismiss()
-                    }
+                    dismissUnifiedSearchAndKeyboard()
                 }
                 .transition(.opacity)
                 .accessibilityAddTraits(.isButton)
@@ -1783,6 +1763,7 @@ struct LivePlanningMapRoot: View {
                         query: unifiedSearchQuery,
                         places: mapVM.places,
                         aiState: unifiedAIState,
+                        prefersTripPrompts: destination == .trips || destination == .mosey,
                         onSelectPrompt: { prompt in
                             triggerUnifiedSavvyAI(for: prompt)
                         },
@@ -1798,14 +1779,12 @@ struct LivePlanningMapRoot: View {
                             unifiedSearchFocused = true
                         },
                         onOpenPlace: { place in
-                            unifiedSearchFocused = false
-                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            dismissUnifiedSearchAndKeyboard()
                             if let pin = LiveMapPlace.saved(place) { selected = pin }
                             else { onOpenSaved(place) }
                         },
                         onOpenCityPlanner: { city in
-                            unifiedSearchFocused = false
-                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            dismissUnifiedSearchAndKeyboard()
                             tripsLaunchPlan = LiveTripDayPlanLaunch(
                                 city: city,
                                 dayCount: tripsAIDays,
@@ -1814,9 +1793,11 @@ struct LivePlanningMapRoot: View {
                             )
                         },
                         onCaptureURL: { url in
-                            unifiedSearchFocused = false
-                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            dismissUnifiedSearchAndKeyboard()
                             if let onCaptureLink { onCaptureLink(url) } else { onCapture() }
+                        },
+                        onDismiss: {
+                            dismissUnifiedSearchAndKeyboard()
                         }
                     )
                 } else if destination == .saved {
@@ -1862,50 +1843,56 @@ struct LivePlanningMapRoot: View {
                         }
                     )
                 } else {
-                    LiveJourneyV2ToolsUpwardSheet(
-                        places: mapVM.places,
-                        badges: moseyBadges,
-                        activeBadge: moseyActiveBadge,
+                    LiveJourneyMenuListSheet(
+                        activeSubmode: journeySubmode,
+                        unlockedCityCount: moseyBadges.filter(\.isUnlocked).count,
                         pendingReviewCount: pendingReviewCount,
-                        selectedCity: $tripsAICity,
-                        selectedDays: $tripsAIDays,
-                        selectedPacing: $tripsAIPacing,
-                        onQuickCheckInToday: {
-                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
-                            journeySubmode = .mosey
-                            moseyShowCheckInSheet = true
-                        },
-                        onSelectCityBadge: { cityID in
+                        onSelectMosey: {
                             withAnimation(moseyGlassAnimation) {
-                                moseySelectedBadgeID = cityID
                                 journeySubmode = .mosey
                                 moseySegment = .timeline
                                 bottomDockMode.dismiss()
                             }
                         },
-                        onViewAllBadges: {
+                        onSelectTrips: {
+                            withAnimation(moseyGlassAnimation) {
+                                journeySubmode = .trips
+                                bottomDockMode.dismiss()
+                            }
+                        },
+                        onLaunchAIPlan: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            let topCity = tripsAICity ?? LiveTripCitySummary.build(from: mapVM.places).first?.city
+                            if let topCity {
+                                tripsLaunchPlan = LiveTripDayPlanLaunch(
+                                    city: topCity,
+                                    dayCount: tripsAIDays,
+                                    pacing: tripsAIPacing,
+                                    autoTriggerAI: true
+                                )
+                            } else {
+                                onCapture()
+                            }
+                        },
+                        onQuickCheckInToday: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            journeySubmode = .mosey
+                            moseyShowCheckInSheet = true
+                        },
+                        onOpenCityPassport: {
                             withAnimation(moseyGlassAnimation) {
                                 journeySubmode = .mosey
                                 moseySegment = .badges
                                 bottomDockMode.dismiss()
                             }
                         },
-                        onManageTrips: {
+                        onAddOrManageTrips: {
                             withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
-                            teamPresented = true
-                        },
-                        onStartAIPlan: { city, days, pacing in
-                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
-                            tripsLaunchPlan = LiveTripDayPlanLaunch(
-                                city: city,
-                                dayCount: days,
-                                pacing: pacing,
-                                autoTriggerAI: true
-                            )
-                        },
-                        onCapture: {
-                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
-                            onCapture()
+                            if mapVM.places.isEmpty {
+                                onCapture()
+                            } else {
+                                teamPresented = true
+                            }
                         }
                     )
                 }
@@ -1917,19 +1904,7 @@ struct LivePlanningMapRoot: View {
         }
         .onChange(of: bottomOverlayBlocked) { _, blocked in
             if blocked {
-                unifiedSearchFocused = false
-                cancelUnifiedAI()
-                bottomDockMode.dismiss()
-            }
-        }
-        .onChange(of: bottomDockMode) { _, mode in
-            if mode == .primary {
-                if !unifiedAIState.isThinking {
-                    unifiedSearchFocused = true
-                }
-            } else {
-                unifiedSearchFocused = false
-                cancelUnifiedAI()
+                dismissUnifiedSearchAndKeyboard()
             }
         }
     }
@@ -1974,9 +1949,9 @@ struct LivePlanningMapRoot: View {
         case .trips, .mosey, .passport:
             return DockConfiguration(
                 collapsedTabIcon: "suitcase.fill",
-                secondaryIcon: "sparkles",
-                secondaryLabel: copy("Journey & AI tools", "旅程與 AI 工具"),
-                secondaryExpandedTitle: copy("Journey tools", "旅程工具"),
+                secondaryIcon: "line.3.horizontal",
+                secondaryLabel: copy("Journey menu", "旅程選單"),
+                secondaryExpandedTitle: copy("Journey menu", "旅程選單"),
                 secondaryHasIndicator: pendingReviewCount > 0 || moseyActiveBadge != nil,
                 secondaryID: "live.trips.dock.ai",
                 secondaryExpandedID: "live.trips.dock.ai.expanded",
@@ -2015,6 +1990,9 @@ struct LivePlanningMapRoot: View {
                     }
                 }
             },
+            onBeforeCollapse: {
+                dismissUnifiedSearchAndKeyboard()
+            },
             collapsedTabs: {
                 bottomTabPill
             },
@@ -2033,6 +2011,9 @@ struct LivePlanningMapRoot: View {
                     },
                     onStopAI: {
                         cancelUnifiedAI()
+                    },
+                    onDismiss: {
+                        dismissUnifiedSearchAndKeyboard()
                     }
                 )
             }

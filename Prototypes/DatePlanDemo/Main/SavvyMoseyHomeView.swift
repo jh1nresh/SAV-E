@@ -1778,120 +1778,250 @@ struct MoseyLiquidGlassSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// Reusable minimal companion (`90% Edits / 10% Minimal Companion`):
-/// Pure `#111111` circle with two tiny white pill eyes that gently glance toward user input.
-@MainActor
-struct SavvyMiniCompanionEyes: View {
-    var size: CGFloat = 24
-    var lookingRight: Bool = true
-    var isThinking: Bool = false
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let eyeWidth = max(2.2, size * 0.115)
-        let eyeHeight = max(4.8, size * 0.27)
-        let spacing = max(3.2, size * 0.16)
-        let glanceX: CGFloat = lookingRight ? size * 0.08 : 0
-        let glanceY: CGFloat = isThinking && !reduceMotion ? -size * 0.05 : 0
-
-        ZStack {
-            Circle()
-                .fill(EditsPalette.ink)
-            HStack(spacing: spacing) {
-                Capsule()
-                    .fill(Color.white)
-                    .frame(width: eyeWidth, height: eyeHeight)
-                Capsule()
-                    .fill(Color.white)
-                    .frame(width: eyeWidth, height: eyeHeight)
-            }
-            .offset(x: glanceX, y: glanceY)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
+/// Grokbot-style expressive mood for `SavvyMiniCompanionEyes`.
+enum SavvyCompanionMood: Equatable {
+    case idle
+    case typing
+    case thinking
+    case happy
 }
 
-/// Pure `#111111` right-edge concave-fillet ear shape flush against the trailing screen edge
-/// inside the top Safe Area (zero overlap with system status bar).
-nonisolated struct TopRightConcaveEarShape: Shape {
-    var fillet: CGFloat = 14
-
+nonisolated private struct HappyCompanionEyeArc: Shape {
     func path(in rect: CGRect) -> Path {
-        let f = min(fillet, rect.height * 0.45)
-        let capRadius = rect.height / 2
         var p = Path()
-        // Start at top-right outer fillet anchor
-        p.move(to: CGPoint(x: rect.maxX, y: rect.minY - f))
-        // Top concave fillet flowing into top edge
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
         p.addQuadCurve(
-            to: CGPoint(x: rect.maxX - f, y: rect.minY),
-            control: CGPoint(x: rect.maxX, y: rect.minY)
+            to: CGPoint(x: rect.maxX, y: rect.maxY),
+            control: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.15)
         )
-        // Top edge to left rounded cap
-        p.addLine(to: CGPoint(x: rect.minX + capRadius, y: rect.minY))
-        // Rounded left semicircular cap
-        p.addArc(
-            center: CGPoint(x: rect.minX + capRadius, y: rect.midY),
-            radius: capRadius,
-            startAngle: .degrees(-90),
-            endAngle: .degrees(90),
-            clockwise: true
-        )
-        // Bottom edge back toward right bezel
-        p.addLine(to: CGPoint(x: rect.maxX - f, y: rect.maxY))
-        // Bottom concave fillet flowing flush into right edge
-        p.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.maxY + f),
-            control: CGPoint(x: rect.maxX, y: rect.maxY)
-        )
-        p.closeSubpath()
         return p
     }
 }
 
-/// Expanded `#111111` right-bezel-attached menu shape with rounded left corners and subtle top/bottom fillets.
-nonisolated struct TopRightExpandedEarShape: Shape {
-    var cornerRadius: CGFloat = 24
-    var fillet: CGFloat = 14
+/// Lively Grokbot-style minimal companion (`90% Edits / 10% Minimal Companion`):
+/// Pure `#111111` circle with expressive white eyes:
+/// - `.idle`: natural periodic blink (~3.2s, 110ms squash) + organic look-around
+/// - `.typing`: right-glancing curious eyes with micro-bounce on `typingPulse`
+/// - `.thinking`: smooth left-right scanning gaze + playful `±5°` tilt & gentle bob
+/// - `.happy`: crisp curved `^ ^` happy eyes
+/// Honors `accessibilityReduceMotion` with static crisp eyes.
+@MainActor
+struct SavvyMiniCompanionEyes: View {
+    var size: CGFloat = 24
+    var mood: SavvyCompanionMood = .idle
+    var typingPulse: Int = 0
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bounceScale: CGFloat = 1.0
+
+    init(size: CGFloat = 24, mood: SavvyCompanionMood = .idle, typingPulse: Int = 0) {
+        self.size = size
+        self.mood = mood
+        self.typingPulse = typingPulse
+    }
+
+    init(size: CGFloat = 24, lookingRight: Bool, isThinking: Bool = false) {
+        self.size = size
+        self.mood = isThinking ? .thinking : (lookingRight ? .typing : .idle)
+        self.typingPulse = 0
+    }
+
+    var body: some View {
+        let needsTimeline = !reduceMotion && (mood == .idle || mood == .thinking)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !needsTimeline)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            faceContent(time: t)
+        }
+        .onChange(of: typingPulse) { _, _ in
+            guard !reduceMotion, mood == .typing else { return }
+            withAnimation(.spring(response: 0.16, dampingFraction: 0.52)) {
+                bounceScale = 1.14
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(90))
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
+                    bounceScale = 1.0
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func faceContent(time t: TimeInterval) -> some View {
+        let eyeWidth = max(2.2, size * 0.115)
+        let baseEyeHeight = max(4.8, size * 0.27)
+        let spacing = max(3.2, size * 0.16)
+
+        // Compute organic blink + gaze offsets
+        let blinkCycle = t.truncatingRemainder(dividingBy: 3.2)
+        let isBlinking = !reduceMotion && mood == .idle && blinkCycle > 3.09
+        let blinkScaleY: CGFloat = isBlinking ? 0.16 : 1.0
+
+        let gazeX: CGFloat = {
+            if reduceMotion { return mood == .typing ? size * 0.07 : 0 }
+            switch mood {
+            case .idle:
+                return CGFloat(sin(t * 0.85)) * min(1.8, size * 0.075)
+            case .typing:
+                return min(2.4, size * 0.092)
+            case .thinking:
+                return CGFloat(sin(t * 4.2)) * min(2.4, size * 0.095)
+            case .happy:
+                return 0
+            }
+        }()
+
+        let gazeY: CGFloat = {
+            if reduceMotion { return 0 }
+            switch mood {
+            case .idle:
+                return CGFloat(cos(t * 0.6)) * min(0.7, size * 0.025)
+            case .typing:
+                return -min(0.6, size * 0.025)
+            case .thinking:
+                return -min(1.4, size * 0.055) + CGFloat(sin(t * 5.2)) * min(0.9, size * 0.035)
+            case .happy:
+                return -size * 0.02
+            }
+        }()
+
+        let headTilt: Double = (!reduceMotion && mood == .thinking) ? sin(t * 3.1) * 5.0 : 0
+        let headBob: CGFloat = (!reduceMotion && mood == .thinking) ? CGFloat(cos(t * 4.6)) * min(1.2, size * 0.045) : 0
+        let typingHeightBoost: CGFloat = mood == .typing ? 1.12 : 1.0
+
+        ZStack {
+            Circle()
+                .fill(EditsPalette.ink)
+
+            if mood == .happy {
+                HStack(spacing: max(3.0, size * 0.15)) {
+                    HappyCompanionEyeArc()
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.7, size * 0.085), lineCap: .round))
+                        .frame(width: max(4.8, size * 0.22), height: max(3.2, size * 0.14))
+                    HappyCompanionEyeArc()
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.7, size * 0.085), lineCap: .round))
+                        .frame(width: max(4.8, size * 0.22), height: max(3.2, size * 0.14))
+                }
+                .offset(x: gazeX, y: gazeY)
+            } else {
+                HStack(spacing: spacing) {
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: eyeWidth * (mood == .typing ? 1.08 : 1.0), height: baseEyeHeight * typingHeightBoost)
+                        .scaleEffect(x: 1.0, y: blinkScaleY, anchor: .center)
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: eyeWidth * (mood == .typing ? 1.08 : 1.0), height: baseEyeHeight * typingHeightBoost)
+                        .scaleEffect(x: 1.0, y: blinkScaleY, anchor: .center)
+                }
+                .offset(x: gazeX, y: gazeY)
+            }
+        }
+        .frame(width: size, height: size)
+        .scaleEffect(reduceMotion ? 1.0 : bounceScale)
+        .rotationEffect(.degrees(headTilt))
+        .offset(y: headBob)
+    }
+}
+
+/// Ampersand-style (`@rafa_b_g`) live `HH:mm` status clock optically aligned left of Dynamic Island,
+/// gently shifting left when the top-right bezel cutout menu expands.
+@MainActor
+struct LiveAmpersandStatusClock: View {
+    let isShiftedLeft: Bool
+    var topSafeAreaInset: CGFloat = 54
+    var fixedDate: Date? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let clockFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "HH:mm"
+        return fmt
+    }()
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let displayDate = fixedDate ?? timeline.date
+            Text(Self.clockFormatter.string(from: displayDate))
+                .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(EditsPalette.ink)
+                .padding(.leading, 28)
+                .padding(.top, max(14, topSafeAreaInset * 0.28))
+                .offset(x: isShiftedLeft && !reduceMotion ? -6 : 0)
+                .animation(
+                    reduceMotion ? nil : LiveTopRightSettingsEar.earSpring,
+                    value: isShiftedLeft
+                )
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Pure `#000000` Ampersand-style top-right bezel corner cutout shape anchored flush to `(top: 0, right: 0)`
+/// with a sculpted `bottomLeftRadius` (`30pt`) and smooth concave top-left & bottom-right fillets.
+nonisolated struct TopRightCornerCutoutShape: Shape {
+    var bottomLeftRadius: CGFloat = 30
+    var fillet: CGFloat = 16
 
     func path(in rect: CGRect) -> Path {
-        let r = min(cornerRadius, rect.height * 0.4, rect.width * 0.4)
-        let f = min(fillet, rect.width * 0.25)
+        let r = min(bottomLeftRadius, rect.width * 0.48, rect.height * 0.52)
+        let f = min(fillet, rect.width * 0.28, rect.height * 0.35)
         var p = Path()
-        p.move(to: CGPoint(x: rect.maxX, y: rect.minY - f))
+        // Extend smoothly along top edge with concave top-left fillet flowing into bezel top (minY)
+        p.move(to: CGPoint(x: rect.minX - f, y: rect.minY))
         p.addQuadCurve(
-            to: CGPoint(x: rect.maxX - f, y: rect.minY),
-            control: CGPoint(x: rect.maxX, y: rect.minY)
-        )
-        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.minY))
-        p.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: rect.minY + r),
+            to: CGPoint(x: rect.minX, y: rect.minY + f),
             control: CGPoint(x: rect.minX, y: rect.minY)
         )
+        // Left vertical edge down to sculpted bottom-left corner
         p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
         p.addQuadCurve(
             to: CGPoint(x: rect.minX + r, y: rect.maxY),
             control: CGPoint(x: rect.minX, y: rect.maxY)
         )
+        // Bottom edge across to concave bottom-right fillet flowing flush into right bezel (maxX)
         p.addLine(to: CGPoint(x: rect.maxX - f, y: rect.maxY))
         p.addQuadCurve(
             to: CGPoint(x: rect.maxX, y: rect.maxY + f),
             control: CGPoint(x: rect.maxX, y: rect.maxY)
         )
+        // Right bezel edge back up to top-right corner
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         p.closeSubpath()
         return p
     }
 }
 
-/// V2 Safe-Area top-right pure `#111111` settings ear:
-/// collapsed `44×44` bezel-merged gear ear (`demo.tab.passport`) that smoothly expands
-/// downward and leftward into a crisp monochrome settings & account drawer.
+/// Legacy alias kept compiling for any external callers.
+nonisolated struct TopRightConcaveEarShape: Shape {
+    var fillet: CGFloat = 16
+    func path(in rect: CGRect) -> Path {
+        TopRightCornerCutoutShape(bottomLeftRadius: 30, fillet: fillet).path(in: rect)
+    }
+}
+
+/// Legacy alias kept compiling for any external callers.
+nonisolated struct TopRightExpandedEarShape: Shape {
+    var cornerRadius: CGFloat = 30
+    var fillet: CGFloat = 16
+    func path(in rect: CGRect) -> Path {
+        TopRightCornerCutoutShape(bottomLeftRadius: cornerRadius, fillet: fillet).path(in: rect)
+    }
+}
+
+/// Ampersand-style top-right pure `#000000` bezel corner cutout (`(top: 0, right: 0)`):
+/// covers the right battery/Wi-Fi cluster when collapsed (`72 × max(54, topInset + 2)`, `demo.tab.passport`)
+/// and smoothly morphs downward & leftward right beside Dynamic Island (`244pt` wide) when expanded.
 @MainActor
 struct LiveTopRightSettingsEar: View {
     @Binding var isExpanded: Bool
     let pendingReviewCount: Int
+    var topSafeAreaInset: CGFloat = 54
     let onOpenAccount: () -> Void
     let onOpenPaywall: () -> Void
     let onOpenReviewInbox: () -> Void
@@ -1913,6 +2043,9 @@ struct LiveTopRightSettingsEar: View {
     }
 
     var body: some View {
+        let collapsedHeight = max(54, topSafeAreaInset + 2)
+        let iconTopPadding = max(10, topSafeAreaInset - 38)
+
         ZStack(alignment: .topTrailing) {
             if !isExpanded {
                 Button {
@@ -1926,18 +2059,19 @@ struct LiveTopRightSettingsEar: View {
                         Image(systemName: "gearshape")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Color.white)
-                            .frame(width: 44, height: 44)
-                            .offset(x: 1)
+                            .frame(width: 72, height: collapsedHeight, alignment: .center)
+                            .padding(.top, max(4, iconTopPadding * 0.45))
+                            .padding(.leading, 4)
                         if pendingReviewCount > 0 {
                             Circle()
                                 .fill(Color.white)
                                 .frame(width: 5, height: 5)
-                                .offset(x: -7, y: 9)
+                                .offset(x: -18, y: max(15, iconTopPadding + 3))
                         }
                     }
-                    .frame(width: 44, height: 44)
-                    .background(TopRightConcaveEarShape().fill(EditsPalette.ink))
-                    .shadow(color: .black.opacity(0.14), radius: 8, x: -2, y: 3)
+                    .frame(width: 72, height: collapsedHeight)
+                    .background(TopRightCornerCutoutShape(bottomLeftRadius: 30, fillet: 16).fill(Color.black))
+                    .shadow(color: .black.opacity(0.16), radius: 8, x: -2, y: 3)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1975,9 +2109,9 @@ struct LiveTopRightSettingsEar: View {
                         .accessibilityLabel(copy("Close settings", "關閉設定"))
                         .accessibilityIdentifier("live.settingsEar.close")
                     }
-                    .padding(.leading, 16)
-                    .padding(.trailing, 4)
-                    .padding(.top, 4)
+                    .padding(.leading, 18)
+                    .padding(.trailing, 8)
+                    .padding(.top, max(12, topSafeAreaInset - 36))
 
                     earRow(
                         icon: "person.crop.circle",
@@ -2030,7 +2164,7 @@ struct LiveTopRightSettingsEar: View {
 
                     Divider()
                         .overlay(Color.white.opacity(0.14))
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                         .padding(.vertical, 4)
 
                     earRow(
@@ -2041,10 +2175,10 @@ struct LiveTopRightSettingsEar: View {
                         collapseAndRun(onOpenAccount)
                     }
                 }
-                .padding(.bottom, 12)
-                .frame(width: 236, alignment: .leading)
-                .background(TopRightExpandedEarShape().fill(EditsPalette.ink))
-                .shadow(color: .black.opacity(0.24), radius: 18, x: -4, y: 8)
+                .padding(.bottom, 14)
+                .frame(width: 244, alignment: .leading)
+                .background(TopRightCornerCutoutShape(bottomLeftRadius: 30, fillet: 16).fill(Color.black))
+                .shadow(color: .black.opacity(0.28), radius: 20, x: -4, y: 10)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("live.settingsEar.menu")
                 .transition(
@@ -2128,6 +2262,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
     var hidesSecondaryWhenPrimaryExpanded: Bool = false
     var usesLightPrimaryExpandedSurface: Bool = false
     var onBeforeToggle: () -> Void = {}
+    var onBeforeCollapse: () -> Void = {}
     @ViewBuilder let collapsedTabs: () -> CollapsedTabs
     let customPrimaryExpanded: ((CGFloat) -> PrimaryExpanded)?
 
@@ -2156,6 +2291,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
         hidesSecondaryWhenPrimaryExpanded: Bool = false,
         usesLightPrimaryExpandedSurface: Bool = false,
         onBeforeToggle: @escaping () -> Void = {},
+        onBeforeCollapse: @escaping () -> Void = {},
         @ViewBuilder collapsedTabs: @escaping () -> CollapsedTabs,
         @ViewBuilder primaryExpandedContent: @escaping (CGFloat) -> PrimaryExpanded
     ) {
@@ -2179,6 +2315,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
         self.hidesSecondaryWhenPrimaryExpanded = hidesSecondaryWhenPrimaryExpanded
         self.usesLightPrimaryExpandedSurface = usesLightPrimaryExpandedSurface
         self.onBeforeToggle = onBeforeToggle
+        self.onBeforeCollapse = onBeforeCollapse
         self.collapsedTabs = collapsedTabs
         self.customPrimaryExpanded = primaryExpandedContent
     }
@@ -2277,6 +2414,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
 
                     Button {
                         SaveHaptics.tap()
+                        onBeforeCollapse()
                         withAnimation(glassAnimation) {
                             mode.dismiss()
                         }
@@ -2351,6 +2489,8 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                         if let customPrimaryExpanded {
                             customPrimaryExpanded(hideSecondaryNow ? fullWideWidth : standardWideWidth)
                                 .frame(width: hideSecondaryNow ? fullWideWidth : standardWideWidth, height: 52)
+                                .disabled(!isPrimary)
+                                .allowsHitTesting(isPrimary)
                         } else {
                             Button {
                                 SaveHaptics.tap()
@@ -2427,6 +2567,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
 
                     Button {
                         SaveHaptics.tap()
+                        onBeforeCollapse()
                         withAnimation(glassAnimation) {
                             mode.dismiss()
                         }

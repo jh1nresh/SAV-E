@@ -5113,10 +5113,15 @@ enum LiveUnifiedSearchAIState: Equatable {
         if case .thinking = self { return true }
         return false
     }
+
+    var isAnswered: Bool {
+        if case .answered = self { return true }
+        return false
+    }
 }
 
 /// Interactive Camille Duprat style bottom search bar embedded directly inside Segment 1 of `LiveExpandableBottomDock`:
-/// Left = `SavvyMiniCompanionEyes`, Center = `TextField`, Right = `✕` clear + `#111111` `✨ 問 Savvy` (or red-square stop).
+/// Left = Grokbot-style `SavvyMiniCompanionEyes`, Center = `TextField`, Right = `✕` clear/dismiss + `#111111` `✨ 問 Savvy` (or red-square stop).
 @MainActor
 struct LiveUnifiedBottomSearchBar: View {
     @Binding var query: String
@@ -5125,6 +5130,7 @@ struct LiveUnifiedBottomSearchBar: View {
     let onClear: () -> Void
     let onAskSavvy: () -> Void
     let onStopAI: () -> Void
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.appLanguageSettings) private var language
 
@@ -5132,13 +5138,20 @@ struct LiveUnifiedBottomSearchBar: View {
         language.localized(english: en, traditionalChinese: zh)
     }
 
+    private var companionMood: SavvyCompanionMood {
+        if aiState.isThinking { return .thinking }
+        if aiState.isAnswered { return .happy }
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .typing }
+        return .idle
+    }
+
     var body: some View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         HStack(spacing: 8) {
             SavvyMiniCompanionEyes(
                 size: 26,
-                lookingRight: !trimmed.isEmpty || aiState.isThinking,
-                isThinking: aiState.isThinking
+                mood: companionMood,
+                typingPulse: query.count
             )
 
             Group {
@@ -5208,6 +5221,22 @@ struct LiveUnifiedBottomSearchBar: View {
                 .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.searchAI.ask")
+            } else if let onDismiss {
+                Button {
+                    SaveHaptics.tap()
+                    onDismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: 30, height: 30)
+                        .background(EditsPalette.card, in: Circle())
+                        .frame(width: 36, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copy("Dismiss search", "關閉搜尋"))
+                .accessibilityIdentifier("live.searchAI.dismiss")
             }
         }
         .padding(.leading, 12)
@@ -5224,6 +5253,7 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
     let query: String
     let places: [Place]
     let aiState: LiveUnifiedSearchAIState
+    var prefersTripPrompts: Bool = false
     let onSelectPrompt: (String) -> Void
     let onAskSavvy: (String) -> Void
     let onStopAI: () -> Void
@@ -5231,6 +5261,7 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
     let onOpenPlace: (Place) -> Void
     let onOpenCityPlanner: (LiveCityFilter) -> Void
     let onCaptureURL: (String) -> Void
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.appLanguageSettings) private var language
 
@@ -5240,41 +5271,75 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
 
     var body: some View {
         LiveUpwardGlassSheet(identifier: "live.searchAI.sheet") {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 12) {
-                    switch aiState {
-                    case .thinking(let activeQuery, let phase):
-                        thinkingContent(query: activeQuery, phase: phase)
-                    case .answered(let activeQuery, let answer, let matchedIDs, let grounding, let detectedURL):
-                        answeredContent(
-                            query: activeQuery,
-                            answer: answer,
-                            matchedIDs: matchedIDs,
-                            grounding: grounding,
-                            detectedURL: detectedURL
-                        )
-                    case .failed(let activeQuery, let message):
-                        failedContent(query: activeQuery, message: message)
-                    case .idle:
-                        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if trimmed.isEmpty {
-                            emptyPromptsContent
-                        } else {
-                            instantLocalResultsContent(query: trimmed)
+            VStack(spacing: 8) {
+                Capsule()
+                    .fill(EditsPalette.hairline)
+                    .frame(width: 36, height: 4)
+                    .padding(.top, -2)
+                    .accessibilityHidden(true)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        switch aiState {
+                        case .thinking(let activeQuery, let phase):
+                            thinkingContent(query: activeQuery, phase: phase)
+                        case .answered(let activeQuery, let answer, let matchedIDs, let grounding, let detectedURL):
+                            answeredContent(
+                                query: activeQuery,
+                                answer: answer,
+                                matchedIDs: matchedIDs,
+                                grounding: grounding,
+                                detectedURL: detectedURL
+                            )
+                        case .failed(let activeQuery, let message):
+                            failedContent(query: activeQuery, message: message)
+                        case .idle:
+                            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if trimmed.isEmpty {
+                                emptyPromptsContent
+                            } else {
+                                instantLocalResultsContent(query: trimmed)
+                            }
                         }
                     }
                 }
+                .frame(maxHeight: 400)
             }
-            .frame(maxHeight: 410)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 28)
+                    .onEnded { value in
+                        if value.translation.height > 48, abs(value.translation.height) > abs(value.translation.width) * 1.4 {
+                            onDismiss?()
+                        }
+                    }
+            )
         }
     }
 
     private var emptyPromptsContent: some View {
-        let prompts = LiveUnifiedSearchEngine.quickPrompts(for: places, language: language.language)
+        let basePrompts = LiveUnifiedSearchEngine.quickPrompts(for: places, language: language.language)
+        let prompts: [String] = {
+            guard prefersTripPrompts else { return basePrompts }
+            if language.language == .english {
+                return [
+                    "Taipei 2-day foodie route",
+                    "Shanghai Jing'an walking route",
+                    "Weekend cafe hopping plan",
+                    "Hidden gems from my saves"
+                ]
+            } else {
+                return [
+                    "台北 2 天吃貨行程",
+                    "上海靜安寺散步路線",
+                    "週末咖啡廳順路行程",
+                    "還沒去過的口袋名單"
+                ]
+            }
+        }()
         let recent = Array(places.sorted { $0.createdAt > $1.createdAt }.prefix(3))
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                SavvyMiniCompanionEyes(size: 22, lookingRight: false)
+                SavvyMiniCompanionEyes(size: 24, mood: .idle)
                 Text(copy("Search your map or ask Savvy", "搜尋你的收藏，或直接問 Savvy"))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(EditsPalette.ink)
@@ -5439,7 +5504,7 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
             : copy("Comparing venues & routes…", "比對地點與路線…")
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                SavvyMiniCompanionEyes(size: 36, lookingRight: true, isThinking: true)
+                SavvyMiniCompanionEyes(size: 36, mood: .thinking)
                 // Mosey-matched crisp black-bordered speech bubble
                 HStack(spacing: 8) {
                     ProgressView()
@@ -5509,7 +5574,7 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
 
         return VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
-                SavvyMiniCompanionEyes(size: 26, lookingRight: false)
+                SavvyMiniCompanionEyes(size: 28, mood: .happy)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(copy("Savvy AI Recommendation", "Savvy AI 推薦"))
                         .font(.subheadline.weight(.bold))
@@ -6130,6 +6195,154 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
         }
         .buttonStyle(.plain)
         .savvyPressFeedback(prominent: active)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// Crisp `rit3zh` `StatusMenu`-style vertical Liquid Glass List for Tab 3 (`旅程`):
+/// tap once to switch views (`散步足跡` / `城市行程`) or launch actions (`Gemini AI 排行程`, `快速打卡今天`, `城市護照`, `建立共編 / 新增地點`).
+@MainActor
+struct LiveJourneyMenuListSheet: View {
+    let activeSubmode: LiveJourneySubmode
+    let unlockedCityCount: Int
+    let pendingReviewCount: Int
+    let onSelectMosey: () -> Void
+    let onSelectTrips: () -> Void
+    let onLaunchAIPlan: () -> Void
+    let onQuickCheckInToday: () -> Void
+    let onOpenCityPassport: () -> Void
+    let onAddOrManageTrips: () -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        LiveUpwardGlassSheet(identifier: "live.journey.menu.sheet") {
+            VStack(alignment: .leading, spacing: 4) {
+                menuRow(
+                    icon: "figure.walk",
+                    title: copy("Walk Footprints", "散步足跡"),
+                    isSelected: activeSubmode == .mosey,
+                    badge: nil,
+                    showsChevron: false,
+                    id: "live.journey.menu.mosey",
+                    action: onSelectMosey
+                )
+                menuRow(
+                    icon: "suitcase",
+                    title: copy("City Trips", "城市行程"),
+                    isSelected: activeSubmode == .trips,
+                    badge: nil,
+                    showsChevron: false,
+                    id: "live.journey.menu.trips",
+                    action: onSelectTrips
+                )
+
+                Divider()
+                    .overlay(EditsPalette.hairline)
+                    .padding(.vertical, 4)
+
+                menuRow(
+                    icon: "sparkles",
+                    title: copy("Gemini AI Day Plan", "Gemini AI 排行程"),
+                    isSelected: false,
+                    badge: nil,
+                    showsChevron: true,
+                    id: "live.journey.menu.aiPlan",
+                    action: onLaunchAIPlan
+                )
+                menuRow(
+                    icon: "pencil",
+                    title: copy("Quick check-in today", "快速打卡今天"),
+                    isSelected: false,
+                    badge: nil,
+                    showsChevron: true,
+                    id: "live.journey.menu.checkIn",
+                    action: onQuickCheckInToday
+                )
+                menuRow(
+                    icon: "medal.fill",
+                    title: copy("City Passport", "城市護照"),
+                    isSelected: false,
+                    badge: unlockedCityCount > 0 ? "\(unlockedCityCount)" : nil,
+                    showsChevron: true,
+                    id: "live.journey.menu.passport",
+                    action: onOpenCityPassport
+                )
+                menuRow(
+                    icon: "plus",
+                    title: copy("Shared trip / Add place", "建立共編 / 新增地點"),
+                    isSelected: false,
+                    badge: pendingReviewCount > 0 ? "\(pendingReviewCount)" : nil,
+                    showsChevron: true,
+                    id: "live.journey.menu.add",
+                    action: onAddOrManageTrips
+                )
+            }
+        }
+    }
+
+    private func menuRow(
+        icon: String,
+        title: String,
+        isSelected: Bool,
+        badge: String?,
+        showsChevron: Bool,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                    .frame(width: 30, height: 30)
+                    .background(isSelected ? EditsPalette.ink : EditsPalette.card, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Text(title)
+                    .font(.subheadline.weight(isSelected ? .bold : .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if let badge {
+                    Text(badge)
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(EditsPalette.ink, in: Capsule())
+                }
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(EditsPalette.ink)
+                } else if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(EditsPalette.muted)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(
+                (isSelected ? EditsPalette.activePill.opacity(0.65) : Color.white.opacity(0.86)),
+                in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(isSelected ? EditsPalette.ink.opacity(0.18) : EditsPalette.hairline, lineWidth: 0.75)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
         .accessibilityIdentifier(id)
     }
 }
