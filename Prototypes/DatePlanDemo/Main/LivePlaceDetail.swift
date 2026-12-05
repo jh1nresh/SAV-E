@@ -42,6 +42,7 @@ struct LivePlaceDetail: View {
     @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
     @State private var isHydratingCover = false
     @State private var galleryWidth: CGFloat = GooglePlacesPhotoSourceMarkMetrics.typicalContainerWidth
+    @State private var resolvedShareURL: URL?
 
     init(pin: LiveMapPlace, isSaving: Bool, saveError: String?,
          ownerSubject: String? = nil, sessionGeneration: Int? = nil,
@@ -74,11 +75,16 @@ struct LivePlaceDetail: View {
         _draftNote = State(initialValue: splitNote.personalNote)
         _lastPersistedNote = State(initialValue: LivePlaceNotePersistence.normalize(splitNote.personalNote) ?? "")
         _legacyNoteMetadata = State(initialValue: splitNote.legacyMetadata)
+        _resolvedShareURL = State(initialValue: LivePlaceShortLinkCache.shared.cachedURL(for: pin.place.id))
     }
 
     var body: some View {
         fallbackCard
-            .task(id: pin.id) { await loadInformation() }
+            .task(id: pin.id) {
+                async let infoTask: Void = loadInformation()
+                async let shareTask: Void = prefetchShortShareURL()
+                _ = await (infoTask, shareTask)
+            }
             .onChange(of: pin.id) { _, _ in
                 noteSaveTask?.cancel()
                 noteSaveTask = nil
@@ -90,6 +96,7 @@ struct LivePlaceDetail: View {
                 isSavingNote = false
                 noteSavedNotice = false
                 noteSaveError = nil
+                resolvedShareURL = LivePlaceShortLinkCache.shared.cachedURL(for: pin.place.id)
             }
             .onChange(of: pin.place.status) { _, nextStatus in
                 currentStatus = nextStatus
@@ -141,8 +148,27 @@ struct LivePlaceDetail: View {
         await websitePhoto.load(website: information.item?.url, ownerSubject: ownerSubject, generation: sessionGeneration)
     }
 
+    private func prefetchShortShareURL() async {
+        let placeID = pin.place.id
+        if let cached = LivePlaceShortLinkCache.shared.cachedURL(for: placeID) {
+            resolvedShareURL = cached
+            return
+        }
+        guard let owner = ownerSubject?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !owner.isEmpty,
+              owner != "component-fixture",
+              owner != "public-probe",
+              sessionGeneration != nil else { return }
+        let url = await LivePlaceShortLinkResolver.resolve(
+            for: pin.place,
+            isSaved: pin.origin == .saved
+        )
+        guard !Task.isCancelled, pin.place.id == placeID, let url else { return }
+        resolvedShareURL = url
+    }
+
     private var fallbackCard: some View {
-        let shareURL = SharedPlaceData.from(place: pin.place).toURL()
+        let shareURL = resolvedShareURL ?? LivePlaceShortLinkResolver.fallbackURL(for: pin.place)
         return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -1032,6 +1058,87 @@ enum LivePlaceSourceLink {
               ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
         return url
+    }
+}
+
+/// In-memory session cache of minted short place links (`https://savvy.jeezlabs.io/p/<code>`).
+@MainActor
+final class LivePlaceShortLinkCache {
+    static let shared = LivePlaceShortLinkCache()
+    private var urlsByPlaceID: [UUID: URL] = [:]
+
+    func cachedURL(for placeID: UUID) -> URL? {
+        urlsByPlaceID[placeID]
+    }
+
+    func store(_ url: URL, for placeID: UUID) {
+        urlsByPlaceID[placeID] = url
+    }
+
+    func clear() {
+        urlsByPlaceID.removeAll()
+    }
+}
+
+/// Mints crisp short share links (`https://savvy.jeezlabs.io/p/<code>`) via
+/// `POST /v0/shared-place-links`, rewriting legacy `sav-e-app.vercel.app` hosts
+/// defensively to `savvy.jeezlabs.io` and falling back cleanly when offline.
+@MainActor
+enum LivePlaceShortLinkResolver {
+    static let canonicalShareHost = "savvy.jeezlabs.io"
+    private static let legacyShareHosts: Set<String> = [
+        "sav-e-app.vercel.app",
+        "www.sav-e-app.vercel.app"
+    ]
+
+    static func canonicalizeHost(_ url: URL) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = components.host?.lowercased(),
+              legacyShareHosts.contains(host) else {
+            return url
+        }
+        components.scheme = "https"
+        components.host = canonicalShareHost
+        return components.url ?? url
+    }
+
+    static func fallbackURL(for place: Place) -> URL? {
+        SharedPlaceData.from(place: place).toURL().map(canonicalizeHost)
+    }
+
+    static func resolve(
+        for place: Place,
+        isSaved: Bool,
+        cache: LivePlaceShortLinkCache = .shared,
+        creator: ((SharedPlaceData, UUID?) async throws -> URL)? = nil
+    ) async -> URL? {
+        if let cached = cache.cachedURL(for: place.id) {
+            return cached
+        }
+        let payload = SharedPlaceData.from(place: place)
+        let sourceID = isSaved ? place.id : nil
+        do {
+            let minted: URL
+            if let creator {
+                minted = try await creator(payload, sourceID)
+            } else {
+                guard SupabaseService.shared.isConfigured else {
+                    return fallbackURL(for: place)
+                }
+                minted = try await SupabaseService.shared.createSharedPlaceLink(
+                    payload: payload,
+                    sourcePlaceId: sourceID,
+                    noteConsentVersion: nil
+                )
+            }
+            let canonical = canonicalizeHost(minted)
+            if SharedPlaceData.shortCode(from: canonical) != nil {
+                cache.store(canonical, for: place.id)
+            }
+            return canonical
+        } catch {
+            return fallbackURL(for: place)
+        }
     }
 }
 

@@ -7446,8 +7446,8 @@ final class SAVEProductionConfigTests: XCTestCase {
     func testShareExtensionUsesAtlasStatesWithoutConfirmingUnverifiedCandidates() throws {
         let shareView = try source(at: "SAV-EShareExtension/ShareViewController.swift")
 
-        for token in ["FDF8F3", "FFFDF7", "0E4A33", "2E2117", SaveAtlasPalette.coralLightHex, "B5E3F5", "D6E8C4", "F0CFA1"] {
-            XCTAssertTrue(shareView.contains(token), "Share Extension must keep Atlas token \(token)")
+        for token in ["FFFFFF", "F2F2F5", "E5E5EA", "111111", "6E6E73", "FADCE8", "4946C7"] {
+            XCTAssertTrue(shareView.contains(token), "Share Extension must keep Edits monochrome token \(token)")
         }
         XCTAssertTrue(shareView.contains("share.capture.loading"))
         XCTAssertTrue(shareView.contains("share.capture.error"))

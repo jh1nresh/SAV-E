@@ -1685,6 +1685,75 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertEqual(saveNoteCalls, 0, "Opening and closing a legacy-metadata place without editing must not fire spurious saves")
     }
 
+    func testPlaceDetailShortShareLinkResolutionCanonicalizationAndShareExtensionEditsTheme() async throws {
+        // 1. Short link resolution rewrites legacy sav-e-app.vercel.app host to savvy.jeezlabs.io and caches per place.
+        let cache = LivePlaceShortLinkCache()
+        var mintCalls = 0
+        let place = fixtures[0]
+        let resolvedFirst = await LivePlaceShortLinkResolver.resolve(
+            for: place,
+            isSaved: true,
+            cache: cache,
+            creator: { payload, sourceID in
+                mintCalls += 1
+                XCTAssertEqual(payload.name, place.name)
+                XCTAssertEqual(sourceID, place.id)
+                return URL(string: "https://sav-e-app.vercel.app/p/AbC123_x")!
+            }
+        )
+        let firstURL = try XCTUnwrap(resolvedFirst)
+        XCTAssertEqual(firstURL.absoluteString, "https://savvy.jeezlabs.io/p/AbC123_x")
+        XCTAssertEqual(SharedPlaceData.shortCode(from: firstURL), "AbC123_x")
+        XCTAssertEqual(mintCalls, 1)
+
+        // Second call hits cache without duplicate backend mint.
+        let resolvedSecond = await LivePlaceShortLinkResolver.resolve(
+            for: place,
+            isSaved: true,
+            cache: cache,
+            creator: { _, _ in
+                mintCalls += 1
+                return URL(string: "https://savvy.jeezlabs.io/p/ShouldNotMint")!
+            }
+        )
+        let secondURL = try XCTUnwrap(resolvedSecond)
+        XCTAssertEqual(secondURL, firstURL)
+        XCTAssertEqual(mintCalls, 1)
+
+        // 2. Offline / error fallback returns canonical savvy.jeezlabs.io URL without crashing.
+        let otherPlace = fixtures[1]
+        let resolvedFallback = await LivePlaceShortLinkResolver.resolve(
+            for: otherPlace,
+            isSaved: false,
+            cache: cache,
+            creator: { _, sourceID in
+                XCTAssertNil(sourceID)
+                throw URLError(.notConnectedToInternet)
+            }
+        )
+        let fallbackURL = try XCTUnwrap(resolvedFallback)
+        XCTAssertEqual(fallbackURL.host?.lowercased(), "savvy.jeezlabs.io")
+        XCTAssertNil(cache.cachedURL(for: otherPlace.id), "Fallback base64 URL must not be cached as a minted short link")
+
+        // 3. Share Extension Edits monochrome light contract & zero legacy doodle tokens.
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let shareSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-EShareExtension/ShareViewController.swift"),
+            encoding: .utf8
+        )
+        for editsToken in ["FFFFFF", "F2F2F5", "E5E5EA", "111111", "6E6E73", "FADCE8", "4946C7"] {
+            XCTAssertTrue(shareSource.contains(editsToken), "Share Extension must define Edits token \(editsToken)")
+        }
+        for legacyToken in ["FDF8F3", "F26B4A", "B5E3F5", "D6E8C4", "F0CFA1", "2E2117", "Savvy ✨"] {
+            XCTAssertFalse(shareSource.contains(legacyToken), "Share Extension must not retain legacy doodle token \(legacyToken)")
+        }
+        XCTAssertTrue(shareSource.contains("ShareDisplayHost.compactHost"))
+        XCTAssertTrue(shareSource.contains("ShareBrandWordmarkPill"))
+    }
+
     func testMapHeatZonesCleanComponentProof() async throws {
         let spots: [(String, String, Double, Double, PlaceCategory, PlaceStatus)] = [
             ("醇一拉麵 總店", "台北市大安區市民大道四段123號", 25.0445, 121.5515, .food, .wantToGo),
