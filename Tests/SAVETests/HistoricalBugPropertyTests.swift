@@ -1465,5 +1465,222 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png24 = try XCTUnwrap(img24.pngData())
         try png24.write(to: outDir.appendingPathComponent("24-savvy-ai-prompts.png"))
     }
+
+    // MARK: - Memory City Badges & Slim Profile Suite
+
+    func testMemoryCityBadgesTierProgressionShowcaseAndFilterInvariants() {
+        // 1. Exact tier boundaries: 0 -> locked, 1..4 -> lv1, 5..14 -> lv2, 15+ -> lv3
+        XCTAssertEqual(LiveCityBadgeTier.tier(for: -3), .locked)
+        XCTAssertEqual(LiveCityBadgeTier.tier(for: 0), .locked)
+        XCTAssertEqual(LiveCityBadgeTier.tier(for: 1), .lv1)
+        XCTAssertEqual(LiveCityBadgeTier.tier(for: 4), .lv1)
+        XCTAssertEqual(LiveCityBadgeTier.tier(for: 5), .lv2)
+        XCTAssertEqual(LiveCityBadgeTier.tier(for: 14), .lv2)
+        XCTAssertEqual(LiveCityBadgeTier.tier(for: 15), .lv3)
+        XCTAssertEqual(LiveCityBadgeTier.tier(for: 42), .lv3)
+
+        XCTAssertEqual(LiveCityBadgeTier.locked.progress(for: 0), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(LiveCityBadgeTier.lv1.progress(for: 2), 0.4, accuracy: 0.0001)
+        XCTAssertEqual(LiveCityBadgeTier.lv2.progress(for: 10), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LiveCityBadgeTier.lv3.progress(for: 15), 1.0, accuracy: 0.0001)
+
+        for tier in LiveCityBadgeTier.allCases {
+            XCTAssertFalse(tier.title(language: .english).isEmpty)
+            XCTAssertFalse(tier.title(language: .traditionalChinese).isEmpty)
+            XCTAssertFalse(tier.progressHint(visitedCount: 3, language: .english).isEmpty)
+            XCTAssertFalse(tier.progressHint(visitedCount: 3, language: .traditionalChinese).isEmpty)
+        }
+
+        // 2. Empty visited list still returns all 4 locked showcase cities in canonical order
+        let emptyBadges = SavvyMoseyHomeView.cityBadges(from: [])
+        XCTAssertEqual(emptyBadges.map(\.code), ["TPE", "SHA", "BJS", "TYO"])
+        XCTAssertTrue(emptyBadges.allSatisfy { !$0.isUnlocked && $0.tier == .locked && $0.visitedCount == 0 })
+
+        // 3. Tokyo + Taipei unlocked sort before locked Shanghai + Beijing, and tap-to-filter matches counts
+        let visitedPlaces: [Place] = [
+            makePlace(id: UUID(), name: "Taipei 1", address: "台北市大安區忠孝東路1號", latitude: 25.04, longitude: 121.54, status: .visited),
+            makePlace(id: UUID(), name: "Tokyo 1", address: "東京都渋谷区神南1-1-1", latitude: 35.6619, longitude: 139.7005, status: .visited),
+            makePlace(id: UUID(), name: "Tokyo 2", address: "Tokyo Shibuya-ku 2-2", latitude: 35.6595, longitude: 139.7004, status: .visited),
+        ]
+        let badges = SavvyMoseyHomeView.cityBadges(from: visitedPlaces)
+        XCTAssertEqual(badges.map(\.code), ["TYO", "TPE", "SHA", "BJS"])
+        XCTAssertTrue(badges[0].isUnlocked && badges[0].visitedCount == 2 && badges[0].tier == .lv1)
+        XCTAssertTrue(badges[1].isUnlocked && badges[1].visitedCount == 1 && badges[1].tier == .lv1)
+        XCTAssertFalse(badges[2].isUnlocked)
+        XCTAssertFalse(badges[3].isUnlocked)
+
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visitedPlaces, by: nil).count, 3)
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visitedPlaces, by: "tokyo").count, 2)
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visitedPlaces, by: "taipei").count, 1)
+        XCTAssertEqual(SavvyMoseyHomeView.filterVisitedPlaces(visitedPlaces, by: "beijing").count, 0)
+
+        // 4. 150 seeded trials: unlocked always precede locked, counts match filterVisitedPlaces
+        var rng = SplitMix64(state: 0xBAD6_E219)
+        let samples: [(String, Double, Double)] = [
+            ("台北市中正區信義路1號", 25.0337, 121.5326),
+            ("上海市徐匯區東湖路9號", 31.2165, 121.4545),
+            ("北京市朝陽區三里屯路11號", 39.9369, 116.4540),
+            ("東京都港区南青山5-1-1", 35.6645, 139.7124),
+        ]
+        for trial in 0..<150 {
+            let count = rng.int(in: 0...35)
+            var places: [Place] = []
+            places.reserveCapacity(count)
+            for i in 0..<count {
+                let sample = samples[rng.int(in: 0...(samples.count - 1))]
+                places.append(makePlace(
+                    id: UUID(),
+                    name: "Spot \(i)",
+                    address: sample.0,
+                    latitude: sample.1,
+                    longitude: sample.2,
+                    status: rng.bool() ? .visited : .wantToGo
+                ))
+            }
+            let visited = SavvyMoseyHomeView.orderedVisitedPlaces(from: places)
+            let trialBadges = SavvyMoseyHomeView.cityBadges(from: visited)
+            XCTAssertEqual(trialBadges.count, 4, "trial \(trial)")
+            var sawLocked = false
+            for badge in trialBadges {
+                if !badge.isUnlocked { sawLocked = true }
+                if sawLocked { XCTAssertFalse(badge.isUnlocked, "trial \(trial): unlocked after locked") }
+                XCTAssertEqual(
+                    SavvyMoseyHomeView.filterVisitedPlaces(visited, by: badge.id).count,
+                    badge.visitedCount,
+                    "trial \(trial): filter count mismatch for \(badge.id)"
+                )
+                XCTAssertGreaterThanOrEqual(badge.progress, 0.0)
+                XCTAssertLessThanOrEqual(badge.progress, 1.0)
+            }
+        }
+    }
+
+    func testCaptureMemoryBadgesSlimProfileAndTripsVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_MEMORY_PROFILE_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        var memoryPlaces: [Place] = [
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000101")!,
+                      name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                      latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_000_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000102")!,
+                      name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                      latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_100_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000103")!,
+                      name: "華山1914文創園區", address: "100台北市中正區八德路一段1號",
+                      latitude: 25.0441, longitude: 121.5293, category: .attraction, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_150_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000104")!,
+                      name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                      latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_200_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000105")!,
+                      name: "好丘信義店", address: "110台北市信義區松勤街54號",
+                      latitude: 25.0315, longitude: 121.5618, category: .food, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_250_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000106")!,
+                      name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                      latitude: 25.0419, longitude: 121.5553, category: .food, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_300_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000107")!,
+                      name: "Peet's Coffee 東湖路店", address: "上海市徐匯區東湖路9號",
+                      latitude: 31.2165, longitude: 121.4545, category: .cafe, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_350_000)),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-000000000108")!,
+                      name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                      latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                      createdAt: Date(timeIntervalSince1970: 1_764_400_000)),
+        ]
+        // Build realistic 40-place Taipei + 5-place Shanghai list for the Trips row visual check
+        var tripsPlaces: [Place] = []
+        for i in 0..<40 {
+            let uuidString = String(format: "00000000-0000-4000-8000-10000000%04d", i + 1)
+            tripsPlaces.append(makePlace(
+                id: UUID(uuidString: uuidString)!,
+                name: "Taipei Spot \(i + 1)",
+                address: "106台北市大安區忠孝東路\(i + 1)號",
+                latitude: 25.035 + Double(i % 8) * 0.002,
+                longitude: 121.530 + Double(i / 8) * 0.002,
+                category: i % 2 == 0 ? .food : .cafe,
+                status: i == 0 ? .visited : .wantToGo,
+                createdAt: Date(timeIntervalSince1970: 1_764_000_000 + Double(i * 600))
+            ))
+        }
+        for i in 0..<5 {
+            let uuidString = String(format: "00000000-0000-4000-8000-20000000%04d", i + 1)
+            tripsPlaces.append(makePlace(
+                id: UUID(uuidString: uuidString)!,
+                name: "Shanghai Spot \(i + 1)",
+                address: "上海市徐匯區東湖路\(i + 1)號",
+                latitude: 31.216 + Double(i) * 0.002,
+                longitude: 121.454 + Double(i) * 0.002,
+                category: .cafe,
+                status: .wantToGo,
+                createdAt: Date(timeIntervalSince1970: 1_764_100_000 + Double(i * 600))
+            ))
+        }
+        memoryPlaces.append(contentsOf: tripsPlaces.prefix(2))
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+        let outing = LiveOutingModel(ownerSubject: "v1b-memory-profile-proof", sessionGeneration: 1)
+
+        let composite26 = HStack(alignment: .top, spacing: 20) {
+            SavvyMoseyHomeView(
+                places: memoryPlaces,
+                isActive: true,
+                onOpen: { _ in },
+                onCapture: {},
+                initialSegment: .badges
+            )
+            .padding(16)
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            ProfileView(
+                savedPlaces: tripsPlaces,
+                opensAccountSettings: true,
+                compactAccountOnly: true,
+                requestsConnections: .constant(false)
+            )
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+
+            LiveTripsHomeView(
+                places: tripsPlaces,
+                isLoadingPlaces: false,
+                outing: outing,
+                pendingReviewCount: 82,
+                onOpenListOnMap: { _ in },
+                onOpenCityOnMap: { _ in },
+                onOpenCityInSaved: { _ in },
+                onManageTrips: {},
+                onOpenReviewInbox: {},
+                onCapture: {},
+                onOpenPlace: { _ in },
+                onImportStarterPack: {},
+                isImportingStarterPack: false
+            )
+            .padding(.horizontal, 16)
+            .frame(width: 393, height: 820)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img26 = renderHostedSnapshot(composite26, size: CGSize(width: 1259, height: 860))
+        let png26 = try XCTUnwrap(img26.pngData())
+        try png26.write(to: outDir.appendingPathComponent("26-memory-badges-and-slim-profile.png"))
+    }
 }
 #endif
