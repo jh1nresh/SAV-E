@@ -4779,8 +4779,13 @@ final class HistoricalBugPropertyTests: XCTestCase {
 
     func testBuild234OneLinePathPaperDollStreakAndThemeRippleGeometry() throws {
         // 1. One-Line Walking-Girl Loading Path generates valid non-empty single-stroke path
+        //    and sequential smoothstep progress unfolds cleanly from 0 -> 1 over drawDuration (not jumping to 1 at t=0)
         let inkPath = SavvyOneLineInkPath().path(in: CGRect(x: 0, y: 0, width: 393, height: 844))
         XCTAssertFalse(inkPath.isEmpty)
+        XCTAssertEqual(SavvyOneLineOpeningView.progress(elapsed: 0), 0, accuracy: 0.0001)
+        let midP = SavvyOneLineOpeningView.progress(elapsed: SavvyOneLineOpeningView.drawDuration * 0.5)
+        XCTAssertEqual(midP, 0.5, accuracy: 0.01)
+        XCTAssertEqual(SavvyOneLineOpeningView.progress(elapsed: SavvyOneLineOpeningView.drawDuration), 1.0, accuracy: 0.0001)
 
         // 2. Paper-Doll Streak Calculator & 3D Accordion Fold Math
         var cal = Calendar(identifier: .gregorian)
@@ -4805,6 +4810,26 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertFalse(summary.days.last?.isVisited == true)
         let dec2Day = try XCTUnwrap(summary.days.first(where: { $0.dayNumber == 2 }))
         XCTAssertFalse(dec2Day.isVisited)
+
+        // Same-place consecutive-day check-ins via SaveVisitDateStore preserve BOTH days in streak!
+        let suiteName = "savvy.test.streakHistory.\(UUID().uuidString)"
+        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let store = SaveVisitDateStore(defaults: testDefaults)
+        let favCafe = places[0]
+        store.recordVisit(for: favCafe.id, at: dec3, ownerSubject: "user-a", calendar: cal)
+        store.recordVisit(for: favCafe.id, at: dec4, ownerSubject: "user-a", calendar: cal)
+        store.recordVisit(for: favCafe.id, at: dec5, ownerSubject: "user-a", calendar: cal)
+        let samePlaceSummary = LiveMoseyStreakCalculator.compute(
+            places: [favCafe],
+            visitDates: store.allVisitDates(ownerSubject: "user-a"),
+            visitDayHistory: store.allVisitDayHistory(ownerSubject: "user-a"),
+            today: dec5,
+            windowDays: 14,
+            calendar: cal
+        )
+        XCTAssertEqual(samePlaceSummary.currentStreakDays, 3, "Checking in at the same place on consecutive days must preserve all 3 streak days")
+        XCTAssertEqual(samePlaceSummary.visitedCountInWindow, 3)
 
         // 3D Accordion fold flattens cleanly in center focus zone & alternates +/- away from center
         XCTAssertEqual(LiveMoseyStreakCalculator.accordionFoldDegrees(distanceFromCenter: 0, index: 0), 0, accuracy: 0.001)

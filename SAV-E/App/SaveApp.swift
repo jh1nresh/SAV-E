@@ -1460,7 +1460,10 @@ struct SavvyOneLineOpeningView: View {
     var debugProgress: CGFloat? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var animatedProgress: CGFloat = 0
+    @State private var animationStartDate: Date? = nil
+    @State private var animationCompleted = false
+
+    static let drawDuration: TimeInterval = 1.8
 
     private struct StickerWaypoint: Identifiable {
         let id: String
@@ -1484,88 +1487,98 @@ struct SavvyOneLineOpeningView: View {
         StickerWaypoint(id: "matcha", x: 0.17, y: 0.44, threshold: 0.76, emoji: "🍵", walkerAsset: nil, flipped: false)
     ]
 
-    private var effectiveProgress: CGFloat {
-        if let debugProgress { return min(max(debugProgress, 0), 1) }
-        return reduceMotion ? 1.0 : animatedProgress
+    /// Pure smoothstep progress calculator over `drawDuration` so ink, stickers, and wordmark
+    /// genuinely unfold sequentially frame-by-frame rather than firing together at `t = 0`.
+    static func progress(elapsed: TimeInterval) -> CGFloat {
+        let linear = min(1.0, max(0.0, elapsed / drawDuration))
+        return CGFloat(linear * linear * (3.0 - 2.0 * linear))
     }
 
-    private var wordmarkRevealFraction: CGFloat {
-        min(1, max(0, (effectiveProgress - 0.72) / 0.28))
+    private func resolvedProgress(at date: Date) -> CGFloat {
+        if let debugProgress { return min(max(debugProgress, 0), 1) }
+        if reduceMotion || animationCompleted { return 1.0 }
+        guard let start = animationStartDate else { return 0.0 }
+        return Self.progress(elapsed: date.timeIntervalSince(start))
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let p = effectiveProgress
-            let wordReveal = wordmarkRevealFraction
+        let timelinePaused = debugProgress != nil || reduceMotion || animationCompleted
+        TimelineView(.animation(paused: timelinePaused)) { timeline in
+            let p = resolvedProgress(at: timeline.date)
+            let wordReveal = min(1, max(0, (p - 0.72) / 0.28))
 
-            ZStack {
-                AuthEditsPalette.canvas.ignoresSafeArea()
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
 
-                // Continuous single hand-drawn `#111111` ink line
-                SavvyOneLineInkPath()
-                    .trim(from: 0, to: p)
-                    .stroke(
-                        AuthEditsPalette.ink,
-                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-                    )
+                ZStack {
+                    AuthEditsPalette.canvas.ignoresSafeArea()
 
-                // Waypoint stickers popping in with soft blur-to-sharp spring as ink passes
-                ForEach(Self.waypoints) { wp in
-                    let visible = p >= wp.threshold
-                    Group {
-                        if let asset = wp.walkerAsset {
-                            Image(asset)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 58, height: 74)
-                                .scaleEffect(x: wp.flipped ? -1 : 1, y: 1)
-                        } else if let emoji = wp.emoji {
-                            Text(emoji)
-                                .font(.system(size: 22))
-                                .frame(width: 44, height: 44)
-                                .background(Color.white, in: Circle())
-                                .overlay(Circle().stroke(AuthEditsPalette.ink, lineWidth: 1.8))
+                    // Continuous single hand-drawn `#111111` ink line
+                    SavvyOneLineInkPath()
+                        .trim(from: 0, to: p)
+                        .stroke(
+                            AuthEditsPalette.ink,
+                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                        )
+
+                    // Waypoint stickers popping in sequentially as the ink reaches each loop
+                    ForEach(Self.waypoints) { wp in
+                        let visible = p >= wp.threshold
+                        Group {
+                            if let asset = wp.walkerAsset {
+                                Image(asset)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 58, height: 74)
+                                    .scaleEffect(x: wp.flipped ? -1 : 1, y: 1)
+                            } else if let emoji = wp.emoji {
+                                Text(emoji)
+                                    .font(.system(size: 22))
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.white, in: Circle())
+                                    .overlay(Circle().stroke(AuthEditsPalette.ink, lineWidth: 1.8))
+                            }
                         }
+                        .scaleEffect(visible ? 1.0 : 0.84)
+                        .blur(radius: visible || reduceMotion ? 0 : 6)
+                        .opacity(visible ? 1 : 0)
+                        .animation(
+                            reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.74),
+                            value: visible
+                        )
+                        .position(x: w * wp.x, y: h * wp.y)
                     }
-                    .scaleEffect(visible ? 1.0 : 0.84)
-                    .blur(radius: visible || reduceMotion ? 0 : 6)
-                    .opacity(visible ? 1 : 0)
-                    .animation(
-                        reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.74),
-                        value: visible
-                    )
-                    .position(x: w * wp.x, y: h * wp.y)
-                }
 
-                // Centered `SavvyWordmark` left-to-right brush mask reveal (`progress 0.72 -> 1.0`)
-                Image("SavvyWordmark")
-                    .renderingMode(.original)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 172)
-                    .mask(alignment: .leading) {
-                        Rectangle()
-                            .frame(width: 172 * max(0.001, wordReveal))
-                    }
-                    .scaleEffect(wordReveal > 0.05 ? (0.94 + 0.06 * wordReveal) : 0.94)
-                    .opacity(wordReveal > 0.01 ? 1 : 0)
-                    .position(x: w * 0.50, y: h * 0.49)
-                    .accessibilityLabel("Savvy")
-                    .accessibilityAddTraits(.isHeader)
+                    // Centered `SavvyWordmark` left-to-right brush mask reveal (`progress 0.72 -> 1.0`)
+                    Image("SavvyWordmark")
+                        .renderingMode(.original)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 172)
+                        .mask(alignment: .leading) {
+                            Rectangle()
+                                .frame(width: 172 * max(0.001, wordReveal))
+                        }
+                        .scaleEffect(wordReveal > 0.05 ? (0.94 + 0.06 * wordReveal) : 0.94)
+                        .opacity(wordReveal > 0.01 ? 1 : 0)
+                        .position(x: w * 0.50, y: h * 0.49)
+                        .accessibilityLabel("Savvy")
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
         }
         .task(id: reduceMotion) {
             guard debugProgress == nil else { return }
             if reduceMotion {
-                animatedProgress = 1.0
+                animationCompleted = true
                 return
             }
-            animatedProgress = 0
-            withAnimation(.easeInOut(duration: 1.8)) {
-                animatedProgress = 1.0
-            }
+            animationStartDate = Date()
+            animationCompleted = false
+            try? await Task.sleep(for: .milliseconds(Int((Self.drawDuration + 0.08) * 1000)))
+            guard !Task.isCancelled else { return }
+            animationCompleted = true
         }
     }
 }

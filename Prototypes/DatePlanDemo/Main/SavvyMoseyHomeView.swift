@@ -10,6 +10,7 @@ final class SaveVisitDateStore {
 
     private let defaults: UserDefaults
     private let keyPrefix = "save.mosey.visitDates.v1."
+    private let historyKeyPrefix = "save.mosey.visitDayHistory.v1."
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -18,6 +19,11 @@ final class SaveVisitDateStore {
     private func storageKey(for ownerSubject: String) -> String {
         let trimmed = ownerSubject.trimmingCharacters(in: .whitespacesAndNewlines)
         return keyPrefix + (trimmed.isEmpty ? "anonymous" : trimmed)
+    }
+
+    private func historyStorageKey(for ownerSubject: String) -> String {
+        let trimmed = ownerSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return historyKeyPrefix + (trimmed.isEmpty ? "anonymous" : trimmed)
     }
 
     func allVisitDates(ownerSubject: String) -> [UUID: Date] {
@@ -33,26 +39,66 @@ final class SaveVisitDateStore {
         return result
     }
 
+    /// Account-scoped daily check-in history (`"yyyy-MM-dd"` -> ordered unique place IDs) so checking in
+    /// at the same place on consecutive days preserves every streak day without overwriting yesterday.
+    func allVisitDayHistory(ownerSubject: String) -> [String: [UUID]] {
+        guard let raw = defaults.dictionary(forKey: historyStorageKey(for: ownerSubject)) as? [String: [String]] else {
+            return [:]
+        }
+        var result: [String: [UUID]] = [:]
+        result.reserveCapacity(raw.count)
+        for (dayKey, idStrings) in raw {
+            let ids = idStrings.compactMap(UUID.init(uuidString:))
+            if !ids.isEmpty {
+                result[dayKey] = ids
+            }
+        }
+        return result
+    }
+
     func visitedAt(for placeID: UUID, ownerSubject: String) -> Date? {
         allVisitDates(ownerSubject: ownerSubject)[placeID]
     }
 
-    func recordVisit(for placeID: UUID, at date: Date = Date(), ownerSubject: String) {
+    func recordVisit(for placeID: UUID, at date: Date = Date(), ownerSubject: String, calendar: Calendar = .current) {
         let key = storageKey(for: ownerSubject)
         var raw = (defaults.dictionary(forKey: key) as? [String: Double]) ?? [:]
         raw[placeID.uuidString] = date.timeIntervalSince1970
         defaults.set(raw, forKey: key)
+
+        let hKey = historyStorageKey(for: ownerSubject)
+        var history = (defaults.dictionary(forKey: hKey) as? [String: [String]]) ?? [:]
+        let dayKey = LiveMoseyStreakCalculator.dayKey(for: date, calendar: calendar)
+        var ids = history[dayKey] ?? []
+        if !ids.contains(placeID.uuidString) {
+            ids.append(placeID.uuidString)
+            history[dayKey] = ids
+            defaults.set(history, forKey: hKey)
+        }
     }
 
     func removeVisit(for placeID: UUID, ownerSubject: String) {
         let key = storageKey(for: ownerSubject)
-        guard var raw = defaults.dictionary(forKey: key) as? [String: Double] else { return }
-        raw.removeValue(forKey: placeID.uuidString)
-        defaults.set(raw, forKey: key)
+        if var raw = defaults.dictionary(forKey: key) as? [String: Double] {
+            raw.removeValue(forKey: placeID.uuidString)
+            defaults.set(raw, forKey: key)
+        }
+        let hKey = historyStorageKey(for: ownerSubject)
+        if var history = defaults.dictionary(forKey: hKey) as? [String: [String]] {
+            var updated: [String: [String]] = [:]
+            for (dayKey, ids) in history {
+                let remaining = ids.filter { $0 != placeID.uuidString }
+                if !remaining.isEmpty {
+                    updated[dayKey] = remaining
+                }
+            }
+            defaults.set(updated, forKey: hKey)
+        }
     }
 
     func clear(ownerSubject: String) {
         defaults.removeObject(forKey: storageKey(for: ownerSubject))
+        defaults.removeObject(forKey: historyStorageKey(for: ownerSubject))
     }
 }
 
@@ -519,6 +565,7 @@ struct SavvyMoseyHomeView: View {
     var body: some View {
         let _ = localVisitDatesVersion &+ externalVisitDatesVersion
         let visitDates = visitDateStore.allVisitDates(ownerSubject: ownerSubject)
+        let visitDayHistory = visitDateStore.allVisitDayHistory(ownerSubject: ownerSubject)
         let allMemories = Self.orderedVisitedPlaces(from: places, visitDates: visitDates)
         let badges = Self.cityBadges(from: allMemories)
         let activeBadge = badges.first(where: { $0.id == selectedBadgeIDBinding.wrappedValue && $0.isUnlocked })
@@ -528,7 +575,11 @@ struct SavvyMoseyHomeView: View {
         let activePlace = memories.first(where: { $0.id == activePlaceID }) ?? memories.first
         let checkedInToday = Self.hasCheckedInToday(in: allMemories, visitDates: visitDates)
         let rangePill = Self.walkDateRangePill(for: memories, visitDates: visitDates, language: language.language)
-        let streakSummary = LiveMoseyStreakCalculator.compute(places: allMemories, visitDates: visitDates)
+        let streakSummary = LiveMoseyStreakCalculator.compute(
+            places: allMemories,
+            visitDates: visitDates,
+            visitDayHistory: visitDayHistory
+        )
         let isStreakMode = effectiveMemoryViewMode == "streak"
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -618,6 +669,7 @@ struct SavvyMoseyHomeView: View {
                 LiveMoseyPaperDollStreakView(
                     memories: allMemories,
                     visitDates: visitDates,
+                    visitDayHistory: visitDayHistory,
                     onTapCheckInToday: {
                         SaveHaptics.tap()
                         showCheckInSheetBinding.wrappedValue = true
@@ -3278,16 +3330,33 @@ enum LiveMoseyStreakCalculator {
     static func compute(
         places: [Place],
         visitDates: [UUID: Date],
+        visitDayHistory: [String: [UUID]] = [:],
         today: Date = Date(),
         windowDays: Int = 14,
         calendar: Calendar = .current
     ) -> StreakSummary {
         let todayStart = calendar.startOfDay(for: today)
+        let placesByID = Dictionary(uniqueKeysWithValues: places.map { ($0.id, $0) })
         var byKey: [String: [Place]] = [:]
+        var seenPerDay: [String: Set<UUID>] = [:]
+
+        // 1. Seed from durable day-keyed check-in history (preserves same-place consecutive-day check-ins!)
+        for (dayKey, ids) in visitDayHistory {
+            for id in ids {
+                guard let place = placesByID[id], place.status == .visited else { continue }
+                if seenPerDay[dayKey, default: []].insert(id).inserted {
+                    byKey[dayKey, default: []].append(place)
+                }
+            }
+        }
+
+        // 2. Merge latest per-place visit dates / createdAt timestamps for full backward compatibility
         for place in places where place.status == .visited {
             let effectiveDate = visitDates[place.id] ?? place.createdAt
             let k = dayKey(for: effectiveDate, calendar: calendar)
-            byKey[k, default: []].append(place)
+            if seenPerDay[k, default: []].insert(place.id).inserted {
+                byKey[k, default: []].append(place)
+            }
         }
 
         // Current consecutive walk streak (counting backwards from today, or yesterday if today not yet checked in)
@@ -3357,6 +3426,7 @@ enum LiveMoseyStreakCalculator {
 struct LiveMoseyPaperDollStreakView: View {
     let memories: [Place]
     let visitDates: [UUID: Date]
+    var visitDayHistory: [String: [UUID]] = [:]
     var today: Date = Date()
     let onTapCheckInToday: () -> Void
     let onOpenCalendar: () -> Void
@@ -3378,7 +3448,12 @@ struct LiveMoseyPaperDollStreakView: View {
     }
 
     var body: some View {
-        let summary = LiveMoseyStreakCalculator.compute(places: memories, visitDates: visitDates, today: today)
+        let summary = LiveMoseyStreakCalculator.compute(
+            places: memories,
+            visitDates: visitDates,
+            visitDayHistory: visitDayHistory,
+            today: today
+        )
         let missedDayID = summary.days.last(where: { !$0.isVisited && !$0.isToday })?.id
         let isDark = colorScheme == .dark
 
@@ -3463,7 +3538,7 @@ struct LiveMoseyPaperDollStreakView: View {
                 Button(action: onTapCheckInToday) {
                     Text(copy("Walked today", "今天打卡"))
                         .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(isDark ? Color(hex: "111111") : Color.white)
+                        .foregroundStyle(EditsPalette.canvas)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(EditsPalette.ink, in: Capsule())
                 }
@@ -3573,7 +3648,7 @@ struct LiveMoseyPaperDollStreakView: View {
                             if day.isToday && !day.isVisited {
                                 Text(copy("Today", "今天"))
                                     .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(isDark ? Color(hex: "111111") : Color.white)
+                                    .foregroundStyle(EditsPalette.canvas)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 2.5)
                                     .background(EditsPalette.ink, in: Capsule())
