@@ -3705,11 +3705,13 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertEqual(LiveTopRightSettingsEar.iconInsetFromCorner, 25.5, accuracy: 0.01)
         XCTAssertGreaterThan(phoneWidth - LiveTopRightSettingsEar.collapsedWidth - islandRightX, 75)
 
-        // 2. Stepped expanded ear neck stays 52pt wide (>81pt clear of Dynamic Island!) and steps outward ONLY below y=48pt
-        XCTAssertEqual(LiveTopRightSettingsEar.expandedNeckWidth, 52)
-        XCTAssertEqual(LiveTopRightSettingsEar.expandedMenuWidth, 184)
-        XCTAssertGreaterThan(phoneWidth - LiveTopRightSettingsEar.expandedNeckWidth - islandRightX, 75)
-        XCTAssertGreaterThanOrEqual(LiveTopRightSettingsEar.expandedNeckHeight(for: 54), 52)
+        // 2. True Ampersand expanded panel (`272pt` wide) seamlessly swallows Dynamic Island invisibly into `#000000`
+        //    while leaving >=116pt on the top-left for the centered status clock!
+        XCTAssertEqual(LiveTopRightSettingsEar.expandedMenuWidth, 272)
+        XCTAssertEqual(LiveTopRightSettingsEar.resolvedExpandedWidth(for: phoneWidth), 272)
+        let expandedLeftX = phoneWidth - LiveTopRightSettingsEar.resolvedExpandedWidth(for: phoneWidth)
+        XCTAssertLessThan(expandedLeftX, (phoneWidth - 126) / 2, "Expanded black panel must swallow Dynamic Island completely")
+        XCTAssertGreaterThanOrEqual(expandedLeftX, LiveTopRightSettingsEar.expandedLeftClockAllowance)
         XCTAssertGreaterThan(LiveTopRightSettingsEar.expandedNeckHeight(for: 59), islandBottomY)
 
         // 3. Shape path compiles & builds valid non-empty bounds
@@ -4243,9 +4245,9 @@ final class HistoricalBugPropertyTests: XCTestCase {
         try png43.write(to: outDir.appendingPathComponent("43-build230-mini-ear-and-arch-calendar.png"))
     }
 
-    // MARK: - Build 231: True 45° Diagonal Ampersand Bezel Ear (55pt Hardware Safe) + 3D Arch-Card Turntable
+    // MARK: - Build 231/232: True 45° Diagonal Ampersand Bezel Ear (55pt Hardware Safe) + 120Hz Animatable Liquid Morph
 
-    func testBuild231DiagonalBezelEarHardwareClearanceAndArchReelGeometry() throws {
+    func testBuild231DiagonalBezelEarHardwareClearanceAndBuild232AnimatableMorph() throws {
         // 1. iPhone 14 Pro OLED corner radius R = 55pt -> 45° glass cut is at R * (1 - cos 45°) = 16.11pt
         let oledDiagonalCut: CGFloat = 55.0 * (1.0 - cos(.pi / 4.0))
         let iconHalfSize: CGFloat = 7.0
@@ -4260,32 +4262,208 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let earPath = TopRightCornerCutoutShape().path(in: CGRect(x: 0, y: 0, width: 52, height: 52))
         XCTAssertFalse(earPath.isEmpty)
 
-        // 2. 3D Circular Arch-Card Turntable geometry invariants
-        let front = LiveMoseyArchReelGeometry.transform(forRelativeAngle: 0)
-        let back = LiveMoseyArchReelGeometry.transform(forRelativeAngle: .pi)
-        let rightSide = LiveMoseyArchReelGeometry.transform(forRelativeAngle: .pi / 2)
+        // 2. Build 232: 120Hz `Animatable` TopRightMorphingEarShape invariants across t = 0.0, 0.25, 0.5, 0.75, 1.0
+        var morph = TopRightMorphingEarShape(
+            progress: 0.0,
+            collapsedWidth: LiveTopRightSettingsEar.collapsedWidth,
+            collapsedHeight: LiveTopRightSettingsEar.collapsedHeight,
+            topFillet: 26,
+            bottomLeftRadius: 40,
+            bottomFillet: 26
+        )
+        XCTAssertEqual(morph.animatableData, 0.0, accuracy: 0.0001)
+        morph.animatableData = 0.5
+        XCTAssertEqual(morph.progress, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(morph.animatableData, 0.5, accuracy: 0.0001)
+        morph.animatableData = 1.0
+        XCTAssertEqual(morph.progress, 1.0, accuracy: 0.0001)
 
-        XCTAssertTrue(front.isFrontFocused)
-        XCTAssertEqual(front.scale, 1.18, accuracy: 0.01)
-        XCTAssertEqual(front.liftY, -24.0, accuracy: 0.1)
-        XCTAssertEqual(front.yRotationDegrees, 0.0, accuracy: 0.1)
-        XCTAssertGreaterThan(front.zIndex, rightSide.zIndex)
-        XCTAssertGreaterThan(rightSide.zIndex, back.zIndex)
-        XCTAssertFalse(back.isFrontFocused)
-        XCTAssertEqual(back.scale, 0.56, accuracy: 0.02)
-        XCTAssertNotEqual(rightSide.yRotationDegrees, 0)
+        // Full expanded Ampersand panel placed flush top-right on a 393pt iPhone 14 Pro:
+        // Screen x = [121, 393] (width 272), y = [0, 314], swallowing Dynamic Island [133.5..259.5, 11..48] invisibly into #000000!
+        let earRect = CGRect(x: 0, y: 0, width: LiveTopRightSettingsEar.expandedMenuWidth, height: 314)
+        let opticalCenter = CGPoint(
+            x: earRect.maxX - LiveTopRightSettingsEar.iconInsetFromCorner,
+            y: LiveTopRightSettingsEar.iconInsetFromCorner
+        )
+        let samples: [CGFloat] = [0.0, 0.25, 0.5, 0.75, 1.0]
+        var previousAreaProxy: CGFloat = 0
 
-        // Builds balanced 12-to-16 day ring including today
+        for t in samples {
+            morph.animatableData = t
+            let path = morph.path(in: earRect)
+            XCTAssertFalse(path.isEmpty, "TopRightMorphingEarShape must be non-empty at progress=\(t)")
+            XCTAssertTrue(path.contains(opticalCenter), "Optical icon center must remain inside liquid bezel at progress=\(t)")
+
+            let boundsArea = path.boundingRect.width * path.boundingRect.height
+            XCTAssertGreaterThanOrEqual(boundsArea, previousAreaProxy, "Liquid morph bounding area should grow monotonically at progress=\(t)")
+            previousAreaProxy = boundsArea
+        }
+
+        // At t = 0.0, collapsed drop clears Dynamic Island AND keeps menu interior outside;
+        // at t = 1.0, expanded drawer swallows Dynamic Island completely AND contains menu interior!
+        let islandCenterLocal = CGPoint(x: 196.5 - (393.0 - LiveTopRightSettingsEar.expandedMenuWidth), y: 29.5)
+        morph.animatableData = 0.0
+        XCTAssertFalse(morph.path(in: earRect).contains(islandCenterLocal))
+        XCTAssertFalse(morph.path(in: earRect).contains(CGPoint(x: 120, y: 180)))
+        morph.animatableData = 1.0
+        XCTAssertTrue(morph.path(in: earRect).contains(islandCenterLocal))
+        XCTAssertTrue(morph.path(in: earRect).contains(CGPoint(x: 120, y: 180)))
+
+        // Two-curve asymmetric springs & Reduce Motion fallback build cleanly
+        _ = LiveTopRightSettingsEar.openSpring
+        _ = LiveTopRightSettingsEar.closeSpring
+        _ = LiveTopRightSettingsEar.transitionAnimation(expanding: true, reduceMotion: false)
+        _ = LiveTopRightSettingsEar.transitionAnimation(expanding: false, reduceMotion: false)
+        _ = LiveTopRightSettingsEar.transitionAnimation(expanding: true, reduceMotion: true)
+    }
+
+    private func makeBuild232HardwareBezelPhone<Content: View>(
+        clockDate: Date,
+        earExpanded: Bool,
+        morphProgressOverride: CGFloat? = nil,
+        pendingCount: Int,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                content()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                LiveExpandableBottomDock(
+                    mode: .constant(.collapsed),
+                    collapsedTabIcon: "bookmark.fill",
+                    primaryIcon: "magnifyingglass",
+                    primaryBadgeSymbol: "sparkle",
+                    primaryLabel: "搜尋與 Savvy AI",
+                    primaryExpandedTitle: "搜尋與 Savvy AI",
+                    primaryID: "live.ai.open",
+                    primaryExpandedID: "live.searchAI.bar",
+                    secondaryIcon: "slider.horizontal.3",
+                    secondaryLabel: "收藏工具",
+                    secondaryExpandedTitle: "收藏工具",
+                    secondaryHasIndicator: false,
+                    secondaryID: "live.library.add",
+                    secondaryExpandedID: "live.dock.expanded",
+                    dockID: "live.dock"
+                ) {
+                    self.makeV2ThreeTabBar(selectedIndex: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 18)
+                .background(Color.white)
+            }
+
+            // Accurate iPhone 14 Pro Dynamic Island (width: 126pt, y: 11..48pt) + Clock + True Ampersand Liquid Ear
+            ZStack(alignment: .top) {
+                HStack(alignment: .top, spacing: 0) {
+                    LiveAmpersandStatusClock(
+                        isShiftedLeft: earExpanded,
+                        topSafeAreaInset: 59,
+                        fixedDate: clockDate
+                    )
+                    Spacer(minLength: 0)
+                }
+                Capsule()
+                    .fill(Color.black)
+                    .frame(width: 126, height: 37)
+                    .padding(.top, 11)
+                HStack(alignment: .top, spacing: 0) {
+                    Spacer(minLength: 0)
+                    LiveTopRightSettingsEar(
+                        isExpanded: .constant(earExpanded),
+                        pendingReviewCount: pendingCount,
+                        topSafeAreaInset: 59,
+                        expandedWidth: LiveTopRightSettingsEar.resolvedExpandedWidth(for: 393),
+                        debugMorphProgressOverride: morphProgressOverride,
+                        onOpenAccount: {},
+                        onOpenPaywall: {},
+                        onOpenReviewInbox: {}
+                    )
+                }
+            }
+        }
+        .frame(width: 393, height: 852)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 55, style: .continuous))
+        .padding(8)
+        .background(Color.black, in: RoundedRectangle(cornerRadius: 63, style: .continuous))
+    }
+
+    func testCaptureBuild232TrueAmpersandSwallowIslandVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD232_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
-        let today = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 15)))
-        let p = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-920000000001")!,
-                          name: "Simple Kaffa", address: "台北市中正區忠孝東路二段27號",
-                          latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited, createdAt: today)
-        let ring = LiveMoseyArchReelGeometry.buildReelDays(from: [p], visitDates: [:], today: today, calendar: cal)
-        XCTAssertGreaterThanOrEqual(ring.count, 12)
-        XCTAssertLessThanOrEqual(ring.count, 16)
-        XCTAssertTrue(ring.contains(where: \.isToday))
+        let todayDec5 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 15, minute: 5)))
+        let dec2 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 15)))
+        let dec3 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 18)))
+        let dec1 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 13)))
+        let nov29 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 14)))
+
+        let fixturePlaces: [Place] = [
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000001")!,
+                      name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                      latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited, createdAt: dec2),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000004")!,
+                      name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                      latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited, createdAt: dec2),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000003")!,
+                      name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                      latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .visited, createdAt: dec3),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000002")!,
+                      name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                      latitude: 25.0419, longitude: 121.5553, category: .food, status: .visited, createdAt: dec1),
+            makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000005")!,
+                      name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                      latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited, createdAt: nov29)
+        ]
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        // Screenshot 46: 3 real 55pt-bezel-masked frames:
+        // (1) Collapsed (clean white gear, ZERO dot) | (2) Mid-morph (t = 0.5) | (3) Expanded (swallows Dynamic Island, bare ✕, clean icon-free rows, ZERO backdrop blur!)
+        let composite46 = HStack(alignment: .top, spacing: 20) {
+            makeBuild232HardwareBezelPhone(clockDate: todayDec5, earExpanded: false, morphProgressOverride: 0.0, pendingCount: 3) {
+                LivePlanningLibraryView(
+                    places: fixturePlaces, isLoading: false, onOpen: { _ in }, onCapture: {},
+                    sharedQuery: .constant(""), isActive: true, isSearchBarVisible: false,
+                    category: nil, city: .all, status: nil,
+                    onSelectCategory: { _ in }, onSelectStatus: { _ in }
+                )
+                .padding(.top, 58)
+            }
+
+            makeBuild232HardwareBezelPhone(clockDate: todayDec5, earExpanded: false, morphProgressOverride: 0.5, pendingCount: 3) {
+                LivePlanningLibraryView(
+                    places: fixturePlaces, isLoading: false, onOpen: { _ in }, onCapture: {},
+                    sharedQuery: .constant(""), isActive: true, isSearchBarVisible: false,
+                    category: nil, city: .all, status: nil,
+                    onSelectCategory: { _ in }, onSelectStatus: { _ in }
+                )
+                .padding(.top, 58)
+            }
+
+            makeBuild232HardwareBezelPhone(clockDate: todayDec5, earExpanded: true, morphProgressOverride: 1.0, pendingCount: 3) {
+                LivePlanningLibraryView(
+                    places: fixturePlaces, isLoading: false, onOpen: { _ in }, onCapture: {},
+                    sharedQuery: .constant(""), isActive: true, isSearchBarVisible: false,
+                    category: nil, city: .all, status: nil,
+                    onSelectCategory: { _ in }, onSelectStatus: { _ in }
+                )
+                .padding(.top, 58)
+            }
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img46 = renderHostedSnapshot(composite46, size: CGSize(width: 1307, height: 908))
+        let png46 = try XCTUnwrap(img46.pngData())
+        try png46.write(to: outDir.appendingPathComponent("46-build232-true-ampersand-swallow-island.png"))
     }
 
     private func makeBuild231HardwareBezelPhone<Content: View>(
@@ -4500,39 +4678,19 @@ final class HistoricalBugPropertyTests: XCTestCase {
 
             makeBuild231HardwareBezelPhone(clockDate: todayDec5, earExpanded: false, pendingCount: 0, selectedTabIndex: 2) {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("你的散步")
-                                .font(.system(size: 26, weight: .bold))
-                                .foregroundStyle(EditsPalette.ink)
-                            Text("5 個足跡")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(EditsPalette.muted)
-                        }
-                        Spacer()
-                        HStack(spacing: 2) {
-                            Text("轉盤")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(Color.white)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 30)
-                                .background(EditsPalette.ink, in: Capsule())
-                            Text("月曆")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(EditsPalette.ink)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 30)
-                        }
-                        .padding(3)
-                        .background(EditsPalette.card, in: Capsule())
-                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("你的散步")
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        Text("5 個足跡")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(EditsPalette.muted)
                     }
 
-                    LiveMoseyArchReelView(
+                    LiveMoseyArchCalendarView(
                         memories: fixturePlaces,
                         visitDates: [:],
                         today: todayDec5,
-                        onOpenPlace: { _ in },
                         onTapTodayBlank: {},
                         onSelectVisitedDay: { _ in }
                     )
