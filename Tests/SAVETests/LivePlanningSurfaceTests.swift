@@ -1833,6 +1833,270 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
     }
 
+    func testTripsGeminiAIDayPlannerPromptScopingCachingMatchingAndErrorFallback() async throws {
+        // 1. Prompt builder across 1/2/3 days in zh-Hant & EN (bounded <= 600 chars, no invented venues).
+        for days in [1, 2, 3] {
+            let zhPrompt = LiveCityDayPlannerAI.buildPrompt(city: .taipei, dayCount: days, language: .traditionalChinese)
+            XCTAssertTrue(zhPrompt.contains("台北"))
+            XCTAssertTrue(zhPrompt.contains("\(days) 天"))
+            XCTAssertTrue(zhPrompt.contains("不要虛構"))
+            XCTAssertLessThanOrEqual(zhPrompt.count, LiveGroundedAssistantClient.maxQueryLength)
+
+            let enPrompt = LiveCityDayPlannerAI.buildPrompt(city: .taipei, dayCount: days, language: .english)
+            XCTAssertTrue(enPrompt.contains("Taipei"))
+            XCTAssertTrue(enPrompt.contains(days == 1 ? "1-day" : "\(days)-day"))
+            XCTAssertTrue(enPrompt.contains("never invent"))
+            XCTAssertLessThanOrEqual(enPrompt.count, LiveGroundedAssistantClient.maxQueryLength)
+        }
+
+        // 2. City scoping, wantToGo prioritization, 40-place cap, and zero private URL leakage in notes.
+        let leakyWantToGo = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8222-000000000001")!,
+            name: "興波咖啡 Simple Kaffa",
+            address: "台北市中正區忠孝東路二段27號",
+            latitude: 25.0442,
+            longitude: 121.5295,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .wantToGo,
+            rating: nil,
+            note: """
+            必點阿里山手沖，參考 https://private.secret.example/token=xyz
+            Source URL: https://www.instagram.com/p/PrivatePost123/
+            Venue name: 興波咖啡 Simple Kaffa
+            Highlight: 皺皺蜂蜜蛋糕
+            """,
+            sourceUrl: "https://www.instagram.com/p/PrivatePost123/",
+            sourcePlatform: .instagram,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: nil,
+            googlePriceLevel: nil,
+            openingHours: nil,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_010)
+        )
+        let shanghaiPlace = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8222-000000000999")!,
+            name: "靜安咖啡",
+            address: "上海市靜安區南京西路100號",
+            latitude: 31.2243,
+            longitude: 121.4465,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .wantToGo,
+            rating: nil,
+            note: "上海限定",
+            sourceUrl: nil,
+            sourcePlatform: .other,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: nil,
+            googlePriceLevel: nil,
+            openingHours: nil,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_999)
+        )
+        let extraTaipeiPlaces: [Place] = (2...46).map { index in
+            Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8222-000000000%03d", index))!,
+                name: "台北測試店 \(index)",
+                address: "台北市大安區仁愛路四段\(index)號",
+                latitude: 25.037 + Double(index) * 0.0005,
+                longitude: 121.548,
+                googlePlaceId: nil,
+                category: index.isMultiple(of: 2) ? .food : .cafe,
+                status: index <= 20 ? .visited : .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .other,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(index))
+            )
+        }
+        let allPlaces = [shanghaiPlace, leakyWantToGo] + extraTaipeiPlaces
+
+        let request = try XCTUnwrap(
+            LiveCityDayPlannerAI.buildRequest(
+                city: .taipei,
+                places: allPlaces,
+                dayCount: 2,
+                language: .traditionalChinese
+            )
+        )
+        XCTAssertEqual(request.locale, "zh-Hant")
+        XCTAssertEqual(request.city, "Taipei")
+        XCTAssertEqual(request.supportsGroundingSources, true)
+        XCTAssertEqual(request.places.count, LiveCityDayPlannerAI.maxPlaces)
+        XCTAssertFalse(request.places.contains(where: { $0.id == shanghaiPlace.id.uuidString }))
+        // All 27 Taipei wantToGo places must appear before any visited Taipei place.
+        let firstVisitedIndex = request.places.firstIndex(where: { $0.status == "visited" }) ?? request.places.count
+        let lastWantToGoIndex = request.places.lastIndex(where: { $0.status == "want_to_go" }) ?? -1
+        XCTAssertLessThan(lastWantToGoIndex, firstVisitedIndex)
+
+        let sanitizedEntry = try XCTUnwrap(request.places.first(where: { $0.id == leakyWantToGo.id.uuidString }))
+        let sanitizedNote = try XCTUnwrap(sanitizedEntry.note)
+        XCTAssertTrue(sanitizedNote.contains("必點阿里山手沖"))
+        XCTAssertFalse(sanitizedNote.contains("https://"))
+        XCTAssertFalse(sanitizedNote.contains("Source URL"))
+        XCTAssertFalse(sanitizedNote.contains("PrivatePost123"))
+
+        // 3. Matched-place resolution (case-insensitive, deduped, drops hallucinated IDs) + grounding sanitizer + caching.
+        let secondPlace = extraTaipeiPlaces.last!
+        let callCounter = LockedCounter()
+        var cache = LiveCityDayPlannerAI.Cache()
+
+        func fetchOrCached(days: Int) async throws -> LiveCityDayPlannerAI.PlanResult {
+            if let hit = cache.result(for: days) { return hit }
+            let generated = try await LiveCityDayPlannerAI.generate(
+                city: .taipei,
+                places: [leakyWantToGo, secondPlace, shanghaiPlace],
+                dayCount: days,
+                language: .traditionalChinese
+            ) { req in
+                callCounter.increment()
+                XCTAssertEqual(req.city, "Taipei")
+                return SaveAssistantQueryResponse(
+                    answer: "Day 1｜上午先去興波咖啡喝阿里山手沖，中午順路去\(secondPlace.name)。",
+                    matchedPlaceIds: [
+                        leakyWantToGo.id.uuidString.lowercased(),
+                        "99999999-9999-4999-8999-999999999999", // hallucinated UUID -> dropped
+                        shanghaiPlace.id.uuidString,            // out-of-city -> dropped
+                        secondPlace.id.uuidString,
+                        leakyWantToGo.id.uuidString             // duplicate -> deduped
+                    ],
+                    detectedUrl: nil,
+                    taxiCard: nil,
+                    mode: "gemini",
+                    model: "gemini-2.5-flash",
+                    groundingPlaces: [
+                        LiveAssistantGroundingPlace(title: "Simple Kaffa", uri: "https://maps.google.com/?cid=123", placeId: "g-1"),
+                        LiveAssistantGroundingPlace(title: "Localhost Leak", uri: "https://localhost/evil", placeId: "g-bad")
+                    ]
+                )
+            }
+            cache.store(generated)
+            return generated
+        }
+
+        let twoDayFirst = try await fetchOrCached(days: 2)
+        XCTAssertEqual(twoDayFirst.dayCount, 2)
+        XCTAssertEqual(twoDayFirst.source, .gemini)
+        XCTAssertEqual(twoDayFirst.matchedPlaces.map(\.id), [leakyWantToGo.id, secondPlace.id])
+        XCTAssertEqual(twoDayFirst.groundingPlaces.map(\.title), ["Simple Kaffa"])
+        XCTAssertEqual(callCounter.value, 1)
+
+        // Switch 2天 -> 1天 -> 2天: 1天 hits Gemini once; returning to 2天 hits cache without a 3rd call.
+        _ = try await fetchOrCached(days: 1)
+        XCTAssertEqual(callCounter.value, 2)
+        let twoDayCached = try await fetchOrCached(days: 2)
+        XCTAssertEqual(twoDayCached, twoDayFirst)
+        XCTAssertEqual(callCounter.value, 2)
+
+        // 4. Offline / network error propagation while offline geographic route stays usable.
+        struct OfflineError: Error {}
+        do {
+            _ = try await LiveCityDayPlannerAI.generate(
+                city: .taipei,
+                places: [leakyWantToGo, secondPlace],
+                dayCount: 2,
+                language: .traditionalChinese
+            ) { _ in
+                throw OfflineError()
+            }
+            XCTFail("Expected offline error to propagate so UI shows retry banner")
+        } catch is OfflineError {
+            // Expected; verify offline baseline schedule still works cleanly.
+            let offlinePlan = LiveCityDayPlanner.build(for: .taipei, places: [leakyWantToGo, secondPlace], dayCount: 2)
+            XCTAssertEqual(offlinePlan.totalStops, 2)
+        }
+    }
+
+    func testBuild222TripsGeminiAIPlannerComponentProof() async throws {
+        let now = Date(timeIntervalSince1970: 1_733_300_000)
+        let spots: [(String, String, String, Double, Double, PlaceCategory, PlaceStatus, String)] = [
+            ("00000000-0000-4000-8222-000000000101", "阜杭豆漿", "台北市中正區忠孝東路一段108號", 25.0441, 121.5248, .food, .wantToGo, "早起排厚燒餅夾蛋"),
+            ("00000000-0000-4000-8222-000000000102", "興波咖啡 Simple Kaffa", "台北市中正區忠孝東路二段27號", 25.0442, 121.5295, .cafe, .wantToGo, "必點阿里山手沖與皺皺蜂蜜蛋糕"),
+            ("00000000-0000-4000-8222-000000000103", "永康牛肉麵", "台北市大安區金山南路二段31巷17號", 25.0327, 121.5284, .food, .wantToGo, "紅燒半筋半肉麵＋粉蒸排骨"),
+            ("00000000-0000-4000-8222-000000000104", "鼎泰豐 信義店", "台北市大安區信義路二段194號", 25.0334, 121.5300, .food, .visited, "絲瓜蝦仁小籠包"),
+            ("00000000-0000-4000-8222-000000000105", "富邦美術館", "台北市信義區松高路79號", 25.0389, 121.5681, .attraction, .wantToGo, "午後逛建築光影展"),
+            ("00000000-0000-4000-8222-000000000106", "饒河街福州世祖胡椒餅", "台北市松山區饒河街249號", 25.0507, 121.5772, .food, .wantToGo, "夜市剛出爐最燙最酥")
+        ]
+        let taipeiPlaces: [Place] = spots.enumerated().map { idx, s in
+            Place(
+                id: UUID(uuidString: s.0)!,
+                name: s.1,
+                address: s.2,
+                latitude: s.3,
+                longitude: s.4,
+                googlePlaceId: nil,
+                category: s.5,
+                status: s.6,
+                rating: nil,
+                note: s.7,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: nil,
+                googlePriceLevel: nil,
+                openingHours: nil,
+                createdAt: now.addingTimeInterval(Double(idx) * 60)
+            )
+        }
+
+        let aiResult = LiveCityDayPlannerAI.PlanResult(
+            dayCount: 2,
+            answer: """
+            Day 1｜中正・永康咖啡美食線
+            • 上午：阜杭豆漿（建議 8:30 前到，厚燒餅夾蛋配冰豆漿）
+            • 咖啡：興波咖啡 Simple Kaffa（步行 6 分鐘順路喝阿里山手沖）
+            • 午餐：永康牛肉麵（轉進永康街，必點紅燒半筋半肉與粉蒸排骨）
+
+            Day 2｜信義展演・松山夜市線
+            • 下午：富邦美術館（先逛信義區自然光展廳，步調最剛好）
+            • 晚餐：鼎泰豐 信義店（提前取號，絲瓜蝦仁小籠包最清爽）
+            • 宵夜：饒河街福州世祖胡椒餅（搭捷運至松山站，出爐趁熱吃）
+            """,
+            matchedPlaces: [taipeiPlaces[0], taipeiPlaces[1], taipeiPlaces[2], taipeiPlaces[4], taipeiPlaces[5]],
+            groundingPlaces: [
+                LiveAssistantGroundingPlace(
+                    title: "興波咖啡 Simple Kaffa",
+                    uri: "https://maps.google.com/?q=Simple+Kaffa+Taipei",
+                    placeId: "gm-simple-kaffa"
+                )
+            ],
+            source: .gemini
+        )
+        let preloadedCache = LiveCityDayPlannerAI.Cache(resultsByDayCount: [2: aiResult])
+
+        try await recordComponent("trips-gemini-ai-planner", fullBleed: true) {
+            LiveCityDayPlannerSheet(
+                city: .taipei,
+                places: taipeiPlaces,
+                onOpenPlace: { _ in XCTFail("Render must not open place") },
+                onClose: { XCTFail("Render must not close") },
+                initialSelectedDays: 2,
+                initialAICache: preloadedCache
+            )
+        }
+    }
+
     private func recordComponent<Content: View>(
         _ name: String, dynamicTypeSize: DynamicTypeSize = .large,
         fullBleed: Bool = false,
@@ -1895,7 +2159,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             // Yield to UIKit/SwiftUI so TextField and the lazy collection actually mount.
             let settleDelay: UInt64 = ["map-heat-zones", "map-heat-zones-clean", "map-pins-photos-without-tap"].contains(name)
                 ? 2_200_000_000
-                : (["place-detail", "place-detail-social-taxi-note", "place-detail-clean-private-note", "friends-map", "saved-grid-and-tab-order", "onboarding-cutout-v2", "signin-cutout", "paywall-edits-v2"].contains(name) ? 800_000_000 : 150_000_000)
+                : (["place-detail", "place-detail-social-taxi-note", "place-detail-clean-private-note", "friends-map", "saved-grid-and-tab-order", "onboarding-cutout-v2", "signin-cutout", "paywall-edits-v2", "trips-gemini-ai-planner"].contains(name) ? 800_000_000 : 150_000_000)
             try await Task.sleep(nanoseconds: settleDelay)
             try await beforeCapture?()
             host.view.setNeedsLayout()
@@ -2017,6 +2281,23 @@ private struct PublicGuideComponentBackend: LiveOutingBackend {
     private func unexpected() -> Error {
         XCTFail("Read-only chooser rendering must not access feeds, members or mutations")
         return CocoaError(.userCancelled)
+    }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
     }
 }
 #endif
