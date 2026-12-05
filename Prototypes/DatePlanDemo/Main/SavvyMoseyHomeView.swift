@@ -157,6 +157,21 @@ struct LiveCityBadge: Identifiable, Equatable {
     }
 }
 
+/// Unified bottom-navbar Expandable Liquid Glass mode shared across Memory (`紀錄`), Saved (`收藏`), and Trips (`旅程`).
+enum LiveDockExpandMode: String, Equatable, CaseIterable, Sendable {
+    case collapsed
+    case primary
+    case secondary
+
+    mutating func toggle(_ target: LiveDockExpandMode) {
+        self = (self == target) ? .collapsed : target
+    }
+
+    mutating func dismiss() {
+        self = .collapsed
+    }
+}
+
 /// Expandable Liquid Glass control state machine (`rit3zh/expandable-bottom-tabs` pattern).
 enum LiveMoseyGlassBarMode: String, Equatable, CaseIterable {
     case collapsed
@@ -169,6 +184,22 @@ enum LiveMoseyGlassBarMode: String, Equatable, CaseIterable {
 
     mutating func dismiss() {
         self = .collapsed
+    }
+
+    var dockMode: LiveDockExpandMode {
+        switch self {
+        case .collapsed: .collapsed
+        case .cityPassport: .primary
+        case .quickCheckIn: .secondary
+        }
+    }
+
+    init(dockMode: LiveDockExpandMode) {
+        switch dockMode {
+        case .collapsed: self = .collapsed
+        case .primary: self = .cityPassport
+        case .secondary: self = .quickCheckIn
+        }
     }
 }
 
@@ -1747,14 +1778,27 @@ struct MoseyLiquidGlassSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// TRUE bottom-navbar Expandable Liquid Glass control (`rit3zh/expandable-bottom-tabs` pattern)
-/// rendered on the actual bottom `dock` row (`height: 52pt`) for Tab 1 (`紀錄`).
+/// Unified bottom-navbar Expandable Liquid Glass control (`rit3zh/expandable-bottom-tabs` pattern)
+/// rendered on the actual bottom `dock` row (`height: 52pt`) across Tab 1 (`紀錄`), Tab 2 (`收藏`), and Tab 4 (`旅程`).
 @MainActor
-struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
-    @Binding var glassMode: LiveMoseyGlassBarMode
-    let unlockedCityCount: Int
-    let activeBadge: LiveCityBadge?
-    let onClearQuickError: () -> Void
+struct LiveExpandableBottomDock<CollapsedTabs: View>: View {
+    @Binding var mode: LiveDockExpandMode
+    let collapsedTabIcon: String
+    let primaryIcon: String
+    let primaryLabel: String
+    let primaryExpandedTitle: String
+    var primaryExpandedSubtitle: String? = nil
+    var primaryHasIndicator: Bool = false
+    let primaryID: String
+    let primaryExpandedID: String
+    let secondaryIcon: String
+    let secondaryLabel: String
+    let secondaryExpandedTitle: String
+    var secondaryHasIndicator: Bool = false
+    let secondaryID: String
+    let secondaryExpandedID: String
+    var dockID: String = "live.dock.expandable"
+    var onBeforeToggle: () -> Void = {}
     @ViewBuilder let collapsedTabs: () -> CollapsedTabs
 
     @Environment(\.appLanguageSettings) private var language
@@ -1770,25 +1814,25 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if glassMode == .collapsed {
+            if mode == .collapsed {
                 collapsedTabs()
                     .transition(.opacity)
 
-                // Right twin-accessory Liquid Glass capsule: [ 🏅 | ✎ ]
+                // Right twin-accessory Liquid Glass capsule: [ primary | secondary ]
                 HStack(spacing: 0) {
                     Button {
                         SaveHaptics.tap()
-                        onClearQuickError()
+                        onBeforeToggle()
                         withAnimation(glassAnimation) {
-                            glassMode.toggle(.cityPassport)
+                            mode.toggle(.primary)
                         }
                     } label: {
                         ZStack(alignment: .topTrailing) {
-                            Image(systemName: "medal.fill")
+                            Image(systemName: primaryIcon)
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(EditsPalette.ink)
                                 .frame(width: 44, height: 52)
-                            if activeBadge != nil {
+                            if primaryHasIndicator {
                                 Circle()
                                     .fill(EditsPalette.ink)
                                     .frame(width: 6, height: 6)
@@ -1799,8 +1843,8 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback()
-                    .accessibilityLabel(copy("City Passport", "城市護照"))
-                    .accessibilityIdentifier("live.mosey.dock.passport")
+                    .accessibilityLabel(primaryLabel)
+                    .accessibilityIdentifier(primaryID)
 
                     Rectangle()
                         .fill(EditsPalette.hairline)
@@ -1808,37 +1852,45 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
 
                     Button {
                         SaveHaptics.tap()
-                        onClearQuickError()
+                        onBeforeToggle()
                         withAnimation(glassAnimation) {
-                            glassMode.toggle(.quickCheckIn)
+                            mode.toggle(.secondary)
                         }
                     } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(EditsPalette.ink)
-                            .frame(width: 44, height: 52)
-                            .contentShape(Rectangle())
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: secondaryIcon)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 44, height: 52)
+                            if secondaryHasIndicator {
+                                Circle()
+                                    .fill(EditsPalette.ink)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: -9, y: 12)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback()
-                    .accessibilityLabel(copy("Quick check in today", "快速今天打卡"))
-                    .accessibilityIdentifier("live.mosey.dock.quickCheckIn")
+                    .accessibilityLabel(secondaryLabel)
+                    .accessibilityIdentifier(secondaryID)
                 }
                 .padding(.horizontal, 4)
                 .frame(height: 52)
                 .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
                 .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("live.mosey.dock.accessory")
+                .accessibilityIdentifier("\(dockID).accessory")
                 .transition(.opacity)
             } else {
                 // Left morphed 52×52 Liquid Glass circle (collapses back to full 4-tab bar)
                 Button {
                     SaveHaptics.tap()
                     withAnimation(glassAnimation) {
-                        glassMode.dismiss()
+                        mode.dismiss()
                     }
                 } label: {
-                    Image(systemName: "book.closed.fill")
+                    Image(systemName: collapsedTabIcon)
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(EditsPalette.ink)
                         .frame(width: 52, height: 52)
@@ -1848,27 +1900,28 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Show navigation tabs", "返回主導覽列"))
-                .accessibilityIdentifier("live.mosey.dock.collapse")
+                .accessibilityIdentifier("\(dockID).collapse")
 
-                if glassMode == .cityPassport {
-                    // Middle expanded pill: 🏅 城市護照 · N 個城市
+                if mode == .primary {
                     Button {
                         SaveHaptics.tap()
                         withAnimation(glassAnimation) {
-                            glassMode.dismiss()
+                            mode.dismiss()
                         }
                     } label: {
                         HStack(spacing: 7) {
-                            Image(systemName: "medal.fill")
+                            Image(systemName: primaryIcon)
                                 .font(.system(size: 16, weight: .semibold))
-                            Text(copy("City Passport", "城市護照"))
+                            Text(primaryExpandedTitle)
                                 .font(.subheadline.weight(.bold))
                                 .lineLimit(1)
-                            Text("· \(unlockedCityCount) " + copy(unlockedCityCount == 1 ? "city" : "cities", "個城市"))
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(Color.white.opacity(0.82))
-                                .lineLimit(1)
+                            if let subtitle = primaryExpandedSubtitle, !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.white.opacity(0.82))
+                                    .lineLimit(1)
+                            }
                         }
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 14)
@@ -1879,41 +1932,21 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
-                    .accessibilityIdentifier("live.mosey.dock.passport.expanded")
+                    .accessibilityIdentifier(primaryExpandedID)
 
-                    // Right compact 52×52 Liquid Glass circle: ✎
                     Button {
                         SaveHaptics.tap()
-                        onClearQuickError()
+                        onBeforeToggle()
                         withAnimation(glassAnimation) {
-                            glassMode = .quickCheckIn
-                        }
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(EditsPalette.ink)
-                            .frame(width: 52, height: 52)
-                            .modifier(MoseyLiquidGlassSurface(shape: Circle()))
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .savvyPressFeedback()
-                    .accessibilityLabel(copy("Switch to quick check-in", "切換至快速打卡"))
-                    .accessibilityIdentifier("live.mosey.dock.quickCheckIn")
-                } else {
-                    // Middle compact 52×52 Liquid Glass circle: 🏅
-                    Button {
-                        SaveHaptics.tap()
-                        withAnimation(glassAnimation) {
-                            glassMode = .cityPassport
+                            mode = .secondary
                         }
                     } label: {
                         ZStack(alignment: .topTrailing) {
-                            Image(systemName: "medal.fill")
+                            Image(systemName: secondaryIcon)
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(EditsPalette.ink)
                                 .frame(width: 52, height: 52)
-                            if activeBadge != nil {
+                            if secondaryHasIndicator {
                                 Circle()
                                     .fill(EditsPalette.ink)
                                     .frame(width: 6, height: 6)
@@ -1925,20 +1958,46 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback()
-                    .accessibilityLabel(copy("Switch to City Passport", "切換至城市護照"))
-                    .accessibilityIdentifier("live.mosey.dock.passport")
+                    .accessibilityLabel(secondaryLabel)
+                    .accessibilityIdentifier(secondaryID)
+                } else {
+                    Button {
+                        SaveHaptics.tap()
+                        onBeforeToggle()
+                        withAnimation(glassAnimation) {
+                            mode = .primary
+                        }
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: primaryIcon)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 52, height: 52)
+                            if primaryHasIndicator {
+                                Circle()
+                                    .fill(EditsPalette.ink)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: -11, y: 12)
+                            }
+                        }
+                        .modifier(MoseyLiquidGlassSurface(shape: Circle()))
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
+                    .accessibilityLabel(primaryLabel)
+                    .accessibilityIdentifier(primaryID)
 
-                    // Right expanded pill: ✎ 快速打卡今天
                     Button {
                         SaveHaptics.tap()
                         withAnimation(glassAnimation) {
-                            glassMode.dismiss()
+                            mode.dismiss()
                         }
                     } label: {
                         HStack(spacing: 7) {
-                            Image(systemName: "pencil")
+                            Image(systemName: secondaryIcon)
                                 .font(.system(size: 16, weight: .bold))
-                            Text(copy("Quick check-in today", "快速打卡今天"))
+                            Text(secondaryExpandedTitle)
                                 .font(.subheadline.weight(.bold))
                                 .lineLimit(1)
                         }
@@ -1951,13 +2010,72 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
-                    .accessibilityIdentifier("live.mosey.dock.quickCheckIn.expanded")
+                    .accessibilityIdentifier(secondaryExpandedID)
                 }
             }
         }
         .frame(height: 52)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.mosey.dock")
+        .accessibilityIdentifier(dockID)
+    }
+}
+
+/// Reusable floating Liquid Glass container anchored directly above the bottom navbar (growing UPWARD).
+@MainActor
+struct LiveUpwardGlassSheet<Content: View>: View {
+    let identifier: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(14)
+            .modifier(MoseyLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Convenience wrapper for Tab 1 (`紀錄`) bottom-navbar Expandable Liquid Glass dock,
+/// delegating directly to `LiveExpandableBottomDock`.
+@MainActor
+struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
+    @Binding var glassMode: LiveMoseyGlassBarMode
+    let unlockedCityCount: Int
+    let activeBadge: LiveCityBadge?
+    let onClearQuickError: () -> Void
+    @ViewBuilder let collapsedTabs: () -> CollapsedTabs
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        let dockBinding = Binding<LiveDockExpandMode>(
+            get: { glassMode.dockMode },
+            set: { glassMode = LiveMoseyGlassBarMode(dockMode: $0) }
+        )
+        LiveExpandableBottomDock(
+            mode: dockBinding,
+            collapsedTabIcon: "book.closed.fill",
+            primaryIcon: "medal.fill",
+            primaryLabel: copy("City Passport", "城市護照"),
+            primaryExpandedTitle: copy("City Passport", "城市護照"),
+            primaryExpandedSubtitle: "· \(unlockedCityCount) " + copy(unlockedCityCount == 1 ? "city" : "cities", "個城市"),
+            primaryHasIndicator: activeBadge != nil,
+            primaryID: "live.mosey.dock.passport",
+            primaryExpandedID: "live.mosey.dock.passport.expanded",
+            secondaryIcon: "pencil",
+            secondaryLabel: copy("Quick check in today", "快速今天打卡"),
+            secondaryExpandedTitle: copy("Quick check-in today", "快速打卡今天"),
+            secondaryHasIndicator: false,
+            secondaryID: "live.mosey.dock.quickCheckIn",
+            secondaryExpandedID: "live.mosey.dock.quickCheckIn.expanded",
+            dockID: "live.mosey.dock",
+            onBeforeToggle: onClearQuickError,
+            collapsedTabs: collapsedTabs
+        )
     }
 }
 

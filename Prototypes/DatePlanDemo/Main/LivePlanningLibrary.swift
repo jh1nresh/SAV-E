@@ -267,8 +267,8 @@ struct LivePlanningLibraryView: View {
                 .padding(.horizontal, reviewOnly ? 0 : 16)
             }
 
-            if !reviewOnly, (onSelectCategory != nil || onSelectStatus != nil) {
-                savedCategoryTileRow
+            if !reviewOnly, hasActiveFilters {
+                activeSavedFilterSummaryBar
             }
 
             if reviewOnly {
@@ -753,6 +753,58 @@ struct LivePlanningLibraryView: View {
         }
     }
 
+
+    @ViewBuilder
+    private var activeSavedFilterSummaryBar: some View {
+        var parts: [String] = []
+        if city != .all {
+            parts.append(city.displayName(language: language.language))
+        }
+        if let status {
+            parts.append(status == .visited ? copy("Visited", "去過") : copy("Want to go", "想去"))
+        }
+        if let category {
+            parts.append(category.displayName(language: language.language))
+        }
+        return HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                Text(parts.joined(separator: " · "))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+                if let onClearFilters {
+                    onClearFilters()
+                } else {
+                    onClearCity?()
+                    onSelectStatus?(nil)
+                    onSelectCategory?(nil)
+                }
+            } label: {
+                Text(copy("Clear", "清除"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(EditsPalette.ink, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback()
+            .accessibilityIdentifier("live.library.activeFilters.clear")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.library.activeFilters")
+    }
 
     @ViewBuilder
     private var savedCategoryTileRow: some View {
@@ -1876,6 +1928,60 @@ enum LiveCityDayPlanner {
     }
 }
 
+/// Travel pacing focus for Trips' Gemini AI Quick Planner (`LiveCityDayPlannerAI`).
+enum LiveTripAIPacing: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case foodie
+    case cafeWalk
+    case highlights
+
+    var id: String { rawValue }
+
+    func title(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.foodie, .english): "Foodie"
+        case (.foodie, .traditionalChinese): "吃貨為主"
+        case (.cafeWalk, .english): "Cafe walk"
+        case (.cafeWalk, .traditionalChinese): "咖啡散步"
+        case (.highlights, .english): "Must-see"
+        case (.highlights, .traditionalChinese): "精選必去"
+        }
+    }
+
+    func symbolName() -> String {
+        switch self {
+        case .foodie: "fork.knife"
+        case .cafeWalk: "cup.and.saucer.fill"
+        case .highlights: "sparkles"
+        }
+    }
+
+    func promptDirective(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.foodie, .english):
+            return "Prioritize standout meals, local eats, and late-night food."
+        case (.foodie, .traditionalChinese):
+            return "以吃貨美食、招牌餐廳與宵夜為主軸。"
+        case (.cafeWalk, .english):
+            return "Prioritize relaxed neighborhood walks and specialty cafes."
+        case (.cafeWalk, .traditionalChinese):
+            return "以悠閒街區散步與質感咖啡店為主軸。"
+        case (.highlights, .english):
+            return "Prioritize the top must-visit highlights efficiently."
+        case (.highlights, .traditionalChinese):
+            return "以高評價必去精選亮點與高效率動線為主軸。"
+        }
+    }
+}
+
+/// Launch descriptor for opening `LiveCityDayPlannerSheet` from Trips' bottom AI Quick Planner.
+struct LiveTripDayPlanLaunch: Identifiable, Equatable {
+    let id = UUID()
+    let city: LiveCityFilter
+    let dayCount: Int
+    let pacing: LiveTripAIPacing?
+    let autoTriggerAI: Bool
+}
+
 enum LiveCityDayPlannerAIError: Error, Equatable, Sendable {
     case noSavedPlaces
     case emptyResponse
@@ -1883,41 +1989,67 @@ enum LiveCityDayPlannerAIError: Error, Equatable, Sendable {
 
 /// Pure, testable Gemini itinerary planner for `LiveCityDayPlannerSheet`.
 /// Scopes requests strictly to the selected city's saved places (`wantToGo` first, capped at 40),
-/// strips legacy metadata and raw URLs from notes, bounds output, and caches results per day count.
+/// strips legacy metadata and raw URLs from notes, bounds output, and caches results per `(dayCount, pacing)`.
 enum LiveCityDayPlannerAI {
     static let maxPlaces = 40
     static let maxAnswerLength = 2_400
     static let maxMatchedPlaces = 24
 
+    struct CacheKey: Hashable, Sendable {
+        let dayCount: Int
+        let pacing: LiveTripAIPacing?
+    }
+
     struct PlanResult: Equatable, Sendable {
         let dayCount: Int
+        let pacing: LiveTripAIPacing?
         let answer: String
         let matchedPlaces: [Place]
         let groundingPlaces: [LiveAssistantGroundingPlace]
         let source: LiveGroundedAssistantReply.Source
+
+        init(
+            dayCount: Int,
+            pacing: LiveTripAIPacing? = nil,
+            answer: String,
+            matchedPlaces: [Place],
+            groundingPlaces: [LiveAssistantGroundingPlace],
+            source: LiveGroundedAssistantReply.Source
+        ) {
+            self.dayCount = dayCount
+            self.pacing = pacing
+            self.answer = answer
+            self.matchedPlaces = matchedPlaces
+            self.groundingPlaces = groundingPlaces
+            self.source = source
+        }
     }
 
     struct Cache: Equatable, Sendable {
-        private(set) var resultsByDayCount: [Int: PlanResult] = [:]
+        private(set) var resultsByKey: [CacheKey: PlanResult] = [:]
 
         init(resultsByDayCount: [Int: PlanResult] = [:]) {
-            self.resultsByDayCount = resultsByDayCount
+            var keyed: [CacheKey: PlanResult] = [:]
+            for (day, result) in resultsByDayCount {
+                keyed[CacheKey(dayCount: day, pacing: result.pacing)] = result
+            }
+            self.resultsByKey = keyed
         }
 
-        func result(for dayCount: Int) -> PlanResult? {
-            resultsByDayCount[dayCount]
+        func result(for dayCount: Int, pacing: LiveTripAIPacing? = nil) -> PlanResult? {
+            resultsByKey[CacheKey(dayCount: dayCount, pacing: pacing)]
         }
 
         mutating func store(_ result: PlanResult) {
-            resultsByDayCount[result.dayCount] = result
+            resultsByKey[CacheKey(dayCount: result.dayCount, pacing: result.pacing)] = result
         }
 
-        mutating func clear(dayCount: Int) {
-            resultsByDayCount.removeValue(forKey: dayCount)
+        mutating func clear(dayCount: Int, pacing: LiveTripAIPacing? = nil) {
+            resultsByKey.removeValue(forKey: CacheKey(dayCount: dayCount, pacing: pacing))
         }
 
         mutating func clearAll() {
-            resultsByDayCount.removeAll()
+            resultsByKey.removeAll()
         }
     }
 
@@ -1961,24 +2093,29 @@ enum LiveCityDayPlannerAI {
     static func buildPrompt(
         city: LiveCityFilter,
         dayCount: Int,
-        language: AppLanguage
+        language: AppLanguage,
+        pacing: LiveTripAIPacing? = nil
     ) -> String {
         let clampedDays = max(1, min(3, dayCount))
         let cityName = city.displayName(language: language)
+        let pacingTail = pacing.map { " \($0.promptDirective(language: language))" } ?? ""
+        let raw: String
         switch language {
         case .english:
             let dayUnit = clampedDays == 1 ? "1-day" : "\(clampedDays)-day"
-            return "Organize my saved places in \(cityName) into a smooth \(dayUnit) itinerary grouped by morning, lunch, afternoon cafe, dinner, and late-night following geographic flow. Add 1 concise tip per stop. Use ONLY my saved places—never invent new venues."
+            raw = "Organize my saved places in \(cityName) into a smooth \(dayUnit) itinerary grouped by morning, lunch, afternoon cafe, dinner, and late-night following geographic flow.\(pacingTail) Add 1 concise tip per stop. Use ONLY my saved places—never invent new venues."
         case .traditionalChinese:
-            return "請只使用我已收藏的\(cityName)地點，排出一份 \(clampedDays) 天順路行程，依地理動線分成上午、午餐、下午咖啡、晚餐與宵夜，每站附 1 句精簡建議，絕對不要虛構我沒收藏的新店家。"
+            raw = "請只使用我已收藏的\(cityName)地點，排出一份 \(clampedDays) 天順路行程，依地理動線分成上午、午餐、下午咖啡、晚餐與宵夜。\(pacingTail)每站附 1 句精簡建議，絕對不要虛構我沒收藏的新店家。"
         }
+        return String(raw.prefix(LiveGroundedAssistantClient.maxQueryLength))
     }
 
     static func buildRequest(
         city: LiveCityFilter,
         places: [Place],
         dayCount: Int,
-        language: AppLanguage
+        language: AppLanguage,
+        pacing: LiveTripAIPacing? = nil
     ) -> SaveAssistantQueryRequest? {
         let clampedDays = max(1, min(3, dayCount))
         let scoped = prioritizedCityPlaces(for: city, from: places, limit: maxPlaces)
@@ -1986,7 +2123,7 @@ enum LiveCityDayPlannerAI {
 
         let locale = language == .english ? "en" : "zh-Hant"
         let cityParam: String? = city == .all ? nil : city.displayName(language: .english)
-        let prompt = String(buildPrompt(city: city, dayCount: clampedDays, language: language).prefix(LiveGroundedAssistantClient.maxQueryLength))
+        let prompt = String(buildPrompt(city: city, dayCount: clampedDays, language: language, pacing: pacing).prefix(LiveGroundedAssistantClient.maxQueryLength))
 
         let inputs: [SaveAssistantPlaceInput] = scoped.compactMap { place in
             let cleanName = String(place.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
@@ -2021,7 +2158,8 @@ enum LiveCityDayPlannerAI {
     static func sanitize(
         response: SaveAssistantQueryResponse,
         dayCount: Int,
-        scopedPlaces: [Place]
+        scopedPlaces: [Place],
+        pacing: LiveTripAIPacing? = nil
     ) -> PlanResult? {
         let clampedDays = max(1, min(3, dayCount))
         let trimmedAnswer = String(response.answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxAnswerLength))
@@ -2046,6 +2184,7 @@ enum LiveCityDayPlannerAI {
 
         return PlanResult(
             dayCount: clampedDays,
+            pacing: pacing,
             answer: trimmedAnswer,
             matchedPlaces: matched,
             groundingPlaces: grounding,
@@ -2058,16 +2197,17 @@ enum LiveCityDayPlannerAI {
         places: [Place],
         dayCount: Int,
         language: AppLanguage,
+        pacing: LiveTripAIPacing? = nil,
         remote: (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse
     ) async throws -> PlanResult {
         let clampedDays = max(1, min(3, dayCount))
         let scoped = prioritizedCityPlaces(for: city, from: places, limit: maxPlaces)
-        guard let request = buildRequest(city: city, places: scoped, dayCount: clampedDays, language: language) else {
+        guard let request = buildRequest(city: city, places: scoped, dayCount: clampedDays, language: language, pacing: pacing) else {
             throw LiveCityDayPlannerAIError.noSavedPlaces
         }
         let response = try await remote(request)
         try Task.checkCancellation()
-        guard let result = sanitize(response: response, dayCount: clampedDays, scopedPlaces: scoped) else {
+        guard let result = sanitize(response: response, dayCount: clampedDays, scopedPlaces: scoped, pacing: pacing) else {
             throw LiveCityDayPlannerAIError.emptyResponse
         }
         return result
@@ -2087,6 +2227,9 @@ struct LiveCityDayPlannerSheet: View {
         try await SupabaseService.shared.queryAssistant(request)
     }
 
+    let pacing: LiveTripAIPacing?
+    let autoTriggerAI: Bool
+
     @State private var selectedDays: Int
     @State private var aiCache: LiveCityDayPlannerAI.Cache
     @State private var loadingDayCount: Int?
@@ -2094,6 +2237,7 @@ struct LiveCityDayPlannerSheet: View {
     @State private var aiErrorsByDayCount: [Int: String] = [:]
     @State private var aiTask: Task<Void, Never>?
     @State private var aiRequestRevision: UInt64 = 0
+    @State private var didAutoTriggerAI = false
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2104,6 +2248,8 @@ struct LiveCityDayPlannerSheet: View {
         onClose: @escaping () -> Void,
         onCaptureURL: ((String) -> Void)? = nil,
         initialSelectedDays: Int = 2,
+        initialPacing: LiveTripAIPacing? = nil,
+        autoTriggerAI: Bool = false,
         initialAICache: LiveCityDayPlannerAI.Cache = .init(),
         aiPlanner: @escaping (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse = { request in
             try await SupabaseService.shared.queryAssistant(request)
@@ -2114,6 +2260,8 @@ struct LiveCityDayPlannerSheet: View {
         self.onOpenPlace = onOpenPlace
         self.onClose = onClose
         self.onCaptureURL = onCaptureURL
+        self.pacing = initialPacing
+        self.autoTriggerAI = autoTriggerAI
         self.aiPlanner = aiPlanner
         _selectedDays = State(initialValue: max(1, min(3, initialSelectedDays)))
         _aiCache = State(initialValue: initialAICache)
@@ -2124,7 +2272,7 @@ struct LiveCityDayPlannerSheet: View {
     }
 
     private var activeAIResult: LiveCityDayPlannerAI.PlanResult? {
-        aiCache.result(for: selectedDays)
+        aiCache.result(for: selectedDays, pacing: pacing)
     }
 
     private var isActiveDayLoading: Bool {
@@ -2319,6 +2467,11 @@ struct LiveCityDayPlannerSheet: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.planner.sheet")
+        .task {
+            guard autoTriggerAI, !didAutoTriggerAI else { return }
+            didAutoTriggerAI = true
+            requestAIPlan(forceRefresh: false)
+        }
     }
 
     @ViewBuilder
@@ -2569,7 +2722,8 @@ struct LiveCityDayPlannerSheet: View {
 
     private func requestAIPlan(forceRefresh: Bool) {
         let dayCount = selectedDays
-        if !forceRefresh, aiCache.result(for: dayCount) != nil {
+        let currentPacing = pacing
+        if !forceRefresh, aiCache.result(for: dayCount, pacing: currentPacing) != nil {
             hiddenDayCounts.remove(dayCount)
             aiErrorsByDayCount.removeValue(forKey: dayCount)
             return
@@ -2594,6 +2748,7 @@ struct LiveCityDayPlannerSheet: View {
                     places: currentPlaces,
                     dayCount: dayCount,
                     language: currentLanguage,
+                    pacing: currentPacing,
                     remote: planner
                 )
                 guard !Task.isCancelled, aiRequestRevision == revision else { return }
@@ -3824,6 +3979,578 @@ struct LiveAssistantGroundingPlacesCard: View {
 
     private func copy(_ english: String, _ chinese: String) -> String {
         language.localized(english: english, traditionalChinese: chinese)
+    }
+}
+
+// MARK: - Build 224 Saved & Trips Upward Liquid Glass Sheets
+
+/// Pure helper extracting the first explicit `http(s)://` URL from clipboard text
+/// (read strictly on explicit user tap, NEVER on menu expand).
+enum LiveSavedCaptureClipboard {
+    static func extractFirstHTTPURL(from rawText: String?) -> String? {
+        guard let rawText, !rawText.isEmpty else { return nil }
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return nil
+        }
+        let range = NSRange(rawText.startIndex..<rawText.endIndex, in: rawText)
+        for match in detector.matches(in: rawText, options: [], range: range) {
+            guard let url = match.url,
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  url.host != nil else { continue }
+            return url.absoluteString
+        }
+        return nil
+    }
+}
+
+/// Floating upward Liquid Glass sheet for Tab 2 (`收藏`):
+/// - `.primary`: Quick Filter Card (City / Status / Category + Reset)
+/// - `.secondary`: Quick Capture Menu (Paste Link / Screenshot / Manual Search / Conditional Pending Clues)
+@MainActor
+struct LiveSavedUpwardGlassSheet: View {
+    let mode: LiveDockExpandMode
+    let selectedCity: LiveCityFilter
+    let selectedStatus: PlaceStatus?
+    let selectedCategory: PlaceCategory?
+    let pendingReviewCount: Int
+    let onSelectCity: (LiveCityFilter) -> Void
+    let onSelectStatus: (PlaceStatus?) -> Void
+    let onSelectCategory: (PlaceCategory?) -> Void
+    let onResetFilters: () -> Void
+    let onPasteLinkFromClipboard: () -> Void
+    let onCapturePhotoOrManual: () -> Void
+    let onOpenReviewInbox: () -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var hasAnyFilter: Bool {
+        selectedCity != .all || selectedStatus != nil || selectedCategory != nil
+    }
+
+    var body: some View {
+        switch mode {
+        case .collapsed:
+            EmptyView()
+        case .primary:
+            LiveUpwardGlassSheet(identifier: "live.saved.glass.filter") {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Label(copy("Quick filter", "快速篩選"), systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        Spacer(minLength: 4)
+                        if hasAnyFilter {
+                            Button(action: onResetFilters) {
+                                Text(copy("Reset", "重設"))
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(EditsPalette.card, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
+                            .accessibilityIdentifier("live.saved.glass.filter.reset")
+                        }
+                    }
+
+                    filterSection(title: copy("City", "城市")) {
+                        ForEach(LiveCityFilter.allCases) { option in
+                            filterChip(
+                                title: option == .all ? copy("All", "全部") : option.displayName(language: language.language),
+                                isSelected: selectedCity == option,
+                                id: "live.saved.glass.city.\(option.rawValue)"
+                            ) {
+                                onSelectCity(option)
+                            }
+                        }
+                    }
+
+                    filterSection(title: copy("Status", "狀態")) {
+                        filterChip(
+                            title: copy("All", "全部"),
+                            isSelected: selectedStatus == nil,
+                            id: "live.saved.glass.status.all"
+                        ) { onSelectStatus(nil) }
+                        filterChip(
+                            title: copy("Want to go", "想去"),
+                            isSelected: selectedStatus == .wantToGo,
+                            id: "live.saved.glass.status.wantToGo"
+                        ) { onSelectStatus(selectedStatus == .wantToGo ? nil : .wantToGo) }
+                        filterChip(
+                            title: copy("Visited", "去過"),
+                            isSelected: selectedStatus == .visited,
+                            id: "live.saved.glass.status.visited"
+                        ) { onSelectStatus(selectedStatus == .visited ? nil : .visited) }
+                    }
+
+                    filterSection(title: copy("Category", "分類")) {
+                        filterChip(
+                            title: copy("All", "全部"),
+                            isSelected: selectedCategory == nil,
+                            id: "live.saved.glass.category.all"
+                        ) { onSelectCategory(nil) }
+                        ForEach([PlaceCategory.food, .cafe, .bar, .attraction, .shopping], id: \.self) { cat in
+                            filterChip(
+                                title: cat.displayName(language: language.language),
+                                isSelected: selectedCategory == cat,
+                                id: "live.saved.glass.category.\(cat.rawValue)"
+                            ) {
+                                onSelectCategory(selectedCategory == cat ? nil : cat)
+                            }
+                        }
+                    }
+                }
+            }
+
+        case .secondary:
+            LiveUpwardGlassSheet(identifier: "live.saved.glass.capture") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(copy("Quick capture", "快速收存"), systemImage: "plus.circle.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.bottom, 2)
+
+                    actionRow(
+                        icon: "link",
+                        title: copy("Paste link to save", "貼上連結存店"),
+                        subtitle: copy("IG · Threads · Google Maps", "IG · Threads · Google Maps"),
+                        id: "live.saved.glass.capture.paste",
+                        action: onPasteLinkFromClipboard
+                    )
+                    actionRow(
+                        icon: "photo.on.rectangle.angled",
+                        title: copy("Import screenshot / photo", "匯入截圖 / 照片找店"),
+                        subtitle: nil,
+                        id: "live.saved.glass.capture.photo",
+                        action: onCapturePhotoOrManual
+                    )
+                    actionRow(
+                        icon: "magnifyingglass",
+                        title: copy("Search & add manually", "手動搜尋新增地點"),
+                        subtitle: nil,
+                        id: "live.saved.glass.capture.manual",
+                        action: onCapturePhotoOrManual
+                    )
+                    if pendingReviewCount > 0 {
+                        Divider().overlay(EditsPalette.hairline)
+                        actionRow(
+                            icon: "tray.full",
+                            title: copy("Pending clues (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"),
+                            subtitle: nil,
+                            badgeCount: pendingReviewCount,
+                            id: "live.saved.glass.capture.review",
+                            action: onOpenReviewInbox
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func filterSection<Chips: View>(title: String, @ViewBuilder chips: () -> Chips) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(EditsPalette.muted)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    chips()
+                }
+                .padding(.vertical, 1)
+            }
+        }
+    }
+
+    private func filterChip(title: String, isSelected: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                .overlay(
+                    Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75)
+                )
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback(prominent: isSelected)
+        .accessibilityIdentifier(id)
+    }
+
+    private func actionRow(
+        icon: String,
+        title: String,
+        subtitle: String?,
+        badgeCount: Int? = nil,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 34, height: 34)
+                    .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(EditsPalette.muted)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                if let badgeCount {
+                    Text("\(badgeCount)")
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(EditsPalette.ink, in: Capsule())
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.muted)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 46)
+            .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// Floating upward Liquid Glass sheet for Tab 4 (`旅程`):
+/// - `.primary`: Gemini AI Quick Planner Card (City + 1/2/3 Days + Pacing + Auto-Trigger CTA)
+/// - `.secondary`: Trips Tools Menu (Manage Shared Lists / Share City Map Link / Pending Clues / Add Place)
+@MainActor
+struct LiveTripsUpwardGlassSheet: View {
+    let mode: LiveDockExpandMode
+    let places: [Place]
+    let pendingReviewCount: Int
+    @Binding var selectedCity: LiveCityFilter?
+    @Binding var selectedDays: Int
+    @Binding var selectedPacing: LiveTripAIPacing
+    let onStartAIPlan: (LiveCityFilter, Int, LiveTripAIPacing) -> Void
+    let onManageTrips: () -> Void
+    let onOpenReviewInbox: () -> Void
+    let onCapture: () -> Void
+    var onImportStarterPack: (() -> Void)? = nil
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        let summaries = LiveTripCitySummary.build(from: places)
+        let resolvedCity = selectedCity.flatMap { chosen in
+            summaries.contains(where: { $0.city == chosen }) ? chosen : nil
+        } ?? summaries.first?.city
+
+        switch mode {
+        case .collapsed:
+            EmptyView()
+        case .primary:
+            LiveUpwardGlassSheet(identifier: "live.trips.glass.ai") {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label(copy("Gemini AI Quick Plan", "Gemini AI 快排"), systemImage: "sparkles")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        Spacer(minLength: 4)
+                        Text(copy("From your saves", "依你的收藏排程"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+
+                    if summaries.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(copy("Save a few places first so Gemini can organize them into a smooth route.",
+                                      "先收藏幾個想去的地點，Gemini 就能為你排好順路行程。"))
+                                .font(.caption)
+                                .foregroundStyle(EditsPalette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                if let onImportStarterPack {
+                                    Button(action: onImportStarterPack) {
+                                        Text(copy("Import starter spots", "匯入精選地點"))
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(Color.white)
+                                            .frame(maxWidth: .infinity, minHeight: 44)
+                                            .background(EditsPalette.ink, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .savvyPressFeedback(prominent: true)
+                                }
+                                Button(action: onCapture) {
+                                    Text(copy("Save a place", "先收藏地點"))
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(Color.white, in: Capsule())
+                                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                                .savvyPressFeedback()
+                            }
+                        }
+                    } else {
+                        // City chips
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(copy("City", "城市"))
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(EditsPalette.muted)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(summaries) { summary in
+                                        let isSelected = resolvedCity == summary.city
+                                        Button {
+                                            SaveHaptics.tap()
+                                            selectedCity = summary.city
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Text(summary.city.displayName(language: language.language))
+                                                    .font(.caption.weight(.semibold))
+                                                Text("\(summary.totalCount)")
+                                                    .font(.caption2.weight(.bold))
+                                                    .monospacedDigit()
+                                                    .opacity(0.75)
+                                            }
+                                            .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                                            .padding(.horizontal, 12)
+                                            .frame(minHeight: 36)
+                                            .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                                            .overlay(Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .savvyPressFeedback(prominent: isSelected)
+                                        .accessibilityIdentifier("live.trips.glass.ai.city.\(summary.city.rawValue)")
+                                    }
+                                }
+                            }
+                        }
+
+                        // Day count chips: 1 / 2 / 3 days
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(copy("Days", "天數"))
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(EditsPalette.muted)
+                            HStack(spacing: 8) {
+                                ForEach([1, 2, 3], id: \.self) { count in
+                                    let isSelected = selectedDays == count
+                                    Button {
+                                        SaveHaptics.tap()
+                                        selectedDays = count
+                                    } label: {
+                                        Text(copy("\(count) \(count == 1 ? "Day" : "Days")", "\(count) 天"))
+                                            .font(.caption.weight(.semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                                            .frame(maxWidth: .infinity, minHeight: 36)
+                                            .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                                            .overlay(Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .savvyPressFeedback(prominent: isSelected)
+                                    .accessibilityIdentifier("live.trips.glass.ai.days.\(count)")
+                                }
+                            }
+                        }
+
+                        // Pacing chips: foodie / cafeWalk / highlights
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(copy("Pacing", "行程節奏"))
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(EditsPalette.muted)
+                            HStack(spacing: 8) {
+                                ForEach(LiveTripAIPacing.allCases) { option in
+                                    let isSelected = selectedPacing == option
+                                    Button {
+                                        SaveHaptics.tap()
+                                        selectedPacing = option
+                                    } label: {
+                                        Text(option.title(language: language.language))
+                                            .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
+                                            .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                                            .frame(maxWidth: .infinity, minHeight: 36)
+                                            .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
+                                            .overlay(Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .savvyPressFeedback(prominent: isSelected)
+                                    .accessibilityIdentifier("live.trips.glass.ai.pacing.\(option.rawValue)")
+                                }
+                            }
+                        }
+
+                        if let city = resolvedCity {
+                            Button {
+                                SaveHaptics.tap()
+                                onStartAIPlan(city, selectedDays, selectedPacing)
+                            } label: {
+                                Label(
+                                    copy("Start planning with Gemini", "開始用 Gemini 排行程"),
+                                    systemImage: "sparkles"
+                                )
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Color.white)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(EditsPalette.ink, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback(prominent: true)
+                            .accessibilityIdentifier("live.trips.glass.ai.start")
+                        }
+                    }
+                }
+            }
+
+        case .secondary:
+            let shareURL: URL? = resolvedCity.flatMap {
+                LiveCityTripShareBuilder.shareURL(for: $0, places: places, language: language.language)
+            }
+            let fallbackShareText = LiveProfileShareSummary.text(places: places, language: language.language)
+            LiveUpwardGlassSheet(identifier: "live.trips.glass.tools") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(copy("Trips tools", "旅程工具"), systemImage: "suitcase.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.bottom, 2)
+
+                    tripsToolRow(
+                        icon: "person.2",
+                        title: copy("Create / manage shared lists", "新增 / 管理共編清單"),
+                        id: "live.trips.glass.tools.team",
+                        action: onManageTrips
+                    )
+
+                    if let shareURL, let city = resolvedCity {
+                        ShareLink(
+                            item: shareURL,
+                            subject: Text(city.displayName(language: language.language))
+                        ) {
+                            tripsToolRowLabel(
+                                icon: "square.and.arrow.up",
+                                title: copy("Share city map link", "分享城市地圖連結"),
+                                badgeCount: nil
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                        .accessibilityIdentifier("live.trips.glass.tools.share")
+                    } else {
+                        ShareLink(
+                            item: fallbackShareText,
+                            subject: Text(copy("My Savvy Map", "我的 Savvy 地圖"))
+                        ) {
+                            tripsToolRowLabel(
+                                icon: "square.and.arrow.up",
+                                title: copy("Share city map link", "分享城市地圖連結"),
+                                badgeCount: nil
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                        .accessibilityIdentifier("live.trips.glass.tools.share")
+                    }
+
+                    tripsToolRow(
+                        icon: "tray.full",
+                        title: copy("Pending clues inbox", "待確認線索收件匣"),
+                        badgeCount: pendingReviewCount > 0 ? pendingReviewCount : nil,
+                        id: "live.trips.glass.tools.review",
+                        action: onOpenReviewInbox
+                    )
+
+                    tripsToolRow(
+                        icon: "plus",
+                        title: copy("Add place to list", "新增地點到清單"),
+                        id: "live.trips.glass.tools.add",
+                        action: onCapture
+                    )
+                }
+            }
+        }
+    }
+
+    private func tripsToolRow(
+        icon: String,
+        title: String,
+        badgeCount: Int? = nil,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            SaveHaptics.tap()
+            action()
+        } label: {
+            tripsToolRowLabel(icon: icon, title: title, badgeCount: badgeCount)
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityIdentifier(id)
+    }
+
+    private func tripsToolRowLabel(icon: String, title: String, badgeCount: Int?) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(EditsPalette.ink)
+                .frame(width: 34, height: 34)
+                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(EditsPalette.ink)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            if let badgeCount {
+                Text("\(badgeCount)")
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(EditsPalette.ink, in: Capsule())
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(EditsPalette.muted)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(minHeight: 46)
+        .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+        .contentShape(Rectangle())
     }
 }
 #endif
