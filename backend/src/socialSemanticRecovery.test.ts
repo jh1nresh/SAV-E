@@ -119,7 +119,7 @@ test("OCR empty or omitted venues cannot erase a grounded caption candidate", as
   }
 });
 
-test("a unique name match without a source address never becomes a coordinate candidate", async () => {
+test("a unique specific name-and-branch match without a source address becomes a confirmable coordinate candidate", async () => {
   const original = structuredClone(extracted); original.venues[0].address = null;
   const { mapStatus, matches, ...fields } = original.venues[0];
   const result = await analyzeSocialCaption({ caption }, {
@@ -127,8 +127,10 @@ test("a unique name match without a source address never becomes a coordinate ca
     search: async () => ["初泰Pikul 信義象山門市", "Unrelated venue"].map((name, i) => ({ id: String(i), name, address: "Provider address", latitude: 25, longitude: 121 })),
   });
   const candidate = semanticRecoveryCandidates(result, input.sourceUrl)[0];
-  assert.equal(candidate.latitude, undefined); assert.equal(candidate.longitude, undefined);
+  assert.equal(candidate.latitude, 25); assert.equal(candidate.longitude, 121);
+  assert.equal(candidate.placeId, "0");
   assert.equal(candidate.name, "初泰Pikul 信義象山門市");
+  assert.deepEqual(candidate.missingInfo, ["User confirmation before saving as Map Stamp"]);
 });
 
 

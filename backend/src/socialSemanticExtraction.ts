@@ -468,10 +468,18 @@ export async function analyzeSocialCaption(input: Input, deps: Dependencies = {}
           };
         });
       const matches = places.filter(place => congruent(venue, place));
-      // A unique search result is not address evidence. Without an explicit
-      // source address, leave the entity unresolved even when its name agrees.
+      const compactName = venue.name.value.replace(/\s+/g, "");
+      const hasCJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(compactName);
+      const specificWithoutAddress = Boolean(venue.branch)
+        || (hasCJK ? compactName.length >= 2 : compactName.length >= 4);
+      // Without an explicit street address, promote to "matched" only when
+      // Google Places returns a single congruent venue for a specific name or
+      // named branch. Multiple congruent branches stay "ambiguous" so the user
+      // chooses the branch; short generic names stay "unverified".
       venue.mapStatus = !venue.address
-        ? (matches.length === 0 && places.length ? "conflict" : matches.length > 1 ? "ambiguous" : "unverified")
+        ? (matches.length === 1 && specificWithoutAddress ? "matched"
+          : matches.length > 1 ? "ambiguous"
+          : matches.length === 0 && places.length ? "conflict" : "unverified")
         : matches.length === 1 ? "matched" : matches.length > 1 ? "ambiguous" : places.length ? "conflict" : "unverified";
       // Only congruent identities may become coordinate-bearing candidates.
       // Conflicting provider alternatives remain evidence on an unresolved clue.
