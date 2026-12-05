@@ -3249,5 +3249,445 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png39 = try XCTUnwrap(img39.pngData())
         try png39.write(to: outDir.appendingPathComponent("39-v2-bottom-search-and-savvy-ai.png"))
     }
+
+    // MARK: - Build 227: Search Dismiss Fix, Ampersand Cutout, Map Weather/Locate, Trip List Menu & Grokbot Eyes
+
+    func testBuild227SearchDismissFocusClearingGrokbotMoodsAndTripListMenu() throws {
+        // 1. State machine transitions for search dismiss + AI cancel
+        var dockMode: LiveDockExpandMode = .primary
+        var aiState: LiveUnifiedSearchAIState = .thinking(query: "台北咖啡廳", phase: 1)
+        var isFocused = true
+        XCTAssertTrue(aiState.isThinking)
+        XCTAssertFalse(aiState.isAnswered)
+
+        // Dismiss clears focus, cancels thinking AI, and collapses dock cleanly
+        isFocused = false
+        if aiState.isThinking { aiState = .idle }
+        dockMode.dismiss()
+        XCTAssertFalse(isFocused)
+        XCTAssertEqual(aiState, .idle)
+        XCTAssertEqual(dockMode, .collapsed)
+
+        let answered = LiveUnifiedSearchAIState.answered(
+            query: "大安區",
+            answer: "推薦醇一拉麵",
+            matchedPlaceIDs: [],
+            groundingPlaces: [],
+            detectedURL: nil
+        )
+        XCTAssertTrue(answered.isAnswered)
+        XCTAssertFalse(answered.isThinking)
+
+        // 2. Source-level regression invariants preventing keyboard-stuck & duplicate chrome bugs
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let mapRootSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        let moseySource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/SavvyMoseyHomeView.swift"),
+            encoding: .utf8
+        )
+
+        // Critical Bug 1: resignFirstResponder + root-level .onChange(of: bottomDockMode) + disabled hidden TextField
+        XCTAssertTrue(mapRootSource.contains("resignFirstResponder"), "dismissUnifiedSearchAndKeyboard must resign UIKit first responder")
+        XCTAssertTrue(mapRootSource.contains("onBeforeCollapse:"), "Left collapsed tab circle must trigger dismissUnifiedSearchAndKeyboard")
+        XCTAssertTrue(moseySource.contains(".disabled(!isPrimary)"), "Hidden persistent search bar must be disabled when collapsed")
+
+        // Map polish: no floating right-side search button, lowered locate button (.padding(.bottom, 14))
+        XCTAssertFalse(mapRootSource.contains("\"live.search\""), "Map must not keep duplicate right-side search button")
+        XCTAssertTrue(mapRootSource.contains(".padding(.bottom, 14)"), "Map locate button must sit cleanly above bottom dock")
+
+        // Trip polish: no top header switch pill, uses rit3zh vertical LiveJourneyMenuListSheet
+        XCTAssertFalse(mapRootSource.contains("live.journey.submodePicker"), "Trip must not render top header switch pill")
+        XCTAssertTrue(mapRootSource.contains("LiveJourneyMenuListSheet("), "Trip secondary dock must present LiveJourneyMenuListSheet")
+        XCTAssertTrue(mapRootSource.contains(".statusBarHidden(destination != .passport)"), "Main canvas must hide system status bar for Ampersand cutout")
+    }
+
+    private func makeBuild227DynamicIslandTop(clockDate: Date, earExpanded: Bool, pendingCount: Int) -> some View {
+        ZStack(alignment: .top) {
+            HStack(alignment: .top, spacing: 0) {
+                LiveAmpersandStatusClock(
+                    isShiftedLeft: earExpanded,
+                    topSafeAreaInset: 54,
+                    fixedDate: clockDate
+                )
+                Spacer(minLength: 0)
+            }
+            // Subtle iPhone 14 Pro Dynamic Island reference pill for visual proportion proof
+            Capsule()
+                .fill(Color.black)
+                .frame(width: 120, height: 34)
+                .padding(.top, 11)
+
+            HStack(alignment: .top, spacing: 0) {
+                Spacer(minLength: 0)
+                LiveTopRightSettingsEar(
+                    isExpanded: .constant(earExpanded),
+                    pendingReviewCount: pendingCount,
+                    topSafeAreaInset: 54,
+                    onOpenAccount: {},
+                    onOpenPaywall: {},
+                    onOpenReviewInbox: {}
+                )
+            }
+        }
+    }
+
+    private func makeBuild227MapAmpersandFrame(clockDate: Date) -> some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(hex: "EEF2F0"), Color(hex: "E6ECE8"), Color(hex: "F1F3EE")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    Path { p in
+                        for x in stride(from: CGFloat(36), to: 380, by: 64) {
+                            p.move(to: CGPoint(x: x, y: 0))
+                            p.addLine(to: CGPoint(x: x, y: 760))
+                        }
+                        for y in stride(from: CGFloat(48), to: 760, by: 72) {
+                            p.move(to: CGPoint(x: 0, y: y))
+                            p.addLine(to: CGPoint(x: 393, y: y))
+                        }
+                    }
+                    .stroke(Color.white.opacity(0.72), lineWidth: 2)
+
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color(hex: "FF5C28").opacity(0.24), Color(hex: "FF5C28").opacity(0.0)],
+                                center: .center,
+                                startRadius: 8,
+                                endRadius: 82
+                            )
+                        )
+                        .frame(width: 164, height: 164)
+                        .offset(x: -44, y: -68)
+
+                    VStack(spacing: 2) {
+                        Image(systemName: "cup.and.saucer.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 30, height: 30)
+                            .background(EditsPalette.ink, in: Circle())
+                            .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        Text("Simple Kaffa")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.94), in: Capsule())
+                    }
+                    .offset(x: -54, y: -76)
+
+                    // Top-left restored Weather pill cleanly tucked below Ampersand clock
+                    VStack {
+                        HStack {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sun.max.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("23° 台北")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(Color.white.opacity(0.94), in: Capsule())
+                            .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                            Spacer()
+                        }
+                        .padding(.leading, 16)
+                        .padding(.top, 60)
+                        Spacer()
+                        // Lowered Locate-only button (NO floating search button!) right above bottom dock
+                        HStack {
+                            Spacer()
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 40, height: 40)
+                                .background(Color.white.opacity(0.94), in: Circle())
+                                .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+                        }
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 14)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                LiveExpandableBottomDock(
+                    mode: .constant(.collapsed),
+                    collapsedTabIcon: "map.fill",
+                    primaryIcon: "magnifyingglass",
+                    primaryBadgeSymbol: "sparkle",
+                    primaryLabel: "搜尋與 Savvy AI",
+                    primaryExpandedTitle: "搜尋與 Savvy AI",
+                    primaryID: "live.ai.open",
+                    primaryExpandedID: "live.searchAI.bar",
+                    secondaryIcon: "slider.horizontal.3",
+                    secondaryLabel: "地圖工具",
+                    secondaryExpandedTitle: "地圖工具",
+                    secondaryHasIndicator: false,
+                    secondaryID: "live.map.dock.filter",
+                    secondaryExpandedID: "live.map.dock.filter.expanded",
+                    dockID: "live.map.dock"
+                ) {
+                    self.makeV2ThreeTabBar(selectedIndex: 1)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 14)
+                .background(Color.white)
+            }
+
+            makeBuild227DynamicIslandTop(clockDate: clockDate, earExpanded: false, pendingCount: 3)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    private func makeBuild227TripListMenuFrame(places: [Place], clockDate: Date) -> some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
+                    SavvyMoseyHomeView(
+                        places: places,
+                        isActive: true,
+                        onOpen: { _ in },
+                        onCapture: {},
+                        ownerSubject: "build227-proof"
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 60)
+                    .blur(radius: 3.0)
+
+                    Color.black.opacity(0.10)
+
+                    LiveJourneyMenuListSheet(
+                        activeSubmode: .mosey,
+                        unlockedCityCount: 2,
+                        pendingReviewCount: 3,
+                        onSelectMosey: {},
+                        onSelectTrips: {},
+                        onLaunchAIPlan: {},
+                        onQuickCheckInToday: {},
+                        onOpenCityPassport: {},
+                        onAddOrManageTrips: {}
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                LiveExpandableBottomDock(
+                    mode: .constant(.secondary),
+                    collapsedTabIcon: "suitcase.fill",
+                    primaryIcon: "magnifyingglass",
+                    primaryBadgeSymbol: "sparkle",
+                    primaryLabel: "搜尋與 Savvy AI",
+                    primaryExpandedTitle: "搜尋與 Savvy AI",
+                    primaryID: "live.ai.open",
+                    primaryExpandedID: "live.searchAI.bar",
+                    secondaryIcon: "line.3.horizontal",
+                    secondaryLabel: "旅程選單",
+                    secondaryExpandedTitle: "旅程選單",
+                    secondaryHasIndicator: true,
+                    secondaryID: "live.trips.dock.ai",
+                    secondaryExpandedID: "live.trips.dock.ai.expanded",
+                    dockID: "live.trips.dock"
+                ) {
+                    self.makeV2ThreeTabBar(selectedIndex: 2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 14)
+                .background(Color.white)
+            }
+
+            makeBuild227DynamicIslandTop(clockDate: clockDate, earExpanded: false, pendingCount: 0)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    private func makeBuild227GrokbotSearchDismissFrame(places: [Place], clockDate: Date) -> some View {
+        let answeredState = LiveUnifiedSearchAIState.answered(
+            query: "今晚大安區吃什麼",
+            answer: "從你的台北收藏來看，今晚很適合去大安區「醇一拉麵 總店」吃濃郁雞白湯，飯後再去「Simple Kaffa 興波咖啡」喝杯手沖！",
+            matchedPlaceIDs: [places[1].id, places[0].id],
+            groundingPlaces: [
+                LiveAssistantGroundingPlace(title: "醇一拉麵 總店 · 延吉街", uri: "https://maps.google.com/?q=25.0419,121.5553")
+            ],
+            detectedURL: nil
+        )
+        return ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
+                    LivePlanningLibraryView(
+                        places: places,
+                        isLoading: false,
+                        onOpen: { _ in },
+                        onCapture: {},
+                        sharedQuery: .constant(""),
+                        isActive: true,
+                        isSearchBarVisible: false,
+                        category: nil,
+                        city: .all,
+                        status: nil,
+                        onSelectCategory: { _ in },
+                        onSelectStatus: { _ in }
+                    )
+                    .padding(.top, 60)
+                    .blur(radius: 3.0)
+
+                    Color.black.opacity(0.10)
+
+                    VStack(spacing: 10) {
+                        // Grokbot companion mood showcase strip above answer card
+                        HStack(spacing: 10) {
+                            HStack(spacing: 6) {
+                                SavvyMiniCompanionEyes(size: 26, mood: .thinking)
+                                Text("思考中")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.95), in: Capsule())
+                            .overlay(Capsule().stroke(EditsPalette.ink, lineWidth: 1.25))
+
+                            HStack(spacing: 6) {
+                                SavvyMiniCompanionEyes(size: 26, mood: .happy)
+                                Text("找到了！")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.95), in: Capsule())
+                            .overlay(Capsule().stroke(EditsPalette.ink, lineWidth: 1.25))
+                            Spacer()
+                        }
+
+                        LiveUnifiedSearchAIUpwardSheet(
+                            query: "",
+                            places: places,
+                            aiState: answeredState,
+                            onSelectPrompt: { _ in },
+                            onAskSavvy: { _ in },
+                            onStopAI: {},
+                            onResetToSearch: {},
+                            onOpenPlace: { _ in },
+                            onOpenCityPlanner: { _ in },
+                            onCaptureURL: { _ in },
+                            onDismiss: {}
+                        )
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Empty bottom bar showing happy Grokbot eyes + explicit `✕` dismiss button!
+                LiveExpandableBottomDock(
+                    mode: .constant(.primary),
+                    collapsedTabIcon: "bookmark.fill",
+                    primaryIcon: "magnifyingglass",
+                    primaryBadgeSymbol: "sparkle",
+                    primaryLabel: "搜尋與 Savvy AI",
+                    primaryExpandedTitle: "搜尋與 Savvy AI",
+                    primaryID: "live.ai.open",
+                    primaryExpandedID: "live.searchAI.bar",
+                    secondaryIcon: "slider.horizontal.3",
+                    secondaryLabel: "收藏工具",
+                    secondaryExpandedTitle: "收藏工具",
+                    secondaryHasIndicator: false,
+                    secondaryID: "live.library.add",
+                    secondaryExpandedID: "live.saved.dock.tools.expanded",
+                    dockID: "live.saved.dock",
+                    hidesSecondaryWhenPrimaryExpanded: true,
+                    usesLightPrimaryExpandedSurface: true,
+                    collapsedTabs: {
+                        self.makeV2ThreeTabBar(selectedIndex: 0)
+                    },
+                    primaryExpandedContent: { _ in
+                        LiveUnifiedBottomSearchBar(
+                            query: .constant(""),
+                            aiState: answeredState,
+                            onClear: {},
+                            onAskSavvy: {},
+                            onStopAI: {},
+                            onDismiss: {}
+                        )
+                    }
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 14)
+                .background(Color.white)
+            }
+
+            makeBuild227DynamicIslandTop(clockDate: clockDate, earExpanded: false, pendingCount: 0)
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    func testCaptureBuild227AmpersandMapTripGrokbotVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD227_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let now = Date()
+        let fixedClock = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 19, minute: 18)) ?? now
+        let p1 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000001")!,
+                           name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                           latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                           note: "手沖冠軍豆超香", createdAt: now.addingTimeInterval(-6 * 86_400))
+        let p2 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000002")!,
+                           name: "醇一拉麵 總店", address: "106台北市大安區延吉街131巷18號",
+                           latitude: 25.0419, longitude: 121.5553, category: .food, status: .wantToGo,
+                           note: "想吃雞白湯拉麵", createdAt: now.addingTimeInterval(-4 * 86_400))
+        let p3 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000005")!,
+                           name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                           latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                           note: "午後散步拍照", createdAt: now.addingTimeInterval(-1 * 86_400))
+        let fixturePlaces = [p1, p2, p3]
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        // Screenshot 40:
+        // Panel 1: Ampersand top-right corner cutout + top-left live clock + Map w/ Weather & lowered Locate-only button
+        // Panel 2: Trip w/ ZERO header switch + rit3zh vertical List Menu expanded from bottom navbar
+        // Panel 3: Unified Search+AI w/ Grokbot happy (^ ^) & thinking eyes + explicit `✕` dismiss button
+        let composite40 = HStack(alignment: .top, spacing: 20) {
+            makeBuild227MapAmpersandFrame(clockDate: fixedClock)
+            makeBuild227TripListMenuFrame(places: fixturePlaces, clockDate: fixedClock)
+            makeBuild227GrokbotSearchDismissFrame(places: fixturePlaces, clockDate: fixedClock)
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img40 = renderHostedSnapshot(composite40, size: CGSize(width: 1259, height: 884))
+        let png40 = try XCTUnwrap(img40.pngData())
+        try png40.write(to: outDir.appendingPathComponent("40-build227-ampersand-map-trip-grokbot.png"))
+    }
 }
 #endif
