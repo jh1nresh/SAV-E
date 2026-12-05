@@ -890,7 +890,8 @@ struct ContentView: View {
         ))
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(DateTheme.canvas)
+        .presentationBackground(Color.white)
+        .preferredColorScheme(.light)
         .accessibilityIdentifier("live.review.search")
     }
 #endif

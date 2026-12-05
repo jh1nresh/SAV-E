@@ -570,3 +570,33 @@ test("multi-venue provider searches execute in parallel and language detection h
   assert.equal(result.status, "ready");
   assert.equal(peakInFlight, 3, "all three venue searches must run in parallel");
 });
+
+test("CJK inter-character spaces and duplicate 號號 in Google Taiwan addresses match without weakening door numbers", async () => {
+  const captionText = "讚 鐵板燒\n台北市士林區承德路四段192-1號B1\n$5200";
+  const raw = {
+    venues: [{
+      name: { value: "讚 鐵板燒", quote: "讚 鐵板燒", source: "caption" },
+      branch: null,
+      address: { value: "台北市士林區承德路四段192-1號B1", quote: "台北市士林區承德路四段192-1號B1", source: "caption" },
+      transport: null,
+    }],
+  };
+  const matched = await analyzeSocialCaption({ caption: captionText }, deps(raw, [
+    place({
+      id: "ChIJGc0O8LCuQjQRjSC75I6WAqo",
+      name: "讚鐵板燒 & 松濤日本料理",
+      address: "111台灣臺北市士林區前港里承德路四段192-1號號B1",
+    }),
+  ]));
+  assert.equal(matched.venues[0].mapStatus, "matched");
+  assert.equal(matched.venues[0].matches[0].id, "ChIJGc0O8LCuQjQRjSC75I6WAqo");
+
+  const wrongNumber = await analyzeSocialCaption({ caption: captionText }, deps(raw, [
+    place({
+      id: "wrong_door",
+      name: "讚鐵板燒 & 松濤日本料理",
+      address: "111台灣臺北市士林區前港里承德路四段192-2號號B1",
+    }),
+  ]));
+  assert.equal(wrongNumber.venues[0].mapStatus, "conflict");
+});

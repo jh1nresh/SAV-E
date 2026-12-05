@@ -2066,6 +2066,7 @@ struct MapDetailDrawerView: View {
                         onFocusOnMap: { onFocusReviewCandidateOnMap(candidate) },
                         onAddClue: onAddReviewClue.map { action in { action(candidate) } },
                         onSave: { nameOverride in onSaveCandidate(candidate, nameOverride) },
+                        onSaveMapCandidate: { resolved in onSaveMapCandidate(resolved) },
                         onReject: { onRejectCandidate(candidate) },
                         onSaveSourceOnly: { onSaveCandidateAsSourceOnly(candidate) },
                         onInvestigateMore: { onInvestigateCandidateMore(candidate) }
@@ -3487,10 +3488,14 @@ private struct ReviewCandidateDetailCard: View {
     var onFocusOnMap: (() -> Void)? = nil
     var onAddClue: (() -> Void)? = nil
     var onSave: (String?) -> Void
+    var onSaveMapCandidate: ((SaveMapCandidate) -> Void)? = nil
     var onReject: () -> Void
     var onSaveSourceOnly: () -> Void
     var onInvestigateMore: () -> Void
     @State private var displayNameDraft: String
+    @State private var inlineMatches: [PlaceProviderMatch] = []
+    @State private var isResolvingInline = false
+    @State private var didAttemptInlineResolve = false
 
     init(
         candidate: PlaceReviewCandidate,
@@ -3500,6 +3505,7 @@ private struct ReviewCandidateDetailCard: View {
         onFocusOnMap: (() -> Void)? = nil,
         onAddClue: (() -> Void)? = nil,
         onSave: @escaping (String?) -> Void,
+        onSaveMapCandidate: ((SaveMapCandidate) -> Void)? = nil,
         onReject: @escaping () -> Void,
         onSaveSourceOnly: @escaping () -> Void,
         onInvestigateMore: @escaping () -> Void
@@ -3511,6 +3517,7 @@ private struct ReviewCandidateDetailCard: View {
         self.onFocusOnMap = onFocusOnMap
         self.onAddClue = onAddClue
         self.onSave = onSave
+        self.onSaveMapCandidate = onSaveMapCandidate
         self.onReject = onReject
         self.onSaveSourceOnly = onSaveSourceOnly
         self.onInvestigateMore = onInvestigateMore
@@ -3549,25 +3556,85 @@ private struct ReviewCandidateDetailCard: View {
                     .frame(minHeight: 44)
             }
             if !primaryAction.confirmsMapStamp {
-                Text(languageSettings.localized(english: "Which place did you mean? Choose its exact location before saving.",
-                                                traditionalChinese: "你指的是哪個地點？選好確切位置就能收藏。"))
-                    .font(.body).foregroundStyle(Color(hex: "66666B"))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Button(action: primaryAction.confirmsMapStamp ? performPrimaryAction : onFindExactPlace) {
-                HStack(spacing: 8) {
-                    if isWorking { ProgressView().tint(.white) }
-                    Text(primaryAction.confirmsMapStamp
-                         ? languageSettings.localized(english: "Save", traditionalChinese: "收藏")
-                         : languageSettings.localized(english: "Find this place", traditionalChinese: "選擇地點"))
+                if isResolvingInline {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(Color(hex: "111111"))
+                        Text(languageSettings.localized(english: "Matching place…", traditionalChinese: "正在比對確切地點…"))
+                            .font(.subheadline)
+                            .foregroundStyle(Color(hex: "66666B"))
+                    }
+                    .padding(.vertical, 6)
+                } else if !inlineMatches.isEmpty, let onSaveMapCandidate {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(languageSettings.localized(english: "Confirm exact place", traditionalChinese: "點一下直接確認收藏"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(hex: "66666B"))
+                        ForEach(inlineMatches.prefix(3), id: \.id) { match in
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(match.name)
+                                        .font(.headline)
+                                        .foregroundStyle(Color(hex: "111111"))
+                                        .lineLimit(2)
+                                    if !match.address.isEmpty {
+                                        Text(match.address)
+                                            .font(.caption)
+                                            .foregroundStyle(Color(hex: "66666B"))
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer(minLength: 8)
+                                Button {
+                                    onSaveMapCandidate(mapCandidate(from: match))
+                                } label: {
+                                    Text(languageSettings.localized(english: "Save", traditionalChinese: "收藏"))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Color.white)
+                                        .padding(.horizontal, 16)
+                                        .frame(minHeight: 38)
+                                        .background(Color(hex: "111111"), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isWorking)
+                            }
+                            .padding(14)
+                            .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                    }
+                } else {
+                    Text(languageSettings.localized(english: "Which place did you mean? Choose its exact location before saving.",
+                                                    traditionalChinese: "找不到直接對應的分店，可手動搜尋確切地點。"))
+                        .font(.body).foregroundStyle(Color(hex: "66666B"))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .foregroundStyle(Color.white)
-                .background(Color(hex: "111111"), in: Capsule())
             }
-            .buttonStyle(.plain).disabled(isWorking)
-            .accessibilityIdentifier("capture.place.save")
+            if primaryAction.confirmsMapStamp || inlineMatches.isEmpty || onSaveMapCandidate == nil {
+                Button(action: primaryAction.confirmsMapStamp ? performPrimaryAction : onFindExactPlace) {
+                    HStack(spacing: 8) {
+                        if isWorking { ProgressView().tint(.white) }
+                        Text(primaryAction.confirmsMapStamp
+                             ? languageSettings.localized(english: "Save", traditionalChinese: "收藏")
+                             : languageSettings.localized(english: "Find this place", traditionalChinese: "搜尋其他地點"))
+                    }
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(Color.white)
+                    .background(Color(hex: "111111"), in: Capsule())
+                }
+                .buttonStyle(.plain).disabled(isWorking)
+                .accessibilityIdentifier("capture.place.save")
+            } else {
+                Button(action: onFindExactPlace) {
+                    Text(languageSettings.localized(english: "Search another place", traditionalChinese: "搜尋其他地點"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(hex: "111111"))
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Color(hex: "F2F2F5"), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+                .accessibilityIdentifier("capture.place.change")
+            }
             if primaryAction.confirmsMapStamp {
                 Button(action: onFindExactPlace) {
                     Text(languageSettings.localized(english: "Choose another place", traditionalChinese: "改選其他地點"))
@@ -3583,8 +3650,50 @@ private struct ReviewCandidateDetailCard: View {
         }
         .foregroundStyle(Color(hex: "111111"))
         .preferredColorScheme(.light)
+        .task(id: candidate.id) {
+            await resolveInlineCandidatesIfNeeded()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("capture.place.card")
+    }
+
+    private func resolveInlineCandidatesIfNeeded() async {
+        guard !primaryAction.confirmsMapStamp,
+              !didAttemptInlineResolve,
+              onSaveMapCandidate != nil else { return }
+        let query = [candidate.name, candidate.address]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !query.isEmpty else { return }
+        didAttemptInlineResolve = true
+        isResolvingInline = true
+        defer { isResolvingInline = false }
+        if let matches = try? await PlaceResolverService.shared.searchPlace(query: query, near: nil) {
+            inlineMatches = Array(matches.prefix(3))
+        }
+    }
+
+    private func mapCandidate(from match: PlaceProviderMatch) -> SaveMapCandidate {
+        let providerPlatform: SourcePlatform = switch match.provider {
+        case .amap: .amap
+        case .appleMaps: .appleMaps
+        case .googlePlaces: .googleMaps
+        case .baidu: .baidu
+        }
+        return SaveMapCandidate(
+            id: "\(match.provider.rawValue):\(match.id)",
+            title: match.name,
+            subtitle: match.address,
+            latitude: match.latitude,
+            longitude: match.longitude,
+            category: PlaceCategory.from(googleTypes: match.types) ?? candidate.category,
+            rating: match.rating,
+            reviewCount: match.reviewCount,
+            sourceURL: ReviewSourceReceiptPresentation(candidate: candidate).sourceURL?.absoluteString,
+            sourcePlatform: providerPlatform,
+            evidence: candidate.evidence + ["Resolved via \(match.provider.rawValue)"]
+        )
     }
 
     private var legacyReviewCard: some View {

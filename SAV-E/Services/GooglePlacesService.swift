@@ -383,21 +383,38 @@ final class PlaceResolverService: PlaceResolverServiceProtocol {
         var results: [PlaceProviderMatch] = []
         var seen = Set<String>()
         let shouldTryChinaProviders = Self.shouldTryChinaProviders(for: query)
+        let googleFirst = Self.prefersGoogleBeforeChinaProviders(for: query)
 
-        if shouldTryChinaProviders,
-           let appleMatches = try? await appleMapsPlaceSearchService.searchPlace(query: query, near: near) {
-            append(appleMatches, to: &results, seen: &seen)
-        }
+        if googleFirst {
+            if let googleMatches = try? await googlePlacesService.searchPlace(query: query, near: near) {
+                append(googleMatches.map(\.providerMatch), to: &results, seen: &seen)
+            }
+            if results.isEmpty, shouldTryChinaProviders {
+                try await SAVEAnalysisScope.current?.checkAllowed()
+                if let appleMatches = try? await appleMapsPlaceSearchService.searchPlace(query: query, near: near) {
+                    append(appleMatches, to: &results, seen: &seen)
+                }
+                try await SAVEAnalysisScope.current?.checkAllowed()
+                if let proxyMatches = try? await backendPlaceResolverService.searchPlace(query: query, near: near) {
+                    append(proxyMatches, to: &results, seen: &seen)
+                }
+            }
+        } else {
+            if shouldTryChinaProviders,
+               let appleMatches = try? await appleMapsPlaceSearchService.searchPlace(query: query, near: near) {
+                append(appleMatches, to: &results, seen: &seen)
+            }
 
-        try await SAVEAnalysisScope.current?.checkAllowed()
-        if shouldTryChinaProviders,
-           let proxyMatches = try? await backendPlaceResolverService.searchPlace(query: query, near: near) {
-            append(proxyMatches, to: &results, seen: &seen)
-        }
+            try await SAVEAnalysisScope.current?.checkAllowed()
+            if shouldTryChinaProviders,
+               let proxyMatches = try? await backendPlaceResolverService.searchPlace(query: query, near: near) {
+                append(proxyMatches, to: &results, seen: &seen)
+            }
 
-        try await SAVEAnalysisScope.current?.checkAllowed()
-        if let googleMatches = try? await googlePlacesService.searchPlace(query: query, near: near) {
-            append(googleMatches.map(\.providerMatch), to: &results, seen: &seen)
+            try await SAVEAnalysisScope.current?.checkAllowed()
+            if let googleMatches = try? await googlePlacesService.searchPlace(query: query, near: near) {
+                append(googleMatches.map(\.providerMatch), to: &results, seen: &seen)
+            }
         }
 
         try await SAVEAnalysisScope.current?.checkAllowed()
@@ -423,6 +440,34 @@ final class PlaceResolverService: PlaceResolverServiceProtocol {
             (0x4E00...0x9FFF).contains(Int(scalar.value)) ||
                 (0x3400...0x4DBF).contains(Int(scalar.value))
         }
+    }
+
+    /// Prefer Google Places (Traditional Chinese / Japanese) before China/Apple
+    /// providers whenever the query targets Taiwan, Hong Kong, Macau, Japan, or
+    /// uses Traditional Chinese without Mainland China location cues.
+    static func prefersGoogleBeforeChinaProviders(for query: String) -> Bool {
+        let nonMainlandCues = [
+            "台灣", "臺灣", "台北", "臺北", "新北", "台中", "臺中", "台南", "臺南",
+            "高雄", "桃園", "新竹", "基隆", "宜蘭", "花蓮", "台東", "臺東", "彰化",
+            "嘉義", "屏東", "南投", "苗栗", "雲林", "澎湖", "金門", "馬祖",
+            "香港", "澳門", "東京", "大阪", "京都", "福岡", "札幌", "沖繩"
+        ]
+        if nonMainlandCues.contains(where: { query.contains($0) }) { return true }
+        let mainlandCues = [
+            "北京", "上海", "广州", "廣州", "深圳", "成都", "杭州", "重庆", "重慶",
+            "武汉", "武漢", "南京", "西安", "苏州", "蘇州", "厦门", "廈門", "青岛",
+            "天津", "长沙", "長沙", "中国", "中國", "大陆", "大陸"
+        ]
+        if mainlandCues.contains(where: { query.contains($0) }) { return false }
+        let hasKana = query.unicodeScalars.contains { (0x3040...0x30FF).contains(Int($0.value)) }
+        if hasKana { return true }
+        let traditionalMarkers = "臺灣臺北區縣鎮鄉號樓段巷弄館店燒麵飯湯鍋茶酒廳園場橋街頭門廣萬發來開關點體國樂書學醫機電網線車飛機場"
+        if query.contains(where: { traditionalMarkers.contains($0) }) { return true }
+        if Locale.preferredLanguages.first?.hasPrefix("zh-Hant") == true
+            || Locale.preferredLanguages.first?.hasPrefix("zh-TW") == true {
+            return true
+        }
+        return false
     }
 }
 
@@ -617,6 +662,13 @@ final class GooglePlacesService: GooglePlacesServiceProtocol {
             }
 
             var body: [String: Any] = ["textQuery": query, "pageSize": 20]
+            if query.unicodeScalars.contains(where: { (0x3040...0x30FF).contains(Int($0.value)) }) {
+                body["languageCode"] = "ja"
+            } else if query.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains(Int($0.value)) || (0x3400...0x4DBF).contains(Int($0.value)) })
+                || Locale.preferredLanguages.first?.hasPrefix("zh-Hant") == true
+                || Locale.preferredLanguages.first?.hasPrefix("zh-TW") == true {
+                body["languageCode"] = "zh-TW"
+            }
             if let location = near, SaveChromeNavigation.isTrustworthyMapCoordinate(location) {
                 body["locationBias"] = ["circle": ["center": ["latitude": location.latitude,
                     "longitude": location.longitude], "radius": 5000]]

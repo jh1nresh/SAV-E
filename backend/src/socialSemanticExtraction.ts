@@ -271,10 +271,12 @@ function identityContained(container: string, identity: string): boolean {
 function normalizedAddress(value: string): string {
   const suffixes: Record<string, string> = { street: "st", avenue: "ave", boulevard: "blvd", road: "rd", drive: "dr", lane: "ln", court: "ct", parkway: "pkwy", highway: "hwy", terrace: "ter", place: "pl", circle: "cir", square: "sq", trail: "trl" };
   return normalized(value.normalize("NFKC").replace(/\b(street|avenue|boulevard|road|drive|lane|court|parkway|highway|terrace|place|circle|square|trail)\b/gi, word => suffixes[word.toLowerCase()])
-    .replace(/([a-z])\.(?=\s|,|$)/gi, "$1").replace(/,/g, " "));
+    .replace(/([a-z])\.(?=\s|,|$)/gi, "$1").replace(/,/g, " ").replace(/([號号])\1+/g, "$1"));
 }
 function congruent(venue: SemanticVenue, place: SemanticMapPlace): boolean {
-  const identity = (value: string) => value.normalize("NFKD").replace(/(\p{Script=Latin})\p{M}+/gu, "$1").normalize("NFKC").toLowerCase().replace(/臺/g, "台").replace(/\s+/g, " ").trim();
+  const identity = (value: string) => value.normalize("NFKD").replace(/(\p{Script=Latin})\p{M}+/gu, "$1").normalize("NFKC").toLowerCase().replace(/臺/g, "台")
+    .replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu, "$1")
+    .replace(/\s+/g, " ").trim();
   const name = identity(place.name);
   if (!identityContained(name, identity(venue.name.value))) return false;
   const branchNamed = !venue.branch || identityContained(name, identity(venue.branch.value));
