@@ -325,6 +325,12 @@ final class LiveSocialPreviewStore {
         guard LiveSourcePostURL.parse(source.originalURL) == source else { return nil }
         let key = source.canonicalURL.absoluteString as NSString
         if let hit = cache.object(forKey: key), hit.expiry > Date() { return hit.image }
+        // Persistent SHA-256 disk cache hit: 0ms across app restarts & Mainland China VPN-off switches.
+        if let diskImage = CachedImageStore.shared.cachedDiskImage(for: source.canonicalURL) {
+            let cost = (diskImage.cgImage?.bytesPerRow ?? 0) * (diskImage.cgImage?.height ?? 0)
+            cache.setObject(Entry(diskImage), forKey: key, cost: cost)
+            return diskImage
+        }
         let deadline = Date().addingTimeInterval(12)
         while active >= 4 {
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return nil }
@@ -347,6 +353,7 @@ final class LiveSocialPreviewStore {
                     kCGImageSourceThumbnailMaxPixelSize: 960] as CFDictionary) else { return nil }
             let result = UIImage(cgImage: image)
             cache.setObject(Entry(result), forKey: key, cost: image.bytesPerRow * image.height)
+            CachedImageStore.shared.persistImage(result, rawData: bytes, for: source.canonicalURL)
             return result
         } catch { return nil }
     }
@@ -416,8 +423,8 @@ private final class LiveSocialPreviewReader {
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .returnCacheDataElseLoad
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 14
+        configuration.timeoutIntervalForRequest = 3.5
+        configuration.timeoutIntervalForResource = 5.0
         let session = URLSession(configuration: configuration)
         self.session = session
         defer { session.invalidateAndCancel(); self.session = nil }

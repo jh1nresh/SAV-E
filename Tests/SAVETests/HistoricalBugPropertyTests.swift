@@ -3698,16 +3698,17 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let islandRightX: CGFloat = (phoneWidth + 126) / 2 // 259.5
         let islandBottomY: CGFloat = 48
 
-        // 1. Collapsed ear is compact jewel-like 48×44pt (generous >=44pt touch target, clears Dynamic Island horizontally & vertically)
-        XCTAssertEqual(LiveTopRightSettingsEar.collapsedWidth, 48)
-        XCTAssertEqual(LiveTopRightSettingsEar.collapsedHeight, 44)
-        XCTAssertGreaterThan(phoneWidth - LiveTopRightSettingsEar.collapsedWidth - islandRightX, 75)
+        // 1. Collapsed ear is ultra-miniature 36×34pt w/ invisible 48×48pt hit target (clears Dynamic Island horizontally & vertically)
+        XCTAssertEqual(LiveTopRightSettingsEar.collapsedWidth, 36)
+        XCTAssertEqual(LiveTopRightSettingsEar.collapsedHeight, 34)
+        XCTAssertEqual(LiveTopRightSettingsEar.collapsedHitTargetSize, 48)
+        XCTAssertGreaterThan(phoneWidth - LiveTopRightSettingsEar.collapsedWidth - islandRightX, 85)
         XCTAssertLessThanOrEqual(LiveTopRightSettingsEar.collapsedHeight, islandBottomY)
 
-        // 2. Stepped expanded ear neck stays 54pt wide (>75pt clear of Dynamic Island!) and steps outward ONLY below y=48pt
-        XCTAssertEqual(LiveTopRightSettingsEar.expandedNeckWidth, 54)
-        XCTAssertEqual(LiveTopRightSettingsEar.expandedMenuWidth, 196)
-        XCTAssertGreaterThan(phoneWidth - LiveTopRightSettingsEar.expandedNeckWidth - islandRightX, 75)
+        // 2. Stepped expanded ear neck stays 44pt wide (>85pt clear of Dynamic Island!) and steps outward ONLY below y=48pt
+        XCTAssertEqual(LiveTopRightSettingsEar.expandedNeckWidth, 44)
+        XCTAssertEqual(LiveTopRightSettingsEar.expandedMenuWidth, 184)
+        XCTAssertGreaterThan(phoneWidth - LiveTopRightSettingsEar.expandedNeckWidth - islandRightX, 85)
         XCTAssertGreaterThanOrEqual(LiveTopRightSettingsEar.expandedNeckHeight(for: 54), 50)
         XCTAssertGreaterThan(LiveTopRightSettingsEar.expandedNeckHeight(for: 59), islandBottomY)
 
@@ -3990,6 +3991,256 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertNotNil(failover.preferMediaProxyUntil)
         failover.recordDirectSuccess(for: igURL)
         XCTAssertNil(failover.preferMediaProxyUntil)
+    }
+
+    // MARK: - Build 230 PR A: Mini 36×34 Ear, Arch-Card Month Calendar & `.postPreview` China Fallback
+
+    func testBuild230ArchCalendarGroupingTodayDotAndPostPreviewDiskFallback() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let dec5 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 14)))
+        let dec2 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 15)))
+        let nov28 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 12)))
+
+        let p1 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-910000000001")!,
+                           name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                           latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited, createdAt: dec2)
+        let p2 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-910000000002")!,
+                           name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                           latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited, createdAt: dec2)
+        let p3 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-910000000003")!,
+                           name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                           latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited, createdAt: nov28)
+
+        let months = LiveMoseyArchCalendarModel.buildMonths(
+            from: [p1, p2, p3],
+            visitDates: [:],
+            today: dec5,
+            calendar: cal
+        )
+        XCTAssertEqual(months.map(\.id), ["2026-12", "2026-11"])
+        XCTAssertEqual(months[0].totalVisits, 2)
+        XCTAssertEqual(months[1].totalVisits, 1)
+
+        // Today (Dec 5) is flagged cleanly with `isToday == true`
+        let todayCell = try XCTUnwrap(months[0].days.first(where: { $0.dayNumber == 5 }))
+        XCTAssertTrue(todayCell.isToday)
+        XCTAssertTrue(todayCell.places.isEmpty)
+
+        // Dec 2 groups both visited places on the same arch day
+        let dec2Cell = try XCTUnwrap(months[0].days.first(where: { $0.dayNumber == 2 }))
+        XCTAssertEqual(dec2Cell.places.count, 2)
+
+        // Arch card path builds valid non-empty dome geometry
+        let archPath = MoseyArchCardShape(bottomCornerRadius: 8).path(in: CGRect(x: 0, y: 0, width: 46, height: 60))
+        XCTAssertFalse(archPath.isEmpty)
+
+        // Source-level verification: `.postPreview` triggers fallback business hydration & `LiveSocialPreviewStore` checks disk cache
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let photoSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LiveBusinessPhoto.swift"),
+            encoding: .utf8
+        )
+        let previewSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LiveBusinessWebsitePhoto.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(photoSource.contains("postPreviewUnavailable"), "LiveSavedPlaceCover must fall back to Railway hydration when postPreview fails")
+        XCTAssertTrue(previewSource.contains("CachedImageStore.shared.cachedDiskImage"), "LiveSocialPreviewStore must check persistent disk cache before network")
+        XCTAssertTrue(previewSource.contains("CachedImageStore.shared.persistImage"), "LiveSocialPreviewStore must persist decoded preview images to disk")
+    }
+
+    private func makeBuild230PanelShell<Content: View>(
+        clockDate: Date,
+        pendingCount: Int,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                content()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                LiveExpandableBottomDock(
+                    mode: .constant(.collapsed),
+                    collapsedTabIcon: "suitcase.fill",
+                    primaryIcon: "magnifyingglass",
+                    primaryBadgeSymbol: "sparkle",
+                    primaryLabel: "搜尋與 Savvy AI",
+                    primaryExpandedTitle: "搜尋與 Savvy AI",
+                    primaryID: "live.ai.open",
+                    primaryExpandedID: "live.searchAI.bar",
+                    secondaryIcon: "line.3.horizontal",
+                    secondaryLabel: "旅程選單",
+                    secondaryExpandedTitle: "旅程選單",
+                    secondaryHasIndicator: false,
+                    secondaryID: "live.trips.dock.ai",
+                    secondaryExpandedID: "live.trips.dock.ai.expanded",
+                    dockID: "live.trips.dock"
+                ) {
+                    self.makeV2ThreeTabBar(selectedIndex: 2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 14)
+                .background(Color.white)
+            }
+
+            // Accurate iPhone 14 Pro Dynamic Island (width: 126pt, y: 11..48pt) + Clock + Ultra-Mini 36×34pt Ear
+            ZStack(alignment: .top) {
+                HStack(alignment: .top, spacing: 0) {
+                    LiveAmpersandStatusClock(
+                        isShiftedLeft: false,
+                        topSafeAreaInset: 59,
+                        fixedDate: clockDate
+                    )
+                    Spacer(minLength: 0)
+                }
+                Capsule()
+                    .fill(Color.black)
+                    .frame(width: 126, height: 37)
+                    .padding(.top, 11)
+                HStack(alignment: .top, spacing: 0) {
+                    Spacer(minLength: 0)
+                    LiveTopRightSettingsEar(
+                        isExpanded: .constant(false),
+                        pendingReviewCount: pendingCount,
+                        topSafeAreaInset: 59,
+                        onOpenAccount: {},
+                        onOpenPaywall: {},
+                        onOpenReviewInbox: {}
+                    )
+                }
+            }
+        }
+        .frame(width: 393, height: 844)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: 1))
+    }
+
+    func testCaptureBuild230MiniEarAndArchCalendarVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD230_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let todayDec5 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 23, minute: 5)))
+        let dec2 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 15)))
+        let dec3 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 18)))
+        let nov29 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 14)))
+
+        let p1 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000001")!,
+                           name: "Simple Kaffa 興波咖啡", address: "100台北市中正區忠孝東路二段27號",
+                           latitude: 25.0439, longitude: 121.5296, category: .cafe, status: .visited,
+                           note: "手沖冠軍豆超香", createdAt: dec2)
+        let p2 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000004")!,
+                           name: "鼎泰豐 新生店", address: "100台北市中正區信義路二段277號",
+                           latitude: 25.0337, longitude: 121.5326, category: .food, status: .visited,
+                           note: "小籠包配酸辣湯", createdAt: dec2)
+        let p3 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000003")!,
+                           name: "Fika Fika Cafe", address: "104台北市中山區伊通街33號",
+                           latitude: 25.0507, longitude: 121.5349, category: .cafe, status: .visited,
+                           note: "北歐淺焙拿鐵", createdAt: dec3)
+        let p4 = makePlace(id: UUID(uuidString: "00000000-0000-4000-8000-700000000005")!,
+                           name: "武康大樓 Wukang Mansion", address: "上海市徐匯區淮海中路1850號",
+                           latitude: 31.2054, longitude: 121.4366, category: .attraction, status: .visited,
+                           note: "午後散步拍照", createdAt: nov29)
+        let fixturePlaces = [p1, p2, p3, p4]
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        let dec2Day = LiveMoseyArchCalendarDay(
+            id: "2026-12-02",
+            date: dec2,
+            dayNumber: 2,
+            isToday: false,
+            places: [p1, p2]
+        )
+
+        // Screenshot 43:
+        // Panel 1: Tiny 36×34pt Ampersand corner ear + 100% preserved Mosey walking girl (`walk` default)
+        // Panel 2: 7-column Arch-Card Month Calendar (`LiveMoseyArchCalendarView`) w/ #FF4D6D Today focal dot
+        // Panel 3: Tapped Day -> Centered Oversized Arch Hero Card + Day Timeline List (`LiveMoseyArchDayDetailOverlay`)
+        let composite43 = HStack(alignment: .top, spacing: 20) {
+            makeBuild230PanelShell(clockDate: todayDec5, pendingCount: 3) {
+                SavvyMoseyHomeView(
+                    places: fixturePlaces,
+                    isActive: true,
+                    onOpen: { _ in },
+                    onCapture: {},
+                    ownerSubject: "build230-walk-proof",
+                    overrideMemoryViewMode: "walk"
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 58)
+            }
+
+            makeBuild230PanelShell(clockDate: todayDec5, pendingCount: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("你的散步")
+                                .font(.system(size: 26, weight: .bold))
+                                .foregroundStyle(EditsPalette.ink)
+                            Text("4 個足跡")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+                        Spacer()
+                        Text("Nov 29 – 今天")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.white, in: Capsule())
+                            .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
+                    }
+                    LiveMoseyArchCalendarView(
+                        memories: fixturePlaces,
+                        visitDates: [:],
+                        today: todayDec5,
+                        onTapTodayBlank: {},
+                        onSelectVisitedDay: { _ in }
+                    )
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 58)
+            }
+
+            makeBuild230PanelShell(clockDate: todayDec5, pendingCount: 0) {
+                ZStack {
+                    LiveMoseyArchCalendarView(
+                        memories: fixturePlaces,
+                        visitDates: [:],
+                        today: todayDec5,
+                        onTapTodayBlank: {},
+                        onSelectVisitedDay: { _ in }
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 90)
+                    .blur(radius: 3.0)
+
+                    LiveMoseyArchDayDetailOverlay(
+                        day: dec2Day,
+                        onOpenPlace: { _ in },
+                        onLogDay: {},
+                        onClose: {}
+                    )
+                }
+            }
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+
+        let img43 = renderHostedSnapshot(composite43, size: CGSize(width: 1259, height: 884))
+        let png43 = try XCTUnwrap(img43.pngData())
+        try png43.write(to: outDir.appendingPathComponent("43-build230-mini-ear-and-arch-calendar.png"))
     }
 }
 #endif

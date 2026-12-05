@@ -218,6 +218,8 @@ struct SavvyMoseyHomeView: View {
     private let externalSelectedBadgeID: Binding<String?>?
     private let externalShowCheckInSheet: Binding<Bool>?
     private let externalVisitDatesVersion: Int
+    private let overrideMemoryViewMode: String?
+    @AppStorage("savvy.memory.viewMode") private var memoryViewModeRaw: String = "walk"
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -227,6 +229,7 @@ struct SavvyMoseyHomeView: View {
     @State private var localSearchQuery: String
     @State private var localSelectedBadgeID: String?
     @State private var localShowCheckInSheet = false
+    @State private var selectedCalendarDay: LiveMoseyArchCalendarDay? = nil
     @State private var activePlaceID: UUID?
     @State private var viewportWidth: CGFloat = 0
     @State private var isWalking = false
@@ -251,7 +254,8 @@ struct SavvyMoseyHomeView: View {
         visitDatesVersion: Int = 0,
         initialSegment: LiveMemorySegment = .timeline,
         initialSearchVisible: Bool = false,
-        initialSearchQuery: String = ""
+        initialSearchQuery: String = "",
+        overrideMemoryViewMode: String? = nil
     ) {
         self.places = places
         self.isActive = isActive
@@ -266,9 +270,14 @@ struct SavvyMoseyHomeView: View {
         self.externalSelectedBadgeID = selectedBadgeID
         self.externalShowCheckInSheet = showCheckInSheet
         self.externalVisitDatesVersion = visitDatesVersion
+        self.overrideMemoryViewMode = overrideMemoryViewMode
         self._localSelectedSegment = State(initialValue: initialSegment)
         self._localSearchVisible = State(initialValue: initialSearchVisible)
         self._localSearchQuery = State(initialValue: initialSearchQuery)
+    }
+
+    private var effectiveMemoryViewMode: String {
+        overrideMemoryViewMode ?? memoryViewModeRaw
     }
 
     private var isSearchVisibleBinding: Binding<Bool> {
@@ -578,6 +587,25 @@ struct SavvyMoseyHomeView: View {
                 }
 
                 cityBadgesGrid(badges)
+            } else if effectiveMemoryViewMode == "calendar" {
+                if let activeBadge {
+                    activeCityFilterBar(badge: activeBadge)
+                }
+
+                LiveMoseyArchCalendarView(
+                    memories: memories,
+                    visitDates: visitDates,
+                    onTapTodayBlank: {
+                        SaveHaptics.tap()
+                        showCheckInSheetBinding.wrappedValue = true
+                    },
+                    onSelectVisitedDay: { day in
+                        SaveHaptics.tap()
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.82)) {
+                            selectedCalendarDay = day
+                        }
+                    }
+                )
             } else {
                 if let activeBadge {
                     activeCityFilterBar(badge: activeBadge)
@@ -597,6 +625,31 @@ struct SavvyMoseyHomeView: View {
                 Spacer(minLength: 0)
 
                 walkerStage(activePlace: activePlace)
+            }
+        }
+        .overlay {
+            if let day = selectedCalendarDay {
+                LiveMoseyArchDayDetailOverlay(
+                    day: day,
+                    onOpenPlace: { place in
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.84)) {
+                            selectedCalendarDay = nil
+                        }
+                        onOpen(place)
+                    },
+                    onLogDay: {
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.84)) {
+                            selectedCalendarDay = nil
+                        }
+                        showCheckInSheetBinding.wrappedValue = true
+                    },
+                    onClose: {
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.84)) {
+                            selectedCalendarDay = nil
+                        }
+                    }
+                )
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
             }
         }
         .background(EditsPalette.canvas)
@@ -2077,15 +2130,16 @@ nonisolated struct TopRightExpandedEarShape: Shape {
     }
 }
 
-/// Jewel-like Ampersand top-right pure `#000000` bezel corner cutout (`(top: 0, right: 0)`):
-/// - Collapsed: compact `48×44pt` corner ear (`demo.tab.passport`) ending flush with/above Dynamic Island bottom.
-/// - Expanded: stepped Dynamic-Island-safe cutout (`54pt` top neck framing `✕` -> `196pt` sleek menu body below island).
+/// Ultra-miniature Ampersand top-right pure `#000000` bezel corner cutout (`(top: 0, right: 0)`):
+/// - Collapsed: razor-tiny `36×34pt` corner ear wrapped in an invisible `48×48pt` tap target (`demo.tab.passport`).
+/// - Expanded: stepped Dynamic-Island-safe cutout (`44pt` top neck framing `✕` -> `184pt` sleek menu body below island).
 @MainActor
 struct LiveTopRightSettingsEar: View {
-    static let collapsedWidth: CGFloat = 48
-    static let collapsedHeight: CGFloat = 44
-    static let expandedNeckWidth: CGFloat = 54
-    static let expandedMenuWidth: CGFloat = 196
+    static let collapsedWidth: CGFloat = 36
+    static let collapsedHeight: CGFloat = 34
+    static let collapsedHitTargetSize: CGFloat = 48
+    static let expandedNeckWidth: CGFloat = 44
+    static let expandedMenuWidth: CGFloat = 184
 
     @Binding var isExpanded: Bool
     let pendingReviewCount: Int
@@ -2127,21 +2181,24 @@ struct LiveTopRightSettingsEar: View {
                     }
                 } label: {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .frame(width: Self.collapsedWidth, height: Self.collapsedHeight, alignment: .center)
-                            .offset(x: 1, y: 2)
-                        if pendingReviewCount > 0 {
-                            Circle()
-                                .fill(Color.white)
-                                .frame(width: 4.5, height: 4.5)
-                                .offset(x: -10, y: 12)
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                                .frame(width: Self.collapsedWidth, height: Self.collapsedHeight, alignment: .center)
+                                .offset(x: 1, y: 1.5)
+                            if pendingReviewCount > 0 {
+                                Circle()
+                                    .fill(Color.white)
+                                    .frame(width: 4, height: 4)
+                                    .offset(x: -7, y: 8)
+                            }
                         }
+                        .frame(width: Self.collapsedWidth, height: Self.collapsedHeight)
+                        .background(TopRightCornerCutoutShape(bottomLeftRadius: 16, fillet: 7).fill(Color.black))
+                        .shadow(color: .black.opacity(0.14), radius: 5, x: -1, y: 2)
                     }
-                    .frame(width: Self.collapsedWidth, height: Self.collapsedHeight)
-                    .background(TopRightCornerCutoutShape(bottomLeftRadius: 20, fillet: 10).fill(Color.black))
-                    .shadow(color: .black.opacity(0.15), radius: 6, x: -1, y: 2)
+                    .frame(width: Self.collapsedHitTargetSize, height: Self.collapsedHitTargetSize, alignment: .topTrailing)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2155,7 +2212,7 @@ struct LiveTopRightSettingsEar: View {
                 )
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Narrow top neck (`54pt` wide) framing ONLY the `✕` close button — clears Dynamic Island completely
+                    // Narrow top neck (`44pt` wide) framing ONLY `✕` — clears Dynamic Island by >89pt on 393pt iPhones
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                         Button {
@@ -2165,9 +2222,9 @@ struct LiveTopRightSettingsEar: View {
                             }
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: 11.5, weight: .bold))
                                 .foregroundStyle(Color.white)
-                                .frame(width: 28, height: 28)
+                                .frame(width: 26, height: 26)
                                 .background(Color.white.opacity(0.14), in: Circle())
                                 .frame(width: Self.expandedNeckWidth, height: neckHeight, alignment: .center)
                                 .offset(y: 3)
@@ -2179,15 +2236,15 @@ struct LiveTopRightSettingsEar: View {
                     }
                     .frame(height: neckHeight)
 
-                    // Sleek compact `196pt` menu body strictly BELOW Dynamic Island
+                    // Sleek compact `184pt` menu body strictly BELOW Dynamic Island
                     VStack(alignment: .leading, spacing: 0) {
                         Text("SAVVY")
-                            .font(.system(size: 9.5, weight: .black, design: .rounded))
+                            .font(.system(size: 9, weight: .black, design: .rounded))
                             .tracking(1.6)
                             .foregroundStyle(Color.white.opacity(0.50))
-                            .padding(.horizontal, 14)
-                            .padding(.top, 10)
-                            .padding(.bottom, 4)
+                            .padding(.horizontal, 13)
+                            .padding(.top, 9)
+                            .padding(.bottom, 3)
 
                         earRow(
                             icon: "person.crop.circle",
@@ -2255,18 +2312,18 @@ struct LiveTopRightSettingsEar: View {
                             collapseAndRun(onOpenAccount)
                         }
                     }
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 9)
                 }
                 .frame(width: Self.expandedMenuWidth, alignment: .leading)
                 .background(
                     TopRightSteppedExpandedEarShape(
                         neckWidth: Self.expandedNeckWidth,
                         neckHeight: neckHeight,
-                        topFillet: 10,
-                        innerFillet: 14,
-                        bodyTopLeftRadius: 22,
-                        bottomLeftRadius: 24,
-                        bottomFillet: 10
+                        topFillet: 8,
+                        innerFillet: 13,
+                        bodyTopLeftRadius: 20,
+                        bottomLeftRadius: 22,
+                        bottomFillet: 8
                     )
                     .fill(Color.black)
                 )
@@ -2287,7 +2344,7 @@ struct LiveTopRightSettingsEar: View {
         Rectangle()
             .fill(Color.white.opacity(0.10))
             .frame(height: 0.5)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 13)
     }
 
     private func collapseAndRun(_ action: @escaping () -> Void) {
@@ -2306,35 +2363,480 @@ struct LiveTopRightSettingsEar: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.88))
-                    .frame(width: 18, alignment: .center)
+                    .frame(width: 17, alignment: .center)
                 Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.86)
+                    .minimumScaleFactor(0.84)
                 Spacer(minLength: 4)
                 if let pill {
                     Text(pill)
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(Color.black)
-                        .padding(.horizontal, 6.5)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.white, in: Capsule())
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 13)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(id)
+    }
+}
+
+// MARK: - Build 230 PR A: `@rakshaa_t` Arch-Card Month Calendar + Day Detail Overlay
+
+/// Signature `@rakshaa_t` Arch Card shape: full semicircular dome top + `8pt` subtle bottom corners.
+nonisolated struct MoseyArchCardShape: Shape {
+    var bottomCornerRadius: CGFloat = 8
+
+    func path(in rect: CGRect) -> Path {
+        let domeRadius = rect.width / 2
+        let br = min(bottomCornerRadius, rect.width * 0.35, max(0, (rect.height - domeRadius) * 0.5))
+        var p = Path()
+        p.addArc(
+            center: CGPoint(x: rect.midX, y: rect.minY + domeRadius),
+            radius: domeRadius,
+            startAngle: .degrees(180),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - br))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX - br, y: rect.maxY),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
+        )
+        p.addLine(to: CGPoint(x: rect.minX + br, y: rect.maxY))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY - br),
+            control: CGPoint(x: rect.minX, y: rect.maxY)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct LiveMoseyArchCalendarDay: Identifiable, Equatable {
+    let id: String
+    let date: Date
+    let dayNumber: Int
+    let isToday: Bool
+    let places: [Place]
+}
+
+struct LiveMoseyArchCalendarMonth: Identifiable, Equatable {
+    let id: String
+    let year: Int
+    let month: Int
+    let leadingEmptySlots: Int
+    let days: [LiveMoseyArchCalendarDay]
+    let totalVisits: Int
+
+    func title(language: AppLanguage) -> String {
+        if language == .english {
+            let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+            let label = (1...12).contains(month) ? names[month - 1] : "\(month)"
+            return "\(label) \(year)"
+        }
+        return "\(month)月"
+    }
+}
+
+enum LiveMoseyArchCalendarModel {
+    static let weekdayLabels = ["M", "T", "W", "T", "F", "S", "S"]
+
+    /// Builds deterministic newest-first monthly calendar sections (Monday-first 7-column grid).
+    /// Always includes `today`'s month so Today's `#FF4D6D` focal dot & quick check-in arch are reachable.
+    static func buildMonths(
+        from memories: [Place],
+        visitDates: [UUID: Date],
+        today: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [LiveMoseyArchCalendarMonth] {
+        var cal = calendar
+        cal.firstWeekday = 2
+
+        let todayDay = cal.startOfDay(for: today)
+        var placesByDay: [Date: [Place]] = [:]
+        var monthKeys = Set<DateComponents>()
+
+        let todayYM = cal.dateComponents([.year, .month], from: todayDay)
+        monthKeys.insert(todayYM)
+
+        for place in memories {
+            let effective = SavvyMoseyHomeView.effectiveWalkDate(for: place, visitDates: visitDates)
+            let dayStart = cal.startOfDay(for: effective)
+            placesByDay[dayStart, default: []].append(place)
+            monthKeys.insert(cal.dateComponents([.year, .month], from: dayStart))
+        }
+
+        let sortedYM = monthKeys.sorted { lhs, rhs in
+            let ly = lhs.year ?? 0, ry = rhs.year ?? 0
+            if ly != ry { return ly > ry }
+            return (lhs.month ?? 0) > (rhs.month ?? 0)
+        }
+
+        return sortedYM.compactMap { ym in
+            guard let year = ym.year, let month = ym.month,
+                  let firstOfMonth = cal.date(from: DateComponents(year: year, month: month, day: 1)),
+                  let range = cal.range(of: .day, in: .month, for: firstOfMonth) else { return nil }
+
+            let weekday = cal.component(.weekday, from: firstOfMonth)
+            let leadingSlots = (weekday + 5) % 7
+
+            var days: [LiveMoseyArchCalendarDay] = []
+            var monthTotal = 0
+            days.reserveCapacity(range.count)
+            for dayNum in range {
+                guard let dayDate = cal.date(from: DateComponents(year: year, month: month, day: dayNum)) else { continue }
+                let start = cal.startOfDay(for: dayDate)
+                let dayPlaces = placesByDay[start] ?? []
+                monthTotal += dayPlaces.count
+                days.append(
+                    LiveMoseyArchCalendarDay(
+                        id: String(format: "%04d-%02d-%02d", year, month, dayNum),
+                        date: start,
+                        dayNumber: dayNum,
+                        isToday: start == todayDay,
+                        places: dayPlaces
+                    )
+                )
+            }
+            return LiveMoseyArchCalendarMonth(
+                id: String(format: "%04d-%02d", year, month),
+                year: year,
+                month: month,
+                leadingEmptySlots: leadingSlots,
+                days: days,
+                totalVisits: monthTotal
+            )
+        }
+    }
+}
+
+/// `@rakshaa_t` 7-column Arch-Card Month Calendar for Memory (`拱門月曆`).
+@MainActor
+struct LiveMoseyArchCalendarView: View {
+    let memories: [Place]
+    let visitDates: [UUID: Date]
+    var today: Date = Date()
+    let onTapTodayBlank: () -> Void
+    let onSelectVisitedDay: (LiveMoseyArchCalendarDay) -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private static let todayFocalPink = Color(hex: "FF4D6D")
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 7), count: 7)
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        let months = LiveMoseyArchCalendarModel.buildMonths(
+            from: memories,
+            visitDates: visitDates,
+            today: today
+        )
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 20, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    ForEach(months) { month in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(month.title(language: language.language))
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                Text("· \(month.totalVisits) " + copy(month.totalVisits == 1 ? "footprint" : "footprints", "個足跡"))
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(EditsPalette.muted)
+                                Spacer(minLength: 0)
+                            }
+
+                            LazyVGrid(columns: columns, spacing: 10) {
+                                ForEach(0..<month.leadingEmptySlots, id: \.self) { slot in
+                                    Color.clear
+                                        .frame(height: 1)
+                                        .accessibilityHidden(true)
+                                        .id("\(month.id)-pad-\(slot)")
+                                }
+                                ForEach(month.days) { day in
+                                    archDayCell(day)
+                                }
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("live.mosey.calendar.month.\(month.id)")
+                    }
+                } header: {
+                    LazyVGrid(columns: columns, spacing: 7) {
+                        ForEach(Array(LiveMoseyArchCalendarModel.weekdayLabels.enumerated()), id: \.offset) { _, label in
+                            Text(label)
+                                .font(.system(size: 11, weight: .bold))
+                                .tracking(0.6)
+                                .foregroundStyle(EditsPalette.muted)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .background(EditsPalette.canvas.opacity(0.96))
+                }
+            }
+            .padding(.bottom, 96)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.mosey.calendar")
+    }
+
+    private func archDayCell(_ day: LiveMoseyArchCalendarDay) -> some View {
+        let heroPlace = day.places.first
+        let isInteractive = heroPlace != nil || day.isToday
+        return Button {
+            if !day.places.isEmpty {
+                onSelectVisitedDay(day)
+            } else if day.isToday {
+                onTapTodayBlank()
+            }
+        } label: {
+            VStack(spacing: 4) {
+                ZStack(alignment: .bottomTrailing) {
+                    if let heroPlace {
+                        LiveSavedPlaceCover(place: heroPlace)
+                            .clipShape(MoseyArchCardShape(bottomCornerRadius: 8))
+                            .overlay(
+                                MoseyArchCardShape(bottomCornerRadius: 8)
+                                    .stroke(day.isToday ? Self.todayFocalPink : Color.black.opacity(0.08), lineWidth: day.isToday ? 1.5 : 0.6)
+                            )
+                        if day.places.count > 1 {
+                            Text("+\(day.places.count - 1)")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1.5)
+                                .background(EditsPalette.ink.opacity(0.86), in: Capsule())
+                                .padding(3)
+                        }
+                    } else {
+                        MoseyArchCardShape(bottomCornerRadius: 8)
+                            .fill(Color(hex: "F2F2F5"))
+                            .overlay(
+                                MoseyArchCardShape(bottomCornerRadius: 8)
+                                    .stroke(
+                                        day.isToday ? Self.todayFocalPink.opacity(0.65) : EditsPalette.hairline,
+                                        style: day.isToday ? StrokeStyle(lineWidth: 1.25, dash: [3, 2.5]) : StrokeStyle(lineWidth: 0.5)
+                                    )
+                            )
+                            .overlay {
+                                if day.isToday {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Self.todayFocalPink)
+                                }
+                            }
+                    }
+                }
+                .aspectRatio(0.76, contentMode: .fit)
+
+                VStack(spacing: 2) {
+                    Text("\(day.dayNumber)")
+                        .font(.system(size: 11, weight: day.isToday ? .bold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(day.isToday ? EditsPalette.ink : EditsPalette.muted)
+                    Circle()
+                        .fill(day.isToday ? Self.todayFocalPink : Color.clear)
+                        .frame(width: 4.5, height: 4.5)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isInteractive)
+        .accessibilityIdentifier("live.mosey.calendar.day.\(day.id)")
+    }
+}
+
+/// Centered oversized Arch Hero Card + Vertical Day Timeline overlay when tapping a visited day in `LiveMoseyArchCalendarView`.
+@MainActor
+struct LiveMoseyArchDayDetailOverlay: View {
+    let day: LiveMoseyArchCalendarDay
+    let onOpenPlace: (Place) -> Void
+    let onLogDay: () -> Void
+    let onClose: () -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private static let monthDayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "MMM d"
+        return fmt
+    }()
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        let hero = day.places.first
+        let cityLabel: String? = hero.flatMap { place in
+            LiveCityFilter.detect(
+                address: place.address,
+                coordinate: place.hasValidCoordinate ? place.coordinate : nil
+            )?.displayName(language: language.language)
+        }
+
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .onTapGesture { onClose() }
+
+            VStack(spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Self.monthDayFormatter.string(from: day.date))
+                            .font(.system(size: 20, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(EditsPalette.ink)
+                        Text("\(day.places.count) " + copy(day.places.count == 1 ? "footprint" : "footprints", "個足跡"))
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        SaveHaptics.tap()
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .frame(width: 34, height: 34)
+                            .background(EditsPalette.card, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(copy("Close day detail", "關閉當日足跡"))
+                    .accessibilityIdentifier("live.mosey.calendar.detail.close")
+                }
+
+                // Centered Oversized Arch Hero Card
+                if let hero {
+                    ZStack(alignment: .bottomLeading) {
+                        LiveSavedPlaceCover(place: hero)
+                            .frame(width: 210, height: 258)
+                            .clipShape(MoseyArchCardShape(bottomCornerRadius: 16))
+
+                        LinearGradient(
+                            colors: [.clear, Color.black.opacity(0.62)],
+                            startPoint: .center,
+                            endPoint: .bottom
+                        )
+                        .frame(width: 210, height: 258)
+                        .clipShape(MoseyArchCardShape(bottomCornerRadius: 16))
+                        .allowsHitTesting(false)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let cityLabel {
+                                Text(cityLabel)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.92), in: Capsule())
+                            }
+                            Text(hero.name)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(2)
+                        }
+                        .padding(14)
+                    }
+                    .frame(width: 210, height: 258)
+                    .overlay(
+                        MoseyArchCardShape(bottomCornerRadius: 16)
+                            .stroke(Color.black.opacity(0.08), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 16, y: 8)
+                }
+
+                // Vertical timeline of places visited on this day
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 8) {
+                        ForEach(day.places) { place in
+                            let cleanNote = LivePlaceNotePersistence.split(rawNote: place.note).personalNote
+                            Button {
+                                SaveHaptics.tap()
+                                onOpenPlace(place)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    LiveSavedPlaceCover(place: place)
+                                        .frame(width: 40, height: 40)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(place.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(EditsPalette.ink)
+                                            .lineLimit(1)
+                                        Text(cleanNote.isEmpty ? place.address : cleanNote)
+                                            .font(.caption2)
+                                            .foregroundStyle(EditsPalette.muted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.muted)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(minHeight: 52)
+                                .background(Color(hex: "F5F5F7"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
+                            .accessibilityIdentifier("live.mosey.calendar.detail.place.\(place.id.uuidString)")
+                        }
+                    }
+                }
+                .frame(maxHeight: 168)
+
+                Button {
+                    SaveHaptics.tap()
+                    onLogDay()
+                } label: {
+                    Label(copy("Log another stop for this day", "補記這一天"), systemImage: "plus")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityIdentifier("live.mosey.calendar.detail.logDay")
+            }
+            .padding(18)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.20), radius: 24, y: 10)
+            .padding(.horizontal, 20)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.mosey.calendar.detail")
     }
 }
 
