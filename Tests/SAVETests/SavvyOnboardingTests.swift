@@ -57,8 +57,8 @@ final class SavvyOnboardingTests: XCTestCase {
         XCTAssertEqual(OnboardingStep.clue.primaryTitle(language: .english), "Try this example")
         XCTAssertEqual(OnboardingStep.clue.primaryTitle(language: .traditionalChinese), "用這個範例試試")
 
-        XCTAssertEqual(OnboardingStep.candidate.primaryTitle(language: .english), "Confirm the example")
-        XCTAssertEqual(OnboardingStep.candidate.primaryTitle(language: .traditionalChinese), "確認範例地點")
+        XCTAssertEqual(OnboardingStep.candidate.primaryTitle(language: .english), "Confirm & build my wall")
+        XCTAssertEqual(OnboardingStep.candidate.primaryTitle(language: .traditionalChinese), "確認並生成我的地圖牆")
 
         XCTAssertEqual(OnboardingStep.mapStamp.primaryTitle(language: .english), "Save my first place")
         XCTAssertEqual(OnboardingStep.mapStamp.primaryTitle(language: .traditionalChinese), "存我的第一個地點")
@@ -214,7 +214,7 @@ final class SavvyOnboardingTests: XCTestCase {
     func testOnboardingUsesSaveBrandUIAdaptiveThemeAndObeysCommercialTruth() throws {
         let source = try onboardingSource()
 
-        // Current SaveBrandUI full-bleed editorial system + SF Rounded + Liquid Glass + real photography + v3 hooks
+        // Current SaveBrandUI full-bleed editorial system + SF Rounded + Liquid Glass + real photography + v4 personalization
         XCTAssertTrue(source.contains("SaveBrandUI"))
         XCTAssertTrue(source.contains("design: .rounded"))
         XCTAssertTrue(source.contains("glassEffect"))
@@ -223,9 +223,14 @@ final class SavvyOnboardingTests: XCTestCase {
         XCTAssertTrue(source.contains("BundledVenuePhotos"))
         XCTAssertTrue(source.contains("onboarding.wordSwap"))
         XCTAssertTrue(source.contains("onboarding.shareCue"))
+        XCTAssertTrue(source.contains("onboarding.source."))
+        XCTAssertTrue(source.contains("onboarding.backlog."))
         XCTAssertTrue(source.contains("onboarding.starterCount"))
-        XCTAssertTrue(source.contains("onboarding.viewPro"))
         XCTAssertTrue(source.contains("SavvyOnboardingStarterStore"))
+
+        // Step 3 single-action subtraction: no cluttered inline Pro preview row or Replay button
+        XCTAssertFalse(source.contains("onboarding.viewPro"))
+        XCTAssertFalse(source.contains("onboarding.restart"))
 
         // Adaptive Light + Dark: never force light mode; zero Ink Notebook / Atlas / Doodle / fake dark banners
         let forbiddenStyles = [
@@ -326,6 +331,96 @@ final class SavvyOnboardingTests: XCTestCase {
         XCTAssertEqual(OnboardingView.resolvedInitialStep(arguments: ["--qa-onboarding-step=2"]), .candidate)
         XCTAssertEqual(OnboardingView.resolvedInitialStep(arguments: ["--qa-onboarding-step=3"]), .mapStamp)
         XCTAssertEqual(OnboardingView.resolvedInitialStep(arguments: ["--qa-onboarding-step=invalid"]), .clue)
+    }
+
+    // MARK: - v4 Personalization (Source Picker, Backlog Resonance, Personalized Step 3)
+
+    func testSocialSourcePersonalizesShareCueAndStepCopyInBothLanguages() {
+        XCTAssertEqual(OnboardingSocialSource.allCases, [.instagram, .threads, .xiaohongshu, .maps])
+
+        XCTAssertEqual(OnboardingSocialSource.instagram.shareCueShortLabel(language: .english), "IG")
+        XCTAssertEqual(OnboardingSocialSource.threads.shareCueShortLabel(language: .english), "Threads")
+        XCTAssertEqual(OnboardingSocialSource.xiaohongshu.shareCueShortLabel(language: .traditionalChinese), "小紅書")
+        XCTAssertEqual(OnboardingSocialSource.maps.shareCueShortLabel(language: .traditionalChinese), "地圖")
+
+        XCTAssertEqual(
+            OnboardingSocialSource.instagram.step3Eyebrow(language: .english),
+            "YOUR INSTAGRAM STARTER WALL"
+        )
+        XCTAssertEqual(
+            OnboardingSocialSource.instagram.step3Eyebrow(language: .traditionalChinese),
+            "你的 IG 專屬初始相片牆"
+        )
+
+        for source in OnboardingSocialSource.allCases {
+            for language in AppLanguage.allCases {
+                XCTAssertFalse(source.chipLabel(language: language).isEmpty)
+                XCTAssertFalse(source.step1Subtitle(language: language).isEmpty)
+                XCTAssertFalse(source.step3Eyebrow(language: language).isEmpty)
+            }
+        }
+    }
+
+    func testBacklogTierResonanceHeadlinesAndPersonalizedStep3Subtitles() {
+        XCTAssertEqual(OnboardingBacklogTier.allCases, [.small, .medium, .large])
+        XCTAssertEqual(OnboardingBacklogTier.allCases.map(\.pillLabel), ["< 20", "20–100", "100+"])
+
+        XCTAssertEqual(
+            OnboardingBacklogTier.small.step2Headline(language: .english),
+            "Keep your next 20 spots off messy screenshots."
+        )
+        XCTAssertEqual(
+            OnboardingBacklogTier.medium.step2Headline(language: .english),
+            "Rescue 60+ spots before they get forgotten."
+        )
+        XCTAssertEqual(
+            OnboardingBacklogTier.large.step2Headline(language: .english),
+            "Turn 100+ buried saves into a weekend map."
+        )
+
+        XCTAssertEqual(
+            OnboardingBacklogTier.small.step2Headline(language: .traditionalChinese),
+            "別讓這 20 間口袋名單埋在相簿裡。"
+        )
+        XCTAssertEqual(
+            OnboardingBacklogTier.medium.step2Headline(language: .traditionalChinese),
+            "把這 60+ 間差點被遺忘的好店救回地圖。"
+        )
+        XCTAssertEqual(
+            OnboardingBacklogTier.large.step2Headline(language: .traditionalChinese),
+            "讓 100+ 則埋沒的珍藏，變成這週末的地圖。"
+        )
+
+        let igMediumEn = OnboardingBacklogTier.medium.step3Subtitle(source: .instagram, language: .english)
+        XCTAssertTrue(igMediumEn.contains("60+"))
+        XCTAssertTrue(igMediumEn.contains("IG"))
+
+        let xhsLargeZh = OnboardingBacklogTier.large.step3Subtitle(source: .xiaohongshu, language: .traditionalChinese)
+        XCTAssertTrue(xhsLargeZh.contains("100+"))
+        XCTAssertTrue(xhsLargeZh.contains("小紅書"))
+    }
+
+    func testStep3DynamicHeadlineReflectsSavedStarterCount() {
+        XCTAssertEqual(
+            OnboardingView.step3Headline(savedCount: 0, language: .english),
+            "Your first wall is ready."
+        )
+        XCTAssertEqual(
+            OnboardingView.step3Headline(savedCount: 0, language: .traditionalChinese),
+            "你的第一座相片牆好了。"
+        )
+        XCTAssertEqual(
+            OnboardingView.step3Headline(savedCount: 1, language: .english),
+            "1 ad-free spot ready."
+        )
+        XCTAssertEqual(
+            OnboardingView.step3Headline(savedCount: 3, language: .english),
+            "3 ad-free spots ready."
+        )
+        XCTAssertEqual(
+            OnboardingView.step3Headline(savedCount: 3, language: .traditionalChinese),
+            "3 間無業配真店已就位。"
+        )
     }
 
     private func onboardingSource() throws -> String {
