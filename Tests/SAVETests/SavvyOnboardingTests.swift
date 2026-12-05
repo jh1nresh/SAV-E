@@ -214,17 +214,18 @@ final class SavvyOnboardingTests: XCTestCase {
     func testOnboardingUsesSaveBrandUIAdaptiveThemeAndObeysCommercialTruth() throws {
         let source = try onboardingSource()
 
-        // Current SaveBrandUI system + SF Rounded + Liquid Glass
-        XCTAssertTrue(source.contains("SaveBrandUI"))
-        XCTAssertTrue(source.contains("design: .rounded"))
-        XCTAssertTrue(source.contains("glassEffect"))
+        // Cutout Editorial Gallery tokens + real bundled stickers + SavvyWordmark + locked light mode
+        XCTAssertTrue(source.contains("SavvyCutoutEditorialPalette"))
+        XCTAssertTrue(source.contains("F7F5F0"))
+        XCTAssertTrue(source.contains("SavvyCutoutPhotoSticker"))
         XCTAssertTrue(source.contains("SavvyWordmark"))
-        XCTAssertTrue(source.contains("SavvyBrandMark"))
         XCTAssertTrue(source.contains("onboarding.viewPro"))
+        XCTAssertTrue(source.contains(".preferredColorScheme(.light)"))
+        XCTAssertFalse(source.contains("design: .rounded"), "Onboarding must use SF Pro, not SF Rounded")
 
-        // Adaptive Light + Dark: never force light mode; zero Ink Notebook / Atlas / Doodle tokens
+        // Zero retired Ink Notebook / Atlas / Doodle / SaveBrandUI soft-pink tokens
         let forbiddenStyles = [
-            ".preferredColorScheme(.light)",
+            "SaveBrandUI",
             "SaveInkPalette",
             "SaveInkType",
             "SaveInkRough",

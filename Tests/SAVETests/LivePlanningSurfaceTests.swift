@@ -1754,6 +1754,27 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(shareSource.contains("ShareBrandWordmarkPill"))
     }
 
+    func testBuild220OnboardingSignInAndPaywallComponentProofs() async throws {
+        // 1. Cutout Editorial Onboarding (warm ivory #F7F5F0 + real bundled venue photo stickers)
+        try await recordComponent("onboarding-cutout-v2", fullBleed: true) {
+            OnboardingView(isReplay: false, showsProPreviewOption: false, onComplete: { _ in })
+        }
+
+        // 2. Cutout Editorial Sign-In (seamless warm ivory twin + anchored white card + expandable Email)
+        try await recordComponent("signin-cutout", fullBleed: true) {
+            SignInView()
+                .environmentObject(PrivyAuthService.shared)
+        }
+
+        // 3. Edits Monochrome Light Paywall (loaded StoreKit 2 preview with Annual + Monthly plans)
+        try await recordComponent("paywall-edits-v2", fullBleed: true) {
+            SavvyPaywallView(
+                trigger: .onboardingOffer,
+                storeClient: SavvyPaywallPreviewClient.loaded
+            )
+        }
+    }
+
     func testMapHeatZonesCleanComponentProof() async throws {
         let spots: [(String, String, Double, Double, PlaceCategory, PlaceStatus)] = [
             ("醇一拉麵 總店", "台北市大安區市民大道四段123號", 25.0445, 121.5515, .food, .wantToGo),
@@ -1874,7 +1895,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             // Yield to UIKit/SwiftUI so TextField and the lazy collection actually mount.
             let settleDelay: UInt64 = ["map-heat-zones", "map-heat-zones-clean", "map-pins-photos-without-tap"].contains(name)
                 ? 2_200_000_000
-                : (["place-detail", "place-detail-social-taxi-note", "place-detail-clean-private-note", "friends-map", "saved-grid-and-tab-order"].contains(name) ? 800_000_000 : 150_000_000)
+                : (["place-detail", "place-detail-social-taxi-note", "place-detail-clean-private-note", "friends-map", "saved-grid-and-tab-order", "onboarding-cutout-v2", "signin-cutout", "paywall-edits-v2"].contains(name) ? 800_000_000 : 150_000_000)
             try await Task.sleep(nanoseconds: settleDelay)
             try await beforeCapture?()
             host.view.setNeedsLayout()

@@ -579,14 +579,19 @@ final class SavvyPaywallTests: XCTestCase {
         )
         let combined = [viewSource, componentsSource, modelsSource].joined(separator: "\n")
 
-        // Must use current SaveBrandUI system
-        XCTAssertTrue(viewSource.contains("SaveBrandUI.canvas"))
-        XCTAssertTrue(viewSource.contains("SaveBrandUI.action"))
-        XCTAssertTrue(componentsSource.contains("SaveBrandUI.surface"))
-        XCTAssertTrue(componentsSource.contains("SaveBrandUI.brand"))
+        // Must use Edits Monochrome Light system (SF Pro + .preferredColorScheme(.light))
+        XCTAssertTrue(viewSource.contains("SavvyPaywallEdits.canvas"))
+        XCTAssertTrue(viewSource.contains("SavvyPaywallEdits.ink"))
+        XCTAssertTrue(viewSource.contains(".preferredColorScheme(.light)"))
+        XCTAssertTrue(componentsSource.contains("SavvyPaywallEdits.surface"))
+        XCTAssertTrue(componentsSource.contains("FADCE8"))
+        XCTAssertTrue(componentsSource.contains("4946C7"))
+        XCTAssertFalse(viewSource.contains("design: .rounded"))
+        XCTAssertFalse(componentsSource.contains("design: .rounded"))
 
-        // Must never reference retired Ink Notebook / Atlas / Doodle tokens or force light mode
+        // Must never reference retired Ink Notebook / Atlas / Doodle / SaveBrandUI soft-pink tokens
         for forbidden in [
+            "SaveBrandUI",
             "SaveInkPalette",
             "SaveInkType",
             "SaveInkRough",
@@ -594,12 +599,11 @@ final class SavvyPaywallTests: XCTestCase {
             "SaveInkSeed",
             "SaveAtlasPalette",
             "SaveAtlasType",
-            "SaveDoodle",
-            ".preferredColorScheme(.light)"
+            "SaveDoodle"
         ] {
             XCTAssertFalse(
                 combined.contains(forbidden),
-                "Paywall source must not reference retired or forced-light token: \(forbidden)"
+                "Paywall source must not reference retired token: \(forbidden)"
             )
         }
 

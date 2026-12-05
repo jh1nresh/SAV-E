@@ -1345,9 +1345,11 @@ struct SignInView: View {
     @Environment(\.appLanguageSettings) private var languageSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var email = ""
+    @State private var isEmailExpanded: Bool = ProcessInfo.processInfo.arguments.contains("--uitest-review-demo-offline")
     @State private var showEmailCode = false
     @State private var verificationCode = ""
     @State private var isLoading = false
+    @State private var stageAppeared = false
     @State private var focusedActionID: String?
     @State private var errorTitle = "Can't Sign In"
     @State private var errorMessage: String?
@@ -1364,80 +1366,101 @@ struct SignInView: View {
         languageSettings.localized(english: "Signing in…", traditionalChinese: "正在登入…")
     }
 
+    private var collapsesHeroStage: Bool {
+        showEmailCode || focusedActionID != nil
+    }
+
     var body: some View {
         ScrollViewReader { scrollProxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if focusedActionID == nil {
-                        SaveInkEntryBrand()
-                            .padding(.top, 20)
-                            .padding(.bottom, 32)
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(showEmailCode
-                            ? languageSettings.localized(english: "Enter your code", traditionalChinese: "輸入驗證碼")
-                            : languageSettings.localized(english: "Sign in to Savvy", traditionalChinese: "登入 Savvy"))
-                            .font(.system(size: 28, weight: .bold))
-                            .tracking(-0.4)
-                            .foregroundStyle(AuthEditsPalette.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("signin.title")
-                        if !showEmailCode && focusedActionID == nil {
-                            Text(languageSettings.localized(
-                                english: "Keep the places you want to visit.",
-                                traditionalChinese: "把想去的地方，留在自己的手帳裡。"
-                            ))
-                            .font(.system(size: 15))
-                            .foregroundStyle(AuthEditsPalette.muted)
-                            .fixedSize(horizontal: false, vertical: true)
+            GeometryReader { proxy in
+                let compact = proxy.size.height < 710
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if !collapsesHeroStage {
+                            editorialBrandStage(compact: compact)
+                                .padding(.top, compact ? 18 : 34)
+                                .padding(.bottom, compact ? 20 : 28)
+                                .transition(
+                                    reduceMotion
+                                        ? .identity
+                                        : .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
+                                )
                         }
-                    }
-                    .padding(.bottom, 26)
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        if !showEmailCode && focusedActionID == nil {
-                            appleSignInButton
-                            googleSignInButton
-                        }
-                        emailSignInSection
-                    }
-                    .disabled(isLoading)
+                        VStack(alignment: .leading, spacing: 14) {
+                            if collapsesHeroStage {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(showEmailCode
+                                         ? languageSettings.localized(english: "Enter your code", traditionalChinese: "輸入驗證碼")
+                                         : languageSettings.localized(english: "Continue with Email", traditionalChinese: "使用電子信箱登入"))
+                                        .font(.system(size: 24, weight: .bold))
+                                        .tracking(-0.3)
+                                        .foregroundStyle(SavvyCutoutEditorialPalette.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .accessibilityIdentifier("signin.title")
+                                }
+                                .padding(.bottom, 2)
+                            }
 
-                    if showEmailCode {
-                        Button {
-                            focusedActionID = nil
-                            verificationCode = ""
-                            showEmailCode = false
-                        } label: {
-                            Text(languageSettings.localized(english: "Back to sign-in options", traditionalChinese: "返回登入選項"))
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(AuthEditsPalette.muted)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isLoading)
-                        .padding(.top, 10)
-                        .accessibilityIdentifier("signin.backToOptions")
-                    }
+                            VStack(alignment: .leading, spacing: 10) {
+                                if !showEmailCode && focusedActionID == nil {
+                                    appleSignInButton
+                                    googleSignInButton
+                                }
+                                emailSignInSection
+                            }
+                            .disabled(isLoading)
 
-                    if isLoading {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(AuthEditsPalette.ink)
-                            Text(signingInLabel)
-                                .font(.system(size: 14))
+                            if showEmailCode {
+                                Button {
+                                    focusedActionID = nil
+                                    verificationCode = ""
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                                        showEmailCode = false
+                                    }
+                                } label: {
+                                    Text(languageSettings.localized(english: "Back to sign-in options", traditionalChinese: "返回登入選項"))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(SavvyCutoutEditorialPalette.muted)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isLoading)
+                                .accessibilityIdentifier("signin.backToOptions")
+                            }
+
+                            if isLoading {
+                                HStack(spacing: 10) {
+                                    ProgressView().tint(SavvyCutoutEditorialPalette.ink)
+                                    Text(signingInLabel)
+                                        .font(.system(size: 14))
+                                }
+                                .foregroundStyle(SavvyCutoutEditorialPalette.muted)
+                                .padding(.top, 4)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("signin.loading")
+                            }
                         }
-                        .foregroundStyle(AuthEditsPalette.muted)
-                        .padding(.top, 16)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("signin.loading")
+                        .padding(20)
+                        .frame(maxWidth: 420, alignment: .leading)
+                        .background(
+                            SavvyCutoutEditorialPalette.canvas,
+                            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .stroke(SavvyCutoutEditorialPalette.hairline, lineWidth: 0.5)
+                        )
+                        .shadow(color: Color.black.opacity(0.05), radius: 14, y: 4)
+                        .padding(.horizontal, 20)
+                        .padding(.top, collapsesHeroStage ? 20 : 0)
+                        .padding(.bottom, 28)
                     }
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: collapsesHeroStage ? .top : .center)
                 }
-                .frame(maxWidth: 390, alignment: .leading)
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .top)
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
             .clipped()
             .onChange(of: focusedActionID) { _, actionID in
                 guard let actionID else { return }
@@ -1452,9 +1475,18 @@ struct SignInView: View {
                 }
             }
         }
-        .background(AuthEditsPalette.canvas.ignoresSafeArea())
+        .background(SavvyCutoutEditorialPalette.paper.ignoresSafeArea())
         .preferredColorScheme(.light)
-        .tint(AuthEditsPalette.ink)
+        .tint(SavvyCutoutEditorialPalette.ink)
+        .onAppear {
+            if reduceMotion {
+                stageAppeared = true
+            } else {
+                withAnimation(SavvyCutoutEditorialPalette.enterAnimation) {
+                    stageAppeared = true
+                }
+            }
+        }
         .onChange(of: isLoading) { _, loading in
             if loading {
                 UIAccessibility.post(notification: .announcement, argument: signingInLabel)
@@ -1465,6 +1497,77 @@ struct SignInView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+    }
+
+    private func editorialBrandStage(compact: Bool) -> some View {
+        let sideSticker: CGFloat = compact ? 58 : 66
+        let centerSticker: CGFloat = compact ? 68 : 76
+
+        return VStack(spacing: compact ? 14 : 18) {
+            // Compact horizontal die-cut photo sticker arc continuing directly from Onboarding.
+            ZStack {
+                SavvyCutoutPhotoSticker(
+                    filename: "fu-hang-soy-milk.jpg",
+                    fallbackSymbol: "cup.and.saucer.fill",
+                    diameter: sideSticker,
+                    rimWidth: 4,
+                    rotationDegrees: -9
+                )
+                .offset(x: compact ? -66 : -74, y: 8)
+
+                SavvyCutoutPhotoSticker(
+                    filename: "fubon-museum.jpg",
+                    fallbackSymbol: "building.columns.fill",
+                    diameter: sideSticker,
+                    rimWidth: 4,
+                    rotationDegrees: 8
+                )
+                .offset(x: compact ? 66 : 74, y: 8)
+
+                SavvyCutoutPhotoSticker(
+                    filename: "yong-kang.jpg",
+                    fallbackSymbol: "fork.knife",
+                    diameter: centerSticker,
+                    rimWidth: 4.5,
+                    rotationDegrees: -2
+                )
+                .offset(y: -4)
+            }
+            .frame(height: compact ? 86 : 98)
+
+            Image("SavvyWordmark")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(height: compact ? 26 : 30)
+                .foregroundStyle(SavvyCutoutEditorialPalette.ink)
+                .accessibilityLabel("Savvy")
+
+            VStack(spacing: 6) {
+                Text(languageSettings.localized(
+                    english: "Keep every spot worth going back to",
+                    traditionalChinese: "存下每一間不想忘記的好店"
+                ))
+                .font(.system(size: compact ? 23 : 26, weight: .bold))
+                .tracking(-0.4)
+                .foregroundStyle(SavvyCutoutEditorialPalette.ink)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("signin.title")
+
+                Text(languageSettings.localized(
+                    english: "Sync your private map, notes & saved links across devices.",
+                    traditionalChinese: "同步你的私人地圖、筆記與收藏連結。"
+                ))
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(SavvyCutoutEditorialPalette.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 24)
+        }
+        .scaleEffect(stageAppeared ? 1 : 0.95)
+        .opacity(stageAppeared ? 1 : 0)
     }
 
     private func presentAuthError(_ error: Error) {
@@ -1503,7 +1606,7 @@ struct SignInView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 50)
+        .frame(height: 52)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityIdentifier("signin.apple")
     }
@@ -1521,71 +1624,66 @@ struct SignInView: View {
             HStack(spacing: 10) {
                 Image(systemName: "g.circle.fill")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(AuthEditsPalette.ink)
+                    .foregroundStyle(SavvyCutoutEditorialPalette.ink)
                 Text(languageSettings.text(.continueWithGoogle))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(AuthEditsPalette.ink)
+            .foregroundStyle(SavvyCutoutEditorialPalette.ink)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(SavvyCutoutEditorialPalette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AuthEditsPalette.hairline, lineWidth: 0.5)
+                    .stroke(SavvyCutoutEditorialPalette.hairline, lineWidth: 0.5)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
         .accessibilityIdentifier("signin.google")
     }
 
     private var emailSignInSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !showEmailCode && focusedActionID == nil {
-                HStack(spacing: 10) {
-                    Rectangle()
-                        .fill(AuthEditsPalette.divider)
-                        .frame(height: 0.75)
-                    Text(languageSettings.text(.orUseEmail))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AuthEditsPalette.muted)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .layoutPriority(1)
-                    Rectangle()
-                        .fill(AuthEditsPalette.divider)
-                        .frame(height: 0.75)
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        isEmailExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "envelope")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(SavvyCutoutEditorialPalette.muted)
+                        Text(languageSettings.localized(
+                            english: "Continue with Email",
+                            traditionalChinese: "使用電子信箱繼續"
+                        ))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(SavvyCutoutEditorialPalette.ink)
+                        Spacer(minLength: 8)
+                        Image(systemName: isEmailExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(SavvyCutoutEditorialPalette.muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(
+                        SavvyCutoutEditorialPalette.canvas,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(SavvyCutoutEditorialPalette.hairline, lineWidth: 0.75)
+                    )
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 6)
+                .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
+                .accessibilityIdentifier("signin.expandEmail")
             }
 
-            if !showEmailCode {
-                SignInInputRow(
-                    placeholder: languageSettings.text(.emailAddress),
-                    text: $email,
-                    buttonTitle: languageSettings.text(.sendCode),
-                    keyboardType: .emailAddress,
-                    isDisabled: !canSendEmailCode,
-                    fieldAccessibilityID: "signin.emailField",
-                    buttonAccessibilityID: "signin.sendCode",
-                    onFocusChange: { focusedActionID = $0 }
-                ) {
-                    guard !isLoading else { return }
-                    isLoading = true
-                    Task {
-                        defer { isLoading = false }
-                        do {
-                            email = trimmedEmail
-                            try await authService.signInWithEmail(trimmedEmail)
-                            showEmailCode = true
-                        } catch {
-                            presentAuthError(error)
-                        }
-                    }
-                }
-            } else {
+            if showEmailCode {
                 VStack(alignment: .leading, spacing: 4) {
                     if focusedActionID == nil {
                         Text(languageSettings.localized(
@@ -1599,7 +1697,7 @@ struct SignInView: View {
                         .truncationMode(.middle)
                 }
                 .font(.system(size: 13))
-                .foregroundStyle(AuthEditsPalette.muted)
+                .foregroundStyle(SavvyCutoutEditorialPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("signin.codeHint")
@@ -1622,8 +1720,46 @@ struct SignInView: View {
                         catch { presentAuthError(error) }
                     }
                 }
+            } else if isEmailExpanded || focusedActionID != nil {
+                SignInInputRow(
+                    placeholder: languageSettings.text(.emailAddress),
+                    text: $email,
+                    buttonTitle: languageSettings.text(.sendCode),
+                    keyboardType: .emailAddress,
+                    isDisabled: !canSendEmailCode,
+                    fieldAccessibilityID: "signin.emailField",
+                    buttonAccessibilityID: "signin.sendCode",
+                    onFocusChange: { focusedActionID = $0 }
+                ) {
+                    guard !isLoading else { return }
+                    isLoading = true
+                    Task {
+                        defer { isLoading = false }
+                        do {
+                            email = trimmedEmail
+                            try await authService.signInWithEmail(trimmedEmail)
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                                showEmailCode = true
+                            }
+                        } catch {
+                            presentAuthError(error)
+                        }
+                    }
+                }
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
             }
         }
+    }
+}
+
+private struct SignInCutoutPressStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(reduceMotion ? nil : SavvyCutoutEditorialPalette.pressAnimation, value: configuration.isPressed)
     }
 }
 

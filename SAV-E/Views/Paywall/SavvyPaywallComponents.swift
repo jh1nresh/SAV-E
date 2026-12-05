@@ -1,263 +1,186 @@
 import SwiftUI
 
-// MARK: - Semantic Accents (Current Savvy Palette)
+// MARK: - Edits Monochrome Light Tokens
 
-enum SavvyPaywallColors {
-    static let galleryNight = Color(red: 0.06, green: 0.09, blue: 0.18)
-    static let frameBrass = Color(hex: "F0C457")
-    static let frameCobalt = Color(hex: "386BD6")
-    static let frameCrimson = Color(hex: "D6382E")
+enum SavvyPaywallEdits {
+    static let canvas = Color.white
+    static let surface = Color(hex: "F2F2F5")
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "6E6E73")
+    static let hairline = Color(hex: "E5E5EA")
+    static let brandBlush = Color(hex: "FADCE8")
+    static let brandIndigo = Color(hex: "4946C7")
+    static let destructive = Color(hex: "C5221F")
 
-    static func consensusForeground(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.72, green: 0.96, blue: 0.80)
-            : Color(red: 0.09, green: 0.44, blue: 0.27)
-    }
+    static let pressAnimation = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.16)
+    static let enterAnimation = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.22)
+}
 
-    static func consensusBackground(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.10, green: 0.28, blue: 0.20)
-            : Color(red: 0.87, green: 0.96, blue: 0.91)
-    }
+struct SavvyPaywallPressStyle: ButtonStyle {
+    let reduceMotion: Bool
 
-    static func cardBorder(_ scheme: ColorScheme) -> Color {
-        SaveBrandUI.ink.opacity(scheme == .dark ? 0.14 : 0.06)
-    }
-
-    static func cardShadow(_ scheme: ColorScheme) -> Color {
-        Color.black.opacity(scheme == .dark ? 0.26 : 0.075)
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.90 : 1)
+            .animation(reduceMotion ? nil : SavvyPaywallEdits.pressAnimation, value: configuration.isPressed)
     }
 }
 
 // MARK: - Top Bar
 
-/// Sticky header pairing the tinted `SavvyWordmark` + `PRO` capsule seal with an
-/// always-visible 44×44 Liquid Glass close button (`savvyPaywall.close`).
+/// Sticky header pairing the authentic blush-pink + indigo `Savvy` wordmark badge + `PRO` tag
+/// with an always-visible 44×44 monochrome close button (`savvyPaywall.close`).
 struct SavvyPaywallTopBar: View {
     @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let isDismissDisabled: Bool
     let onClose: () -> Void
 
     var body: some View {
-        HStack(spacing: SaveSpace.sm) {
-            HStack(spacing: SaveSpace.xs) {
-                Image("SavvyWordmark")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(SaveBrandUI.brand)
-                    .frame(height: 22)
-                    .accessibilityLabel("Savvy")
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image("SavvyWordmark")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(SavvyPaywallEdits.brandIndigo)
+                        .frame(height: 16)
+                        .accessibilityLabel("Savvy")
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(SavvyPaywallEdits.brandBlush, in: Capsule())
 
                 SavvyPaywallProBadge()
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Savvy Pro")
 
-            Spacer(minLength: SaveSpace.xs)
+            Spacer(minLength: 8)
 
             Button(action: onClose) {
-                closeButtonChrome
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(SavvyPaywallEdits.ink)
+                    .frame(width: 44, height: 44)
+                    .background(SavvyPaywallEdits.surface, in: Circle())
+                    .overlay(Circle().stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5))
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SavvyPaywallPressStyle(reduceMotion: reduceMotion))
             .disabled(isDismissDisabled)
             .opacity(isDismissDisabled ? 0.35 : 1)
             .accessibilityIdentifier("savvyPaywall.close")
             .accessibilityLabel(languageSettings.localized(english: "Close", traditionalChinese: "關閉"))
-            .frame(minWidth: SaveLayout.minTap, minHeight: SaveLayout.minTap)
         }
-        .padding(.horizontal, SaveLayout.screenMargin)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-        .background(SaveBrandUI.canvas)
-    }
-
-    @ViewBuilder
-    private var closeButtonChrome: some View {
-        let icon = Image(systemName: "xmark")
-            .font(.system(size: 15, weight: .bold, design: .rounded))
-            .foregroundStyle(SaveBrandUI.ink)
-            .frame(width: SaveLayout.minTap, height: SaveLayout.minTap)
-
-        if #available(iOS 26.0, *), !reduceTransparency {
-            icon
-                .glassEffect(.regular.interactive(!reduceMotion), in: Circle())
-        } else {
-            icon
-                .background(SaveBrandUI.soft, in: Circle())
-                .overlay(
-                    Circle().stroke(SaveBrandUI.ink.opacity(0.08), lineWidth: 1)
-                )
-        }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .background(SavvyPaywallEdits.canvas)
     }
 }
 
-/// Crisp `PRO` capsule seal paired with the brand wordmark.
+/// Crisp monochrome `PRO` pill paired with the brand wordmark badge.
 struct SavvyPaywallProBadge: View {
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         Text("PRO")
-            .font(.system(.caption2, design: .rounded, weight: .black))
-            .tracking(1.1)
+            .font(.system(size: 11, weight: .bold))
+            .tracking(0.8)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3.5)
-            .background(
-                Capsule().fill(SaveBrandUI.soft)
-            )
-            .overlay(
-                Capsule().stroke(
-                    (colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand).opacity(0.32),
-                    lineWidth: 1
-                )
-            )
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(SavvyPaywallEdits.ink, in: Capsule())
             .accessibilityHidden(true)
     }
 }
 
-// MARK: - Editorial Gallery & Consensus Hero Vignette
+// MARK: - Monochrome Die-Cut Gallery Hero Vignette
 
-/// Compact layered Private Gallery Wall + Zero-Ad Consensus hero stage matching current Savvy.
+/// Clean Edits monochrome gallery card featuring real bundled Taipei die-cut photo stickers.
 struct SavvyPaywallHeroVignette: View {
     @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.colorScheme) private var colorScheme
 
     let limitBadgeText: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(SavvyPaywallColors.galleryNight)
-                    .overlay(
-                        RadialGradient(
-                            colors: [
-                                SaveBrandUI.brand.opacity(0.46),
-                                SaveBrandUI.brand.opacity(0.10),
-                                .clear
-                            ],
-                            center: .topTrailing,
-                            startRadius: 10,
-                            endRadius: 190
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: 1)
-                    )
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(languageSettings.localized(
+                        english: "Unlimited Gallery & Map",
+                        traditionalChinese: "無限照片牆與地圖"
+                    ))
+                    .font(.system(size: 17, weight: .bold))
+                    .tracking(-0.2)
+                    .foregroundStyle(SavvyPaywallEdits.ink)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                HStack(alignment: .center, spacing: SaveSpace.sm) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "checkmark.shield.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(languageSettings.localized(
-                                english: "ZERO-AD CONSENSUS",
-                                traditionalChinese: "無業配共識"
-                            ))
-                            .font(.system(.caption2, design: .rounded, weight: .bold))
-                            .tracking(0.4)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .foregroundStyle(Color(red: 0.72, green: 0.96, blue: 0.80))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule().fill(Color(red: 0.10, green: 0.28, blue: 0.20).opacity(0.95))
-                        )
-                        .overlay(
-                            Capsule().stroke(Color(red: 0.45, green: 0.85, blue: 0.62).opacity(0.45), lineWidth: 0.9)
-                        )
-
-                        Text(languageSettings.localized(
-                            english: "Unlimited Gallery & Map",
-                            traditionalChinese: "無限照片牆與地圖"
-                        ))
-                        .font(.system(.headline, design: .rounded, weight: .black))
-                        .foregroundStyle(Color(hex: "F1EAFD"))
-                        .fixedSize(horizontal: false, vertical: true)
-
-                        HStack(spacing: 5) {
-                            sourceChip("IG")
-                            sourceChip("Threads")
-                            sourceChip(languageSettings.localized(english: "XHS", traditionalChinese: "小紅書"))
-                        }
+                    HStack(spacing: 5) {
+                        sourceChip("IG")
+                        sourceChip("Threads")
+                        sourceChip(languageSettings.localized(english: "XHS", traditionalChinese: "小紅書"))
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    ZStack {
-                        miniGalleryFrame(
-                            symbol: "fork.knife",
-                            trim: SavvyPaywallColors.frameCobalt,
-                            tint: Color(hex: "2B4888")
-                        )
-                        .rotationEffect(.degrees(-9))
-                        .offset(x: -22, y: 8)
-
-                        miniGalleryFrame(
-                            symbol: "cup.and.saucer.fill",
-                            trim: SavvyPaywallColors.frameBrass,
-                            tint: Color(hex: "6D4E1D")
-                        )
-                        .rotationEffect(.degrees(8))
-                        .offset(x: 20, y: 6)
-
-                        miniGalleryFrame(
-                            symbol: "mappin.and.ellipse",
-                            trim: SavvyPaywallColors.frameCrimson,
-                            tint: Color(hex: "592434")
-                        )
-                        .scaleEffect(1.04)
-                        .offset(x: 0, y: -4)
-
-                        HStack(spacing: 3) {
-                            Image(systemName: "infinity")
-                                .font(.system(size: 10, weight: .black))
-                            Text("PRO")
-                                .font(.system(size: 9.5, weight: .black, design: .rounded))
-                                .tracking(0.6)
-                        }
-                        .foregroundStyle(Color(hex: "231835"))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3.5)
-                        .background(Capsule().fill(Color(hex: "FCDDEA")))
-                        .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
-                        .offset(x: 14, y: 26)
-                    }
-                    .frame(width: 102, height: 78)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                ZStack {
+                    SavvyCutoutPhotoSticker(
+                        filename: "din-tai-fung-xinyi.jpg",
+                        fallbackSymbol: "fork.knife",
+                        diameter: 46,
+                        rimWidth: 3,
+                        rotationDegrees: -8
+                    )
+                    .offset(x: -24, y: 6)
+
+                    SavvyCutoutPhotoSticker(
+                        filename: "fubon-museum.jpg",
+                        fallbackSymbol: "building.columns.fill",
+                        diameter: 46,
+                        rimWidth: 3,
+                        rotationDegrees: 8
+                    )
+                    .offset(x: 24, y: 6)
+
+                    SavvyCutoutPhotoSticker(
+                        filename: "yong-kang.jpg",
+                        fallbackSymbol: "mappin.and.ellipse",
+                        diameter: 52,
+                        rimWidth: 3.5,
+                        rotationDegrees: -2
+                    )
+                    .offset(y: -4)
+                }
+                .frame(width: 102, height: 68)
             }
-            .shadow(color: SavvyPaywallColors.cardShadow(colorScheme), radius: 14, y: 5)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(SavvyPaywallEdits.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5)
+            )
 
             if let limitBadgeText {
                 HStack(spacing: 6) {
                     Image(systemName: "bookmark.fill")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 11, weight: .semibold))
                     Text(limitBadgeText)
-                        .font(.system(.caption, design: .rounded, weight: .bold))
+                        .font(.system(size: 12, weight: .semibold))
                         .monospacedDigit()
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                .foregroundStyle(colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5.5)
-                .background(Capsule().fill(SaveBrandUI.soft))
-                .overlay(
-                    Capsule().stroke(SaveBrandUI.brand.opacity(0.24), lineWidth: 1)
-                )
-                .padding(.top, SaveSpace.xs)
+                .foregroundStyle(SavvyPaywallEdits.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(SavvyPaywallEdits.surface, in: Capsule())
+                .overlay(Capsule().stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5))
                 .accessibilityIdentifier("savvyPaywall.limitBadge")
             }
         }
@@ -266,51 +189,26 @@ struct SavvyPaywallHeroVignette: View {
 
     private func sourceChip(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .font(.system(size: 11, weight: .semibold))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(Color(hex: "C8BCDB"))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
-            .background(Capsule().fill(Color.white.opacity(0.10)))
-    }
-
-    private func miniGalleryFrame(symbol: String, trim: Color, tint: Color) -> some View {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [tint, SavvyPaywallColors.galleryNight.opacity(0.95)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .frame(width: 46, height: 56)
-            .overlay {
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(Color(hex: "FFFAFD").opacity(0.92))
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(trim, lineWidth: 2.5)
-            )
-            .shadow(color: .black.opacity(0.36), radius: 6, y: 3)
+            .foregroundStyle(SavvyPaywallEdits.muted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(SavvyPaywallEdits.canvas, in: Capsule())
+            .overlay(Capsule().stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5))
     }
 }
 
 // MARK: - Truthful Value Props + Free vs Pro Comparison
 
-/// Compact 3 truthful SF Rounded value rows + Free (50) vs Pro (Unlimited) comparison.
 struct SavvyPaywallValueCard: View {
     @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             valueRow(
                 symbol: "infinity",
-                iconForeground: colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand,
-                iconBackground: SaveBrandUI.soft,
                 title: languageSettings.localized(
                     english: "Unlimited saved places beyond \(SAVEProAccessPolicy.freeSavedPlaceLimit)",
                     traditionalChinese: "突破 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個上限，無限收藏地點"
@@ -319,8 +217,6 @@ struct SavvyPaywallValueCard: View {
 
             valueRow(
                 symbol: "checkmark.shield.fill",
-                iconForeground: SavvyPaywallColors.consensusForeground(colorScheme),
-                iconBackground: SavvyPaywallColors.consensusBackground(colorScheme),
                 title: languageSettings.localized(
                     english: "Ad-free consensus + original IG, Threads & XHS links kept together",
                     traditionalChinese: "無業配共識與 IG、Threads、小紅書原連結完整保存"
@@ -329,8 +225,6 @@ struct SavvyPaywallValueCard: View {
 
             valueRow(
                 symbol: "photo.on.rectangle.angled",
-                iconForeground: colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand,
-                iconBackground: SaveBrandUI.soft,
                 title: languageSettings.localized(
                     english: "Private Gallery Wall, Map & Walk synced to your account",
                     traditionalChinese: "專屬私人照片牆、地圖與散步紀錄隨帳號同步"
@@ -338,7 +232,7 @@ struct SavvyPaywallValueCard: View {
             )
 
             Divider()
-                .overlay(SaveBrandUI.ink.opacity(0.08))
+                .overlay(SavvyPaywallEdits.hairline)
 
             tierComparisonStrip
         }
@@ -346,34 +240,29 @@ struct SavvyPaywallValueCard: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(SaveBrandUI.surface)
+            SavvyPaywallEdits.surface,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(SavvyPaywallColors.cardBorder(colorScheme), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5)
         )
-        .shadow(color: SavvyPaywallColors.cardShadow(colorScheme), radius: 14, y: 5)
     }
 
-    private func valueRow(
-        symbol: String,
-        iconForeground: Color,
-        iconBackground: Color,
-        title: String
-    ) -> some View {
+    private func valueRow(symbol: String, title: String) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(iconForeground)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SavvyPaywallEdits.ink)
                 .frame(width: 28, height: 28)
-                .background(iconBackground, in: Circle())
+                .background(SavvyPaywallEdits.canvas, in: Circle())
+                .overlay(Circle().stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5))
                 .accessibilityHidden(true)
 
             Text(title)
-                .font(.system(.footnote, design: .rounded, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(SaveBrandUI.ink)
+                .foregroundStyle(SavvyPaywallEdits.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -402,23 +291,16 @@ struct SavvyPaywallValueCard: View {
     }
 
     private func tierPill(label: String, value: String, highlighted: Bool) -> some View {
-        let fill: Color = highlighted
-            ? SaveBrandUI.brand.opacity(colorScheme == .dark ? 0.24 : 0.10)
-            : SaveBrandUI.soft.opacity(colorScheme == .dark ? 0.55 : 0.65)
-        let border: Color = highlighted
-            ? SaveBrandUI.brand.opacity(colorScheme == .dark ? 0.55 : 0.28)
-            : SaveBrandUI.ink.opacity(0.06)
-
-        return HStack(spacing: 6) {
+        HStack(spacing: 6) {
             Text(label)
-                .font(.system(.caption, design: .rounded, weight: .bold))
-                .foregroundStyle(highlighted ? (colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand) : SaveBrandUI.muted)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(highlighted ? SavvyPaywallEdits.ink : SavvyPaywallEdits.muted)
                 .lineLimit(1)
             Spacer(minLength: 4)
             Text(value)
-                .font(.system(.caption, design: .rounded, weight: .bold))
+                .font(.system(size: 12, weight: .bold))
                 .monospacedDigit()
-                .foregroundStyle(highlighted ? SaveBrandUI.ink : SaveBrandUI.muted)
+                .foregroundStyle(highlighted ? SavvyPaywallEdits.ink : SavvyPaywallEdits.muted)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
         }
@@ -426,25 +308,25 @@ struct SavvyPaywallValueCard: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(fill)
+            highlighted ? SavvyPaywallEdits.canvas : SavvyPaywallEdits.canvas.opacity(0.6),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(border, lineWidth: 1)
+                .stroke(
+                    highlighted ? SavvyPaywallEdits.ink.opacity(0.25) : SavvyPaywallEdits.hairline,
+                    lineWidth: highlighted ? 1 : 0.5
+                )
         )
     }
 }
 
 // MARK: - Plan Card
 
-/// Modern `SaveBrandUI` subscription card driven dynamically by `SavvyPaywallPlan`.
-///
-/// Badges occupy a dedicated single-line eyebrow row above the title/price row so
-/// titles, pills, and localized prices never wrap or truncate in EN or zh-Hant.
+/// Edits monochrome subscription card driven dynamically by `SavvyPaywallPlan`.
 struct SavvyPaywallPlanCard: View {
     @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let plan: SavvyPaywallPlan
     let isSelected: Bool
@@ -456,7 +338,7 @@ struct SavvyPaywallPlanCard: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 6) {
@@ -473,13 +355,12 @@ struct SavvyPaywallPlanCard: View {
                     .padding(.leading, 32)
                 }
 
-                // Title + price on one crisp non-wrapping row
                 HStack(alignment: .center, spacing: 10) {
                     radioIndicator
 
                     Text(planTitle)
-                        .font(.system(.headline, design: .rounded, weight: .bold))
-                        .foregroundStyle(SaveBrandUI.ink)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(SavvyPaywallEdits.ink)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
 
@@ -487,36 +368,31 @@ struct SavvyPaywallPlanCard: View {
 
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text(plan.displayPrice)
-                            .font(.system(.title3, design: .rounded, weight: .black))
+                            .font(.system(size: 19, weight: .bold))
                             .monospacedDigit()
-                            .foregroundStyle(SaveBrandUI.ink)
+                            .foregroundStyle(SavvyPaywallEdits.ink)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                         Text(shortPeriodSuffix)
-                            .font(.system(.caption, design: .rounded, weight: .semibold))
-                            .foregroundStyle(SaveBrandUI.muted)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(SavvyPaywallEdits.muted)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
 
-                // Optional trial callout + monthly equivalent on dedicated clean row
                 if (plan.freeTrialDays ?? 0) > 0 || plan.monthlyEquivalentPrice != nil {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if let trialDays = plan.freeTrialDays, trialDays > 0 {
-                            HStack(spacing: 4) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text(languageSettings.localized(
-                                    english: "\(trialDays)-day free trial included",
-                                    traditionalChinese: "含 \(trialDays) 天免費試用"
-                                ))
-                                .font(.system(.caption, design: .rounded, weight: .bold))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.88)
-                            }
-                            .foregroundStyle(colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand)
+                            Text(languageSettings.localized(
+                                english: "\(trialDays)-day free trial included",
+                                traditionalChinese: "含 \(trialDays) 天免費試用"
+                            ))
+                            .font(.system(size: 12, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(SavvyPaywallEdits.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.88)
                         }
 
                         Spacer(minLength: 4)
@@ -526,9 +402,9 @@ struct SavvyPaywallPlanCard: View {
                                 english: "\(monthlyEquivalent)/mo",
                                 traditionalChinese: "約 \(monthlyEquivalent)/月"
                             ))
-                            .font(.system(.caption, design: .rounded, weight: .semibold))
+                            .font(.system(size: 12, weight: .medium))
                             .monospacedDigit()
-                            .foregroundStyle(SaveBrandUI.muted)
+                            .foregroundStyle(SavvyPaywallEdits.muted)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                         }
@@ -537,9 +413,9 @@ struct SavvyPaywallPlanCard: View {
                 }
 
                 Text(renewalDisclosure)
-                    .font(.system(.caption, design: .rounded))
+                    .font(.system(size: 11))
                     .monospacedDigit()
-                    .foregroundStyle(SaveBrandUI.muted)
+                    .foregroundStyle(SavvyPaywallEdits.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 32)
                     .accessibilityIdentifier("savvyPaywall.renewal.\(plan.id)")
@@ -548,29 +424,17 @@ struct SavvyPaywallPlanCard: View {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                shape.fill(SaveBrandUI.surface)
-                    .overlay {
-                        if isSelected {
-                            shape.fill(SaveBrandUI.brand.opacity(colorScheme == .dark ? 0.14 : 0.045))
-                        }
-                    }
+                shape.fill(isSelected ? SavvyPaywallEdits.canvas : SavvyPaywallEdits.surface)
             )
             .overlay(
                 shape.stroke(
-                    isSelected ? SaveBrandUI.brand : SavvyPaywallColors.cardBorder(colorScheme),
-                    lineWidth: isSelected ? 2 : 1
+                    isSelected ? SavvyPaywallEdits.ink : SavvyPaywallEdits.hairline,
+                    lineWidth: isSelected ? 1.5 : 0.5
                 )
-            )
-            .shadow(
-                color: isSelected
-                    ? SaveBrandUI.brand.opacity(colorScheme == .dark ? 0.22 : 0.14)
-                    : SavvyPaywallColors.cardShadow(colorScheme),
-                radius: isSelected ? 14 : 10,
-                y: 4
             )
             .contentShape(Rectangle())
         }
-        .savvyPressFeedback()
+        .buttonStyle(SavvyPaywallPressStyle(reduceMotion: reduceMotion))
         .disabled(isDisabled)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
@@ -581,13 +445,13 @@ struct SavvyPaywallPlanCard: View {
         ZStack {
             if isSelected {
                 Circle()
-                    .fill(SaveBrandUI.brand)
+                    .fill(SavvyPaywallEdits.ink)
                 Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .black))
-                    .foregroundStyle(SaveBrandUI.actionInk)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white)
             } else {
                 Circle()
-                    .stroke(SaveBrandUI.muted.opacity(0.45), lineWidth: 1.8)
+                    .stroke(SavvyPaywallEdits.muted.opacity(0.45), lineWidth: 1.5)
             }
         }
         .frame(width: 22, height: 22)
@@ -596,13 +460,13 @@ struct SavvyPaywallPlanCard: View {
 
     private var bestValueBadge: some View {
         Text(languageSettings.localized(english: "Best value", traditionalChinese: "最划算"))
-            .font(.system(.caption2, design: .rounded, weight: .bold))
+            .font(.system(size: 11, weight: .semibold))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand)
+            .foregroundStyle(Color.white)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Capsule().fill(SaveBrandUI.soft))
+            .background(SavvyPaywallEdits.ink, in: Capsule())
     }
 
     private func savingsBadge(percent: Int) -> some View {
@@ -610,14 +474,14 @@ struct SavvyPaywallPlanCard: View {
             english: "Save \(percent)%",
             traditionalChinese: "省 \(percent)%"
         ))
-        .font(.system(.caption2, design: .rounded, weight: .bold))
+        .font(.system(size: 11, weight: .semibold))
         .monospacedDigit()
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
-        .foregroundStyle(SavvyPaywallColors.consensusForeground(colorScheme))
+        .foregroundStyle(SavvyPaywallEdits.brandIndigo)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(Capsule().fill(SavvyPaywallColors.consensusBackground(colorScheme)))
+        .background(SavvyPaywallEdits.brandBlush, in: Capsule())
     }
 
     private var planTitle: String {
@@ -679,51 +543,35 @@ struct SavvyPaywallPlanCard: View {
 
 struct SavvyPaywallStatusBanner: View {
     @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.colorScheme) private var colorScheme
 
     let banner: SavvyPaywallViewModel.StatusBanner
 
     var body: some View {
-        let errorAccent = colorScheme == .dark ? Color(hex: "FF9B95") : SavvyPaywallColors.frameCrimson
-        let accentColor: Color = {
-            switch banner.kind {
-            case .info:
-                return colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand
-            case .warning:
-                return colorScheme == .dark ? SavvyPaywallColors.frameBrass : SaveBrandUI.brand
-            case .error:
-                return errorAccent
-            }
-        }()
-        let textColor: Color = banner.kind == .error ? errorAccent : SaveBrandUI.ink
-        let fillColor: Color = banner.kind == .error
-            ? SavvyPaywallColors.frameCrimson.opacity(colorScheme == .dark ? 0.22 : 0.10)
-            : SaveBrandUI.soft.opacity(colorScheme == .dark ? 0.72 : 0.82)
-
-        HStack(alignment: .top, spacing: SaveSpace.xs) {
+        let isError = banner.kind == .error
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: iconName)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(accentColor)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isError ? SavvyPaywallEdits.destructive : SavvyPaywallEdits.ink)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
 
             Text(banner.localized(for: languageSettings.language))
-                .font(.system(.footnote, design: .rounded, weight: .medium))
-                .foregroundStyle(textColor)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isError ? SavvyPaywallEdits.destructive : SavvyPaywallEdits.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(fillColor)
+            SavvyPaywallEdits.surface,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(
-                    (banner.kind == .error ? errorAccent : SaveBrandUI.brand).opacity(0.28),
-                    lineWidth: 1
+                    isError ? SavvyPaywallEdits.destructive.opacity(0.35) : SavvyPaywallEdits.hairline,
+                    lineWidth: 0.75
                 )
         )
         .accessibilityElement(children: .combine)
@@ -744,42 +592,33 @@ struct SavvyPaywallStatusBanner: View {
 
 // MARK: - Purchased State Card
 
-/// Celebratory brand confirmation card shown once Savvy Pro is confirmed by StoreKit + backend.
 struct SavvyPaywallPurchasedCard: View {
     @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealed = false
 
     let onDone: () -> Void
 
     var body: some View {
-        VStack(spacing: SaveSpace.md) {
-            ZStack {
-                Circle()
-                    .fill(SavvyPaywallColors.consensusBackground(colorScheme))
-                    .frame(width: 96, height: 96)
+        VStack(spacing: 16) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(SavvyPaywallEdits.ink)
+                .frame(width: 84, height: 84)
+                .background(SavvyPaywallEdits.canvas, in: Circle())
+                .overlay(Circle().stroke(SavvyPaywallEdits.hairline, lineWidth: 0.75))
+                .scaleEffect(revealed ? 1 : 0.95)
+                .opacity(revealed ? 1 : 0)
 
-                Circle()
-                    .stroke(SavvyPaywallColors.consensusForeground(colorScheme).opacity(0.32), lineWidth: 2)
-                    .frame(width: 96, height: 96)
-
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 46, weight: .bold))
-                    .foregroundStyle(SavvyPaywallColors.consensusForeground(colorScheme))
-            }
-            .scaleEffect(revealed ? 1 : 0.78)
-            .opacity(revealed ? 1 : 0.01)
-
-            VStack(spacing: SaveSpace.xs) {
+            VStack(spacing: 6) {
                 SavvyPaywallProBadge()
 
                 Text(languageSettings.localized(
                     english: "Savvy Pro is active",
                     traditionalChinese: "Savvy Pro 已開通"
                 ))
-                .font(.system(.title2, design: .rounded, weight: .black))
-                .foregroundStyle(SaveBrandUI.ink)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(SavvyPaywallEdits.ink)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -787,46 +626,41 @@ struct SavvyPaywallPurchasedCard: View {
                     english: "Your Gallery Wall, Map, and Walk now hold unlimited saved places.",
                     traditionalChinese: "你的照片牆、地圖與散步紀錄現在可無限收藏地點。"
                 ))
-                .font(.system(.body, design: .rounded))
-                .foregroundStyle(SaveBrandUI.muted)
+                .font(.system(size: 14))
+                .foregroundStyle(SavvyPaywallEdits.muted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
             Button(action: onDone) {
-                HStack(spacing: SaveSpace.xs) {
-                    Spacer(minLength: 0)
-                    Text(languageSettings.localized(english: "Done", traditionalChinese: "完成"))
-                        .font(.system(.headline, design: .rounded, weight: .bold))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(SaveBrandUI.actionInk)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .background(SaveBrandUI.action, in: Capsule())
-                .contentShape(Capsule())
+                Text(languageSettings.localized(english: "Done", traditionalChinese: "完成"))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(SavvyPaywallEdits.ink, in: Capsule())
+                    .contentShape(Capsule())
             }
-            .savvyPressFeedback(prominent: true)
+            .buttonStyle(SavvyPaywallPressStyle(reduceMotion: reduceMotion))
             .accessibilityIdentifier("savvyPaywall.purchasedDone")
-            .padding(.top, SaveSpace.xs)
+            .padding(.top, 4)
         }
-        .padding(SaveSpace.lg)
+        .padding(24)
         .frame(maxWidth: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(SaveBrandUI.surface)
+            SavvyPaywallEdits.surface,
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(SavvyPaywallColors.cardBorder(colorScheme), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(SavvyPaywallEdits.hairline, lineWidth: 0.5)
         )
-        .shadow(color: SavvyPaywallColors.cardShadow(colorScheme), radius: 18, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("savvyPaywall.purchased")
         .onAppear {
             if reduceMotion {
                 revealed = true
             } else {
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.80)) {
+                withAnimation(SavvyPaywallEdits.enterAnimation) {
                     revealed = true
                 }
             }
@@ -844,32 +678,32 @@ struct SavvyPaywallLegalFooter: View {
     let onRestore: () -> Void
 
     var body: some View {
-        VStack(spacing: SaveSpace.xs) {
+        VStack(spacing: 6) {
             Text(languageSettings.localized(
                 english: "Payment is charged to your Apple Account. Subscriptions renew automatically unless cancelled at least 24 hours before the current period ends. Manage or cancel anytime in Settings.",
                 traditionalChinese: "款項將由你的 Apple 帳號扣款。除非在目前週期結束前至少 24 小時取消，否則訂閱會自動續訂。你可隨時在「設定」中管理或取消。"
             ))
-            .font(.system(.caption, design: .rounded))
-            .foregroundStyle(SaveBrandUI.muted)
+            .font(.system(size: 11))
+            .foregroundStyle(SavvyPaywallEdits.muted)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: SaveSpace.sm) {
+            HStack(spacing: 10) {
                 Button(action: onRestore) {
                     HStack(spacing: 6) {
                         if isRestoring {
                             ProgressView()
                                 .controlSize(.small)
-                                .tint(SaveBrandUI.muted)
+                                .tint(SavvyPaywallEdits.muted)
                         }
                         Text(languageSettings.localized(
                             english: "Restore Purchases",
                             traditionalChinese: "恢復購買"
                         ))
                     }
-                    .font(.system(.caption, design: .rounded, weight: .semibold))
-                    .foregroundStyle(SaveBrandUI.muted)
-                    .frame(minHeight: SaveLayout.minTap)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(SavvyPaywallEdits.muted)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -881,9 +715,9 @@ struct SavvyPaywallLegalFooter: View {
                 if let termsURL = URL(string: SAVEProAccessPolicy.Legal.termsURL) {
                     Link(destination: termsURL) {
                         Text(languageSettings.localized(english: "Terms", traditionalChinese: "使用條款"))
-                            .font(.system(.caption, design: .rounded, weight: .semibold))
-                            .foregroundStyle(SaveBrandUI.muted)
-                            .frame(minHeight: SaveLayout.minTap)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(SavvyPaywallEdits.muted)
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .accessibilityIdentifier("savvyPaywall.terms")
@@ -894,15 +728,15 @@ struct SavvyPaywallLegalFooter: View {
                 if let privacyURL = URL(string: SAVEProAccessPolicy.Legal.privacyURL) {
                     Link(destination: privacyURL) {
                         Text(languageSettings.localized(english: "Privacy", traditionalChinese: "隱私政策"))
-                            .font(.system(.caption, design: .rounded, weight: .semibold))
-                            .foregroundStyle(SaveBrandUI.muted)
-                            .frame(minHeight: SaveLayout.minTap)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(SavvyPaywallEdits.muted)
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .accessibilityIdentifier("savvyPaywall.privacy")
                 }
             }
-            .tint(SaveBrandUI.muted)
+            .tint(SavvyPaywallEdits.muted)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
@@ -911,8 +745,8 @@ struct SavvyPaywallLegalFooter: View {
 
     private var footerDot: some View {
         Text("·")
-            .font(.system(.caption, design: .rounded, weight: .bold))
-            .foregroundStyle(SaveBrandUI.muted.opacity(0.45))
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(SavvyPaywallEdits.muted.opacity(0.45))
             .accessibilityHidden(true)
     }
 }
