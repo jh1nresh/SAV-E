@@ -1360,10 +1360,14 @@ struct LivePlanningMapRoot: View {
                                sessionGeneration: sessionGeneration)
     }
 
+    private var placesStillBootstrapping: Bool {
+        mapVM.isLoading || (!mapVM.hasLoadedPlaces && mapVM.places.isEmpty)
+    }
+
     private var tripsPage: some View {
         LiveTripsHomeView(
             places: mapVM.places,
-            isLoadingPlaces: mapVM.isLoading,
+            isLoadingPlaces: placesStillBootstrapping,
             outing: outing,
             pendingReviewCount: pendingReviewCount,
             onOpenListOnMap: openTripListOnMap,
@@ -1404,7 +1408,7 @@ struct LivePlanningMapRoot: View {
     private var savedPage: some View {
         LivePlanningLibraryView(
             places: mapVM.places,
-            isLoading: mapVM.isLoading,
+            isLoading: placesStillBootstrapping,
             onOpen: { place in
                 if let pin = LiveMapPlace.saved(place) { selected = pin }
                 else { onOpenSaved(place) }

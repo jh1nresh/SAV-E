@@ -1324,6 +1324,7 @@ struct AuthLoadingView: View {
             ScrollView {
                 VStack(spacing: 8) {
                     SaveInkEntryBrand(usesBrandTint: true)
+                        .padding(.horizontal, 16)
                     Group {
                         if showsOpeningAnimation {
                             SavvyOriginalOpening(startedAt: openingStartedAt)
@@ -1333,12 +1334,13 @@ struct AuthLoadingView: View {
                                 .accessibilityLabel(languageSettings.text(.opening))
                         }
                     }
-                    .frame(maxWidth: 420).frame(height: 310)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 380)
                     .accessibilityIdentifier("opening.loading")
                 }
-                .frame(maxWidth: 400).padding(.horizontal, 16).padding(.vertical, 24)
+                .padding(.vertical, 24)
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-            }.clipped()
+            }
         }
         .foregroundStyle(AuthEditsPalette.ink)
         .background(AuthEditsPalette.canvas.ignoresSafeArea())
