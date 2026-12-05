@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { SourceSearchOutput } from "./sourceSearchWorker.js";
+import type { SourceSearchCandidate, SourceSearchOutput } from "./sourceSearchWorker.js";
+import { buildSuggestedActions } from "./shareQuickFacts.js";
 
 type QueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 type Queryable = { query(sql: string, values?: unknown[]): Promise<QueryResult> };
@@ -8,7 +9,7 @@ type TransactionPool = Queryable & { connect(): Promise<TransactionClient> };
 
 export const shareExtensionSessionTTLMillis = 30 * 24 * 60 * 60 * 1_000;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const allowedBodyKeys = new Set(["source_url", "caption", "analysis_id"]);
+const allowedBodyKeys = new Set(["source_url", "caption", "ocr_text", "analysis_id"]);
 const socialDomains = [
   "instagram.com", "threads.net", "threads.com", "x.com", "twitter.com",
   "tiktok.com", "youtube.com", "youtu.be", "xiaohongshu.com", "xhslink.com", "douyin.com",
@@ -29,6 +30,7 @@ export type ShareExtensionSession = {
 export type ShareExtensionAnalyzeInput = {
   sourceUrl: string;
   caption?: string;
+  ocrText?: string;
   analysisId: string;
 };
 
@@ -36,15 +38,50 @@ export type ShareExtensionAnalysisClaim =
   | { kind: "new" }
   | { kind: "replay"; response: unknown };
 
-export function shareExtensionAnalysisResponse(ownerSubject: string, recovery: SourceSearchOutput): Record<string, unknown> {
+export function applyAlreadySavedToCandidates(
+  candidates: SourceSearchCandidate[],
+  savedPlaceIds: ReadonlySet<string>,
+): SourceSearchCandidate[] {
+  return candidates.map(candidate => {
+    const verifiedPlaceId = candidate.placeId?.trim() || candidate.googlePlaceId?.trim();
+    if (!verifiedPlaceId || candidate.quickFacts?.needsBranchConfirmation === true) {
+      return candidate;
+    }
+    const quickFacts = {
+      ...(candidate.quickFacts ?? {}),
+      alreadySaved: savedPlaceIds.has(verifiedPlaceId),
+    };
+    return {
+      ...candidate,
+      quickFacts,
+      suggestedActions: buildSuggestedActions({ hasCandidates: true, quickFacts }),
+    };
+  });
+}
+
+export function shareExtensionAnalysisResponse(
+  ownerSubject: string,
+  recovery: SourceSearchOutput,
+  options?: { savedPlaceIds?: ReadonlySet<string> },
+): Record<string, unknown> {
   if (recovery.receipt.failureReason?.kind === "provider_failure") {
     throw new ShareExtensionSessionError(502, "Share analysis provider unavailable");
   }
+  const candidates = options?.savedPlaceIds
+    ? applyAlreadySavedToCandidates(recovery.candidates, options.savedPlaceIds)
+    : recovery.candidates;
+  const primaryQuickFacts = candidates.length === 1 ? candidates[0]?.quickFacts : undefined;
+  const suggestedActions = buildSuggestedActions({
+    hasCandidates: candidates.length > 0,
+    quickFacts: primaryQuickFacts,
+  });
   return {
     owner_subject: ownerSubject,
-    candidates: recovery.candidates,
+    candidates,
     receipt: recovery.receipt,
     ...(recovery.semanticStatus === undefined ? {} : { semanticStatus: recovery.semanticStatus }),
+    ...(primaryQuickFacts === undefined ? {} : { quickFacts: primaryQuickFacts }),
+    suggestedActions,
   };
 }
 
@@ -56,6 +93,7 @@ export function shareAnalysisInputHash(input: ShareExtensionAnalyzeInput): strin
   return createHash("sha256").update(JSON.stringify({
     source_url: input.sourceUrl,
     caption: input.caption ?? null,
+    ...(input.ocrText === undefined ? {} : { ocr_text: input.ocrText }),
   }), "utf8").digest("hex");
 }
 
@@ -86,12 +124,17 @@ export function normalizeShareAnalyzeInput(body: Record<string, unknown>): Share
   if (caption !== undefined && (typeof caption !== "string" || caption.length > 20_000 || Buffer.byteLength(caption, "utf8") > 64_000)) {
     throw new ShareExtensionSessionError(400, "Invalid caption");
   }
+  const ocrText = body.ocr_text;
+  if (ocrText !== undefined && (typeof ocrText !== "string" || ocrText.length > 20_000 || Buffer.byteLength(ocrText, "utf8") > 64_000)) {
+    throw new ShareExtensionSessionError(400, "Invalid ocr_text");
+  }
   if (typeof body.analysis_id !== "string" || !uuidPattern.test(body.analysis_id)) {
     throw new ShareExtensionSessionError(400, "Invalid analysis_id");
   }
   return {
     sourceUrl: url.href,
     ...(caption === undefined ? {} : { caption }),
+    ...(ocrText === undefined ? {} : { ocrText }),
     analysisId: body.analysis_id.toLowerCase(),
   };
 }

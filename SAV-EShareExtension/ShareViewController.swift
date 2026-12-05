@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import SafariServices
 import UniformTypeIdentifiers
 import Vision
 import ImageIO
@@ -9,7 +10,8 @@ class ShareViewController: UIViewController {
         super.viewDidLoad()
 
         let hostingController = UIHostingController(rootView: ShareExtensionView(
-            extensionContext: extensionContext
+            extensionContext: extensionContext,
+            hostViewController: self
         ))
         view.backgroundColor = .clear
         hostingController.view.backgroundColor = .clear
@@ -169,6 +171,148 @@ private struct ShareBadge: View {
             .padding(.vertical, 6)
             .background(SaveTheme.canvas, in: Capsule())
             .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+    }
+}
+
+private struct ShareIdentifiableURL: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+private struct ShareSafariSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let controller = SFSafariViewController(url: url)
+        controller.preferredBarTintColor = .white
+        controller.preferredControlTintColor = UIColor(red: 17 / 255, green: 17 / 255, blue: 17 / 255, alpha: 1)
+        controller.dismissButtonStyle = .close
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
+}
+
+private enum ShareExtensionURLOpener {
+    /// Attempts to open a strictly sanitized `tel://` URL through the UIResponder chain.
+    /// Calls `completion(false)` if the Share Extension host blocks opening so callers can
+    /// gracefully copy the phone number to the clipboard instead.
+    static func openTelURL(
+        _ url: URL,
+        from viewController: UIViewController?,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard url.scheme?.lowercased() == "tel" else {
+            completion(false)
+            return
+        }
+        let selector = sel_registerName("openURL:options:completionHandler:")
+        var responder: UIResponder? = viewController
+        while let current = responder {
+            if current.responds(to: selector),
+               let implementation = current.method(for: selector) {
+                typealias OpenFunction = @convention(c) (
+                    AnyObject,
+                    Selector,
+                    NSURL,
+                    NSDictionary,
+                    (@convention(block) (Bool) -> Void)?
+                ) -> Void
+                let open = unsafeBitCast(implementation, to: OpenFunction.self)
+                let callback: @convention(block) (Bool) -> Void = { accepted in
+                    Task { @MainActor in
+                        completion(accepted)
+                    }
+                }
+                open(current, selector, url as NSURL, [:], callback)
+                return
+            }
+            responder = current.next
+        }
+        completion(false)
+    }
+}
+
+private struct ShareQuickFactsStrip: View {
+    var facts: ShareQuickFacts?
+    var compact: Bool = false
+
+    var body: some View {
+        let chips = ShareQuickFactsPresenter.chips(for: facts)
+        let hoursSubtitle = compact ? nil : ShareQuickFactsPresenter.hoursSubtitle(for: facts)
+        if !chips.isEmpty || hoursSubtitle != nil {
+            VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+                if !chips.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(chips) { chip in
+                                HStack(spacing: 4) {
+                                    Image(systemName: chip.systemImage)
+                                        .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                                    Text(chip.displayText)
+                                        .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                                        .monospacedDigit()
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(chip.isProminent ? SaveTheme.canvas : SaveTheme.ink)
+                                .padding(.horizontal, compact ? 8 : 10)
+                                .padding(.vertical, compact ? 4 : 6)
+                                .background(chip.isProminent ? SaveTheme.ink : SaveTheme.canvas, in: Capsule())
+                                .overlay(
+                                    Capsule().stroke(chip.isProminent ? Color.clear : SaveTheme.hairline, lineWidth: 0.5)
+                                )
+                                .accessibilityIdentifier("share.quickFacts.chip.\(chip.id)")
+                            }
+                        }
+                    }
+                }
+                if let hoursSubtitle {
+                    Text(hoursSubtitle)
+                        .font(.system(size: 12, weight: .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(SaveTheme.muted)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("share.quickFacts.hours")
+                }
+            }
+            .accessibilityIdentifier("share.quickFacts.strip")
+        }
+    }
+}
+
+private struct ShareSmartHandoffRow: View {
+    var actions: [ShareHandoffAction]
+    var onSelect: (ShareHandoffAction) -> Void
+
+    var body: some View {
+        if !actions.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(actions) { handoff in
+                    Button {
+                        onSelect(handoff)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: handoff.systemImage)
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(handoff.title)
+                                .font(.system(size: 14, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(SaveTheme.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.horizontal, 10)
+                        .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("share.handoff.\(handoff.action.rawValue)")
+                }
+            }
+        }
     }
 }
 
@@ -450,12 +594,21 @@ private struct ShareMemoryRecord: Codable {
 
 struct ShareExtensionView: View {
     weak var extensionContext: NSExtensionContext?
+    weak var hostViewController: UIViewController? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sharedURL: String = ""
     @State private var sharedText: String = ""
     @State private var sharedTitle: String = ""
     @State private var parsedPlace: ParsedPlace?
     @State private var reviewCandidate: PendingReviewCandidate?
     @State private var reviewCandidates: [PendingReviewCandidate] = []
+    @State private var responseQuickFacts: ShareQuickFacts?
+    @State private var responseSuggestedActions: [String]?
+    @State private var candidateQuickFactsByIndex: [Int: ShareQuickFacts] = [:]
+    @State private var activeSafariURL: ShareIdentifiableURL?
+    @State private var pendingDeliveryLinks: [ShareDeliveryLink] = []
+    @State private var showingDeliveryPicker = false
+    @State private var handoffToastMessage: String?
     @State private var isParsing = true
     @State private var isSaved = false
     @State private var savedReviewCandidateCount: Int?
@@ -548,9 +701,14 @@ struct ShareExtensionView: View {
                     .frame(maxHeight: .infinity)
                     .accessibilityIdentifier("share.capture.error")
                 } else if socialSelection != nil {
-                    SharePlaceSelectionView(selection: Binding(
-                        get: { socialSelection! }, set: { socialSelection = $0 }),
-                        error: selectionError, isSaving: isSavingSelection, onConfirm: saveSocialSelection)
+                    SharePlaceSelectionView(
+                        selection: Binding(get: { socialSelection! }, set: { socialSelection = $0 }),
+                        error: selectionError,
+                        isSaving: isSavingSelection,
+                        onConfirm: saveSocialSelection,
+                        onOpenSafariURL: presentSafariURL,
+                        onCallPhone: callOrCopyPhone
+                    )
                 } else if !reviewCandidates.isEmpty {
                     reviewCandidatesPreview(reviewCandidates)
                 } else if let candidate = reviewCandidate {
@@ -584,6 +742,38 @@ struct ShareExtensionView: View {
         .preferredColorScheme(.light)
         .tint(SaveTheme.ink)
         .background(SaveTheme.canvas.ignoresSafeArea())
+        .sheet(item: $activeSafariURL) { item in
+            ShareSafariSheet(url: item.url)
+                .ignoresSafeArea()
+        }
+        .confirmationDialog(
+            shareText("選擇外送平台", "Choose delivery app"),
+            isPresented: $showingDeliveryPicker,
+            titleVisibility: .visible
+        ) {
+            ForEach(pendingDeliveryLinks, id: \.provider) { link in
+                if let url = ShareHandoffResolver.sanitizedHTTPSURL(link.url) {
+                    Button(ShareHandoffResolver.deliveryProviderDisplayName(link.provider)) {
+                        presentSafariURL(url)
+                    }
+                }
+            }
+            Button(shareText("取消", "Cancel"), role: .cancel) {}
+        }
+        .overlay(alignment: .bottom) {
+            if let toast = handoffToastMessage {
+                Text(toast)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(SaveTheme.canvas)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(SaveTheme.ink, in: Capsule())
+                    .padding(.bottom, 22)
+                    .padding(.horizontal, 20)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .accessibilityIdentifier("share.handoff.toast")
+            }
+        }
         .task(id: analysisAttempt) {
             // Saving during analysis cancels this task; its replacement must not restart work.
             guard !isSaved else { return }
@@ -593,6 +783,9 @@ struct ShareExtensionView: View {
             socialSelection = nil
             selectionError = nil
             reviewCandidates = []
+            responseQuickFacts = nil
+            responseSuggestedActions = nil
+            candidateQuickFactsByIndex = [:]
             await extractAndParse()
         }
     }
@@ -802,6 +995,8 @@ struct ShareExtensionView: View {
                     }
                 }
 
+                ShareQuickFactsStrip(facts: responseQuickFacts)
+
                 if !place.dishes.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -846,13 +1041,23 @@ struct ShareExtensionView: View {
                     }
                 }
 
-                ShareScrapbookButton(
-                    title: "Save Map Stamp",
-                    systemImage: "checkmark.seal.fill",
-                    isPrimary: true,
-                    action: savePlace
+                let handoffActions = ShareHandoffResolver.secondaryHandoffActions(
+                    suggestedActions: responseSuggestedActions,
+                    quickFacts: responseQuickFacts,
+                    isSourceOnly: false
                 )
-                .accessibilityIdentifier("share.capture.saveMapStamp")
+
+                VStack(spacing: 8) {
+                    ShareScrapbookButton(
+                        title: "Save Map Stamp",
+                        systemImage: "checkmark.seal.fill",
+                        isPrimary: true,
+                        action: savePlace
+                    )
+                    .accessibilityIdentifier("share.capture.saveMapStamp")
+
+                    ShareSmartHandoffRow(actions: handoffActions, onSelect: handleHandoffAction)
+                }
                 .padding(.top, 2)
             }
             .padding(16)
@@ -926,6 +1131,15 @@ struct ShareExtensionView: View {
                     }
                 }
 
+                let singleFacts = candidateQuickFactsByIndex[0] ?? responseQuickFacts
+                let handoffActions = ShareHandoffResolver.secondaryHandoffActions(
+                    suggestedActions: responseSuggestedActions,
+                    quickFacts: singleFacts,
+                    isSourceOnly: candidate.isSourceOnly
+                )
+
+                ShareQuickFactsStrip(facts: singleFacts)
+
                 ShareBadge(text: candidate.reviewState == "analysis_pending" ? semanticPendingLabel
                     : candidate.isSourceOnly ? "Source clue"
                     : candidate.address.isEmpty ? "Almost ready · 1 clue missing" : "Ready to review")
@@ -944,6 +1158,8 @@ struct ShareExtensionView: View {
                         action: saveReviewCandidates
                     )
                     .accessibilityIdentifier("share.capture.addToReview")
+
+                    ShareSmartHandoffRow(actions: handoffActions, onSelect: handleHandoffAction)
 
                     Text(candidate.isSourceOnly
                         ? "Savvy will preserve the source without adding a map pin."
@@ -984,13 +1200,15 @@ struct ShareExtensionView: View {
                     .font(ShareAtlasType.body(13))
                     .foregroundStyle(SaveTheme.muted)
 
-                ForEach(Array(candidates.prefix(4).enumerated()), id: \.offset) { _, candidate in
+                ShareQuickFactsStrip(facts: responseQuickFacts, compact: true)
+
+                ForEach(Array(candidates.prefix(4).enumerated()), id: \.offset) { index, candidate in
                     Button {
                         saveReviewCandidates([candidate])
                     } label: {
                         HStack(spacing: 10) {
                             ShareCategoryGlyph(systemImage: iconForCategory(candidate.category))
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(ShareDisplayHost.sanitizeDisplayLine(candidate.candidateName))
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(SaveTheme.ink)
@@ -999,6 +1217,7 @@ struct ShareExtensionView: View {
                                     .font(.system(size: 12, weight: .regular))
                                     .foregroundStyle(SaveTheme.muted)
                                     .lineLimit(2)
+                                ShareQuickFactsStrip(facts: candidateQuickFactsByIndex[index], compact: true)
                             }
                             Spacer()
                             Text("Review")
@@ -1494,7 +1713,19 @@ struct ShareExtensionView: View {
                 throw result.pendingError
             }
             guard !result.candidates.isEmpty else { throw ShareAnalysisError.noPlaceEvidence }
-            socialSelection = SharePlaceSelection(candidates: result.candidates, sourceURL: sourceURL)
+            responseQuickFacts = result.quickFacts ?? result.candidates.first?.quickFacts
+            responseSuggestedActions = result.suggestedActions ?? result.candidates.first?.suggestedActions
+            candidateQuickFactsByIndex = Dictionary(
+                uniqueKeysWithValues: result.candidates.enumerated().compactMap { index, item in
+                    item.quickFacts.map { (index, $0) }
+                }
+            )
+            socialSelection = SharePlaceSelection(
+                candidates: result.candidates,
+                sourceURL: sourceURL,
+                quickFacts: result.quickFacts,
+                suggestedActions: result.suggestedActions
+            )
             selectionError = nil
 
         } catch is CancellationError {
@@ -2308,6 +2539,9 @@ struct ShareExtensionView: View {
     ) async -> [PendingReviewCandidate] {
         let ocrLines = Array(await recognizedTextLines(from: imageData).prefix(sharedImageOCRLineLimit))
         guard !ocrLines.isEmpty else { return [] }
+        if let screenshotFacts = ShareQuickFactsPresenter.screenshotQuickFacts(fromOCRLines: ocrLines) {
+            responseQuickFacts = screenshotFacts
+        }
 
         let ocrText = ocrLines.joined(separator: "\n")
         let evidenceText = [sharedTitle, sharedText, "Shared screenshot OCR:", ocrText]
@@ -3943,6 +4177,55 @@ struct ShareExtensionView: View {
         } catch {
             parseError = "Couldn't write shared app storage"
             return false
+        }
+    }
+
+    // MARK: - Smart Handoff
+
+    private func handleHandoffAction(_ handoff: ShareHandoffAction) {
+        switch handoff.payload {
+        case .openSafari(let url):
+            presentSafariURL(url)
+        case .callPhone(let url, let displayNumber):
+            callOrCopyPhone(url: url, displayNumber: displayNumber)
+        case .openDelivery(let links):
+            if links.count == 1, let first = links.first,
+               let url = ShareHandoffResolver.sanitizedHTTPSURL(first.url) {
+                presentSafariURL(url)
+            } else if !links.isEmpty {
+                pendingDeliveryLinks = links
+                showingDeliveryPicker = true
+            }
+        }
+    }
+
+    private func presentSafariURL(_ url: URL) {
+        guard let sanitized = ShareHandoffResolver.sanitizedHTTPSURL(url.absoluteString) else { return }
+        activeSafariURL = ShareIdentifiableURL(url: sanitized)
+    }
+
+    private func callOrCopyPhone(url: URL, displayNumber: String) {
+        guard let sanitizedTel = ShareHandoffResolver.sanitizedTelURL(displayNumber),
+              sanitizedTel.scheme?.lowercased() == "tel" else {
+            return
+        }
+        ShareExtensionURLOpener.openTelURL(sanitizedTel, from: hostViewController) { accepted in
+            if !accepted {
+                UIPasteboard.general.string = displayNumber
+                showHandoffToast(shareText("已複製電話：\(displayNumber)", "Phone copied: \(displayNumber)"))
+            }
+        }
+    }
+
+    private func showHandoffToast(_ message: String) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.2)) {
+            handoffToastMessage = message
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            guard handoffToastMessage == message else { return }
+            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16)) {
+                handoffToastMessage = nil
+            }
         }
     }
 

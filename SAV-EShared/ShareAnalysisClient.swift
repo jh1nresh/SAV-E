@@ -162,7 +162,409 @@ enum ShareAnalysisError: LocalizedError {
     }
 }
 
-struct ShareAnalysisCandidate: Decodable, Sendable {
+nonisolated struct ShareDeliveryLink: Codable, Equatable, Sendable {
+    var provider: String
+    var url: String
+}
+
+nonisolated struct ShareQuickFacts: Codable, Equatable, Sendable {
+    var priceSummary: String? = nil
+    var priceSource: String? = nil
+    var openNow: Bool? = nil
+    var hoursSummary: String? = nil
+    var reservable: Bool? = nil
+    var websiteUrl: String? = nil
+    var bookingUrl: String? = nil
+    var bookingProvider: String? = nil
+    var phoneNumber: String? = nil
+    var mapsUrl: String? = nil
+    var deliveryLinks: [ShareDeliveryLink]? = nil
+    var alreadySaved: Bool? = nil
+    var needsBranchConfirmation: Bool? = nil
+}
+
+nonisolated enum ShareSuggestedAction: String, Codable, Equatable, Sendable {
+    case saveReview = "save_review"
+    case saveSource = "save_source"
+    case openBooking = "open_booking"
+    case callPlace = "call_place"
+    case openDelivery = "open_delivery"
+}
+
+nonisolated struct ShareQuickFactChip: Identifiable, Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case price
+        case openStatus
+        case alreadySaved
+        case branchConfirmation
+    }
+
+    let id: String
+    let kind: Kind
+    let text: String
+    let sourceLabel: String?
+    let systemImage: String
+    let isProminent: Bool
+
+    var displayText: String {
+        if let sourceLabel, !sourceLabel.isEmpty {
+            return "\(text) · \(sourceLabel)"
+        }
+        return text
+    }
+}
+
+nonisolated enum ShareQuickFactsPresenter {
+    static var defaultIsChinese: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("zh") == true
+    }
+
+    /// Honest source attribution for quick facts. Never fabricates a source when absent or unknown.
+    static func sourceLabel(
+        for priceSource: String?,
+        needsBranchConfirmation: Bool = false,
+        isChinese: Bool = defaultIsChinese
+    ) -> String? {
+        guard let normalized = priceSource?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else {
+            return nil
+        }
+        switch normalized {
+        case "screenshot":
+            return isChinese ? "截圖菜單" : "Screenshot menu"
+        case "caption":
+            return isChinese ? "公開貼文" : "Public post"
+        case "places":
+            if needsBranchConfirmation {
+                return isChinese ? "Google Places（待確認分店）" : "Google Places (confirm branch)"
+            }
+            return "Google Places"
+        default:
+            return nil
+        }
+    }
+
+    static func chips(
+        for facts: ShareQuickFacts?,
+        isChinese: Bool = defaultIsChinese
+    ) -> [ShareQuickFactChip] {
+        guard let facts else { return [] }
+        let needsBranch = facts.needsBranchConfirmation == true
+        var result: [ShareQuickFactChip] = []
+        var placesSourceShownWithBranch = false
+
+        if let rawPrice = facts.priceSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawPrice.isEmpty {
+            let source = sourceLabel(
+                for: facts.priceSource,
+                needsBranchConfirmation: needsBranch,
+                isChinese: isChinese
+            )
+            if facts.priceSource?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "places",
+               needsBranch {
+                placesSourceShownWithBranch = true
+            }
+            result.append(ShareQuickFactChip(
+                id: "price",
+                kind: .price,
+                text: rawPrice,
+                sourceLabel: source,
+                systemImage: "dollarsign.circle",
+                isProminent: false
+            ))
+        }
+
+        if let openNow = facts.openNow {
+            result.append(ShareQuickFactChip(
+                id: "open_status",
+                kind: .openStatus,
+                text: openNow
+                    ? (isChinese ? "營業中" : "Open now")
+                    : (isChinese ? "目前休息" : "Closed now"),
+                sourceLabel: nil,
+                systemImage: openNow ? "clock.fill" : "clock",
+                isProminent: openNow
+            ))
+        }
+
+        if facts.alreadySaved == true {
+            result.append(ShareQuickFactChip(
+                id: "already_saved",
+                kind: .alreadySaved,
+                text: isChinese ? "已收藏" : "Already saved",
+                sourceLabel: nil,
+                systemImage: "checkmark.circle.fill",
+                isProminent: false
+            ))
+        }
+
+        if needsBranch {
+            let text: String
+            if placesSourceShownWithBranch {
+                text = isChinese ? "待確認分店" : "Confirm branch"
+            } else {
+                text = isChinese ? "Google Places（待確認分店）" : "Google Places (confirm branch)"
+            }
+            result.append(ShareQuickFactChip(
+                id: "branch_confirmation",
+                kind: .branchConfirmation,
+                text: text,
+                sourceLabel: nil,
+                systemImage: "mappin.and.ellipse",
+                isProminent: false
+            ))
+        }
+
+        return result
+    }
+
+    static func hoursSubtitle(for facts: ShareQuickFacts?) -> String? {
+        guard let raw = facts?.hoursSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    /// Extracts explicit price or minimum-spend text from local screenshot OCR lines,
+    /// always attributing `priceSource = "screenshot"`. Returns nil when no price appears.
+    static func screenshotQuickFacts(fromOCRLines lines: [String]) -> ShareQuickFacts? {
+        let joined = lines
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        guard !joined.isEmpty else { return nil }
+
+        let patterns = [
+            #"低消[^\n，,。；;]{1,18}"#,
+            #"(?:NT\$|NTD|TWD|USD|JPY|HKD|¥|￥|\$)\s*\d[\d,]*(?:\s*[-–~]\s*(?:NT\$|NTD|TWD|USD|JPY|HKD|¥|￥|\$)?\s*\d[\d,]*)?\+?"#,
+        ]
+        for pattern in patterns {
+            if let range = joined.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+                let matched = String(joined[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !matched.isEmpty {
+                    return ShareQuickFacts(priceSummary: matched, priceSource: "screenshot")
+                }
+            }
+        }
+        return nil
+    }
+}
+
+nonisolated struct ShareHandoffAction: Identifiable, Equatable, Sendable {
+    enum Payload: Equatable, Sendable {
+        case openSafari(URL)
+        case callPhone(url: URL, displayNumber: String)
+        case openDelivery([ShareDeliveryLink])
+    }
+
+    let action: ShareSuggestedAction
+    let title: String
+    let systemImage: String
+    let payload: Payload
+
+    var id: String { action.rawValue }
+}
+
+nonisolated enum ShareHandoffResolver {
+    static let maxActions = 3
+
+    /// Accepts only `https` URLs with a valid host and no embedded credentials.
+    static func sanitizedHTTPSURL(_ raw: String?) -> URL? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              components.scheme?.lowercased() == "https",
+              let host = components.host,
+              !host.isEmpty,
+              host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              components.user == nil,
+              components.password == nil,
+              let url = components.url else {
+            return nil
+        }
+        return url
+    }
+
+    /// Accepts only clean phone numbers containing `+` (optional leading only), ASCII digits,
+    /// and standard separators (` `, `-`, `(`, `)`, `.`), with 6...20 digits total.
+    static func sanitizedTelURL(_ raw: String?) -> URL? {
+        guard let dialable = sanitizedDialablePhone(raw) else { return nil }
+        return URL(string: "tel://\(dialable)")
+    }
+
+    static func sanitizedPhoneDisplay(_ raw: String?) -> String? {
+        guard let raw, sanitizedDialablePhone(raw) != nil else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func sanitizedDialablePhone(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let allowedSeparators: Set<Character> = [" ", "-", "(", ")", "."]
+        var dialable = ""
+        var digitCount = 0
+
+        for scalar in trimmed.unicodeScalars {
+            let char = Character(scalar)
+            if scalar.value >= 48 && scalar.value <= 57 {
+                dialable.append(char)
+                digitCount += 1
+            } else if char == "+" {
+                guard dialable.isEmpty else { return nil }
+                dialable.append(char)
+            } else if allowedSeparators.contains(char) {
+                continue
+            } else {
+                return nil
+            }
+        }
+
+        guard digitCount >= 6, digitCount <= 20 else { return nil }
+        return dialable
+    }
+
+    static func sanitizedDeliveryLinks(from facts: ShareQuickFacts?) -> [ShareDeliveryLink] {
+        guard let links = facts?.deliveryLinks, !links.isEmpty else { return [] }
+        var seenProviders: Set<String> = []
+        var sanitized: [ShareDeliveryLink] = []
+        for link in links {
+            let provider = link.provider.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !provider.isEmpty,
+                  let validURL = sanitizedHTTPSURL(link.url) else { continue }
+            let key = provider.lowercased()
+            guard seenProviders.insert(key).inserted else { continue }
+            sanitized.append(ShareDeliveryLink(provider: provider, url: validURL.absoluteString))
+        }
+        return sanitized
+    }
+
+    static func deliveryProviderDisplayName(_ provider: String) -> String {
+        let trimmed = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed.lowercased() {
+        case "ubereats", "uber_eats", "uber eats":
+            return "Uber Eats"
+        case "foodpanda":
+            return "foodpanda"
+        default:
+            return trimmed
+        }
+    }
+
+    static func bookingTargetURL(from facts: ShareQuickFacts?) -> URL? {
+        sanitizedHTTPSURL(facts?.bookingUrl)
+            ?? sanitizedHTTPSURL(facts?.websiteUrl)
+            ?? sanitizedHTTPSURL(facts?.mapsUrl)
+    }
+
+    static func hasDirectBooking(in facts: ShareQuickFacts?) -> Bool {
+        sanitizedHTTPSURL(facts?.bookingUrl) != nil
+    }
+
+    /// Resolves up to 3 actions (1 primary + up to 2 secondary).
+    /// Unsupported and legacy trip-planning actions are always excluded.
+    static func resolveActions(
+        suggestedActions: [String]?,
+        quickFacts: ShareQuickFacts?,
+        isSourceOnly: Bool
+    ) -> [ShareSuggestedAction] {
+        let primary: ShareSuggestedAction = isSourceOnly ? .saveSource : .saveReview
+        guard !isSourceOnly else { return [primary] }
+
+        var secondaries: [ShareSuggestedAction] = []
+        func appendSecondary(_ action: ShareSuggestedAction) {
+            guard secondaries.count < maxActions - 1, !secondaries.contains(action) else { return }
+            switch action {
+            case .saveReview, .saveSource:
+                return
+            case .openBooking:
+                guard bookingTargetURL(from: quickFacts) != nil else { return }
+            case .callPlace:
+                guard sanitizedTelURL(quickFacts?.phoneNumber) != nil else { return }
+            case .openDelivery:
+                guard !sanitizedDeliveryLinks(from: quickFacts).isEmpty else { return }
+            }
+            secondaries.append(action)
+        }
+
+        if let rawActions = suggestedActions {
+            for raw in rawActions {
+                guard let action = ShareSuggestedAction(rawValue: raw) else { continue }
+                appendSecondary(action)
+            }
+            return [primary] + secondaries
+        }
+
+        if sanitizedHTTPSURL(quickFacts?.bookingUrl) != nil
+            || sanitizedHTTPSURL(quickFacts?.websiteUrl) != nil
+            || (quickFacts?.reservable == true && sanitizedHTTPSURL(quickFacts?.mapsUrl) != nil) {
+            appendSecondary(.openBooking)
+        }
+        if sanitizedTelURL(quickFacts?.phoneNumber) != nil {
+            appendSecondary(.callPlace)
+        }
+        if !sanitizedDeliveryLinks(from: quickFacts).isEmpty {
+            appendSecondary(.openDelivery)
+        }
+        return [primary] + secondaries
+    }
+
+    static func secondaryHandoffActions(
+        suggestedActions: [String]?,
+        quickFacts: ShareQuickFacts?,
+        isSourceOnly: Bool,
+        isChinese: Bool = ShareQuickFactsPresenter.defaultIsChinese
+    ) -> [ShareHandoffAction] {
+        let resolved = resolveActions(
+            suggestedActions: suggestedActions,
+            quickFacts: quickFacts,
+            isSourceOnly: isSourceOnly
+        )
+        return resolved.compactMap { action in
+            switch action {
+            case .saveReview, .saveSource:
+                return nil
+            case .openBooking:
+                guard let url = bookingTargetURL(from: quickFacts) else { return nil }
+                let isBookingIntent = hasDirectBooking(in: quickFacts) || quickFacts?.reservable == true
+                return ShareHandoffAction(
+                    action: .openBooking,
+                    title: isBookingIntent
+                        ? (isChinese ? "去訂位" : "Book table")
+                        : (isChinese ? "看官網 / 訂位" : "Website / Book"),
+                    systemImage: isBookingIntent ? "calendar.badge.clock" : "safari",
+                    payload: .openSafari(url)
+                )
+            case .callPlace:
+                guard let telURL = sanitizedTelURL(quickFacts?.phoneNumber),
+                      let display = sanitizedPhoneDisplay(quickFacts?.phoneNumber) else { return nil }
+                return ShareHandoffAction(
+                    action: .callPlace,
+                    title: quickFacts?.reservable == true
+                        ? (isChinese ? "撥打電話訂位" : "Call to reserve")
+                        : (isChinese ? "撥打電話" : "Call place"),
+                    systemImage: "phone.fill",
+                    payload: .callPhone(url: telURL, displayNumber: display)
+                )
+            case .openDelivery:
+                let links = sanitizedDeliveryLinks(from: quickFacts)
+                guard !links.isEmpty else { return nil }
+                return ShareHandoffAction(
+                    action: .openDelivery,
+                    title: isChinese ? "外送找這家" : "Find on delivery",
+                    systemImage: "bag.fill",
+                    payload: .openDelivery(links)
+                )
+            }
+        }
+    }
+}
+
+struct ShareAnalysisCandidate: Decodable, Equatable, Sendable {
     var name: String
     var address: String
     var latitude: Double?
@@ -176,6 +578,8 @@ struct ShareAnalysisCandidate: Decodable, Sendable {
     var locationProvider: String? = nil
     var providerPlaceId: String? = nil
     var providerMapUrl: String? = nil
+    var quickFacts: ShareQuickFacts? = nil
+    var suggestedActions: [String]? = nil
 
     var isVerified: Bool {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -207,13 +611,18 @@ struct ShareAnalysisResponse: Decodable, Sendable {
     var candidates: [ShareAnalysisCandidate]
     var semanticStatus: String?
     var receipt: Receipt?
+    var quickFacts: ShareQuickFacts? = nil
+    var suggestedActions: [String]? = nil
     var pendingError: ShareAnalysisError {
         guard let failure = receipt?.failureReason, failure.kind == "insufficient_source" else {
             return .serviceUnavailable
         }
         return .sourceUnavailable(reason: failure.reason)
     }
-    enum CodingKeys: String, CodingKey { case ownerSubject = "owner_subject", candidates, semanticStatus, receipt }
+    enum CodingKeys: String, CodingKey {
+        case ownerSubject = "owner_subject"
+        case candidates, semanticStatus, receipt, quickFacts, suggestedActions
+    }
 }
 
 struct ShareAnalysisClient: Sendable {
@@ -243,14 +652,27 @@ struct ShareAnalysisClient: Sendable {
         _ = try? await send(request)
     }
 
-    func analyze(sourceURL: String, caption: String, credential: ShareAnalysisCredential, analysisID: UUID = UUID()) async throws -> ShareAnalysisResponse {
+    func analyze(
+        sourceURL: String,
+        caption: String,
+        ocrText: String? = nil,
+        credential: ShareAnalysisCredential,
+        analysisID: UUID = UUID()
+    ) async throws -> ShareAnalysisResponse {
         guard credential.isUsable() else { throw ShareAnalysisError.sessionUnavailable }
         var request = try request(base: credential.apiBaseURL, path: "analyze", method: "POST")
         request.timeoutInterval = 90
         request.setValue(credential.token, forHTTPHeaderField: "x-save-share-token")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "source_url": sourceURL, "caption": caption, "analysis_id": analysisID.uuidString
-        ])
+        var payload: [String: Any] = [
+            "source_url": sourceURL,
+            "caption": caption,
+            "analysis_id": analysisID.uuidString,
+        ]
+        if let trimmedOCR = ocrText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedOCR.isEmpty {
+            payload["ocr_text"] = trimmedOCR
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let result = try JSONDecoder().decode(ShareAnalysisResponse.self, from: await send(request))
         guard result.ownerSubject == credential.ownerSubject else { throw ShareAnalysisError.sessionChanged }
         return result

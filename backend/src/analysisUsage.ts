@@ -14,6 +14,7 @@ export const analysisPrices: Record<string, AnalysisPrice> = {
   china_places: { requestMicros: 5_000 },
   rubric: { requestMicros: 2_000 },
   "gemini:gemini-3.5-flash": { inputMicrosPerMillion: 1_500_000, outputMicrosPerMillion: 9_000_000, cachedInputMicrosPerMillion: 150_000 },
+  "gemini:gemini-3.5-flash-lite": { inputMicrosPerMillion: 250_000, outputMicrosPerMillion: 1_500_000, cachedInputMicrosPerMillion: 25_000 },
   "gemini:gemini-2.5-flash": { inputMicrosPerMillion: 300_000, outputMicrosPerMillion: 2_500_000, cachedInputMicrosPerMillion: 30_000 },
   metadata: { requestMicros: 0 }, public_search: { requestMicros: 0 }, media_download: { requestMicros: 0 },
   local_ocr: { requestMicros: 0 }, local_asr: { requestMicros: 0 }, apple_maps: { requestMicros: 0 },

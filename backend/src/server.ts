@@ -2469,6 +2469,7 @@ async function handleShareExtension(
           runSourceSearchRecovery({
             sourceUrl: input.sourceUrl,
             semanticSourceText: input.caption,
+            ...(input.ocrText !== undefined ? { ocrText: input.ocrText } : {}),
           }, undefined, undefined, {
             includeMediaEvidence: false,
             semanticAnalyzer: source => analyzeSocialCaption(source, { cache: ownerCache }),
@@ -2481,7 +2482,29 @@ async function handleShareExtension(
           [],
         );
         usageFinished = true;
-        const result = shareExtensionAnalysisResponse(session.ownerSubject, recovery);
+        const verifiedPlaceIds = [...new Set(
+          recovery.candidates
+            .filter(candidate => candidate.quickFacts?.needsBranchConfirmation !== true)
+            .map(candidate => candidate.placeId?.trim() || candidate.googlePlaceId?.trim())
+            .filter((value): value is string => Boolean(value)),
+        )];
+        let savedPlaceIds: ReadonlySet<string> | undefined;
+        if (verifiedPlaceIds.length > 0) {
+          try {
+            const { rows } = await pool.query(
+              "select google_place_id from places where user_id = $1 and google_place_id = any($2::text[])",
+              [session.ownerId, verifiedPlaceIds],
+            );
+            savedPlaceIds = new Set(
+              rows
+                .map(row => (typeof row.google_place_id === "string" ? row.google_place_id.trim() : ""))
+                .filter(Boolean),
+            );
+          } catch {
+            savedPlaceIds = undefined;
+          }
+        }
+        const result = shareExtensionAnalysisResponse(session.ownerSubject, recovery, { savedPlaceIds });
         await shareExtensionSessionStore.completeAnalysis(session.id, input.analysisId, inputHash, result);
         claimFinished = true;
         return sendJson(response, result);

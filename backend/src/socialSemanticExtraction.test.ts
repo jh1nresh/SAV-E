@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AnalysisControlError, withAnalysisUsage, type AnalysisUsageStore } from "./analysisUsage.js";
-import { analyzeSocialCaption, preserveGroundedSemanticResult, semanticExtractionCacheKey, semanticExtractionPrompt, type SemanticField, type SemanticMapPlace } from "./socialSemanticExtraction.js";
+import {
+  analyzeSocialCaption,
+  detectSearchLanguageCode,
+  preserveGroundedSemanticResult,
+  semanticExtractionCacheKey,
+  semanticExtractionModel,
+  semanticExtractionPrompt,
+  type SemanticField,
+  type SemanticMapPlace,
+} from "./socialSemanticExtraction.js";
 
 const caption = "商業午餐\n火山排骨\n📍初泰Pikul  信義象山門市\n📍臺北市信義區信義路五段122號\n (近捷運象山站2號出口)";
 const f = (value: string, quote = value, source: SemanticField["source"] = "caption"): SemanticField => ({ value, quote, source });
@@ -47,6 +56,10 @@ test("grounding is exact in the declared source while normalized value allows wh
   raw.venues[0].name = f("初泰Pikul", "初泰Pikul", "ocr");
   assert.equal((await analyzeSocialCaption({ caption }, deps(raw))).status, "analysis_pending");
   assert.equal((await analyzeSocialCaption({ caption, ocrText: "初泰Pikul" }, deps(raw))).status, "ready");
+  (raw.venues[0].name as any).source = "ocrText";
+  const normalizedOcr = await analyzeSocialCaption({ caption, ocrText: "初泰Pikul" }, deps(raw));
+  assert.equal(normalizedOcr.status, "ready");
+  assert.equal(normalizedOcr.venues[0].name.source, "ocr");
 });
 
 test("forged quotes, invented fields, coordinates and addresses fail before Maps", async () => {
@@ -228,6 +241,7 @@ test("analysis authorization/budget errors propagate from both model and map ada
 test("default adapters meter model tokens and Maps, use server keys, and bound provider requests", async t => {
   const originalEnv = process.env;
   process.env = { ...originalEnv, GEMINI_API_KEY: "fixture-gemini", GOOGLE_PLACES_API_KEY: "fixture-places" };
+  delete process.env.SAVE_SOCIAL_SEMANTIC_GEMINI_MODEL;
   t.after(() => { process.env = originalEnv; });
   const operations: any[] = []; const completed: any[] = [];
   const store = { reserve: async (_u: string, _a: string, input: unknown) => { operations.push(input); return `op-${operations.length}`; },
@@ -236,21 +250,52 @@ test("default adapters meter model tokens and Maps, use server keys, and bound p
   t.mock.method(globalThis, "fetch", async (url: string | URL, init: RequestInit) => {
     calls.push(String(url)); assert.equal(init.redirect, "manual"); assert.ok(init.signal);
     if (String(url).includes("generativelanguage.googleapis.com")) {
+      assert.match(String(url), /\/models\/gemini-3\.5-flash-lite:generateContent$/);
       const body = JSON.parse(String(init.body));
       assert.equal(body.tools, undefined); assert.equal(body.generationConfig.maxOutputTokens, 4096);
-      assert.equal(body.generationConfig.thinkingConfig.thinkingBudget, 0);
+      assert.equal(body.generationConfig.thinkingConfig, undefined);
       assert.equal((init.headers as Record<string, string>)["x-goog-api-key"], "fixture-gemini");
       assert.deepEqual(JSON.parse(body.contents[0].parts[0].text.split("SOURCE_JSON\n")[1]), { caption });
       return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(payload()) }] } }],
         usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 200, thoughtsTokenCount: 0, totalTokenCount: 300 } });
     }
-    assert.equal(new URL(url).searchParams.get("key"), "fixture-places");
-    const p = place(); return Response.json({ status: "OK", results: [{ place_id: p.id, name: p.name, formatted_address: p.address, types: ["restaurant", "food", "restaurant", 9, "bad type", "x".repeat(65)], geometry: { location: { lat: p.latitude, lng: p.longitude } } }] });
+    assert.equal(String(url), "https://places.googleapis.com/v1/places:searchText");
+    assert.equal(init.method, "POST");
+    const headers = init.headers as Record<string, string>;
+    assert.equal(headers["X-Goog-Api-Key"], "fixture-places");
+    assert.match(headers["X-Goog-FieldMask"], /places\.priceRange/);
+    assert.match(headers["X-Goog-FieldMask"], /places\.currentOpeningHours/);
+    assert.match(headers["X-Goog-FieldMask"], /places\.reservable/);
+    const searchBody = JSON.parse(String(init.body));
+    assert.equal(searchBody.languageCode, "zh-TW");
+    assert.equal(searchBody.pageSize, 20);
+    const p = place();
+    return Response.json({
+      places: [{
+        id: p.id,
+        displayName: { text: p.name },
+        formattedAddress: p.address,
+        types: ["restaurant", "food", "restaurant", 9, "bad type", "x".repeat(65)],
+        location: { latitude: p.latitude, longitude: p.longitude },
+        priceRange: { startPrice: { currencyCode: "TWD", units: "400" }, endPrice: { currencyCode: "TWD", units: "800" } },
+        currentOpeningHours: { openNow: true, weekdayDescriptions: ["星期一: 11:30 – 21:00"] },
+        websiteUri: "https://example.tw/pikul",
+        nationalPhoneNumber: "02 5550 0199",
+        reservable: true,
+        delivery: true,
+        googleMapsUri: "https://maps.google.com/?cid=123456",
+        businessStatus: "OPERATIONAL",
+      }],
+    });
   });
   const result = await withAnalysisUsage(store, "user", "analysis", () => analyzeSocialCaption({ caption }));
   assert.equal(result.venues[0].mapStatus, "matched"); assert.equal(calls.length, 2);
   assert.deepEqual(result.venues[0].matches[0].types, ["restaurant", "food"]);
+  assert.equal(result.venues[0].matches[0].details?.openNow, true);
+  assert.equal(result.venues[0].matches[0].details?.reservable, true);
+  assert.equal(result.venues[0].matches[0].details?.nationalPhoneNumber, "02 5550 0199");
   assert.deepEqual(operations.map(o => o.operation), ["gemini", "google_places"]);
+  assert.equal(operations[0].model, "gemini-3.5-flash-lite");
   assert.ok(operations[0].reserveMicros > 0); assert.equal(completed.length, 2);
   assert.equal(completed[0][3].tokens.input, 100); assert.equal(completed[0][3].tokens.output, 200);
 });
@@ -442,4 +487,86 @@ test("map identity folds diacritics without weakening verbatim field grounding",
   assert.equal((await analyzeSocialCaption({ caption: "カフェ\n1 Main Street" }, deps(kana, [{ ...place(), name: "ガフェ", address: "1 Main Street" }]))).venues[0].mapStatus, "conflict", "non-Latin phonetic marks retain identity");
   const invented = structuredClone(raw); invented.venues[0].name = f("Café de Flore", "Cafe de Flore");
   assert.equal((await analyzeSocialCaption({ caption: text }, deps(invented))).status, "analysis_pending", "source spelling remains grounded exactly");
+});
+
+test("Taiwan administrative 里/村 address normalization matches across district/road boundaries while rejecting counterexamples", async () => {
+  const positiveCases: Array<[string, string, string]> = [
+    ["興波咖啡", "台北市中正區忠孝東路二段27號", "100台灣臺北市中正區梅花里忠孝東路二段27號"],
+    ["鼎泰豐", "台北市大安區忠孝東路三段300號B2", "106台灣臺北市大安區義村里忠孝東路三段300號B2"],
+    ["詹記麻辣火鍋", "台北市大安區敦化南路二段206號", "106台灣臺北市大安區臥龍里敦化南路二段206號"],
+    ["拉麵公子", "台北市中山區八德路二段279號", "10491台灣臺北市中山區朱園里八德路二段279號"],
+    ["日月潭茶館", "南投縣魚池鄉中正路50號", "555台灣南投縣魚池鄉日月村中正路50號"],
+    ["羅東小吃", "宜蘭縣羅東鎮中正路50號", "265台灣宜蘭縣羅東鎮開明里中正路50號"],
+    ["竹北咖啡", "新竹縣竹北市光明六路10號", "302台灣新竹縣竹北市東平里光明六路10號"],
+    ["市民大道餐廳", "台北市中正區市民大道三段10號", "100台灣臺北市中正區幸福里市民大道三段10號"],
+    ["板橋餐廳", "新北市板橋區縣民大道二段7號", "220台灣新北市板橋區新民里縣民大道二段7號"],
+    ["西門小店", "台北市萬華區西門街10號", "108台灣臺北市萬華區西門里西門街10號"],
+    ["大里茶行", "台中市大里區大里路10號", "412台灣臺中市大里區中興里大里路10號"],
+    ["D.A ONE", "臺北市信義區西村里松壽路20號二樓", "110台灣台北市信義區松壽路20號二樓"],
+  ];
+
+  for (const [venueName, sourceAddress, providerAddress] of positiveCases) {
+    const text = `${venueName}\n${sourceAddress}`;
+    const raw = { venues: [{ name: f(venueName), branch: null, address: f(sourceAddress), transport: null }] };
+    const result = await analyzeSocialCaption({ caption: text }, deps(raw, [place({ name: venueName, address: providerAddress })]));
+    assert.equal(result.venues[0].mapStatus, "matched", `expected match: ${sourceAddress} vs ${providerAddress}`);
+  }
+
+  const negativeCases: Array<[string, string, string, string | null, string]> = [
+    ["興波咖啡", "台北市中正區忠孝東路二段27號", "100台灣臺北市中正區梅花里忠孝東路二段28號", null, "different door number"],
+    ["興波咖啡", "台北市中正區忠孝東路二段27號", "100台灣臺北市中正區梅花里忠孝東路二段27號之1", null, "different unit"],
+    ["興波咖啡", "台北市中正區忠孝東路二段27號", "100台灣臺北市中正區梅花里忠孝西路二段27號", null, "different road"],
+    ["興波咖啡", "台北市中正區忠孝東路二段27號", "100台灣臺北市大安區梅花里忠孝東路二段27號", null, "different district"],
+    ["興波咖啡", "台北市中正區忠孝東路二段27號", "100台灣新北市中正區梅花里忠孝東路二段27號", null, "wrong city"],
+    ["興波咖啡", "台北市中正區忠孝東路二段27號", "100台灣臺北市中正區梅花里忠孝東路二段27號", "華山旗艦店", "different branch"],
+    ["D.A ONE", "台北市信義區西村里松壽路20號", "110台灣台北市信義區東村里松壽路20號", null, "conflicting explicit village"],
+    ["大里茶行", "台中市大里區路10號", "412台灣台中市大里區大里路10號", null, "road containing 里 must not be stripped as village"],
+  ];
+
+  for (const [venueName, sourceAddress, providerAddress, branchName, label] of negativeCases) {
+    const text = [venueName, branchName, sourceAddress].filter(Boolean).join("\n");
+    const raw = {
+      venues: [{
+        name: f(venueName),
+        branch: branchName ? f(branchName) : null,
+        address: f(sourceAddress),
+        transport: null,
+      }],
+    };
+    const providerName = branchName ? `${venueName} 信義店` : venueName;
+    const result = await analyzeSocialCaption({ caption: text }, deps(raw, [place({ name: providerName, address: providerAddress })]));
+    assert.equal(result.venues[0].mapStatus, "conflict", `expected conflict (${label}): ${sourceAddress} vs ${providerAddress}`);
+  }
+});
+
+test("multi-venue provider searches execute in parallel and language detection handles CJK, kana, and Latin", async () => {
+  assert.equal(detectSearchLanguageCode("興波咖啡 華山旗艦店"), "zh-TW");
+  assert.equal(detectSearchLanguageCode("YAKINIKU 37 新橋 カフェ"), "ja");
+  assert.equal(detectSearchLanguageCode("らーめん 渋谷"), "ja");
+  assert.equal(detectSearchLanguageCode("Blue Bottle Coffee San Francisco"), undefined);
+  assert.equal(semanticExtractionModel({}), "gemini-3.5-flash-lite");
+  assert.equal(semanticExtractionModel({ SAVE_SOCIAL_SEMANTIC_GEMINI_MODEL: "models/gemini-3.5-flash" }), "gemini-3.5-flash");
+
+  const text = "Venue A\n1 Main St\nVenue B\n2 Main St\nVenue C\n3 Main St";
+  const raw = {
+    venues: [
+      { name: f("Venue A"), branch: null, address: f("1 Main St"), transport: null },
+      { name: f("Venue B"), branch: null, address: f("2 Main St"), transport: null },
+      { name: f("Venue C"), branch: null, address: f("3 Main St"), transport: null },
+    ],
+  };
+  let inFlight = 0;
+  let peakInFlight = 0;
+  const result = await analyzeSocialCaption({ caption: text }, {
+    extract: async () => raw,
+    search: async query => {
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 15));
+      inFlight -= 1;
+      return [place({ id: query, name: query.split(" ")[0] + " " + query.split(" ")[1], address: query.split(" ").slice(2).join(" ") })];
+    },
+  });
+  assert.equal(result.status, "ready");
+  assert.equal(peakInFlight, 3, "all three venue searches must run in parallel");
 });
