@@ -896,6 +896,7 @@ struct LiveSavedPlaceCover: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var hydrated: LiveSavedPlacePhotoHydrator.HydratedCover?
     @State private var failedSourceURL: URL?
+    @State private var postPreviewUnavailable = false
 
     private var directSource: LiveSavedPlaceCoverSource {
         LiveSavedPlaceCoverSource.resolveForSavedSurface(place)
@@ -906,6 +907,9 @@ struct LiveSavedPlaceCover: View {
             let size = proxy.size
             let useHydratedFallback: Bool = {
                 if case .savedSource(let url) = directSource, failedSourceURL == url {
+                    return true
+                }
+                if case .postPreview = directSource, postPreviewUnavailable {
                     return true
                 }
                 return directSource == .missing
@@ -937,6 +941,7 @@ struct LiveSavedPlaceCover: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: place.id) {
             failedSourceURL = nil
+            postPreviewUnavailable = false
             if directSource != .missing {
                 hydrated = nil
                 return
@@ -950,8 +955,8 @@ struct LiveSavedPlaceCover: View {
             guard !Task.isCancelled else { return }
             hydrated = result
         }
-        .task(id: failedSourceURL) {
-            guard failedSourceURL != nil else { return }
+        .task(id: "\(failedSourceURL?.absoluteString ?? "")#\(postPreviewUnavailable)") {
+            guard failedSourceURL != nil || postPreviewUnavailable else { return }
             let result = await LiveSavedPlacePhotoHydrator.shared.hydrateFallbackBusinessPhoto(place)
             guard !Task.isCancelled else { return }
             hydrated = result
@@ -1014,7 +1019,14 @@ struct LiveSavedPlaceCover: View {
     private func coverContent(for source: LiveSavedPlaceCoverSource, size: CGSize) -> some View {
         switch source {
         case .postPreview:
-            LiveSocialPostPhoto(originals: LiveReviewedOriginals.matching(place)) {
+            LiveSocialPostPhoto(
+                originals: LiveReviewedOriginals.matching(place),
+                onUnavailable: {
+                    if !postPreviewUnavailable {
+                        postPreviewUnavailable = true
+                    }
+                }
+            ) {
                 LiveBusinessPhoto(place: place)
             }
             .frame(width: size.width, height: size.height)
@@ -1083,6 +1095,7 @@ struct LiveSavedPlaceCover: View {
 @MainActor
 struct LiveSocialPostPhoto<Fallback: View>: View {
     let originals: [LiveReviewedOriginal]
+    var onUnavailable: (() -> Void)? = nil
     @ViewBuilder var fallback: () -> Fallback
     @State private var result: (id: String, image: UIImage)?
     @Environment(\.scenePhase) private var phase
@@ -1116,6 +1129,9 @@ struct LiveSocialPostPhoto<Fallback: View>: View {
             let selected = await LiveSocialPreviewStore.shared.selection(for: candidates)
             guard !Task.isCancelled else { return }
             result = selected
+            if selected == nil {
+                onUnavailable?()
+            }
         }
         .onDisappear { result = nil }
     }
