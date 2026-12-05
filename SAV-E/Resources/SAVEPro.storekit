@@ -27,7 +27,7 @@
           "introductoryOffer" : {
             "internalID" : "6753000010",
             "paymentMode" : "free",
-            "subscriptionPeriod" : "P3D"
+            "subscriptionPeriod" : "P7D"
           },
           "localizations" : [
             {

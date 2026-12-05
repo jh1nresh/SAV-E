@@ -2,27 +2,27 @@ import StoreKit
 import SwiftUI
 import UIKit
 
-/// Current Savvy visual system for the App Clip (`SAVEClip`), mirroring `SaveBrandUI`
-/// (Sakura Blush / Indigo in Light, Deep Plum / Lavender in Dark) plus Zero-Ad Consensus
-/// Emerald and Private Gallery midnight framing.
+/// Savvy Editorial v2 visual system for the App Clip (`SAVEClip`).
 ///
-/// Always adaptive across Light and Dark modes without locking color scheme.
+/// Adaptive across Light (Sakura Blush `#FDEBF2` canvas, `#1C1719` obsidian ink, `#F26B7E` coral)
+/// and Dark (Warm Obsidian `#181416` canvas, `#F6F1F3` pearl ink, `#FF7B8E` coral), paired with
+/// Zero-Ad Consensus Emerald and translucent iOS Liquid Glass overlays over real photography.
 enum SavvyClipBrandUI {
-    private static let pinkHex = "FCDDEA"
-    private static let indigoHex = "4F43B9"
-    private static let plumHex = "231835"
-    private static let lavenderHex = "8481F5"
+    // Editorial v2 adaptive palette
+    static let canvas = Color(clipLight: "FDEBF2", clipDark: "181416")
+    static let surface = Color(clipLight: "FFFAFD", clipDark: "241E22")
+    static let soft = Color(clipLight: "FCDDEA", clipDark: "33272D")
+    static let ink = Color(clipLight: "1C1719", clipDark: "F6F1F3")
+    static let muted = Color(clipLight: "61516E", clipDark: "B8ADB3")
+    static let coral = Color(clipLight: "F26B7E", clipDark: "FF7B8E")
 
-    static let brand = Color(clipLight: indigoHex, clipDark: lavenderHex)
-    static let ink = Color(clipLight: plumHex, clipDark: "F1EAFD")
-    static let muted = Color(clipLight: "61516E", clipDark: "C8BCDB")
-    static let canvas = Color(clipLight: "FDEBF2", clipDark: plumHex)
-    static let surface = Color(clipLight: "FFFAFD", clipDark: "302343")
-    static let soft = Color(clipLight: pinkHex, clipDark: "3D2C55")
-    static let accent = Color(clipLight: indigoHex, clipDark: "B6ACFF")
-    static let action = brand
-    static let actionInk = Color(clipLight: pinkHex, clipDark: plumHex)
-    static let darkTabFill = Color(clipHex: "59489D")
+    // High-contrast editorial CTA (obsidian in Light, pearl in Dark)
+    static let ctaFill = Color(clipLight: "1C1719", clipDark: "F6F1F3")
+    static let ctaInk = Color(clipLight: "FFFFFF", clipDark: "181416")
+
+    // Core Savvy brand indigo / lavender accents
+    static let brand = Color(clipLight: "4F43B9", clipDark: "8481F5")
+    static let accent = Color(clipLight: "4F43B9", clipDark: "B6ACFF")
 
     // Zero-Ad Consensus Emerald (matches UnbiasedConsensusView)
     static let consensusInk = Color(clipLight: "177045", clipDark: "B8F5CC")
@@ -36,13 +36,6 @@ enum SavvyClipBrandUI {
         }
     )
 
-    // Private Gallery Wall midnight framing + Mosey stamp accents
-    static let galleryNight = Color(clipHex: "0F172E")
-    static let galleryFrame = Color(clipHex: "1C2744")
-    static let stampBrass = Color(clipHex: "F0C457")
-    static let stampCobalt = Color(clipHex: "386BD6")
-    static let stampCrimson = Color(clipHex: "D6382E")
-
     // Semantic status tints
     static let warningInk = Color(clipLight: "8A4B08", clipDark: "FFD580")
     static let warningSurface = Color(clipLight: "FFF4DE", clipDark: "3D2B14")
@@ -52,7 +45,7 @@ enum SavvyClipBrandUI {
 
 /// Native SF Pro Rounded typography ladder — Dynamic Type safe across all sizes.
 enum SavvyClipBrandType {
-    static let hero = Font.system(.largeTitle, design: .rounded, weight: .black)
+    static let display = Font.system(.title, design: .rounded, weight: .black)
     static let title = Font.system(.title2, design: .rounded, weight: .bold)
     static let title3 = Font.system(.title3, design: .rounded, weight: .bold)
     static let headline = Font.system(.headline, design: .rounded, weight: .bold)
@@ -64,10 +57,8 @@ enum SavvyClipBrandType {
 }
 
 enum SavvyClipBrandLayout {
-    static let screenMargin: CGFloat = 20
-    static let cardRadius: CGFloat = 24
+    static let screenMargin: CGFloat = 22
     static let planRadius: CGFloat = 20
-    static let innerRadius: CGFloat = 16
     static let minTap: CGFloat = 44
     static let ctaHeight: CGFloat = 54
 }
@@ -91,70 +82,69 @@ enum SavvyClipHaptics {
     }
 }
 
-// MARK: - Brand Wordmark & Badges
+// MARK: - Editorial Photo Helpers
 
-/// Clean SF Pro Rounded Savvy wordmark rendered in `SavvyClipBrandUI.brand` without
-/// bundling extra bitmap assets in the 15 MB App Clip target.
-struct SavvyClipWordmarkView: View {
-    var showsProBadge: Bool = false
+/// Tall multi-stop feathered dissolve from full-bleed photography into the adaptive canvas.
+struct SavvyClipHeroFeatheredFade: View {
+    var height: CGFloat = 136
 
     var body: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(SavvyClipBrandUI.brand)
-                    .frame(width: 28, height: 28)
-                Image(systemName: "mappin.and.ellipse")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(SavvyClipBrandUI.actionInk)
-            }
-            .accessibilityHidden(true)
-
-            Text("Savvy")
-                .font(.system(size: 24, weight: .black, design: .rounded))
-                .tracking(-0.4)
-                .foregroundStyle(SavvyClipBrandUI.brand)
-                .lineLimit(1)
-
-            if showsProBadge {
-                SavvyClipProBadge()
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(showsProBadge ? "Savvy Pro" : "Savvy")
+        LinearGradient(
+            stops: [
+                .init(color: SavvyClipBrandUI.canvas.opacity(0.0), location: 0.0),
+                .init(color: SavvyClipBrandUI.canvas.opacity(0.18), location: 0.28),
+                .init(color: SavvyClipBrandUI.canvas.opacity(0.62), location: 0.62),
+                .init(color: SavvyClipBrandUI.canvas.opacity(0.94), location: 0.86),
+                .init(color: SavvyClipBrandUI.canvas, location: 1.0),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
-struct SavvyClipProBadge: View {
+/// Editorial real-photograph card with crisp gallery mat & natural drop shadow.
+struct SavvyClipFramedPhoto: View {
+    let imageName: String
+    var cornerRadius: CGFloat = 18
+    var borderWidth: CGFloat = 3
+
     var body: some View {
-        Text("PRO")
-            .font(.system(size: 11, weight: .black, design: .rounded))
-            .tracking(1.0)
-            .foregroundStyle(SavvyClipBrandUI.actionInk)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(SavvyClipBrandUI.brand, in: Capsule())
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        Image(imageName)
+            .resizable()
+            .scaledToFill()
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(Color.white.opacity(0.92), lineWidth: borderWidth)
+            )
+            .shadow(color: .black.opacity(0.24), radius: 18, x: 0, y: 10)
             .accessibilityHidden(true)
     }
 }
 
+/// Compact emerald Zero-Ad Consensus shield pill matching `UnbiasedConsensusView`.
 struct SavvyClipZeroAdPill: View {
     let language: SavvyClipLanguage
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             Image(systemName: "checkmark.shield.fill")
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
             Text(language.localized(
                 english: "Zero-Ad Consensus",
                 traditionalChinese: "無業配共識"
             ))
             .font(SavvyClipBrandType.caption2)
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .foregroundStyle(SavvyClipBrandUI.consensusInk)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
         .background(SavvyClipBrandUI.consensusSurface, in: Capsule())
         .overlay(
             Capsule().strokeBorder(SavvyClipBrandUI.consensusStroke, lineWidth: 1)
@@ -162,25 +152,7 @@ struct SavvyClipZeroAdPill: View {
     }
 }
 
-// MARK: - Surface & Glass Modifiers
-
-struct SavvyClipBrandCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = SavvyClipBrandLayout.cardRadius
-    var isSelected: Bool = false
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(SavvyClipBrandUI.surface, in: shape)
-            .overlay(
-                shape.strokeBorder(
-                    isSelected ? SavvyClipBrandUI.brand : SavvyClipBrandUI.ink.opacity(0.06),
-                    lineWidth: isSelected ? 2 : 1
-                )
-            )
-            .shadow(color: .black.opacity(0.075), radius: 18, x: 0, y: 6)
-    }
-}
+// MARK: - Translucent Liquid Glass Floating Chrome
 
 struct SavvyClipGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     let shape: S
@@ -201,31 +173,30 @@ struct SavvyClipGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     }
 
     private func fallback(_ content: Content) -> some View {
-        content
-            .background(SavvyClipBrandUI.soft, in: shape)
-            .overlay(
-                shape.strokeBorder(SavvyClipBrandUI.ink.opacity(0.08), lineWidth: 1)
-            )
+        Group {
+            if reduceTransparency {
+                content
+                    .background(SavvyClipBrandUI.surface.opacity(0.95), in: shape)
+            } else {
+                content
+                    .background(.ultraThinMaterial, in: shape)
+            }
+        }
+        .overlay(
+            shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+        )
     }
 }
 
 extension View {
-    func savvyClipCard(
-        cornerRadius: CGFloat = SavvyClipBrandLayout.cardRadius,
-        isSelected: Bool = false
-    ) -> some View {
-        modifier(SavvyClipBrandCardModifier(cornerRadius: cornerRadius, isSelected: isSelected))
-    }
-
     func savvyClipGlassControl<S: InsettableShape>(in shape: S) -> some View {
         modifier(SavvyClipGlassSurfaceModifier(shape: shape))
     }
 }
 
-// MARK: - Primary CTA Button
+// MARK: - High-Contrast Editorial Primary CTA
 
 struct SavvyClipPrimaryCTAButton: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let title: String
@@ -239,39 +210,33 @@ struct SavvyClipPrimaryCTAButton: View {
             HStack(spacing: 10) {
                 if isLoading {
                     ProgressView()
-                        .tint(SavvyClipBrandUI.actionInk)
+                        .tint(SavvyClipBrandUI.ctaInk)
                 }
 
                 Text(title)
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .monospacedDigit()
-                    .foregroundStyle(SavvyClipBrandUI.actionInk)
+                    .foregroundStyle(SavvyClipBrandUI.ctaInk)
                     .multilineTextAlignment(.center)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
 
                 if !isLoading, let trailingSymbol {
-                    Spacer(minLength: 4)
                     Image(systemName: trailingSymbol)
                         .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(SavvyClipBrandUI.actionInk)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            colorScheme == .dark
-                                ? SavvyClipBrandUI.ink.opacity(0.12)
-                                : Color.white.opacity(0.16),
-                            in: Circle()
-                        )
+                        .foregroundStyle(SavvyClipBrandUI.ctaInk.opacity(0.9))
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 22)
             .frame(maxWidth: .infinity, minHeight: SavvyClipBrandLayout.ctaHeight)
-            .background(SavvyClipBrandUI.action, in: Capsule())
-            .shadow(color: SavvyClipBrandUI.brand.opacity(0.24), radius: 12, x: 0, y: 6)
+            .background(SavvyClipBrandUI.ctaFill, in: Capsule())
+            .shadow(color: .black.opacity(0.16), radius: 14, x: 0, y: 6)
             .contentShape(Capsule())
         }
         .buttonStyle(SavvyClipPressButtonStyle(reduceMotion: reduceMotion))
         .disabled(isDisabled || isLoading)
-        .opacity(isDisabled ? 0.55 : 1)
+        .opacity(isDisabled ? 0.5 : 1)
     }
 }
 
@@ -342,10 +307,6 @@ struct SavvyClipAppOverlayHost: UIViewControllerRepresentable {
 // MARK: - Color Hex Helpers
 
 private extension Color {
-    init(clipHex: String) {
-        self.init(uiColor: UIColor(clipHex: clipHex))
-    }
-
     init(clipLight: String, clipDark: String) {
         self.init(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark

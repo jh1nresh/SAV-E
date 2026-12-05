@@ -64,13 +64,40 @@ private struct UITestWindowAppearanceSetter: UIViewRepresentable {
 }
 #endif
 
+/// Persists starter spots tapped during Onboarding Step 3 so the browse-first
+/// app shell can carry over the user's first-save count into the sync prompt.
+nonisolated enum SavvyOnboardingStarterStore {
+    static let defaultsKey = "savvy.onboardingStarterSpotIDs"
+
+    static func load(userDefaults: UserDefaults = .standard) -> [String] {
+        userDefaults.stringArray(forKey: defaultsKey) ?? []
+    }
+
+    static func save(spotIDs: [String], userDefaults: UserDefaults = .standard) {
+        let unique = Array(NSOrderedSet(array: spotIDs).compactMap { $0 as? String })
+        if unique.isEmpty {
+            userDefaults.removeObject(forKey: defaultsKey)
+        } else {
+            userDefaults.set(unique, forKey: defaultsKey)
+        }
+    }
+
+    static func clear(userDefaults: UserDefaults = .standard) {
+        userDefaults.removeObject(forKey: defaultsKey)
+    }
+}
+
 @main
 struct SaveApp: App {
     @StateObject private var authService = PrivyAuthService.shared
     @StateObject private var languageSettings: AppLanguageSettings
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("savvy.deferredBrowseActive") private var isDeferredBrowseActive = false
+    @AppStorage("savvy.pendingPostOnboardingPaywall") private var pendingPostOnboardingPaywall = false
+    @AppStorage("savvy.hasPresentedPostOnboardingPaywall") private var hasPresentedPostOnboardingPaywall = false
     @State private var showsOnboardingPaywall = false
+    @State private var showsDeferredSignIn = false
     @AppStorage(
         "pendingFriendShareURL",
         store: UserDefaults(suiteName: "group.com.wanderly.app")
@@ -149,8 +176,12 @@ struct SaveApp: App {
             // the persistent domain, so the in-app write back to true would never be read.
             if ProcessInfo.processInfo.arguments.contains("--uitest-reset-onboarding") {
                 UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
+                UserDefaults.standard.removeObject(forKey: "savvy.deferredBrowseActive")
+                UserDefaults.standard.removeObject(forKey: "savvy.pendingPostOnboardingPaywall")
+                UserDefaults.standard.removeObject(forKey: "savvy.hasPresentedPostOnboardingPaywall")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClue")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClueOwnerID")
+                SavvyOnboardingStarterStore.clear()
                 ClipAppleAccountStore.clear()
             }
             // Keep the first-run map coachmark tour out of UI tests / smoke runs so
@@ -162,8 +193,11 @@ struct SaveApp: App {
             // screen (and the review-demo flow behind it) is immediately reachable.
             if ProcessInfo.processInfo.arguments.contains("--uitest-complete-onboarding") {
                 UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
+                UserDefaults.standard.set(false, forKey: "savvy.deferredBrowseActive")
+                UserDefaults.standard.set(false, forKey: "savvy.pendingPostOnboardingPaywall")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClue")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClueOwnerID")
+                SavvyOnboardingStarterStore.clear()
                 ClipAppleAccountStore.clear()
             }
             // After an intentional backend identity rebuild (new account-ref
@@ -303,6 +337,13 @@ struct SaveApp: App {
                     storeUnclaimedOnboardingClue(firstClue)
                 }
                 hasCompletedOnboarding = true
+                let isUITestLaunch = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--uitest-") }
+                if !isUITestLaunch {
+                    isDeferredBrowseActive = true
+                    if !hasPresentedPostOnboardingPaywall {
+                        pendingPostOnboardingPaywall = true
+                    }
+                }
 #if DEBUG
                 forceOnboardingForUITests = false
 #endif
@@ -331,8 +372,17 @@ struct SaveApp: App {
             case .unknown:
                 AuthLoadingView()
             case .unauthenticated:
-                SignInView()
+                if isDeferredBrowseActive {
+                    DeferredBrowseRootView(
+                        pendingPostOnboardingPaywall: $pendingPostOnboardingPaywall,
+                        hasPresentedPostOnboardingPaywall: $hasPresentedPostOnboardingPaywall,
+                        showsDeferredSignIn: $showsDeferredSignIn
+                    )
                     .environmentObject(authService)
+                } else {
+                    SignInView()
+                        .environmentObject(authService)
+                }
             case .authenticated:
                 AuthenticatedRootView(
                     sessionGeneration: authService.sessionGeneration,
@@ -346,6 +396,12 @@ struct SaveApp: App {
                     onVerificationChanged: updateVerifiedAccount
                 )
                     .environmentObject(authService)
+                    .onAppear {
+                        if isDeferredBrowseActive {
+                            isDeferredBrowseActive = false
+                        }
+                        showsDeferredSignIn = false
+                    }
             }
         }
     }
@@ -1338,7 +1394,153 @@ private struct SaveInkEntryBrand: View {
     }
 }
 
+// MARK: - Deferred Browse Root (Value Before Login)
+
+@MainActor
+private struct DeferredBrowseRootView: View {
+    @EnvironmentObject private var authService: PrivyAuthService
+    @Environment(\.appLanguageSettings) private var languageSettings
+    @Binding var pendingPostOnboardingPaywall: Bool
+    @Binding var hasPresentedPostOnboardingPaywall: Bool
+    @Binding var showsDeferredSignIn: Bool
+    @State private var showsDayZeroPaywall = false
+
+    private var starterSpotCount: Int {
+        SavvyOnboardingStarterStore.load().count
+    }
+
+    private var syncBannerTitle: String {
+        if starterSpotCount > 0 {
+            return languageSettings.localized(
+                english: "Sign in to sync \(starterSpotCount) saved spots",
+                traditionalChinese: "登入以同步你收藏的 \(starterSpotCount) 家好店"
+            )
+        }
+        return languageSettings.localized(
+            english: "Sign in to sync your saved places",
+            traditionalChinese: "登入以同步你的收藏地圖"
+        )
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ContentView(storageScope: .reviewerDemo)
+
+            Button {
+                showsDeferredSignIn = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.crop.circle.badge.checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(light: "F26B7E", dark: "FF7B8E"))
+                    Text(syncBannerTitle)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(SaveBrandUI.ink)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(SaveBrandUI.muted)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(SaveBrandUI.ink.opacity(0.12), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 8)
+            .accessibilityIdentifier("deferredBrowse.signInBanner")
+        }
+        .onAppear {
+            guard pendingPostOnboardingPaywall, !hasPresentedPostOnboardingPaywall else { return }
+            hasPresentedPostOnboardingPaywall = true
+            pendingPostOnboardingPaywall = false
+            showsDayZeroPaywall = true
+        }
+        .fullScreenCover(isPresented: $showsDayZeroPaywall) {
+            SavvyPaywallView(
+                trigger: .onboardingOffer,
+                onDismiss: {
+                    showsDayZeroPaywall = false
+                },
+                onPurchaseSuccess: {
+                    showsDayZeroPaywall = false
+                }
+            )
+            .environment(\.appLanguageSettings, languageSettings)
+        }
+        .sheet(isPresented: $showsDeferredSignIn) {
+            SignInView()
+                .environmentObject(authService)
+                .environment(\.appLanguageSettings, languageSettings)
+        }
+    }
+}
+
 // MARK: - Sign In View
+
+/// Cutout Editorial + Edits Monochrome tokens used by `SignInView`.
+enum SavvyCutoutEditorialPalette {
+    static let paper = Color(hex: "F7F5F0")
+    static let canvas = Color.white
+    static let surface = Color(hex: "F2F2F5")
+    static let pill = Color(hex: "EBEBEF")
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "6E6E73")
+    static let struck = Color(hex: "8E8E93")
+    static let hairline = Color(hex: "E5E5EA")
+    static let brandBlush = Color(hex: "FADCE8")
+    static let brandIndigo = Color(hex: "4946C7")
+
+    static let pressAnimation = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.16)
+    static let enterAnimation = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.22)
+}
+
+/// Loads bundled venue photography (`BundledVenuePhotos/*.jpg`) into a tactile
+/// die-cut photo sticker for `SignInView`'s editorial brand stage.
+struct SavvyCutoutPhotoSticker: View {
+    let filename: String
+    let fallbackSymbol: String
+    let diameter: CGFloat
+    var rimWidth: CGFloat = 4.5
+    var rotationDegrees: Double = 0
+
+    var body: some View {
+        Group {
+            if let image = Self.loadBundledPhoto(named: filename) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    SavvyCutoutEditorialPalette.surface
+                    Image(systemName: fallbackSymbol)
+                        .font(.system(size: diameter * 0.34, weight: .semibold))
+                        .foregroundStyle(SavvyCutoutEditorialPalette.ink)
+                }
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .clipped()
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white, lineWidth: rimWidth))
+        .shadow(color: Color.black.opacity(0.11), radius: 10, y: 4)
+        .rotationEffect(.degrees(rotationDegrees))
+        .accessibilityHidden(true)
+    }
+
+    private static func loadBundledPhoto(named filename: String) -> UIImage? {
+        guard let url = Bundle.main.url(
+            forResource: filename,
+            withExtension: nil,
+            subdirectory: "BundledVenuePhotos"
+        ) else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
+}
 
 struct SignInView: View {
     @EnvironmentObject var authService: PrivyAuthService
