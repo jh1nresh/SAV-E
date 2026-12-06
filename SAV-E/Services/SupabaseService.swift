@@ -1050,11 +1050,32 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
 
     func queryAssistant(_ payload: SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse {
         let body = try JSONEncoder().encode(payload)
-        let data = try await request(path: "/v0/assistant/query", method: "POST", body: body)
+        let data: Data
+        do {
+            data = try await request(path: "/v0/assistant/query", method: "POST", body: body)
+        } catch let error as SupabaseError {
+            if let dailyLimit = SaveAssistantDailyLimitError.from(error) {
+                throw dailyLimit
+            }
+            throw error
+        }
         guard data.count <= 256 * 1_024 else {
             throw SupabaseError.invalidResponse("Assistant response too large")
         }
         return try JSONDecoder().decode(SaveAssistantQueryResponse.self, from: data)
+    }
+
+    func importGoogleMapsList(url rawURL: String) async throws -> SaveGoogleMapsListImportResponse {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SupabaseError.invalidResponse("Google Maps list URL is empty")
+        }
+        let body = try Self.jsonBody(["url": trimmed])
+        let data = try await request(path: "/v0/import/google-maps-list", method: "POST", body: body)
+        guard data.count <= 4 * 1_024 * 1_024 else {
+            throw SupabaseError.invalidResponse("Google Maps list response too large")
+        }
+        return try JSONDecoder().decode(SaveGoogleMapsListImportResponse.self, from: data)
     }
 
     // Explicit follower posts, independent of the owner's private place memory.
@@ -1369,7 +1390,8 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
     ) async throws -> (Data, HTTPURLResponse) {
         let isSocialRequest = ["/v0/friend-ratings", "/v0/shared-posts", "/v0/passports", "/v0/social-profile", "/v0/follows", "/v0/followers", "/v0/discovery/posts"].contains { path.hasPrefix($0) }
         let isAssistantRequest = path == "/v0/assistant/query"
-        let sessionBound = isSocialRequest || isAssistantRequest || path.hasPrefix("/v0/analysis")
+        let isGoogleMapsListImport = path == "/v0/import/google-maps-list"
+        let sessionBound = isSocialRequest || isAssistantRequest || isGoogleMapsListImport || path.hasPrefix("/v0/analysis")
             || path.hasPrefix("/v0/entitlements/") || path == "/v0/usage/quota"
         let friendSession: (Int, String?)?
         if accountDeletionSession != nil {
@@ -1389,9 +1411,9 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         }
 
         var request = URLRequest(url: url)
-        if isSocialRequest || isAssistantRequest { request.cachePolicy = .reloadIgnoringLocalCacheData }
+        if isSocialRequest || isAssistantRequest || isGoogleMapsListImport { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.httpMethod = method
-        if isAssistantRequest { request.timeoutInterval = 25 }
+        if isAssistantRequest || isGoogleMapsListImport { request.timeoutInterval = 25 }
         if path.hasPrefix("/v0/analysis") { request.timeoutInterval = path.hasSuffix("/extract-place-clues") ? 90 : 8 }
         // Public video recovery includes a bounded download and frame analysis.
         if path.hasPrefix("/memory/captures/"), path.hasSuffix("/search-recovery") {
@@ -2992,6 +3014,100 @@ struct SaveAssistantQueryResponse: Codable, Equatable, Sendable {
         self.mode = mode
         self.model = model
         self.groundingPlaces = groundingPlaces
+    }
+}
+
+/// Structured HTTP 429 `daily_ai_limit_reached` error emitted by `/v0/assistant/query` & `/v0/capture/screenshot`.
+nonisolated struct SaveAssistantDailyLimitError: LocalizedError, Equatable, Sendable {
+    let limit: Int
+    let used: Int
+    let resetAt: String?
+    let serverMessage: String?
+
+    var errorDescription: String? {
+        serverMessage ?? "Daily free Savvy AI limit reached (\(limit)/day). Upgrade to Savvy Pro for unlimited AI."
+    }
+
+    private struct Envelope: Decodable {
+        let code: String?
+        let error: String?
+        let limit: Int?
+        let used: Int?
+        let resetAt: String?
+    }
+
+    static func from(statusCode: Int, body: String) -> SaveAssistantDailyLimitError? {
+        guard statusCode == 429 else { return nil }
+        if let data = body.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(Envelope.self, from: data),
+           decoded.code == "daily_ai_limit_reached" {
+            let limit = max(1, decoded.limit ?? SAVEProAccessPolicy.freeDailyAILimit)
+            let used = max(0, decoded.used ?? limit)
+            return SaveAssistantDailyLimitError(
+                limit: limit,
+                used: used,
+                resetAt: decoded.resetAt,
+                serverMessage: decoded.error
+            )
+        }
+        guard body.contains("daily_ai_limit_reached") else { return nil }
+        let limit = SAVEProAccessPolicy.freeDailyAILimit
+        return SaveAssistantDailyLimitError(
+            limit: limit,
+            used: limit,
+            resetAt: nil,
+            serverMessage: nil
+        )
+    }
+
+    static func from(_ error: Error) -> SaveAssistantDailyLimitError? {
+        if let direct = error as? SaveAssistantDailyLimitError {
+            return direct
+        }
+        if case let SupabaseError.apiError(statusCode, body) = error {
+            return from(statusCode: statusCode, body: body)
+        }
+        return nil
+    }
+}
+
+/// Railway `POST /v0/import/google-maps-list` response DTOs (works in China without VPN).
+nonisolated struct SaveGoogleMapsListImportedPlace: Codable, Equatable, Sendable {
+    let name: String
+    let address: String
+    let latitude: Double
+    let longitude: Double
+    let placeKey: String?
+}
+
+nonisolated struct SaveGoogleMapsListImportResponse: Codable, Equatable, Sendable {
+    let title: String
+    let totalCount: Int
+    let places: [SaveGoogleMapsListImportedPlace]
+
+    func toGoogleMapsListAnalysis() -> GoogleMapsListAnalysis {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = cleanTitle.isEmpty ? "Google Maps saved list" : String(cleanTitle.prefix(200))
+        let candidates: [GoogleMapsListPlaceCandidate] = places.compactMap { entry in
+            let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty,
+                  entry.latitude.isFinite, entry.longitude.isFinite,
+                  (-90...90).contains(entry.latitude), (-180...180).contains(entry.longitude) else {
+                return nil
+            }
+            return GoogleMapsListPlaceCandidate(
+                name: String(name.prefix(512)),
+                address: String(entry.address.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2_000)),
+                latitude: entry.latitude,
+                longitude: entry.longitude,
+                evidence: ["Place identity, address and coordinates from Google Maps shared list"]
+            )
+        }
+        return GoogleMapsListAnalysis(
+            title: resolvedTitle,
+            candidates: candidates,
+            notice: candidates.isEmpty ? "This Google Maps list has no readable places yet." : nil
+        )
     }
 }
 

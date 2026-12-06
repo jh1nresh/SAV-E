@@ -268,22 +268,22 @@ struct SavvyPaywallEditorialBenefits: View {
             benefitRow(
                 symbol: "infinity",
                 text: languageSettings.localized(
-                    english: "Unlimited saved places & private collections (\(SAVEProAccessPolicy.freeSavedPlaceLimit)+)",
-                    traditionalChinese: "無限收藏地點與私人清單（突破 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 上限）"
+                    english: "Unlimited saved places (Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit))",
+                    traditionalChinese: "無限地點收藏（免費版 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個）"
                 )
             )
             benefitRow(
-                symbol: "checkmark.shield.fill",
+                symbol: "sparkles",
                 text: languageSettings.localized(
-                    english: "Zero-ad consensus & multi-spot IG, Threads, XHS import",
-                    traditionalChinese: "無業配共識與 IG・Threads・小紅書多地點匯入"
+                    english: "Unlimited Savvy AI trip chat (Free: \(SAVEProAccessPolicy.freeDailyAILimit)/day)",
+                    traditionalChinese: "無限 Savvy AI 行程討論（免費版每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次）"
                 )
             )
             benefitRow(
-                symbol: "photo.on.rectangle.angled",
+                symbol: "camera.viewfinder",
                 text: languageSettings.localized(
-                    english: "Synced Gallery Wall, 2D Map & Walk across devices",
-                    traditionalChinese: "跨裝置同步照片牆、2D 地圖與散步紀錄"
+                    english: "Unlimited Screenshot & Share-as-Prompt",
+                    traditionalChinese: "無限截圖與分享即 Prompt"
                 )
             )
         }

@@ -32,6 +32,7 @@ struct SaveCaptureFlowView: View {
     @State private var isPhotoPickerPresented = false
     @State private var isReadingPhoto = false
     @State private var errorMessage: String?
+    @State private var isGoogleMapsListHelperExpanded = false
     @State private var isGoogleTakeoutPresented = false
     @FocusState private var isInputFocused: Bool
     @State private var detent: PresentationDetent = Self.raisedMediumDetent
@@ -124,9 +125,15 @@ struct SaveCaptureFlowView: View {
 
                             optionRows
 
+                            if isGoogleMapsListHelperExpanded {
+                                googleMapsListHelperCard
+                            }
+
                             if let recentSavedPlace {
                                 recentSaveCard(recentSavedPlace)
                             }
+
+                            takeoutSecondaryLink
                         }
 
                         if isReadingPhoto {
@@ -425,17 +432,22 @@ struct SaveCaptureFlowView: View {
             rowHairline
 
             optionRow(
-                systemImage: "square.and.arrow.down",
-                title: localized("Import file", "匯入檔案"),
-                subtitle: localized("Google Takeout saved places", "Google Takeout 地點清單"),
-                identifier: "capture.importGoogleTakeout"
+                systemImage: "map",
+                title: localized("Import Google Maps List", "匯入 Google Maps 清單"),
+                subtitle: localized("Paste a public list link to batch import", "貼上公開清單連結，一鍵批量匯入"),
+                identifier: "capture.importGoogleMapsList"
             ) {
                 isInputFocused = false
-                detent = .large
-                isGoogleTakeoutPresented = true
+                errorMessage = nil
+                withAnimation(.snappy(duration: 0.22)) {
+                    isGoogleMapsListHelperExpanded.toggle()
+                }
+                if isGoogleMapsListHelperExpanded {
+                    detent = .large
+                }
             }
             .disabled(isAnalyzing)
-            .accessibilityLabel(localized("Import Google Takeout", "匯入 Google Takeout"))
+            .accessibilityLabel(localized("Import Google Maps List", "匯入 Google Maps 清單"))
         }
         .background(Appearance.card, in: RoundedRectangle(cornerRadius: Appearance.cardRadius, style: .continuous))
         .overlay {
@@ -443,6 +455,103 @@ struct SaveCaptureFlowView: View {
                 .stroke(Appearance.border, lineWidth: 0.5)
         }
         .disabled(isBusy)
+    }
+
+    private var googleMapsListHelperCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "map.fill")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(Appearance.ink)
+                    .frame(width: 28, height: 28)
+                    .background(Color.white, in: Circle())
+                    .overlay(Circle().stroke(Appearance.border, lineWidth: 0.5))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(localized("How to import a Google Maps list", "一鍵匯入 Google Maps 公開清單"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Appearance.ink)
+                    Text(
+                        localized(
+                            "In Google Maps, tap Share on your list and set it to Shared → copy the link and paste below to extract all places.",
+                            "在 Google Maps 清單按「分享」設為公開 → 複製連結貼上，自動批量抽出所有店家"
+                        )
+                    )
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Appearance.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Button {
+                pasteAndAnalyzeGoogleMapsList()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(localized("Paste list link & import", "貼上清單連結並解析"))
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundStyle(Appearance.actionInk)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Appearance.action, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: true)
+            .disabled(isBusy)
+            .accessibilityIdentifier("capture.gmapsListPasteAndImport")
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Appearance.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Appearance.border, lineWidth: 0.75)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("capture.gmapsListHelper")
+    }
+
+    private var takeoutSecondaryLink: some View {
+        Button {
+            isInputFocused = false
+            detent = .large
+            isGoogleTakeoutPresented = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.and.arrow.down")
+                    .font(.system(size: 11.5, weight: .medium))
+                Text(localized("Or import Google Takeout file", "或匯入 Google Takeout 檔案"))
+                    .font(.system(size: 12.5, weight: .medium))
+            }
+            .foregroundStyle(Appearance.muted)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+        .accessibilityLabel(localized("Import Google Takeout", "匯入 Google Takeout"))
+        .accessibilityIdentifier("capture.importGoogleTakeout")
+    }
+
+    private func pasteAndAnalyzeGoogleMapsList() {
+        let clipboard = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !clipboard.isEmpty else {
+            errorMessage = localized(
+                "Clipboard is empty. Copy a public Google Maps list link first, or paste it into the field above.",
+                "剪貼簿目前沒有連結。請先在 Google Maps 複製公開清單連結，或直接貼到上方輸入欄。"
+            )
+            isInputFocused = true
+            return
+        }
+        sharedText = clipboard
+        errorMessage = nil
+        if canSubmitDraft {
+            analyze()
+        } else {
+            isInputFocused = true
+        }
     }
 
     private var rowHairline: some View {

@@ -166,6 +166,7 @@ final class SocialLinkReviewCandidateService {
     /// deterministic-only behavior. Injected as a fake (no network) in tests.
     private let captionVenueExtractor: SocialCaptionVenueExtractor?
     private let socialSemanticAnalyzer: SocialSemanticAnalyzing
+    private let googleMapsListImporter: (String) async throws -> GoogleMapsListAnalysis?
     private let metadataSession: URLSession
     private let thumbnailImageByteLimit = 6_000_000
     private let analysisDiagnosticsObserver: (AnalysisSearchDiagnostics) -> Void
@@ -189,6 +190,7 @@ final class SocialLinkReviewCandidateService {
         placeResolverService: PlaceResolverServiceProtocol? = nil,
         captionVenueExtractor: SocialCaptionVenueExtractor? = GeminiCaptionVenueExtractor.liveFromConfig(),
         socialSemanticAnalyzer: SocialSemanticAnalyzing = BackendSocialSemanticAnalyzer(),
+        googleMapsListImporter: ((String) async throws -> GoogleMapsListAnalysis?)? = nil,
         metadataSession: URLSession = .shared,
         analysisDiagnosticsObserver: ((AnalysisSearchDiagnostics) -> Void)? = nil
     ) {
@@ -196,8 +198,28 @@ final class SocialLinkReviewCandidateService {
         self.publicSourceSearchService = publicSourceSearchService
         self.captionVenueExtractor = captionVenueExtractor
         self.socialSemanticAnalyzer = socialSemanticAnalyzer
+        self.googleMapsListImporter = googleMapsListImporter ?? { sourceURL in
+            guard SupabaseService.shared.isConfigured else { return nil }
+            let imported = try await SupabaseService.shared.importGoogleMapsList(url: sourceURL)
+            return imported.toGoogleMapsListAnalysis()
+        }
         self.metadataSession = metadataSession
         self.analysisDiagnosticsObserver = analysisDiagnosticsObserver ?? Self.logAnalysisDiagnostics
+    }
+
+    /// Recognizes full Google Maps list URLs as well as `maps.app.goo.gl` / `goo.gl/maps` short links
+    /// so Railway `POST /v0/import/google-maps-list` can resolve shared lists reliably even from China without VPN.
+    static func isGoogleMapsListCandidateURL(_ rawURL: String) -> Bool {
+        if GoogleMapsPublicListLoader.listID(in: rawURL) != nil { return true }
+        guard let url = URL(string: rawURL),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else { return false }
+        if host == "maps.app.goo.gl" { return true }
+        if host == "goo.gl" && url.path.lowercased().hasPrefix("/maps/") { return true }
+        if ["google.com", "www.google.com", "maps.google.com"].contains(host) {
+            return url.path.contains("/maps/placelists/") || url.path.contains("!11m1!2s")
+        }
+        return false
     }
 
     private static func logAnalysisDiagnostics(_ counts: AnalysisSearchDiagnostics) {
@@ -296,6 +318,16 @@ final class SocialLinkReviewCandidateService {
     }
 
     private func reviewCandidates(from url: URL, sharedCaption: String?) async -> [PendingReviewCandidate] {
+        // 1. Try Railway Google Maps shared-list importer FIRST for Google Maps list & short links
+        // (resolves maps.app.goo.gl redirects server-side so China users can import without VPN).
+        // Fall back cleanly to local GoogleMapsPublicListLoader if offline/unauthenticated; never
+        // short-circuit single-place maps.app.goo.gl links when Railway reports it's not a list.
+        if Self.isGoogleMapsListCandidateURL(url.absoluteString) {
+            if let remoteList = try? await googleMapsListImporter(url.absoluteString),
+               !remoteList.candidates.isEmpty {
+                return googleMapsListReviewCandidates(remoteList, sourceURL: url.absoluteString)
+            }
+        }
         // A canonical list already carries its identity. Do not let an HTML
         // login/consent redirect replace it or run generic recovery on it.
         if let list = await GoogleMapsPublicListLoader.load(sourceURL: url.absoluteString) {
@@ -310,6 +342,12 @@ final class SocialLinkReviewCandidateService {
             .joined(separator: "\n")
 
         let sourceURL = metadata.resolvedURL ?? url.absoluteString
+        if sourceURL != url.absoluteString,
+           Self.isGoogleMapsListCandidateURL(sourceURL),
+           let remoteList = try? await googleMapsListImporter(sourceURL),
+           !remoteList.candidates.isEmpty {
+            return googleMapsListReviewCandidates(remoteList, sourceURL: sourceURL)
+        }
         if let list = await GoogleMapsPublicListLoader.load(sourceURL: sourceURL) {
             return googleMapsListReviewCandidates(list, sourceURL: sourceURL)
         }

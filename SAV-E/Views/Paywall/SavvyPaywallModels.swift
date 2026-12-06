@@ -4,9 +4,11 @@ import StoreKit
 
 /// Why the Savvy Pro paywall was presented.
 nonisolated enum SavvyPaywallTrigger: Equatable, Sendable {
+    /// Presented from onboarding offer, passive Passport entry, saved-place cap, or daily AI limit.
     case onboardingOffer
     case passport
     case savedPlaceLimit(currentCount: Int)
+    case dailyAILimitReached(limit: Int = SAVEProAccessPolicy.freeDailyAILimit)
 }
 
 /// Display-ready subscription option derived dynamically from StoreKit 2 `Product`.
@@ -483,13 +485,13 @@ final class SavvyPaywallViewModel {
         switch trigger {
         case .onboardingOffer:
             return language.localized(
-                english: "Start free with \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places, or unlock unlimited places from day one.",
-                traditionalChinese: "免費版可收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點；升級 Pro 即可從第一天起無限收藏。"
+                english: "Start free with \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places & \(SAVEProAccessPolicy.freeDailyAILimit) AI/day, or unlock unlimited Pro.",
+                traditionalChinese: "免費版享 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點與每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI；升級 Pro 全面無限使用。"
             )
         case .passport:
             return language.localized(
-                english: "Free includes \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places. Upgrade anytime to keep collecting without a cap.",
-                traditionalChinese: "免費版可收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，隨時升級即可不受上限限制繼續收藏。"
+                english: "Free includes \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places & \(SAVEProAccessPolicy.freeDailyAILimit) Savvy AI/day. Upgrade anytime for unlimited access.",
+                traditionalChinese: "免費版可收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點、每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI，隨時升級無限解鎖。"
             )
         case .savedPlaceLimit(let currentCount):
             let displayCount = currentCount > 0 ? currentCount : SAVEProAccessPolicy.freeSavedPlaceLimit
@@ -497,16 +499,32 @@ final class SavvyPaywallViewModel {
                 english: "You've saved \(displayCount) places. Keep going.",
                 traditionalChinese: "已存 \(displayCount) 個地點，繼續存下去"
             )
+        case .dailyAILimitReached(let limit):
+            let effectiveLimit = limit > 0 ? limit : SAVEProAccessPolicy.freeDailyAILimit
+            return language.localized(
+                english: "You've used today's \(effectiveLimit) free Savvy AI assists. Upgrade to Savvy Pro for unlimited trip planning.",
+                traditionalChinese: "今日免費 \(effectiveLimit) 次 Savvy AI 已用完，升級 Savvy Pro 即可無限討論行程與推薦。"
+            )
         }
     }
 
     func limitBadgeText(language: AppLanguage) -> String? {
-        guard case .savedPlaceLimit(let currentCount) = trigger else { return nil }
-        let displayCount = currentCount > 0 ? currentCount : SAVEProAccessPolicy.freeSavedPlaceLimit
-        return language.localized(
-            english: "\(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) free places",
-            traditionalChinese: "已使用 \(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個免費名額"
-        )
+        switch trigger {
+        case .savedPlaceLimit(let currentCount):
+            let displayCount = currentCount > 0 ? currentCount : SAVEProAccessPolicy.freeSavedPlaceLimit
+            return language.localized(
+                english: "\(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) free places",
+                traditionalChinese: "已使用 \(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個免費名額"
+            )
+        case .dailyAILimitReached(let limit):
+            let effectiveLimit = limit > 0 ? limit : SAVEProAccessPolicy.freeDailyAILimit
+            return language.localized(
+                english: "\(effectiveLimit) / \(effectiveLimit) daily AI used",
+                traditionalChinese: "今日 AI 額度 \(effectiveLimit) / \(effectiveLimit)"
+            )
+        case .onboardingOffer, .passport:
+            return nil
+        }
     }
 
     func primaryCTATitle(language: AppLanguage) -> String {

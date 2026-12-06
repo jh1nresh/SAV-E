@@ -442,13 +442,13 @@ final class PendingShareStoreTests: XCTestCase {
         let planned = ClipListHandoff.planStamps(
             confirmed: confirmed,
             alreadySaved: { _ in false },
-            savedPlaceCount: 498
+            savedPlaceCount: 98
         )
         XCTAssertEqual(planned.counts.newlySaved, 2)
         XCTAssertEqual(planned.counts.alreadySaved, 0)
         XCTAssertEqual(planned.counts.overCap, 3)
         XCTAssertEqual(planned.counts.remaining, 0)
-        XCTAssertEqual(planned.counts.limit, 500)
+        XCTAssertEqual(planned.counts.limit, 100)
         XCTAssertEqual(planned.toStamp.map(\.sourceID), ["novel-1", "novel-2"])
         XCTAssertEqual(
             ClipListHandoff.onePlaceImport(counts: ClipListHandoffCounts(
@@ -456,7 +456,7 @@ final class PendingShareStoreTests: XCTestCase {
                 alreadySaved: 0,
                 overCap: 1,
                 remaining: 0,
-                limit: 500
+                limit: 100
             )),
             .capReached
         )
@@ -464,7 +464,7 @@ final class PendingShareStoreTests: XCTestCase {
             ClipListHandoff.onePlaceImport(counts: ClipListHandoff.planStamps(
                 confirmed: [confirmed[0]],
                 alreadySaved: { _ in false },
-                savedPlaceCount: 500
+                savedPlaceCount: 100
             ).counts),
             .capReached
         )
@@ -473,14 +473,14 @@ final class PendingShareStoreTests: XCTestCase {
                 newlySaved: 1,
                 alreadySaved: 0,
                 overCap: 0,
-                remaining: 499,
-                limit: 500
+                remaining: 99,
+                limit: 100
             )),
             .saved
         )
         XCTAssertEqual(
             ClipListHandoff.toastEnglish(counts: planned.counts, confirmedCount: 5),
-            "Saved 2 of 5. 3 over the free 500."
+            "Saved 2 of 5. 3 over the free 100."
         )
     }
 
