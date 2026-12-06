@@ -14,7 +14,7 @@ let package = Package(
     ],
     dependencies: [
         // Privy iOS SDK for authentication
-        .package(url: "https://github.com/privy-io/privy-ios.git", .upToNextMinor(from: "2.10.1")),
+        .package(url: "https://github.com/privy-io/privy-ios.git", .upToNextMinor(from: "2.19.1")),
     ],
     targets: [
         .target(

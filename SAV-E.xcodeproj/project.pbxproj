@@ -2685,7 +2685,7 @@
 			repositoryURL = "https://github.com/privy-io/privy-ios";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 2.10.1;
+				minimumVersion = 2.19.1;
 			};
 		};
 		D35581BBA52722EBD32F2B68 /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
