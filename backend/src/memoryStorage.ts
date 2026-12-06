@@ -264,33 +264,238 @@ export async function supersedeSourceOnlyCandidates(client: PoolClient, captureI
   return changed;
 }
 
+type CandidateGroupMeta = {
+  row: Row;
+  normName: string;
+  normAddress: string;
+  nameAddrKey: string | undefined;
+  normUrl: string | undefined;
+  providerIds: string[];
+  semanticKey: string | undefined;
+  hasCoords: boolean;
+  unresolvedSem: boolean;
+  isSourceOnly: boolean;
+  isTerminal: boolean;
+  isPending: boolean;
+  noCoordsOrPlace: boolean;
+};
+
+function buildCandidateMeta(row: Row): CandidateGroupMeta {
+  const normName = identityText(row.name);
+  const normAddress = identityText(row.address);
+  const nameAddrKey = normName && normAddress ? `${normName}\u0000${normAddress}` : undefined;
+  const isSourceOnly = row.status === "source_only";
+  const isPending = pending.has(row.status);
+  const isTerminal = terminal.has(row.status);
+  const hasCoords = hasCoordinates(row);
+  const providerIds: string[] = [];
+  if (Array.isArray(row.evidence)) {
+    for (const entry of row.evidence) {
+      if (entry && typeof entry === "object" && typeof entry.google_place_id === "string") {
+        const trimmed = entry.google_place_id.trim();
+        if (trimmed) providerIds.push(trimmed);
+      }
+    }
+  }
+  const semanticKey = semanticSourceKey(row);
+  const unresolvedSem = isPending && !row.place_id && !hasCoords && semanticKey !== undefined;
+  const noCoordsOrPlace = !row.place_id && !normAddress && row.latitude == null && row.longitude == null;
+  const normUrl = isSourceOnly && noCoordsOrPlace ? normalizedCaptureURL(row.source_url) : undefined;
+  return {
+    row,
+    normName,
+    normAddress,
+    nameAddrKey,
+    normUrl,
+    providerIds,
+    semanticKey,
+    hasCoords,
+    unresolvedSem,
+    isSourceOnly,
+    isTerminal,
+    isPending,
+    noCoordsOrPlace,
+  };
+}
+
+function distinctProviderIdCountExceedsOne(left: readonly string[], right: readonly string[]): boolean {
+  let first: string | undefined;
+  for (const id of left) {
+    if (first === undefined) first = id;
+    else if (first !== id) return true;
+  }
+  for (const id of right) {
+    if (first === undefined) first = id;
+    else if (first !== id) return true;
+  }
+  return false;
+}
+
+function sameCandidateMetaIdentity(left: CandidateGroupMeta, right: CandidateGroupMeta): boolean {
+  if (left.row.place_id && right.row.place_id) return left.row.place_id === right.row.place_id;
+  if (distinctProviderIdCountExceedsOne(left.providerIds, right.providerIds)) return false;
+  if (
+    (left.isSourceOnly || right.isSourceOnly)
+    && left.row.capture_id && left.row.capture_id === right.row.capture_id
+    && left.noCoordsOrPlace && right.noCoordsOrPlace
+    && (left.row.status === right.row.status || (Boolean(left.normName) && left.normName === right.normName))
+  ) {
+    return true;
+  }
+  if (
+    left.row.capture_id && left.row.capture_id === right.row.capture_id
+    && ((left.unresolvedSem && right.hasCoords && !right.isTerminal)
+      || (right.unresolvedSem && left.hasCoords && !left.isTerminal))
+    && left.semanticKey === right.semanticKey
+  ) {
+    return true;
+  }
+  if (!left.nameAddrKey || left.nameAddrKey !== right.nameAddrKey) return false;
+  if (
+    typeof left.row.latitude === "number" && Number.isFinite(left.row.latitude)
+    && typeof left.row.longitude === "number" && Number.isFinite(left.row.longitude)
+    && typeof right.row.latitude === "number" && Number.isFinite(right.row.latitude)
+    && typeof right.row.longitude === "number" && Number.isFinite(right.row.longitude)
+  ) {
+    if (Math.abs(left.row.latitude - right.row.latitude) > 0.001 || Math.abs(left.row.longitude - right.row.longitude) > 0.001) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function candidateMetaMatchesInGroup(other: CandidateGroupMeta, row: CandidateGroupMeta): boolean {
+  if (sameCandidateMetaIdentity(other, row)) return true;
+  return other.isSourceOnly && row.isSourceOnly
+    && row.normUrl !== undefined && other.normUrl === row.normUrl
+    && row.noCoordsOrPlace && other.noCoordsOrPlace;
+}
+
+function addGroupBucket(map: Map<string, number[]>, key: string | undefined, groupIdx: number): void {
+  if (!key) return;
+  const bucket = map.get(key);
+  if (bucket) bucket.push(groupIdx);
+  else map.set(key, [groupIdx]);
+}
+
 export function duplicateCandidateGroups(rows: Row[], places: Row[] = []): Row[] {
-  const groups: Row[][] = [];
-  for (const original of rows.filter(row => !supersededCandidateID(row))) {
+  const placeById = new Map<unknown, Row>();
+  const placeMetasById = new Map<unknown, CandidateGroupMeta[]>();
+  const placeMetasByNameAddr = new Map<string, CandidateGroupMeta[]>();
+  for (const place of places) {
+    if (!placeById.has(place.id)) placeById.set(place.id, place);
+    const meta = buildCandidateMeta({ ...place, place_id: place.id });
+    const idBucket = placeMetasById.get(place.id);
+    if (idBucket) idBucket.push(meta);
+    else placeMetasById.set(place.id, [meta]);
+    if (meta.nameAddrKey) {
+      const naBucket = placeMetasByNameAddr.get(meta.nameAddrKey);
+      if (naBucket) naBucket.push(meta);
+      else placeMetasByNameAddr.set(meta.nameAddrKey, [meta]);
+    }
+  }
+
+  const groups: CandidateGroupMeta[][] = [];
+  const byPlaceId = new Map<string, number[]>();
+  const byCaptureId = new Map<string, number[]>();
+  const byNameAddr = new Map<string, number[]>();
+  const bySourceOnlyUrl = new Map<string, number[]>();
+
+  for (const original of rows) {
+    if (supersededCandidateID(original)) continue;
     let row = original;
-    if (["saved", "confirmed"].includes(row.status) && row.place_id) {
-      const place = places.find(place => place.id === row.place_id);
+    if ((row.status === "saved" || row.status === "confirmed") && row.place_id) {
+      const place = placeById.get(row.place_id);
       // Historical extraction labels may precede a user correction. Audit the
       // final owned identity; an unavailable place cannot support a saved link.
       if (!place) continue;
       row = { ...row, name: place.name, address: place.address, latitude: place.latitude, longitude: place.longitude };
     }
-    const group = groups.find(group => group.every(other => sameCandidateIdentity(other, row)
-      || (other.status === "source_only" && row.status === "source_only"
-        && normalizedCaptureURL(row.source_url) !== undefined
-        && normalizedCaptureURL(row.source_url) === normalizedCaptureURL(other.source_url)
-        && !identityText(row.address) && !identityText(other.address)
-        && !row.place_id && !other.place_id && row.latitude == null && row.longitude == null
-        && other.latitude == null && other.longitude == null)));
-    if (group) group.push(row); else groups.push([row]);
+    const meta = buildCandidateMeta(row);
+
+    const placeKey = row.place_id ? String(row.place_id) : undefined;
+    const captureKey = row.capture_id ? String(row.capture_id) : undefined;
+    const buckets = [
+      placeKey ? byPlaceId.get(placeKey) : undefined,
+      captureKey ? byCaptureId.get(captureKey) : undefined,
+      meta.nameAddrKey ? byNameAddr.get(meta.nameAddrKey) : undefined,
+      meta.normUrl ? bySourceOnlyUrl.get(meta.normUrl) : undefined,
+    ];
+
+    let targetGroup: CandidateGroupMeta[] | undefined;
+    let candidateIndices: number[] | undefined;
+    for (const bucket of buckets) {
+      if (!bucket) continue;
+      if (!candidateIndices) candidateIndices = [...bucket];
+      else candidateIndices.push(...bucket);
+    }
+    if (candidateIndices) {
+      if (candidateIndices.length > 1) candidateIndices.sort((a, b) => a - b);
+      let lastIdx = -1;
+      for (const idx of candidateIndices) {
+        if (idx === lastIdx) continue;
+        lastIdx = idx;
+        const group = groups[idx]!;
+        if (group.every(other => candidateMetaMatchesInGroup(other, meta))) {
+          targetGroup = group;
+          break;
+        }
+      }
+    }
+
+    if (targetGroup) {
+      targetGroup.push(meta);
+    } else {
+      const groupIdx = groups.length;
+      groups.push([meta]);
+      addGroupBucket(byPlaceId, placeKey, groupIdx);
+      addGroupBucket(byCaptureId, captureKey, groupIdx);
+      addGroupBucket(byNameAddr, meta.nameAddrKey, groupIdx);
+      addGroupBucket(bySourceOnlyUrl, meta.normUrl, groupIdx);
+    }
   }
-  const matchedPlaces = (group: Row[]) => places.filter(place => group.every(row => sameCandidateIdentity(row, { ...place, place_id: place.id })));
-  return groups.filter(group => group.some(row => pending.has(row.status)) && (group.length > 1 || matchedPlaces(group).length === 1)).map(group => ({
-    candidate_ids: group.map(row => row.id),
-    pending_candidate_ids: group.filter(row => pending.has(row.status)).map(row => row.id),
-    saved_place_ids: [...new Set([...group.filter(row => row.status === "saved" && row.place_id).map(row => row.place_id), ...matchedPlaces(group).map(place => place.id)])],
-    reason: group.some(row => row.status === "source_only") ? "same_source_clue" : "same_place_identity",
-  }));
+
+  const matchedPlacesForGroup = (group: CandidateGroupMeta[]): Row[] => {
+    const seed = group[0]!;
+    const candidates = seed.row.place_id
+      ? placeMetasById.get(seed.row.place_id)
+      : seed.nameAddrKey
+        ? placeMetasByNameAddr.get(seed.nameAddrKey)
+        : undefined;
+    if (!candidates || candidates.length === 0) return [];
+    const matched: Row[] = [];
+    for (const placeMeta of candidates) {
+      if (group.every(member => sameCandidateMetaIdentity(member, placeMeta))) {
+        matched.push(placeMeta.row);
+      }
+    }
+    return matched;
+  };
+
+  const output: Row[] = [];
+  for (const group of groups) {
+    let hasPending = false;
+    let hasSourceOnly = false;
+    for (const member of group) {
+      if (member.isPending) hasPending = true;
+      if (member.isSourceOnly) hasSourceOnly = true;
+    }
+    if (!hasPending) continue;
+    const matched = matchedPlacesForGroup(group);
+    if (group.length <= 1 && matched.length !== 1) continue;
+    const savedPlaceIds = new Set<unknown>();
+    for (const member of group) {
+      if (member.row.status === "saved" && member.row.place_id) savedPlaceIds.add(member.row.place_id);
+    }
+    for (const place of matched) savedPlaceIds.add(place.id);
+    output.push({
+      candidate_ids: group.map(member => member.row.id),
+      pending_candidate_ids: group.filter(member => member.isPending).map(member => member.row.id),
+      saved_place_ids: [...savedPlaceIds],
+      reason: hasSourceOnly ? "same_source_clue" : "same_place_identity",
+    });
+  }
+  return output;
 }
 
 export function supersededCandidateID(row: Row): string | undefined {

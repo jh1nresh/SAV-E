@@ -567,12 +567,23 @@ export function parsePublicDiscoveryQuery(url: URL, catalogVenues: boolean): { b
   return query(url, catalogVenues);
 }
 
+type CapabilityStats = {
+  visibleCount: number;
+  visibleDeadline: number;
+  visibleCoverageCounts: Record<PublicDiscoveryPlatform, number>;
+  catalogPlatformCounts: Record<PublicDiscoveryPlatform, number>;
+};
+
 type IndexDerivedCache = {
   postCount: number;
   wgsLat: Float64Array;
   wgsLon: Float64Array;
   postDeadlines: Float64Array;
   indexExpiresMs: number;
+  hasTaipeiCatalog: boolean;
+  hasDuplicatePostIds: boolean;
+  postsByVenue: Map<string, number[]>;
+  capabilityStats: Map<string, CapabilityStats>;
   googleAliasById: Map<string, PublicDiscoveryGoogleAlias>;
   appleAliasById: Map<string, PublicDiscoveryAppleAlias>;
   revisions: Map<string, string>;
@@ -588,9 +599,23 @@ function getDerivedIndexCache(index: PublicDiscoveryIndex): IndexDerivedCache {
   const wgsLat = new Float64Array(count);
   const wgsLon = new Float64Array(count);
   const postDeadlines = new Float64Array(count);
+  const postsByVenue = new Map<string, number[]>();
+  const seenPostIds = new Set<string>();
   const indexExpiresMs = Date.parse(index.expiresAt);
+  let hasTaipeiCatalog = false;
+  let hasDuplicatePostIds = false;
   for (let i = 0; i < count; i += 1) {
     const post = index.posts[i]!;
+    if (!hasDuplicatePostIds) {
+      if (seenPostIds.has(post.id)) hasDuplicatePostIds = true;
+      else seenPostIds.add(post.id);
+    }
+    if (post.place.provider === "taipei_catalog") hasTaipeiCatalog = true;
+    const venueKey = `${post.place.provider}\u0000${post.place.providerPlaceID}`;
+    const venueBucket = postsByVenue.get(venueKey);
+    if (venueBucket) venueBucket.push(i);
+    else postsByVenue.set(venueKey, [i]);
+
     if (post.place.coordinateSystem === "GCJ02") {
       const converted = gcj02ToWgs84(post.place.latitude, post.place.longitude);
       wgsLat[i] = converted.latitude;
@@ -618,6 +643,10 @@ function getDerivedIndexCache(index: PublicDiscoveryIndex): IndexDerivedCache {
     wgsLon,
     postDeadlines,
     indexExpiresMs,
+    hasTaipeiCatalog,
+    hasDuplicatePostIds,
+    postsByVenue,
+    capabilityStats: new Map<string, CapabilityStats>(),
     googleAliasById,
     appleAliasById,
     revisions: new Map<string, string>(),
@@ -627,74 +656,19 @@ function getDerivedIndexCache(index: PublicDiscoveryIndex): IndexDerivedCache {
   return cache;
 }
 
-function coordsInBounds(latitude: number, longitude: number, [west, south, east, north]: Bounds): boolean {
-  if (latitude < south || latitude > north) return false;
-  const includes = (lon: number) => west <= east ? lon >= west && lon <= east : lon >= west || lon <= east;
-  return includes(longitude) || (Math.abs(longitude) === 180 && includes(-longitude));
-}
-
-export function servePublicDiscoveryIndex(
+function getCapabilityStats(
   index: PublicDiscoveryIndex,
-  url: URL,
-  now: Date,
-  options: PublicDiscoveryCapabilities = {},
-  sharded = false,
-  revisions?: Map<string, string>,
-): PublicDiscoveryResponse {
-  const { bounds, venue, limit, cursor } = query(url, options.catalogVenues === true);
-  const derived = getDerivedIndexCache(index);
-  const revisionCache = revisions ?? derived.revisions;
-  const allowCatalog = options.catalogVenues === true;
-  const allowGoogle = options.googleVenues === true;
-  const allowMultiVenue = options.multiVenue === true;
+  derived: IndexDerivedCache,
+  allowCatalog: boolean,
+  allowGoogle: boolean,
+  allowMultiVenue: boolean,
+): CapabilityStats {
+  const key = `${allowCatalog ? 1 : 0}${allowGoogle ? 1 : 0}${allowMultiVenue ? 1 : 0}`;
+  const cached = derived.capabilityStats.get(key);
+  if (cached) return cached;
 
-  let hasExcludedCatalog = false;
-  if (!allowCatalog) {
-    for (let i = 0; i < index.posts.length; i += 1) {
-      if (index.posts[i]!.place.provider === "taipei_catalog") {
-        hasExcludedCatalog = true;
-        break;
-      }
-    }
-  }
-  const revisionKey = `${allowCatalog ? 1 : 0}${allowGoogle ? 1 : 0}${allowMultiVenue ? 1 : 0}${sharded && options.largeIndex ? 1 : 0}`;
-  let indexRevision = revisionCache.get(revisionKey);
-  if (indexRevision === undefined) {
-    let compatibleIndex = index;
-    if (hasExcludedCatalog) {
-      const permittedPosts = index.posts.filter(post => post.place.provider !== "taipei_catalog");
-      const counts: Record<PublicDiscoveryPlatform, number> = { instagram: 0, threads: 0, xiaohongshu: 0 };
-      for (const post of permittedPosts) counts[post.platform] += 1;
-      compatibleIndex = {
-        ...index,
-        posts: permittedPosts,
-        coverage: index.coverage.map(item => {
-          const indexedPostCount = counts[item.platform];
-          const status = indexedPostCount === 0 && item.indexedPostCount > 0 ? "not_connected" as const : item.status;
-          return { ...item, status, indexedPostCount };
-        }),
-      };
-    }
-    const revisionPayload = allowCatalog ? [index, "catalogVenues", allowGoogle, allowMultiVenue]
-      : allowGoogle ? [compatibleIndex, "googleVenues", allowMultiVenue]
-      : allowMultiVenue ? [compatibleIndex, "multiVenue"] : compatibleIndex;
-    indexRevision = createHash("sha256")
-      .update(JSON.stringify(sharded && options.largeIndex ? [revisionPayload, "largeIndex"] : revisionPayload)).digest("hex");
-    revisionCache.set(revisionKey, indexRevision);
-  }
-
-  const savedAlias = venue?.[0] === "google_places" ? derived.googleAliasById.get(venue[1]) : undefined;
-  const appleAlias = venue?.[0] === "apple_maps" ? derived.appleAliasById.get(venue[1]) : undefined;
-  const filter = appleAlias ? ["apple_maps", appleAlias.providerPlaceID]
-    : savedAlias ? [savedAlias.provider, savedAlias.providerPlaceID] : venue;
-  const retiredGoogleID = savedAlias?.provider === "google_places" ? savedAlias.googlePlaceID : undefined;
-  const retiredPlaceID = appleAlias?.applePlaceID ?? retiredGoogleID;
-
-  // Single pass over index.posts: compute visible count, deadline, scoped/selected posts, and visible coverage.
   let visibleCount = 0;
   let visibleDeadline = derived.indexExpiresMs;
-  const selected: PublicDiscoveryPost[] = [];
-  const seenScopedIds = allowMultiVenue ? undefined : new Set<string>();
   const visiblePlatformCounts: Record<PublicDiscoveryPlatform, number> = { instagram: 0, threads: 0, xiaohongshu: 0 };
   const visiblePlatformSeen = allowMultiVenue
     ? undefined
@@ -720,19 +694,139 @@ export function servePublicDiscoveryIndex(
     } else {
       visiblePlatformSeen![post.platform].add(post.id);
     }
-
-    if (filter !== null && (provider !== filter[0] || post.place.providerPlaceID !== filter[1])) continue;
-    if (!coordsInBounds(derived.wgsLat[i]!, derived.wgsLon[i]!, bounds)) continue;
-    if (seenScopedIds) {
-      if (seenScopedIds.has(post.id)) continue;
-      seenScopedIds.add(post.id);
-    }
-    selected.push(post);
   }
 
+  const stats: CapabilityStats = {
+    visibleCount,
+    visibleDeadline,
+    visibleCoverageCounts: allowMultiVenue
+      ? visiblePlatformCounts
+      : {
+          instagram: visiblePlatformSeen!.instagram.size,
+          threads: visiblePlatformSeen!.threads.size,
+          xiaohongshu: visiblePlatformSeen!.xiaohongshu.size,
+        },
+    catalogPlatformCounts,
+  };
+  derived.capabilityStats.set(key, stats);
+  return stats;
+}
+
+function lonInBounds(lon: number, west: number, east: number): boolean {
+  return west <= east ? lon >= west && lon <= east : lon >= west || lon <= east;
+}
+
+function coordsInBounds(latitude: number, longitude: number, west: number, south: number, east: number, north: number): boolean {
+  if (latitude < south || latitude > north) return false;
+  return lonInBounds(longitude, west, east) || (Math.abs(longitude) === 180 && lonInBounds(-longitude, west, east));
+}
+
+export function servePublicDiscoveryIndex(
+  index: PublicDiscoveryIndex,
+  url: URL,
+  now: Date,
+  options: PublicDiscoveryCapabilities = {},
+  sharded = false,
+  revisions?: Map<string, string>,
+): PublicDiscoveryResponse {
+  const { bounds, venue, limit, cursor } = query(url, options.catalogVenues === true);
+  const derived = getDerivedIndexCache(index);
+  const revisionCache = revisions ?? derived.revisions;
+  const allowCatalog = options.catalogVenues === true;
+  const allowGoogle = options.googleVenues === true;
+  const allowMultiVenue = options.multiVenue === true;
+
+  const hasExcludedCatalog = !allowCatalog && derived.hasTaipeiCatalog;
+  const stats = getCapabilityStats(index, derived, allowCatalog, allowGoogle, allowMultiVenue);
+  const revisionKey = `${allowCatalog ? 1 : 0}${allowGoogle ? 1 : 0}${allowMultiVenue ? 1 : 0}${sharded && options.largeIndex ? 1 : 0}`;
+  let indexRevision = revisionCache.get(revisionKey);
+  if (indexRevision === undefined) {
+    let compatibleIndex = index;
+    if (hasExcludedCatalog) {
+      const permittedPosts = index.posts.filter(post => post.place.provider !== "taipei_catalog");
+      const counts = stats.catalogPlatformCounts;
+      compatibleIndex = {
+        ...index,
+        posts: permittedPosts,
+        coverage: index.coverage.map(item => {
+          const indexedPostCount = counts[item.platform];
+          const status = indexedPostCount === 0 && item.indexedPostCount > 0 ? "not_connected" as const : item.status;
+          return { ...item, status, indexedPostCount };
+        }),
+      };
+    }
+    const revisionPayload = allowCatalog ? [index, "catalogVenues", allowGoogle, allowMultiVenue]
+      : allowGoogle ? [compatibleIndex, "googleVenues", allowMultiVenue]
+      : allowMultiVenue ? [compatibleIndex, "multiVenue"] : compatibleIndex;
+    indexRevision = createHash("sha256")
+      .update(JSON.stringify(sharded && options.largeIndex ? [revisionPayload, "largeIndex"] : revisionPayload)).digest("hex");
+    revisionCache.set(revisionKey, indexRevision);
+  }
+
+  const savedAlias = venue?.[0] === "google_places" ? derived.googleAliasById.get(venue[1]) : undefined;
+  const appleAlias = venue?.[0] === "apple_maps" ? derived.appleAliasById.get(venue[1]) : undefined;
+  const filter = appleAlias ? ["apple_maps", appleAlias.providerPlaceID]
+    : savedAlias ? [savedAlias.provider, savedAlias.providerPlaceID] : venue;
+  const retiredGoogleID = savedAlias?.provider === "google_places" ? savedAlias.googlePlaceID : undefined;
+  const retiredPlaceID = appleAlias?.applePlaceID ?? retiredGoogleID;
+
+  const { visibleCount, visibleDeadline, visibleCoverageCounts, catalogPlatformCounts } = stats;
   // Old native readers reject totals above 5,000. In a larger catalog, retain
   // exact/viewport matches by applying their limit only after scoping the query.
   const limited = sharded && !options.largeIndex && visibleCount > publicDiscoveryMaxPosts;
+  const cursorScope = venue === null
+    ? `${sharded ? 1 : 0}\u0000${indexRevision}\u0000${bounds[0]},${bounds[1]},${bounds[2]},${bounds[3]}\u0000${limit}`
+    : `${sharded ? 1 : 0}\u0000${indexRevision}\u0000${bounds[0]},${bounds[1]},${bounds[2]},${bounds[3]}\u0000${venue[0]}:${venue[1]}\u0000${limit}`;
+  const cachedCursorOffset = cursor !== null ? derived.cursorOffsets.get(`${cursorScope}\u0000${cursor}`) : undefined;
+  // Stop scanning as soon as we have enough matches to serve the page + nextCursor
+  // check (or the 5,000 cap when `limited` needs coverage over capped results).
+  const targetSelected = limited
+    ? publicDiscoveryMaxPosts
+    : cursor === null
+      ? limit + 1
+      : cachedCursorOffset !== undefined
+        ? cachedCursorOffset + limit + 1
+        : undefined;
+
+  const selected: PublicDiscoveryPost[] = [];
+  const seenScopedIds = !allowMultiVenue && derived.hasDuplicatePostIds ? new Set<string>() : undefined;
+  const [west, south, east, north] = bounds;
+
+  if (filter !== null) {
+    // O(1) venue lookup via pre-indexed postsByVenue instead of scanning all posts.
+    const venueIndices = derived.postsByVenue.get(`${filter[0]}\u0000${filter[1]}`);
+    if (venueIndices) {
+      for (let k = 0; k < venueIndices.length; k += 1) {
+        const i = venueIndices[k]!;
+        const post = index.posts[i]!;
+        const provider = post.place.provider;
+        if (!allowCatalog && provider === "taipei_catalog") continue;
+        if (!allowGoogle && provider === "google_places") continue;
+        if (!coordsInBounds(derived.wgsLat[i]!, derived.wgsLon[i]!, west, south, east, north)) continue;
+        if (seenScopedIds) {
+          if (seenScopedIds.has(post.id)) continue;
+          seenScopedIds.add(post.id);
+        }
+        selected.push(post);
+        if (targetSelected !== undefined && selected.length >= targetSelected) break;
+      }
+    }
+  } else {
+    for (let i = 0; i < index.posts.length; i += 1) {
+      const post = index.posts[i]!;
+      const provider = post.place.provider;
+      if (!allowCatalog && provider === "taipei_catalog") continue;
+      if (!allowGoogle && provider === "google_places") continue;
+      if (!coordsInBounds(derived.wgsLat[i]!, derived.wgsLon[i]!, west, south, east, north)) continue;
+      if (seenScopedIds) {
+        if (seenScopedIds.has(post.id)) continue;
+        seenScopedIds.add(post.id);
+      }
+      selected.push(post);
+      if (targetSelected !== undefined && selected.length >= targetSelected) break;
+    }
+  }
+
   const filtered = limited ? selected.slice(0, publicDiscoveryMaxPosts) : selected;
 
   let coverageCounts: Record<PublicDiscoveryPlatform, number>;
@@ -754,13 +848,7 @@ export function servePublicDiscoveryIndex(
       };
     }
   } else {
-    coverageCounts = allowMultiVenue
-      ? visiblePlatformCounts
-      : {
-          instagram: visiblePlatformSeen!.instagram.size,
-          threads: visiblePlatformSeen!.threads.size,
-          xiaohongshu: visiblePlatformSeen!.xiaohongshu.size,
-        };
+    coverageCounts = visibleCoverageCounts;
   }
 
   const coverage = index.coverage.map(item => {
@@ -770,14 +858,10 @@ export function servePublicDiscoveryIndex(
     return { ...item, status, indexedPostCount: coverageCounts[item.platform] };
   });
 
-  const cursorScope = venue === null
-    ? `${sharded ? 1 : 0}\u0000${indexRevision}\u0000${bounds[0]},${bounds[1]},${bounds[2]},${bounds[3]}\u0000${limit}`
-    : `${sharded ? 1 : 0}\u0000${indexRevision}\u0000${bounds[0]},${bounds[1]},${bounds[2]},${bounds[3]}\u0000${venue[0]}:${venue[1]}\u0000${limit}`;
   let offset = 0;
   if (cursor !== null) {
-    const cachedOffset = derived.cursorOffsets.get(`${cursorScope}\u0000${cursor}`);
-    if (cachedOffset !== undefined && cachedOffset < filtered.length) {
-      offset = cachedOffset;
+    if (cachedCursorOffset !== undefined && cachedCursorOffset < filtered.length) {
+      offset = cachedCursorOffset;
     } else {
       let found = false;
       for (let candidate = limit; candidate < filtered.length; candidate += limit) {
