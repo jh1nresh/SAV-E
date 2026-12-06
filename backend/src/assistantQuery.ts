@@ -784,6 +784,17 @@ export function extractGroundingPlacesFromGeminiResponse(outer: unknown): Assist
   return sanitizeGroundingPlaces(mapEntries);
 }
 
+export function stripAssistantMarkdownNoise(raw: string): string {
+  return raw
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*\*[ \t]+/gm, "• ")
+    .replace(/\*\*([^*\r\n]+?)\*\*/g, "$1")
+    .replace(/__([^_\r\n]+?)__/g, "$1")
+    .replace(/`([^`\r\n]+?)`/g, "$1")
+    .replace(/(^|[\s(（「【])\*([^*\s\r\n][^*\r\n]*?)\*(?=[\s)）」】.,!?:;，。！？：；]|$)/g, "$1$2")
+    .replace(/\*\*/g, "");
+}
+
 export function sanitizeAssistantModelOutput(
   parsed: unknown,
   request: AssistantQueryRequest,
@@ -793,7 +804,7 @@ export function sanitizeAssistantModelOutput(
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const raw = parsed as Record<string, unknown>;
   if (typeof raw.answer !== "string") return null;
-  const answer = clampChars(raw.answer, ASSISTANT_ANSWER_MAX_CHARS);
+  const answer = clampChars(stripAssistantMarkdownNoise(raw.answer), ASSISTANT_ANSWER_MAX_CHARS);
   if (!answer || looksLikeJsonEnvelope(answer)) return null;
 
   const placeById = new Map(request.places.map((place) => [place.id, place]));
@@ -876,6 +887,7 @@ export function buildGeminiAssistantPayload(
     antiAllEatingRule,
     "- Natural daily pacing: NEVER force 5 slots when saved_places lacks true breakfast or late-night venues. Default to a realistic 3–4 stop flow per day (e.g., Lunch -> Walk/Shop/Culture -> Afternoon Cafe -> Dinner) matching actual venue types and opening hours, and briefly explain the geographic flow.",
     "- Multi-turn refinement: When prior conversation turns are provided, treat them as the active trip plan discussion and directly apply the user's latest feedback (swapping stops, slowing pace, switching neighborhoods, dropping late-night slots, or answering follow-up questions).",
+    "- Clean plain-text formatting: NEVER emit raw Markdown syntax such as **bold**, __underline__, ### headings, or leading * bullet asterisks inside answer. Write clean, scannable plain prose using line breaks, numbered steps (1., 2.), or middots (・).",
   ];
 
   const systemText = grounding.enableGoogleMaps

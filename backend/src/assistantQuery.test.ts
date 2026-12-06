@@ -1534,3 +1534,70 @@ test("P0 JSON-leak guard: grounded Gemini responses with literal newlines, prose
     assert.match(cleanProseRes.body.answer, /阿仁炒飯/);
   }
 });
+
+test("Build 247: Savvy AI prompt forbids raw Markdown noise, sanitizer strips ** / ### / * bullets, and server.ts logs unhandled 500s safely", async () => {
+  const req = normalizeAssistantQueryRequest({
+    query: "幫我排士林區午餐",
+    locale: "zh-Hant",
+    city: "台北",
+    places: [{ id: "p-shilin", name: "讚鐵板燒", address: "台北市士林區承德路四段", status: "want_to_go" }],
+  });
+
+  // 1. Both grounded and non-grounded system prompts forbid raw Markdown syntax.
+  for (const enableGoogleMaps of [true, false]) {
+    const payload = buildGeminiAssistantPayload(req, { enableGoogleMaps });
+    const systemText = (payload.systemInstruction as { parts: Array<{ text: string }> }).parts[0]!.text;
+    assert.match(systemText, /NEVER emit raw Markdown syntax/i);
+    assert.match(systemText, /\*\*bold\*\*/);
+    assert.match(systemText, /### headings/);
+  }
+
+  // 2. Even if Gemini emits **bold**, ### headings, * bullets, or `code`, sanitizer outputs crisp plain text.
+  const res = await executeAssistantQuery(
+    {
+      query: "幫我排士林區午餐",
+      locale: "zh-Hant",
+      city: "台北",
+      places: [{ id: "p-shilin", name: "讚鐵板燒", address: "台北市士林區承德路四段", status: "want_to_go" }],
+    },
+    {
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: async () =>
+        Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      answer: "### Day 1 士林區\n* **讚鐵板燒**：**地址**在 `台北市士林區承德路四段`\n* 飯後可順路散步。",
+                      matchedPlaceIds: ["p-shilin"],
+                      taxiCard: null,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    },
+  );
+  assert.equal(res.statusCode, 200);
+  if (res.statusCode === 200) {
+    assert.doesNotMatch(res.body.answer, /\*\*|###/);
+    assert.doesNotMatch(res.body.answer, /^\s*\*\s/m);
+    assert.match(res.body.answer, /Day 1 士林區/);
+    assert.match(res.body.answer, /• 讚鐵板燒：地址在 台北市士林區承德路四段/);
+  }
+
+  // 3. Top-level HTTP error handler in server.ts logs status >= 500 with safe metadata only (no headers/tokens/PII).
+  const serverSource = await readFile(new URL("../src/server.ts", import.meta.url), "utf8");
+  const catchIdx = serverSource.indexOf("if (error instanceof FriendRatingError)");
+  assert.ok(catchIdx > 0);
+  const catchBlock = serverSource.slice(catchIdx, catchIdx + 2600);
+  assert.match(catchBlock, /if \(status >= 500\)/);
+  assert.match(catchBlock, /console\.error\("\[api\] unhandled_500"/);
+  assert.match(catchBlock, /method: request\.method/);
+  assert.match(catchBlock, /path: safePath/);
+  assert.doesNotMatch(catchBlock, /request\.headers|authorization/i);
+});
