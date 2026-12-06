@@ -1421,3 +1421,116 @@ test("multi-turn itinerary chat validates history & openingHours, bumps 800/1200
     assert.deepEqual(res.body.matchedPlaceIds, ["tw-lunch"]);
   }
 });
+
+test("P0 JSON-leak guard: grounded Gemini responses with literal newlines, prose+fenced JSON, unescaped quotes, or truncated JSON NEVER leak raw JSON envelope into answer", async () => {
+  const baseRequest = {
+    query: "幫我排台北大安區2天順路行程",
+    locale: "zh-Hant" as const,
+    city: "台北",
+    supportsGroundingSources: true,
+    places: [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "阿仁炒飯",
+        address: "台北市大安區復興南路二段",
+        city: "台北",
+        category: "food",
+        latitude: 25.0261,
+        longitude: 121.5433,
+        status: "want_to_go",
+      },
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        name: "興波咖啡",
+        address: "台北市中正區忠孝東路二段27號",
+        city: "台北",
+        category: "cafe",
+        latitude: 25.0439,
+        longitude: 121.5294,
+        status: "want_to_go",
+      },
+    ],
+  };
+
+  // Case 1: Literal raw newlines inside the JSON "answer" string (common when grounding omits responseMimeType)
+  const literalNewlinesPayload = `{
+  "answer": "Day 1 大安區慢步調：
+午餐先吃阿仁炒飯，下午散步去興波咖啡喝手沖。",
+  "matchedPlaceIds": ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"],
+  "taxiCard": null
+}`;
+
+  // Case 2: Surrounding natural-language prose around a fenced ```json``` block with literal newlines
+  const proseWrappedFencedPayload = `好的，以下為您整理台北行程：
+\`\`\`json
+{
+  "answer": "Day 1：阿仁炒飯午餐
+接著順路到興波咖啡喝下午茶。",
+  "matchedPlaceIds": ["11111111-1111-4111-8111-111111111111"],
+  "taxiCard": null
+}
+\`\`\`
+祝旅途愉快！`;
+
+  // Case 3: Unescaped internal quotes + truncated JSON trailing UUID array & "taxiCard": null
+  const brokenQuotedTruncatedPayload = `{
+  "answer": "推薦先吃 "阿仁炒飯" 當午餐\\n再去興波咖啡休息。",
+  "matchedPlaceIds": ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"],
+  "taxiCard": nul`;
+
+  // Case 4: Unrecoverable raw JSON envelope fragment (no "answer" key) -> MUST reject and fall back to clean prose, NEVER leak JSON!
+  const unrecoverableEnvelopePayload = `{ "matchedPlaceIds": ["11111111-1111-4111-8111-111111111111"], "taxiCard": null }`;
+
+  for (const [label, rawText, expectedMode, expectedMinIds] of [
+    ["literal newlines", literalNewlinesPayload, "gemini", 2],
+    ["prose + fenced json", proseWrappedFencedPayload, "gemini", 1],
+    ["unescaped quotes + truncated json", brokenQuotedTruncatedPayload, "gemini", 2],
+    ["unrecoverable json envelope", unrecoverableEnvelopePayload, "fallback", 0],
+  ] as const) {
+    const res = await executeAssistantQuery(baseRequest, {
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: async () =>
+        Response.json({
+          candidates: [
+            {
+              content: { parts: [{ text: rawText }] },
+              groundingMetadata: {
+                groundingChunks: [
+                  { maps: { title: "興波咖啡", uri: "https://maps.google.com/?cid=12345" } },
+                ],
+              },
+            },
+          ],
+        }),
+    });
+    assert.equal(res.statusCode, 200, `${label}: expected 200`);
+    if (res.statusCode === 200) {
+      assert.equal(res.body.mode, expectedMode, `${label}: unexpected mode`);
+      assert.doesNotMatch(res.body.answer, /"matchedPlaceIds"/, `${label}: leaked matchedPlaceIds`);
+      assert.doesNotMatch(res.body.answer, /"taxiCard"/, `${label}: leaked taxiCard`);
+      assert.doesNotMatch(res.body.answer, /"answer"\s*:/, `${label}: leaked raw answer key`);
+      assert.ok(res.body.answer.length > 0, `${label}: answer must be non-empty`);
+      if (expectedMinIds > 0) {
+        assert.ok(res.body.matchedPlaceIds.length >= expectedMinIds, `${label}: should recover matchedPlaceIds`);
+      }
+    }
+  }
+
+  // Case 5: Genuine clean natural-language prose from grounded Maps call still works cleanly
+  const cleanProseRes = await executeAssistantQuery(baseRequest, {
+    env: { GEMINI_API_KEY: "test-key" },
+    fetchImpl: async () =>
+      Response.json({
+        candidates: [
+          {
+            content: { parts: [{ text: "Day 1 建議先吃阿仁炒飯，下午散步到華山附近喝興波咖啡。" }] },
+          },
+        ],
+      }),
+  });
+  assert.equal(cleanProseRes.statusCode, 200);
+  if (cleanProseRes.statusCode === 200) {
+    assert.equal(cleanProseRes.body.mode, "gemini");
+    assert.match(cleanProseRes.body.answer, /阿仁炒飯/);
+  }
+});
