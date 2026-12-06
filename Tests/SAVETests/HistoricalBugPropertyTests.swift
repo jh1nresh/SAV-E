@@ -944,10 +944,10 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let policyDefaults = UserDefaults(suiteName: policySuite)!
         defer { policyDefaults.removePersistentDomain(forName: policySuite) }
 
-        for count in [0, 1, 499, 500, 501, 2_000] {
+        for count in [0, 1, 99, 100, 101, 499, 500, 2_000] {
             XCTAssertEqual(
                 SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: count),
-                count < 500 ? .allowed : .overFreeLimit
+                count < SAVEProAccessPolicy.freeSavedPlaceLimit ? .allowed : .overFreeLimit
             )
             XCTAssertEqual(SavePlaceLimitGate.decide(tier: .pro, savedPlaceCount: count), .allowed)
             XCTAssertNil(SavePlaceLimitGate.remainingNewSaves(tier: .pro, savedPlaceCount: count))
@@ -5772,6 +5772,563 @@ final class HistoricalBugPropertyTests: XCTestCase {
             let twiceAddr = SavePlaceScriptNormalizer.normalizePlaceAddress(onceAddr, prefersTraditional: true)
             XCTAssertEqual(onceAddr, twiceAddr)
         }
+    }
+
+    // MARK: - Pillar 3 & Pillar 4 Hardening Property Suites (P3-06 .. P3-10)
+
+    /// P3-06 + INV-D2 (iOS): Shenzhen/HK/Macau/Zhuhai/Taiwan/foreign border parity & datum safety.
+    func testPropertyP3_06_UnifiedMainlandChinaAndShenzhenHKBorderParity() {
+        let borderMainlandLandmarks: [(String, Double, Double)] = [
+            ("Shenzhen Futian Shuiwei (INV-D2)", 22.5180, 114.0650),
+            ("Shenzhen Luohu Port", 22.5330, 114.1130),
+            ("Shenzhen Wenjindu (INV-D2)", 22.5420, 114.1380),
+            ("Shenzhen Shatoujiao (INV-D2)", 22.5550, 114.2250),
+        ]
+
+        let interiorMainlandLandmarks: [(String, Double, Double)] = [
+            ("Shenzhen Futian CBD", 22.5431, 114.0579),
+            ("Shenzhen Nanshan", 22.5333, 113.9304),
+            ("Shenzhen Shekou", 22.4820, 113.9160),
+            ("Shenzhen Dameisha", 22.5960, 114.3070),
+            ("Zhuhai Gongbei", 22.2220, 113.5500),
+            ("Zhuhai Xiangzhou", 22.2710, 113.5767),
+            ("Guangdong Xuwen Leizhou", 20.3260, 110.1750),
+            ("Guangzhou Tianhe", 23.1291, 113.2644),
+            ("Shanghai Xintiandi", 31.2215, 121.4745),
+            ("Beijing Sanlitun", 39.9369, 116.4543),
+            ("Chengdu Taikoo Li", 30.6531, 104.0815),
+        ]
+
+        let nonMainlandLandmarks: [(String, Double, Double)] = [
+            ("Hong Kong Central", 22.2819, 114.1588),
+            ("Hong Kong Tsim Sha Tsui", 22.2988, 114.1722),
+            ("Hong Kong Airport", 22.3080, 113.9185),
+            ("Hong Kong Tuen Mun", 22.3908, 113.9725),
+            ("Hong Kong Yuen Long", 22.4445, 114.0222),
+            ("Hong Kong Lok Ma Chau", 22.5140, 114.0650),
+            ("Hong Kong Sheung Shui", 22.5011, 114.1280),
+            ("Hong Kong Lo Wu", 22.5280, 114.1130),
+            ("Hong Kong Ta Kwu Ling", 22.5380, 114.1600),
+            ("Hong Kong Sha Tau Kok", 22.5460, 114.2230),
+            ("Hong Kong Ping Chau", 22.5420, 114.4350),
+            ("Macau Historic Centre", 22.1987, 113.5439),
+            ("Taipei 101", 25.0339, 121.5645),
+            ("Kinmen", 24.4493, 118.3767),
+            ("Matsu", 26.1506, 119.9289),
+            ("Seoul Gangnam", 37.5665, 126.9780),
+            ("Fukuoka Hakata", 33.5902, 130.4017),
+            ("Okinawa Naha", 26.2124, 127.6809),
+            ("Hanoi Old Quarter", 21.0285, 105.8542),
+            ("Chiang Mai Old City", 18.7883, 98.9853),
+            ("New Delhi Connaught", 28.6139, 77.2090),
+            ("Tokyo Shibuya", 35.6580, 139.7016),
+        ]
+
+        for (label, lat, lon) in borderMainlandLandmarks {
+            XCTAssertTrue(
+                ChinaCoordinateTransform.isInsideMainlandChina(latitude: lat, longitude: lon),
+                "Expected Mainland China for \(label)"
+            )
+            let gcj = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: lat, longitude: lon)
+            XCTAssertGreaterThan(abs(gcj.latitude - lat) + abs(gcj.longitude - lon), 1e-4, "\(label) must shift")
+        }
+
+        for (label, lat, lon) in interiorMainlandLandmarks {
+            XCTAssertTrue(
+                ChinaCoordinateTransform.isInsideMainlandChina(latitude: lat, longitude: lon),
+                "Expected Mainland China for \(label)"
+            )
+            let gcj = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: lat, longitude: lon)
+            XCTAssertGreaterThan(abs(gcj.latitude - lat) + abs(gcj.longitude - lon), 1e-4, "\(label) must shift")
+            let roundTrip = ChinaCoordinateTransform.gcj02ToWGS84(latitude: gcj.latitude, longitude: gcj.longitude)
+            XCTAssertLessThan(abs(roundTrip.latitude - lat), 1e-5, "\(label) lat round-trip")
+            XCTAssertLessThan(abs(roundTrip.longitude - lon), 1e-5, "\(label) lon round-trip")
+        }
+
+        for (label, lat, lon) in nonMainlandLandmarks {
+            XCTAssertFalse(
+                ChinaCoordinateTransform.isInsideMainlandChina(latitude: lat, longitude: lon),
+                "Expected non-Mainland for \(label)"
+            )
+            let identity = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: lat, longitude: lon)
+            XCTAssertEqual(identity.latitude, lat, accuracy: 0, "\(label) must not shift")
+            XCTAssertEqual(identity.longitude, lon, accuracy: 0, "\(label) must not shift")
+        }
+
+        // 250 seeded jitter trials across interior Mainland & non-Mainland foreign hubs.
+        var rng = SplitMix64(state: 0xD2_2026_0306)
+        let interiorMainlandHubs: [(Double, Double)] = [
+            (22.55, 114.06), (23.13, 113.26), (31.23, 121.47), (39.90, 116.40), (30.65, 104.06), (22.30, 113.56),
+        ]
+        let exteriorForeignHubs: [(Double, Double)] = [
+            (22.30, 114.17), (25.04, 121.55), (37.56, 126.98), (33.59, 130.40), (26.21, 127.68), (21.03, 105.85), (18.79, 98.98), (28.61, 77.21),
+        ]
+        for trial in 0..<250 {
+            let mHub = interiorMainlandHubs[rng.int(in: 0...(interiorMainlandHubs.count - 1))]
+            let mLat = mHub.0 + rng.double(in: -0.02...0.02)
+            let mLon = mHub.1 + rng.double(in: -0.02...0.02)
+            XCTAssertTrue(ChinaCoordinateTransform.isInsideMainlandChina(latitude: mLat, longitude: mLon), "mainland trial \(trial)")
+            let shifted = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: mLat, longitude: mLon)
+            let back = ChinaCoordinateTransform.gcj02ToWGS84(latitude: shifted.latitude, longitude: shifted.longitude)
+            XCTAssertLessThan(abs(back.latitude - mLat), 1e-5, "round-trip lat trial \(trial)")
+            XCTAssertLessThan(abs(back.longitude - mLon), 1e-5, "round-trip lon trial \(trial)")
+
+            let fHub = exteriorForeignHubs[rng.int(in: 0...(exteriorForeignHubs.count - 1))]
+            let fLat = fHub.0 + rng.double(in: -0.05...0.05)
+            let fLon = fHub.1 + rng.double(in: -0.05...0.05)
+            XCTAssertFalse(ChinaCoordinateTransform.isInsideMainlandChina(latitude: fLat, longitude: fLon), "foreign trial \(trial)")
+            let unshifted = ChinaCoordinateTransform.wgs84ToGCJ02(latitude: fLat, longitude: fLon)
+            XCTAssertEqual(unshifted.latitude, fLat, accuracy: 0, "foreign trial \(trial)")
+            XCTAssertEqual(unshifted.longitude, fLon, accuracy: 0, "foreign trial \(trial)")
+        }
+    }
+
+    /// P3-07: CJK Simplified/Traditional & AutoNavi script normalization idempotence (250 seeded trials).
+    func testPropertyP3_07_CJKAndAutoNaviScriptNormalizationIdempotence() {
+        var rng = SplitMix64(state: 0xC1_2026_0307)
+        let taiwanCities = ["台北市", "臺北市", "桃园市", "高雄市"]
+        let mainlandCities = ["上海市", "北京市"]
+        let districts = ["大安区", "士林区", "中坜区", "信义区", "黄浦区", "朝阳区"]
+        let streets = ["忠孝东路四段", "承德路四段", "复兴南路一段", "南京西路", "中山北路二段"]
+        let suffixes = ["100号", "192-1号号 B1", "88號號", "45号", "12號"]
+        let trailingSuffixes = [", 台湾省, 中国", ", 台灣省, 中國", ", 臺灣省", ""]
+        let jpSamples = ["東京都渋谷区富ヶ谷1-16-11", "神奈川県横浜市中区山下町", "ラーメン一蘭 渋谷店", "京都府京都市東山区"]
+        let enSamples = ["Fuglen Tokyo", "123 Main St, Los Angeles, CA 90012", "Quarter Sheets Pizza Club", "Blue Bottle Coffee #42"]
+
+        for trial in 0..<250 {
+            let isTaiwan = rng.bool()
+            let city = isTaiwan
+                ? taiwanCities[rng.int(in: 0...(taiwanCities.count - 1))]
+                : mainlandCities[rng.int(in: 0...(mainlandCities.count - 1))]
+            let district = districts[rng.int(in: 0...(districts.count - 1))]
+            let street = streets[rng.int(in: 0...(streets.count - 1))]
+            let suffix = suffixes[rng.int(in: 0...(suffixes.count - 1))]
+            let trailing = isTaiwan ? trailingSuffixes[rng.int(in: 0...(trailingSuffixes.count - 1))] : ""
+            let raw = "\(city)\(district)\(street)\(suffix), \(district), \(city)\(trailing)"
+
+            for prefersTraditional in [true, false] {
+                let n1 = SavePlaceScriptNormalizer.normalizePlaceName(raw, prefersTraditional: prefersTraditional)
+                let n2 = SavePlaceScriptNormalizer.normalizePlaceName(n1, prefersTraditional: prefersTraditional)
+                XCTAssertEqual(n1, n2, "name idempotence failed on trial \(trial)")
+
+                let a1 = SavePlaceScriptNormalizer.normalizePlaceAddress(raw, prefersTraditional: prefersTraditional)
+                let a2 = SavePlaceScriptNormalizer.normalizePlaceAddress(a1, prefersTraditional: prefersTraditional)
+                XCTAssertEqual(a1, a2, "address idempotence failed on trial \(trial)")
+                if prefersTraditional {
+                    XCTAssertFalse(a1.contains("号号"), "doubled 号号 leaked on trial \(trial): \(a1)")
+                    XCTAssertFalse(a1.contains("號號"), "doubled 號號 leaked on trial \(trial): \(a1)")
+                    if isTaiwan {
+                        XCTAssertFalse(a1.contains("台湾省"), "台湾省 leaked on trial \(trial): \(a1)")
+                        XCTAssertFalse(a1.contains("台灣省"), "台灣省 leaked on trial \(trial): \(a1)")
+                    }
+                } else {
+                    XCTAssertEqual(a1, raw, "English mode must preserve raw address verbatim on trial \(trial)")
+                }
+            }
+
+            let jp = jpSamples[trial % jpSamples.count]
+            XCTAssertEqual(SavePlaceScriptNormalizer.normalizePlaceName(jp, prefersTraditional: true), jp)
+            XCTAssertEqual(SavePlaceScriptNormalizer.normalizePlaceAddress(jp, prefersTraditional: true), jp)
+
+            let en = enSamples[trial % enSamples.count]
+            XCTAssertEqual(SavePlaceScriptNormalizer.normalizePlaceName(en, prefersTraditional: true), en)
+            XCTAssertEqual(SavePlaceScriptNormalizer.normalizePlaceAddress(en, prefersTraditional: false), en)
+        }
+    }
+
+    /// P3-08 + INV-C1/C2: Private note & SavvyMemory/1 envelope round-trip + Place city/provider parity (250 seeded trials).
+    func testPropertyP3_08_PrivateNoteEnvelopeRoundTripAndPlaceCitySyncParity() throws {
+        var rng = SplitMix64(state: 0xE8_2026_0308)
+        let proseSnippets = [
+            "Order the pistachio tiramisu before 3pm.",
+            "Recommender: Alice said sit by the window.",
+            "台北大安區安靜手沖咖啡 ☕️",
+            "Cash only, small counter with 6 seats.",
+            "Try the spicy tantanmen + gyoza combo.",
+        ]
+        let cities = ["Taipei", "Tokyo", "Shanghai", "Seoul", "Los Angeles", nil]
+
+        for trial in 0..<250 {
+            let lineCount = rng.int(in: 1...3)
+            let userLines = (0..<lineCount).map { _ in proseSnippets[rng.int(in: 0...(proseSnippets.count - 1))] }
+            let expectedUserNote = userLines.joined(separator: "\n")
+
+            let generatedLines = [
+                "SavvyGenerated: auto summary \(trial)",
+                "Source URL: https://instagram.com/p/trial\(trial)",
+                "Search: ramen near me",
+            ]
+            let envelopeObject: [String: Any] = [
+                "v": 1,
+                "note": expectedUserNote,
+                "evidence": [generatedLines[0], "Real friend quote #\(trial)"],
+                "highlights": ["Quiet corner"],
+            ]
+            let envelopeJSON = try XCTUnwrap(String(
+                data: try JSONSerialization.data(withJSONObject: envelopeObject),
+                encoding: .utf8
+            ))
+            let rawWireWithLegacyEnvelope = "SavvyMemory/1\n\(envelopeJSON)"
+
+            var place = makePlace(
+                name: "Venue \(trial)",
+                address: "2-36-12 Kitazawa",
+                latitude: 35.6619 + rng.double(in: -0.01...0.01),
+                longitude: 139.6682 + rng.double(in: -0.01...0.01),
+                note: rng.bool() ? rawWireWithLegacyEnvelope : expectedUserNote,
+                coordinateSystem: rng.bool() ? .gcj02 : .wgs84,
+                locationProvider: rng.bool() ? .amap : .appleMaps,
+                providerPlaceId: "prov-\(trial)"
+            )
+            place.city = cities[rng.int(in: 0...(cities.count - 1))]
+            place.placeHighlights = ["Quiet corner \(trial)"]
+            place.vibeTags = ["Cozy"]
+            place.accessNotes = ["Cash only"]
+            place.recommendedItems = [RecommendedItem(name: "Pour Over", price: "$6")]
+            place.additionalSourceEvidence = generatedLines + ["Friend DM note \(trial)"]
+
+            let userFacing = try XCTUnwrap(place.userFacingNote)
+            XCTAssertEqual(userFacing, expectedUserNote, "userFacingNote altered user prose on trial \(trial)")
+            let wireNote = try XCTUnwrap(place.wireNoteForPersistence())
+            XCTAssertEqual(wireNote, expectedUserNote, "wireNoteForPersistence must match userFacingNote on trial \(trial)")
+            XCTAssertFalse(wireNote.contains("SavvyMemory/1"), "wire note leaked SavvyMemory/1 on trial \(trial)")
+            XCTAssertFalse(wireNote.contains("SavvyGenerated:"), "wire note leaked SavvyGenerated on trial \(trial)")
+
+            let meta = try XCTUnwrap(place.memoryMetaForPersistence())
+            XCTAssertEqual(meta.highlights, ["Quiet corner \(trial)"])
+            XCTAssertEqual(meta.vibe, ["Cozy"])
+            XCTAssertEqual(meta.access, ["Cash only"])
+            XCTAssertEqual(meta.recommended, [RecommendedItem(name: "Pour Over", price: "$6")])
+            let evidence = meta.evidence ?? []
+            XCTAssertTrue(evidence.contains("Friend DM note \(trial)"))
+            XCTAssertTrue(evidence.allSatisfy { !$0.hasPrefix("SavvyGenerated:") })
+
+            // INV-C1: Place.city survives Codable round-trip, rekeyed(to:), and mergingSources(from:).
+            let encoded = try JSONEncoder().encode(place)
+            let decoded = try JSONDecoder().decode(Place.self, from: encoded)
+            XCTAssertEqual(decoded.city, place.city, "Codable city drift on trial \(trial)")
+            XCTAssertEqual(place.rekeyed(to: UUID()).city, place.city, "rekeyed dropped city on trial \(trial)")
+            var withoutCity = place
+            withoutCity.city = nil
+            XCTAssertEqual(withoutCity.mergingSources(from: place).city, place.city, "mergingSources dropped city on trial \(trial)")
+        }
+    }
+
+    /// P3-09: SaveDayRhythmScheduler rhythm & anti-all-eating invariants (200 seeded city vaults).
+    func testPropertyP3_09_SaveDayRhythmSchedulerAntiAllEatingInvariants() {
+        var rng = SplitMix64(state: 0x09_2026_0309)
+        let scheduler = SaveDayRhythmScheduler()
+        let categories: [PlaceCategory] = [.food, .cafe, .bar, .attraction, .shopping, .stay]
+
+        for trial in 0..<200 {
+            let isAllFoodVault = trial % 4 == 0
+            let count = rng.int(in: 1...20)
+            var places: [Place] = []
+            for idx in 0..<count {
+                let category: PlaceCategory = isAllFoodVault
+                    ? .food
+                    : categories[rng.int(in: 0...(categories.count - 1))]
+                places.append(makePlace(
+                    name: "\(category.rawValue.capitalized) Spot \(trial)-\(idx)",
+                    address: "Da'an District, Taipei",
+                    latitude: 25.033 + rng.double(in: -0.02...0.02),
+                    longitude: 121.543 + rng.double(in: -0.02...0.02),
+                    category: category
+                ))
+            }
+
+            let lodging = places.first(where: { $0.category == .stay })
+            let unsavedCandidate = SaveMapCandidate(
+                id: "unsaved-\(trial)",
+                title: "Unsaved Museum \(trial)",
+                subtitle: "Taipei",
+                latitude: 25.04,
+                longitude: 121.55,
+                category: .attraction,
+                sourceURL: "https://example.com/museum/\(trial)"
+            )
+            let includeUnsaved = !isAllFoodVault && rng.bool()
+            var windows = TripPlanWindows.standard
+            if rng.bool() {
+                windows.arrivalMinutes = rng.int(in: 8...15) * 60
+            }
+            if rng.bool() {
+                windows.departureMinutes = rng.int(in: 17...22) * 60
+            }
+            let dayCount = rng.int(in: 1...3)
+            let dayNumber = rng.int(in: 1...dayCount)
+            let bounds = scheduler.usableWindow(
+                isFirst: dayNumber == 1,
+                isLast: dayNumber == dayCount,
+                windows: windows
+            )
+            let result = scheduler.schedule(
+                orderedPlaces: places,
+                unsavedCandidates: includeUnsaved ? [unsavedCandidate] : [],
+                lodging: lodging,
+                dayNumber: dayNumber,
+                dayCount: dayCount,
+                windows: windows,
+                outputLanguage: rng.bool() ? .english : .traditionalChinese
+            )
+
+            let placeByID = Dictionary(uniqueKeysWithValues: places.map { ($0.id.uuidString, $0) })
+
+            // 1. Non-overlapping stops strictly inside usableWindow.
+            var intervals: [(Int, Int)] = []
+            for stop in result.stops {
+                guard let start = TripClock.minutes(fromDisplay: stop.time ?? "") else {
+                    XCTFail("Missing valid display time on trial \(trial)")
+                    continue
+                }
+                let duration = stop.duration ?? 0
+                XCTAssertGreaterThanOrEqual(start, bounds.start, "Stop started before usable window on trial \(trial)")
+                XCTAssertLessThanOrEqual(start + duration, bounds.end, "Stop exceeded usable window on trial \(trial)")
+                intervals.append((start, start + duration))
+
+                // 2. Unsaved external suggestions never get promoted to saved Map Stamps.
+                if stop.mapCandidate != nil {
+                    XCTAssertNil(stop.placeId, "External suggestion promoted on trial \(trial)")
+                    XCTAssertEqual(stop.placeState, .externalSuggestion, "Wrong state on trial \(trial)")
+                }
+
+                // 3. Breakfast slot (~9:00 AM) never schedules heavy food or bars when day starts at 9:00 AM.
+                if let placeID = stop.placeId, let saved = placeByID[placeID] {
+                    if start == 9 * 60 && bounds.start == 9 * 60 && saved.category != .stay {
+                        XCTAssertNotEqual(saved.category, .bar, "Bar scheduled at 9:00 AM breakfast on trial \(trial)")
+                    }
+                    if saved.category == .stay {
+                        let note = (stop.note ?? "").lowercased()
+                        XCTAssertTrue(
+                            note.contains("check-in") || note.contains("check-out") || note.contains("入住") || note.contains("退房"),
+                            "Stay scheduled as regular midday stop on trial \(trial): \(note)"
+                        )
+                    }
+                }
+            }
+
+            intervals.sort { $0.0 < $1.0 }
+            if intervals.count >= 2 {
+                for i in 1..<intervals.count {
+                    XCTAssertLessThanOrEqual(intervals[i - 1].1, intervals[i].0, "Overlapping stops on trial \(trial)")
+                }
+            }
+
+            // 4. All-food vault with full daytime window emits missingAfternoonActivity gap instead of stuffing food into activity slot.
+            if isAllFoodVault && bounds.start <= 10 * 60 && bounds.end >= 17 * 60 {
+                XCTAssertTrue(
+                    result.gaps.contains(where: { $0.type == .missingAfternoonActivity }),
+                    "All-food vault must surface missingAfternoonActivity gap on trial \(trial)"
+                )
+            }
+        }
+    }
+
+    /// P3-10 + INV-A3/A4/B2/B3: Pro AI unlimited, StoreKit RFC3339 grace, AccountSessionGate trim,
+    /// SaveLocalVaultService uncapped unplaced inbox, and SavvyAIChatHistoryStore multi-account isolation (200 trials).
+    func testPropertyP3_10_MonetizationStoreKitGateVaultAndChatHistoryIsolation() async throws {
+        var rng = SplitMix64(state: 0x10_2026_0310)
+
+        // 1. INV-B2: Pro always allows unlimited AI assists across 200 random quota inputs.
+        XCTAssertTrue(SaveProTier.pro.allowsUnlimitedAIAssists)
+        XCTAssertFalse(SaveProTier.free.allowsUnlimitedAIAssists)
+        for trial in 0..<200 {
+            let limit = rng.int(in: 1...50)
+            let warn = max(0, limit - rng.int(in: 1...5))
+            let used = rng.int(in: 0...200)
+            let enforce = rng.bool()
+            XCTAssertEqual(
+                SaveAIAssistGate.decide(
+                    tier: .pro,
+                    usedUnits: used,
+                    limitUnits: limit,
+                    warningThresholdUnits: warn,
+                    enforcementEnabled: enforce
+                ),
+                .allowed,
+                "Pro tier must always be .allowed on trial \(trial)"
+            )
+            if used >= limit && enforce {
+                XCTAssertEqual(
+                    SaveAIAssistGate.decide(
+                        tier: .free,
+                        usedUnits: used,
+                        limitUnits: limit,
+                        warningThresholdUnits: warn,
+                        enforcementEnabled: true
+                    ),
+                    .refusedAllowanceExhausted,
+                    "Free tier over limit with enforcement must refuse on trial \(trial)"
+                )
+            }
+        }
+
+        // 2. INV-B3: SaveStoreKitService parses RFC3339 timestamps with and without fractional seconds
+        // and preserves the full 300s offline Pro grace window.
+        let nonFractional = try XCTUnwrap(SaveStoreKitService.parseISO8601Date("2027-01-01T00:00:00Z"))
+        let fractional = try XCTUnwrap(SaveStoreKitService.parseISO8601Date("2027-01-01T00:00:00.000Z"))
+        XCTAssertEqual(nonFractional, fractional)
+        XCTAssertNotNil(SaveStoreKitService.parseISO8601Date("2027-06-15T12:30:45+08:00"))
+        XCTAssertNil(SaveStoreKitService.parseISO8601Date("not-a-timestamp"))
+        XCTAssertNil(SaveStoreKitService.parseISO8601Date("   "))
+
+        let fixedNow = Date(timeIntervalSince1970: 1_765_000_000)
+        let session = SaveEntitlementSession(generation: 1, owner: "did:privy:pro-grace")
+        let tx = SaveStoreTransaction(
+            productID: SAVEProAccessPolicy.ProductID.annual,
+            signedRepresentation: "jws-stub-non-fractional",
+            expirationDate: fixedNow.addingTimeInterval(3600),
+            revocationDate: nil,
+            finish: {}
+        )
+        let noFracFormatter = ISO8601DateFormatter()
+        noFracFormatter.formatOptions = [.withInternetDateTime]
+        let noFracExpiry = noFracFormatter.string(from: fixedNow.addingTimeInterval(3600))
+        var clock = fixedNow
+        let storeKit = SaveStoreKitService(
+            registerTransaction: { _ in
+                SaveEntitlementResponse(
+                    tier: "pro",
+                    status: "active",
+                    productID: SAVEProAccessPolicy.ProductID.annual,
+                    expiresAt: noFracExpiry,
+                    environment: "Sandbox"
+                )
+            },
+            currentSession: { session },
+            readEntitlements: { [tx] },
+            observeUpdates: false,
+            now: { clock }
+        )
+        let outcome = await storeKit.activate(tx, for: session)
+        XCTAssertEqual(outcome, .success)
+        XCTAssertEqual(storeKit.serverVerifiedTier, .pro, "Non-fractional expiresAt must preserve 300s offline Pro grace")
+        clock = fixedNow.addingTimeInterval(299)
+        XCTAssertEqual(storeKit.serverVerifiedTier, .pro)
+        clock = fixedNow.addingTimeInterval(301)
+        XCTAssertNil(storeKit.serverVerifiedTier)
+
+        // 3. INV-A3: AccountSessionGate.verify with nil or whitespace currentUserId must NEVER clear
+        // offlineEligibilityRevoked without binding a trimmed non-empty confirmedOwner.
+        let gateSuite = "group.com.wanderly.app.inv-a3.\(UUID().uuidString)"
+        let gateDefaults = try XCTUnwrap(UserDefaults(suiteName: gateSuite))
+        defer { gateDefaults.removePersistentDomain(forName: gateSuite) }
+        for badUserId in [nil, "", "   \t\n "] as [String?] {
+            let ownerStore = UserDefaultsAccountVerifiedOwnerStore(defaults: gateDefaults)
+            ownerStore.clear()
+            ownerStore.revokeOfflineEligibility()
+            XCTAssertTrue(ownerStore.isOfflineEligibilityRevoked())
+
+            let validRef = "save_account_" + String(repeating: "b", count: 43)
+            let refStore = InMemoryAccountReferenceStore(ref: validRef)
+            let okResponse = AccountStatusResponse(
+                version: "v0",
+                state: .ready,
+                accountRef: validRef,
+                profile: AccountStatusProfile(exists: true, customized: true),
+                counts: AccountStatusCounts(stamps: 1, reviewItems: 0),
+                recoveryReason: nil,
+                accountRefMatch: .current
+            )
+            let gate = AccountSessionGate(
+                statusProvider: MockAccountStatusProvider(result: .success(okResponse)),
+                referenceStore: refStore,
+                verifiedOwnerStore: ownerStore
+            )
+            await gate.verify(sessionGeneration: 1, sessionOrigin: .restored, reviewerDemo: false, currentUserId: badUserId)
+            XCTAssertTrue(
+                ownerStore.isOfflineEligibilityRevoked(),
+                "Omitted/whitespace userId must never clear offlineEligibilityRevoked"
+            )
+            XCTAssertNil(ownerStore.confirmedOwner())
+        }
+
+        // 4. INV-A4: SaveLocalVaultService.reviewCandidates(belongingTo:) must not truncate >500 candidates.
+        let vaultRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InvA4Vault-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vaultRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vaultRoot) }
+        let vaultURL = vaultRoot.appendingPathComponent("vault.json")
+        let owner = "did:privy:inv-a4-owner"
+        let seededRecords: [SaveMemoryRecord] = (0..<510).map { idx in
+            let id = UUID()
+            let createdAt = Date(timeIntervalSince1970: 1_765_000_000 + Double(idx))
+            let candidate = PlaceReviewCandidate(
+                id: id,
+                captureId: nil,
+                name: "Parked Candidate #\(idx)",
+                address: "Taipei",
+                city: "Taipei",
+                latitude: 25.03,
+                longitude: 121.56,
+                evidence: [SAVEProAccessPolicy.unplacedInboxMarker],
+                confidence: 0.9,
+                missingInfo: [],
+                status: "review",
+                createdAt: createdAt,
+                ownerSubject: owner
+            )
+            var record = SaveMemoryRecord(
+                id: id,
+                state: .reviewCandidate,
+                title: candidate.name,
+                placeName: candidate.name,
+                address: candidate.address,
+                evidence: candidate.evidence,
+                latitude: candidate.latitude,
+                longitude: candidate.longitude,
+                createdAt: createdAt,
+                ownerSubject: owner
+            )
+            record.parkedReviewCandidate = candidate
+            return record
+        }
+        let vaultEncoder = JSONEncoder()
+        vaultEncoder.dateEncodingStrategy = .iso8601
+        try vaultEncoder.encode(seededRecords).write(to: vaultURL, options: [.atomic])
+        let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
+        let allCandidates = try vault.reviewCandidates(belongingTo: owner)
+        XCTAssertEqual(allCandidates.count, 510, "Default reviewCandidates(belongingTo:) must not truncate at 250 or 500")
+        XCTAssertEqual(try vault.reviewCandidates(limit: 12, belongingTo: owner).count, 12)
+
+        // 5. P3-10: SavvyAIChatHistoryStore randomized multi-account isolation & 30-thread cap (200 ops).
+        let chatDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("P310ChatHistory-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: chatDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: chatDir) }
+        let historyStore = SavvyAIChatHistoryStore(directoryURL: chatDir)
+        let accounts: [String?] = ["did:privy:alpha", "did:privy:beta", nil, "guest"]
+        var oracleCount: [String: Set<UUID>] = [:]
+
+        for op in 0..<200 {
+            let userId = accounts[rng.int(in: 0...(accounts.count - 1))]
+            let bucketKey = SavvyAIChatHistoryStore.normalizedBucketKey(for: userId)
+            let thread = SavvyAIChatThreadRecord(
+                id: UUID(),
+                title: "Chat op \(op) \(bucketKey)",
+                cityRawValue: "taipei",
+                createdAt: Date(timeIntervalSince1970: 1_765_000_000 + Double(op)),
+                updatedAt: Date(timeIntervalSince1970: 1_765_000_000 + Double(op)),
+                turns: [SavvyAIChatTurnRecord(role: .user, text: "Prompt \(op) for \(bucketKey)")]
+            )
+            let saved = historyStore.upsertThread(thread, for: userId)
+            XCTAssertLessThanOrEqual(saved.count, SavvyAIChatHistoryStore.maxThreads)
+            oracleCount[bucketKey, default: []].insert(thread.id)
+        }
+
+        for userId in accounts {
+            let bucketKey = SavvyAIChatHistoryStore.normalizedBucketKey(for: userId)
+            let loaded = historyStore.loadThreads(for: userId)
+            let expectedMax = min(oracleCount[bucketKey]?.count ?? 0, SavvyAIChatHistoryStore.maxThreads)
+            XCTAssertEqual(loaded.count, expectedMax, "Bucket \(bucketKey) count mismatch")
+            let ownIDs = oracleCount[bucketKey] ?? []
+            XCTAssertTrue(loaded.allSatisfy { ownIDs.contains($0.id) }, "Cross-account leakage into \(bucketKey)!")
+        }
+        historyStore.clearAll(for: "did:privy:alpha")
+        XCTAssertTrue(historyStore.loadThreads(for: "did:privy:alpha").isEmpty)
+        XCTAssertFalse(historyStore.loadThreads(for: "did:privy:beta").isEmpty)
+        XCTAssertFalse(historyStore.loadThreads(for: nil).isEmpty)
+        XCTAssertFalse(historyStore.loadThreads(for: "guest").isEmpty)
     }
 }
 #endif

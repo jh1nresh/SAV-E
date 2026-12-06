@@ -177,7 +177,7 @@ final class SaveEntitlementWiringTests: XCTestCase {
         await store.refresh()
 
         XCTAssertEqual(store.tier, .pro)
-        XCTAssertEqual(store.decideAIAssist(), .allowedEnforcementDisabled)
+        XCTAssertEqual(store.decideAIAssist(), .allowed)
         XCTAssertFalse(store.shouldPresentPaywall(for: store.decideAIAssist(), hasConfirmedMapStamp: true))
         XCTAssertNil(store.allowanceNotice())
     }

@@ -337,6 +337,19 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         // changed versus `previous`. JSON null is reserved for an explicit
         // non-nil-to-nil clear.
         let hasPrevious = previous != nil
+        if previous == nil || place.latitude != previous?.latitude {
+            updates["latitude"] = place.latitude
+        }
+        if previous == nil || place.longitude != previous?.longitude {
+            updates["longitude"] = place.longitude
+        }
+        let nextCity = Self.normalizedOptionalString(place.city)
+        let previousCity = Self.normalizedOptionalString(previous?.city)
+        Self.assignChangedOptional("city", nextCity, previous: previousCity, hasPrevious: hasPrevious, into: &updates)
+        Self.assignChangedOptional("coordinate_system", place.coordinateSystem?.rawValue, previous: previous?.coordinateSystem?.rawValue, hasPrevious: hasPrevious, into: &updates)
+        Self.assignChangedOptional("location_provider", place.locationProvider?.rawValue, previous: previous?.locationProvider?.rawValue, hasPrevious: hasPrevious, into: &updates)
+        Self.assignChangedOptional("provider_place_id", place.providerPlaceId, previous: previous?.providerPlaceId, hasPrevious: hasPrevious, into: &updates)
+        Self.assignChangedOptional("provider_map_url", place.confirmableProviderMapUrl, previous: previous?.confirmableProviderMapUrl, hasPrevious: hasPrevious, into: &updates)
         Self.assignChangedOptional("rating", place.rating, previous: previous?.rating, hasPrevious: hasPrevious, into: &updates)
         Self.assignChangedOptional("google_place_id", place.googlePlaceId, previous: previous?.googlePlaceId, hasPrevious: hasPrevious, into: &updates)
         Self.assignChangedOptional("google_rating", place.googleRating, previous: previous?.googleRating, hasPrevious: hasPrevious, into: &updates)
@@ -1495,6 +1508,14 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         return try JSONSerialization.data(withJSONObject: object)
     }
 
+    private static func normalizedOptionalString(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     private static func assignChangedOptional<Value: Equatable>(
         _ key: String,
         _ current: Value?,
@@ -2256,6 +2277,7 @@ private struct PlaceRow: Codable {
     let user_id: String
     let name: String
     let address: String
+    let city: String?
     let latitude: Double
     let longitude: Double
     let google_place_id: String?
@@ -2362,7 +2384,8 @@ private struct PlaceRow: Codable {
             recommendedItems: recommendedItems,
             vibeTags: vibe,
             accessNotes: access,
-            additionalSourceEvidence: additional
+            additionalSourceEvidence: additional,
+            city: city
         )
     }
 
@@ -2372,6 +2395,10 @@ private struct PlaceRow: Codable {
             user_id: userId,
             name: place.name,
             address: place.address,
+            city: {
+                let trimmed = place.city?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (trimmed?.isEmpty == false) ? trimmed : nil
+            }(),
             latitude: place.latitude,
             longitude: place.longitude,
             google_place_id: place.googlePlaceId,
