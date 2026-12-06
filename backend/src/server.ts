@@ -2449,8 +2449,8 @@ async function handleRecommendationOutcomes(
 
   try {
     const normalized = normalizeRecommendationOutcome(await readJson(request));
-    for (const placeId of normalized.place_ids as string[]) await ensureOwnedPlaceReference(placeId, userId);
-    for (const candidateId of normalized.candidate_ids as string[]) await ensureOwnedCandidateReference(candidateId, userId);
+    await ensureOwnedPlaceReferences(normalized.place_ids as unknown[], userId);
+    await ensureOwnedCandidateReferences(normalized.candidate_ids as unknown[], userId);
     const insert = buildInsert(
       "recommendation_outcomes",
       { ...normalized, user_id: userId },
@@ -5017,7 +5017,8 @@ async function handleMemoryRecommendations(
     const body = await readJson(request);
     const items = Array.isArray(body.items) ? body.items.map(asObject) : [];
     await ensureOwnedCaptureReference(body.capture_id, userId);
-    for (const item of items) await ensureRecommendationItemReferences(item, userId);
+    await ensureOwnedCandidateReferences(items.map((item) => item.place_candidate_id), userId);
+    await ensureOwnedPlaceReferences(items.map((item) => item.place_id), userId);
 
     const client = await pool.connect();
     try {
@@ -5451,6 +5452,22 @@ async function ensureOwnedPlaceReference(placeId: unknown, userId: string): Prom
   if (!rows[0]) throw new ApiError(404, "Place not found");
 }
 
+async function ensureOwnedPlaceReferences(placeIds: readonly unknown[], userId: string): Promise<void> {
+  const uniqueIds = new Set<string>();
+  for (const placeId of placeIds) {
+    if (placeId === undefined || placeId === null) continue;
+    if (typeof placeId !== "string") throw new ApiError(400, "place_id must be a string");
+    uniqueIds.add(placeId.trim().toLowerCase());
+  }
+  if (uniqueIds.size === 0) return;
+  const ids = [...uniqueIds];
+  const { rows } = await pool.query(
+    "select id from places where user_id = $1 and id = any($2::uuid[])",
+    [userId, ids],
+  );
+  if (rows.length !== ids.length) throw new ApiError(404, "Place not found");
+}
+
 async function ensureOwnedCaptureReference(captureId: unknown, userId: string): Promise<void> {
   if (captureId === undefined || captureId === null) return;
   if (typeof captureId !== "string") throw new ApiError(400, "capture_id must be a string");
@@ -5461,6 +5478,25 @@ async function ensureOwnedCandidateReference(candidateId: unknown, userId: strin
   if (candidateId === undefined || candidateId === null) return;
   if (typeof candidateId !== "string") throw new ApiError(400, "place_candidate_id must be a string");
   await ensureCandidateOwner(candidateId, userId);
+}
+
+async function ensureOwnedCandidateReferences(candidateIds: readonly unknown[], userId: string): Promise<void> {
+  const uniqueIds = new Set<string>();
+  for (const candidateId of candidateIds) {
+    if (candidateId === undefined || candidateId === null) continue;
+    if (typeof candidateId !== "string") throw new ApiError(400, "place_candidate_id must be a string");
+    uniqueIds.add(candidateId.trim().toLowerCase());
+  }
+  if (uniqueIds.size === 0) return;
+  const ids = [...uniqueIds];
+  const { rows } = await pool.query(
+    `select pc.id
+     from place_candidates pc
+     join captures c on c.id = pc.capture_id
+     where c.user_id = $1 and pc.id = any($2::uuid[])`,
+    [userId, ids],
+  );
+  if (rows.length !== ids.length) throw new ApiError(404, "Candidate not found");
 }
 
 async function ensureOwnedRecommendationSetReference(recommendationSetId: unknown, userId: string): Promise<void> {
@@ -6673,11 +6709,6 @@ function workflowReceiptBody(runId: string, receipt: {
     ...envelope,
     receipt_hash: sha256ImmutableWorkflowReceipt(envelope),
   };
-}
-
-async function ensureRecommendationItemReferences(item: JsonBody, userId: string): Promise<void> {
-  await ensureOwnedCandidateReference(item.place_candidate_id, userId);
-  await ensureOwnedPlaceReference(item.place_id, userId);
 }
 
 async function ensureCapabilityEnabled(capabilityId: string): Promise<void> {

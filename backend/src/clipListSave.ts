@@ -207,20 +207,34 @@ export function promoteGooglePlaceId(place: Record<string, unknown>): Record<str
   return next;
 }
 
-/// Collapse transitive duplicates (A↔B↔C) into one retained item.
+/// Collapse transitive duplicates (A↔B↔C) into one retained item in O(N) time
+/// using tombstone slots so surviving indices never shift on transitive merges.
 export function uniqueClipListItems(items: unknown[]): Record<string, unknown>[] {
   const indexByKey = new Map<string, number>();
-  const indicesByName = new Map<string, number[]>();
-  let unique: Record<string, unknown>[] = [];
+  const indicesByName = new Map<string, Set<number>>();
+  const slots: Array<Record<string, unknown> | undefined> = [];
+  const slotName: string[] = [];
+  const slotCoords: Array<[number, number] | undefined> = [];
+  const slotKeys: string[][] = [];
+
   const addNameIndex = (name: string, index: number): void => {
     if (!name) return;
-    const bucket = indicesByName.get(name);
-    if (bucket) {
-      if (!bucket.includes(index)) bucket.push(index);
-    } else {
-      indicesByName.set(name, [index]);
+    let bucket = indicesByName.get(name);
+    if (!bucket) {
+      bucket = new Set<number>();
+      indicesByName.set(name, bucket);
     }
+    bucket.add(index);
   };
+
+  const removeNameIndex = (name: string, index: number): void => {
+    if (!name) return;
+    const bucket = indicesByName.get(name);
+    if (!bucket) return;
+    bucket.delete(index);
+    if (bucket.size === 0) indicesByName.delete(name);
+  };
+
   for (const raw of items) {
     if (!isPlaceObject(raw)) continue;
     const keys = clipListPlaceIdentities(raw);
@@ -228,7 +242,7 @@ export function uniqueClipListItems(items: unknown[]): Record<string, unknown>[]
     const matchedSet = new Set<number>();
     for (const key of keys) {
       const idx = indexByKey.get(key);
-      if (idx !== undefined) matchedSet.add(idx);
+      if (idx !== undefined && slots[idx] !== undefined) matchedSet.add(idx);
     }
     const rawName = normalizedClipName(raw.name);
     const rawCoords = rawName ? parseFiniteCoordPair(raw.latitude, raw.longitude) : undefined;
@@ -237,7 +251,7 @@ export function uniqueClipListItems(items: unknown[]): Record<string, unknown>[]
       if (sameNameIndices) {
         for (const index of sameNameIndices) {
           if (matchedSet.has(index)) continue;
-          const itemCoords = parseFiniteCoordPair(unique[index]!.latitude, unique[index]!.longitude);
+          const itemCoords = slotCoords[index];
           if (itemCoords && haversineMeters(itemCoords[0], itemCoords[1], rawCoords[0], rawCoords[1]) < CLIP_LIST_NEARBY_DUPLICATE_METERS) {
             matchedSet.add(index);
           }
@@ -245,41 +259,59 @@ export function uniqueClipListItems(items: unknown[]): Record<string, unknown>[]
       }
     }
     if (matchedSet.size === 0) {
-      const index = unique.length;
+      const index = slots.length;
       const promoted = promoteGooglePlaceId({ ...raw });
-      unique.push(promoted);
-      for (const key of keys) indexByKey.set(key, index);
+      const promotedKeys = clipListPlaceIdentities(promoted);
+      slots.push(promoted);
+      slotName.push(rawName);
+      slotCoords.push(rawCoords);
+      slotKeys.push(promotedKeys);
+      for (const key of promotedKeys) indexByKey.set(key, index);
       if (rawCoords) addNameIndex(rawName, index);
       continue;
     }
     const matched = [...matchedSet].sort((left, right) => left - right);
     const keep = matched[0]!;
-    let merged = mergeClipListPlace(unique[keep]!, raw);
-    for (let m = 1; m < matched.length; m += 1) {
-      merged = mergeClipListPlace(merged, unique[matched[m]!]!);
-    }
-    unique[keep] = merged;
-    if (matched.length === 1) {
-      for (const key of clipListPlaceIdentities(merged)) indexByKey.set(key, keep);
-      const mergedName = normalizedClipName(merged.name);
-      if (mergedName && parseFiniteCoordPair(merged.latitude, merged.longitude)) {
-        addNameIndex(mergedName, keep);
+    let merged = mergeClipListPlace(slots[keep]!, raw);
+    for (const rem of matched.slice(1)) {
+      merged = mergeClipListPlace(merged, slots[rem]!);
+      // Remove tombstoned slot's stale keys (surviving place IDs are re-indexed
+      // below via mergedKeys from merged.extra_place_ids).
+      for (const oldKey of slotKeys[rem]!) {
+        if (indexByKey.get(oldKey) === rem) indexByKey.delete(oldKey);
       }
-      continue;
+      if (slotCoords[rem]) removeNameIndex(slotName[rem]!, rem);
+      slots[rem] = undefined;
+      slotCoords[rem] = undefined;
+      slotKeys[rem] = [];
     }
-    const remove = new Set(matched.slice(1));
-    unique = unique.filter((_, index) => !remove.has(index));
-    indexByKey.clear();
-    indicesByName.clear();
-    unique.forEach((item, index) => {
-      for (const key of clipListPlaceIdentities(item)) indexByKey.set(key, index);
-      const name = normalizedClipName(item.name);
-      if (name && parseFiniteCoordPair(item.latitude, item.longitude)) {
-        addNameIndex(name, index);
-      }
-    });
+    const prevKeepName = slotName[keep]!;
+    const prevKeepHadCoords = slotCoords[keep] !== undefined;
+    const mergedName = normalizedClipName(merged.name);
+    const mergedCoords = mergedName ? parseFiniteCoordPair(merged.latitude, merged.longitude) : undefined;
+    const mergedKeys = clipListPlaceIdentities(merged);
+
+    for (const oldKey of slotKeys[keep]!) {
+      if (indexByKey.get(oldKey) === keep) indexByKey.delete(oldKey);
+    }
+    slots[keep] = merged;
+    slotName[keep] = mergedName;
+    slotCoords[keep] = mergedCoords;
+    slotKeys[keep] = mergedKeys;
+    for (const key of mergedKeys) indexByKey.set(key, keep);
+    if (prevKeepHadCoords && (prevKeepName !== mergedName || !mergedCoords)) {
+      removeNameIndex(prevKeepName, keep);
+    }
+    if (mergedCoords) {
+      addNameIndex(mergedName, keep);
+    }
   }
-  return unique;
+
+  const compacted: Record<string, unknown>[] = [];
+  for (const item of slots) {
+    if (item !== undefined) compacted.push(item);
+  }
+  return compacted;
 }
 
 /// SL1: walk the list once, skip intra-list and account duplicates first.
