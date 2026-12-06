@@ -141,7 +141,7 @@ class AgentContractLintTests(unittest.TestCase):
 
     def test_ink_notebook_does_not_instantiate_retired_legacy_views(self):
         scan_roots = [
-            ROOT / "SAV-E/Views/InkNotebook",
+            ROOT / "SAV-E/Services/SaveInkLegacyStorage.swift",
             ROOT / "Prototypes/DatePlanDemo/Main",
             ROOT / "SAV-E/Views/Profile",
             ROOT / "SAV-E/App/SaveApp.swift",

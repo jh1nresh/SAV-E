@@ -67,31 +67,6 @@ final class AppLanguageSettingsTests: XCTestCase {
     }
 
     @MainActor
-    func testInkEnglishCopyPreservesUserContentAndVerificationMeaning() {
-        XCTAssertEqual(SaveInkSystemCopy.visitCount(0, language: .english), "0 visits")
-        XCTAssertEqual(SaveInkSystemCopy.visitCount(1, language: .english), "1 visit")
-        XCTAssertEqual(SaveInkSystemCopy.visitCount(2, language: .english), "2 visits")
-        XCTAssertEqual(SaveInkSystemCopy.visitCount(1, language: .traditionalChinese), "1 次")
-        XCTAssertEqual(SaveInkSentiment.again.title(language: .english), "Would return")
-        XCTAssertEqual(SaveInkSystemCopy.text("剛存的", language: .english), "Recently saved")
-        XCTAssertEqual(SaveInkSystemCopy.text("My private note: 喜歡這家", language: .english), "My private note: 喜歡這家")
-        XCTAssertEqual(SaveInkSystemCopy.text("剛存的", language: .traditionalChinese), "剛存的")
-    }
-
-    @MainActor
-    func testEnglishSystemCopyNeverTranslatesUserNotesWithTheSameText() {
-        for note in ["剛存的", "存了，還沒去", "剛存下來，到了再按「我到了」。"] {
-            var place = recommendationPlace()
-            place.note = note
-            let row = SaveInkPlaceCatalog.row(place: place, ink: nil)
-            XCTAssertTrue(row.blurbIsUserContent)
-            XCTAssertTrue(row.detailNoteIsUserContent)
-            XCTAssertEqual(SaveInkSystemCopy.text(row.blurb, language: .english, isUserContent: row.blurbIsUserContent), note)
-            XCTAssertEqual(SaveInkSystemCopy.text(row.detailNote, language: .english, isUserContent: row.detailNoteIsUserContent), note)
-        }
-    }
-
-    @MainActor
     func testTraditionalChineseSharedLabelsDoNotFallBackToEnglish() {
         XCTAssertEqual(PlaceCategory.cafe.displayName(language: .traditionalChinese), "咖啡")
         XCTAssertEqual(PlaceStatus.wantToGo.memoryCardLabel(language: .traditionalChinese), "地圖章")

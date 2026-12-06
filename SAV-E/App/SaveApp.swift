@@ -335,12 +335,8 @@ struct SaveApp: App {
 
     @ViewBuilder
     private var productRoot: some View {
-        if let screen = SaveInkLaunch.previewScreen {
-            SaveInkNotebookRoot(launch: .preview(screen))
-        } else {
-            standardRootContent
-                .environment(\.savvyOpeningStart, previewOpeningStartedAt)
-        }
+        standardRootContent
+            .environment(\.savvyOpeningStart, previewOpeningStartedAt)
     }
 
     @ViewBuilder
