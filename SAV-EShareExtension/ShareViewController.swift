@@ -44,6 +44,7 @@ struct ParsedPlace {
     var locationProvider: String? = nil
     var providerPlaceId: String? = nil
     var providerMapUrl: String? = nil
+    var visitStatus: String? = nil
 }
 
 // MARK: - Build 237 Share-as-Prompt & Screenshot Capture Models
@@ -721,6 +722,7 @@ private struct PendingSharedPlace: Codable {
     var locationProvider: String? = nil
     var providerPlaceId: String? = nil
     var providerMapUrl: String? = nil
+    var visitStatus: String? = nil
 }
 
 private struct ShareMetadata {
@@ -2639,7 +2641,8 @@ struct ShareExtensionView: View {
                         coordinateSystem: candidate.coordinateSystem,
                         locationProvider: candidate.locationProvider,
                         providerPlaceId: candidate.providerPlaceId,
-                        providerMapUrl: candidate.providerMapUrl)
+                        providerMapUrl: candidate.providerMapUrl,
+                        visitStatus: planVisitIntent.rawValue)
                     guard let url = appGroupFileURL(named: SAVEProductionConfig.pendingPlacesFileName),
                           appendPendingItems([place], to: url, as: PendingSharedPlace.self) else {
                         throw CocoaError(.fileWriteUnknown)
@@ -5015,7 +5018,8 @@ struct ShareExtensionView: View {
             coordinateSystem: place.coordinateSystem ?? chinaFallbackMatch?.coordinateSystem.rawValue,
             locationProvider: place.locationProvider ?? chinaFallbackMatch?.provider.rawValue,
             providerPlaceId: place.providerPlaceId ?? (chinaFallbackMatch?.id.isEmpty == false ? chinaFallbackMatch?.id : nil),
-            providerMapUrl: place.providerMapUrl ?? (chinaFallbackMatch != nil && !sharedURL.isEmpty ? sharedURL : nil)
+            providerMapUrl: place.providerMapUrl ?? (chinaFallbackMatch != nil && !sharedURL.isEmpty ? sharedURL : nil),
+            visitStatus: planVisitIntent.rawValue
         )
 
         guard let fileURL = appGroupFileURL(named: SAVEProductionConfig.pendingPlacesFileName) else {

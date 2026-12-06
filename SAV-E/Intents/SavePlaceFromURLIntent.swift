@@ -116,7 +116,6 @@ nonisolated enum ScreenshotPromptCaptureClient {
     static let maxPixelDimension: CGFloat = 1_200
     static let maxJPEGBytes: Int = 2_500_000
     static let maxResponseBytes: Int = 1_000_000
-    static let pendingScreenshotsDirectoryName = "pending-screenshots"
 
     static func compressedJPEGData(
         from imageData: Data,
@@ -286,23 +285,6 @@ nonisolated enum ScreenshotPromptCaptureClient {
             } catch {
                 continuation.resume(returning: [])
             }
-        }
-    }
-
-    static func persistScreenshotToAppGroup(jpegData: Data) -> URL? {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SAVEProductionConfig.appGroupSuiteName
-        ) else {
-            return nil
-        }
-        let folder = containerURL.appendingPathComponent(pendingScreenshotsDirectoryName, isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let fileURL = folder.appendingPathComponent("shortcut-\(UUID().uuidString).jpg")
-            try jpegData.write(to: fileURL, options: [.atomic])
-            return fileURL
-        } catch {
-            return nil
         }
     }
 
@@ -487,7 +469,6 @@ struct SaveScreenshotIntent: AppIntent {
         try SavePlaceFromURLIntent.ensureInitiatingSession(snapshot)
 
         if candidates.isEmpty {
-            let queuedURL = ScreenshotPromptCaptureClient.persistScreenshotToAppGroup(jpegData: jpegData)
             let clue = PendingReviewCandidate(
                 ownerSubject: startedBy,
                 candidateName: isChinese ? "截圖靈感線索" : "Screenshot clue",
@@ -497,7 +478,7 @@ struct SaveScreenshotIntent: AppIntent {
                 sourceText: trimmedNote.isEmpty ? nil : trimmedNote,
                 evidence: [
                     "Input: screenshot shortcut",
-                    queuedURL.map { "App Group screenshot queued: \($0.lastPathComponent)" } ?? "Screenshot saved as clue"
+                    "No venue name detected automatically; add the venue name or retry with a clearer screenshot in Savvy"
                 ],
                 confidence: 0.25,
                 missingInfo: ["Verified place name", "Verified address", "User confirmation"],
@@ -508,10 +489,10 @@ struct SaveScreenshotIntent: AppIntent {
             _ = try? SaveLocalVaultService.shared.saveReviewCandidate(clue)
             let fallbackPlan = ScreenshotPromptPlan(
                 intent: "trip_inspiration",
-                headline: isChinese ? "已先保留截圖線索" : "Screenshot clue saved",
+                headline: isChinese ? "未自動辨識到店名" : "No venue name detected",
                 suggestedSteps: [
-                    isChinese ? "截圖已排入 Savvy 待確認清單" : "Queued your screenshot in Savvy Review",
-                    isChinese ? "開啟 Savvy 補上店名或地址" : "Open Savvy to add the place name or address"
+                    isChinese ? "已先記下一筆待補線索到 Savvy 待確認清單" : "Saved a placeholder clue in Savvy Review",
+                    isChinese ? "建議用更清晰的截圖重試，或在 Savvy 補上店名" : "Retry with a clearer screenshot or add the venue name in Savvy"
                 ],
                 places: [],
                 mode: "fallback",
@@ -519,8 +500,8 @@ struct SaveScreenshotIntent: AppIntent {
             )
             return .result(
                 dialog: IntentDialog(stringLiteral: isChinese
-                    ? "已先保留這張截圖到 Savvy 待確認清單。"
-                    : "Saved this screenshot clue to Savvy Review."),
+                    ? "Savvy 尚未從這張截圖辨識到店名，已先記下一筆待補線索，可改用更清晰的截圖重試或在 Savvy 補上店名。"
+                    : "Savvy couldn't detect a venue name from this screenshot. Retry with a clearer screenshot or add the venue name in Savvy."),
                 view: SavvyPlanToReviewCard(plan: fallbackPlan, sourceLabel: isChinese ? "截圖" : "Screenshot", showActionBar: false)
             )
         }

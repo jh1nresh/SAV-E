@@ -5109,6 +5109,7 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertTrue(shareSource.contains("Nothing becomes a Map Stamp until you confirm it in Savvy."))
         XCTAssertTrue(shareSource.contains("selectedCandidateIndices: Set<Int>? = nil"))
         XCTAssertTrue(shareSource.contains("(selectedCandidateIndices ?? validIndices).intersection(validIndices)"))
+        XCTAssertTrue(shareSource.contains("visitStatus: planVisitIntent.rawValue"))
         XCTAssertTrue(shareSource.contains("FF4D6D"))
         let pillRange = try XCTUnwrap(shareSource.range(of: "private struct ShareBrandWordmarkPill: View"))
         let nextStructRange = try XCTUnwrap(shareSource.range(of: "private struct ShareHostBadge: View", range: pillRange.upperBound..<shareSource.endIndex))
@@ -5121,6 +5122,33 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertFalse(shareSource.contains("FDF8F3"))
         XCTAssertFalse(shareSource.contains("Savvy ✨"))
 
+        // 7. PendingSharedPlace preserves visitStatus ("visited" -> .visited, nil/"want_to_go" -> .wantToGo)
+        let visitedPending = PendingSharedPlace(
+            ownerSubject: "did:privy:build237-user",
+            name: "詹記麻辣火鍋 敦南店",
+            address: "台北市大安區和平東路三段60號",
+            category: "food",
+            latitude: 25.0241,
+            longitude: 121.5535,
+            dishes: ["招牌鴨血"],
+            priceRange: "$$",
+            sourceURL: "https://maps.google.com/?q=25.0241,121.5535",
+            sourceText: nil,
+            savedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            visitStatus: "visited"
+        )
+        let visitedRoundTrip = try JSONDecoder().decode(PendingSharedPlace.self, from: JSONEncoder().encode(visitedPending))
+        XCTAssertEqual(visitedRoundTrip.visitStatus, "visited")
+        XCTAssertEqual(Place.from(visitedRoundTrip).status, .visited)
+
+        var wantToGoPending = visitedPending
+        wantToGoPending.visitStatus = "want_to_go"
+        XCTAssertEqual(Place.from(wantToGoPending).status, .wantToGo)
+
+        var legacyPending = visitedPending
+        legacyPending.visitStatus = nil
+        XCTAssertEqual(Place.from(legacyPending).status, .wantToGo)
+
         let intentSource = try String(
             contentsOf: rootDir.appendingPathComponent("SAV-E/Intents/SavePlaceFromURLIntent.swift"),
             encoding: .utf8
@@ -5128,6 +5156,8 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertTrue(intentSource.contains("struct SaveScreenshotIntent: AppIntent"))
         XCTAssertTrue(intentSource.contains("var screenshot: IntentFile"))
         XCTAssertTrue(intentSource.contains("try SavePlaceFromURLIntent.ensureInitiatingSession(snapshot)"))
+        XCTAssertFalse(intentSource.contains("persistScreenshotToAppGroup"))
+        XCTAssertFalse(intentSource.contains("pending-screenshots"))
 
         let shortcutsSource = try String(
             contentsOf: rootDir.appendingPathComponent("SAV-E/Intents/SAVEAppShortcuts.swift"),
