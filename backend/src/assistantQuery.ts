@@ -865,11 +865,16 @@ export function buildGeminiAssistantPayload(
     ? "Respond concisely in English (<= 1150 characters)."
     : "Respond concisely in Traditional Chinese (繁體中文, <= 1150 characters).";
 
+  const antiAllEatingRule = grounding.enableGoogleMaps
+    ? "- Anti-all-eating human-paced rhythm: NEVER plan an all-eating marathon! Cap main meals at a maximum of 2 per day (Lunch + Dinner, plus at most 1 cafe/dessert/bar stop) and NEVER schedule consecutive heavy meals back-to-back. Always interleave non-food saved places (`spot`, `shop`, `culture`, `view`, `bar`, `cafe`) between meals. When the user's saved places in that city are food-heavy, weave in real Google Maps-grounded walkable neighborhood strolls, streets, parks, independent shops, or galleries along the exact same route — clearly distinguishing saved places from nearby walk/activity suggestions — instead of stuffing 5 restaurants into one day."
+    : "- Anti-all-eating human-paced rhythm: NEVER plan an all-eating marathon! Cap main meals at a maximum of 2 per day (Lunch + Dinner, plus at most 1 cafe/dessert/bar stop) and NEVER schedule consecutive heavy meals back-to-back. Always interleave non-food saved places (`spot`, `shop`, `culture`, `view`, `bar`, `cafe`) between meals. When the user's saved places in that city are food-heavy, suggest a generic walkable neighborhood stroll or unhurried break between meals (or note that the saved list is food-heavy) without inventing ungrounded venue names outside saved_places — instead of stuffing 5 restaurants into one day.";
+
   const itineraryAndChatRules = [
     "ITINERARY & MULTI-TURN PLANNING RULES:",
     "- Geographic clustering: Group each day tightly within ONE walkable neighborhood or 1–2 adjacent MRT/metro stops using each venue's latitude, longitude, and address. NEVER zig-zag across distant districts in the same day.",
     "- Strict meal-time & opening-hours realism: Respect every venue's `openingHours` and `category`. NEVER schedule heavy main-meal venues (fried rice, ramen, hotpot, steak, izakaya, dinner restaurants) for morning breakfast, and NEVER schedule daytime coffee shops/bakeries for late-night snacks (宵夜).",
-    "- Natural daily pacing: NEVER force 5 slots when saved_places lacks true breakfast or late-night venues. Default to a realistic 3–4 stop flow per day (e.g., Lunch -> Afternoon Cafe/Dessert -> Dinner) matching actual venue types and opening hours, and briefly explain the geographic flow.",
+    antiAllEatingRule,
+    "- Natural daily pacing: NEVER force 5 slots when saved_places lacks true breakfast or late-night venues. Default to a realistic 3–4 stop flow per day (e.g., Lunch -> Walk/Shop/Culture -> Afternoon Cafe -> Dinner) matching actual venue types and opening hours, and briefly explain the geographic flow.",
     "- Multi-turn refinement: When prior conversation turns are provided, treat them as the active trip plan discussion and directly apply the user's latest feedback (swapping stops, slowing pace, switching neighborhoods, dropping late-night slots, or answering follow-up questions).",
   ];
 
@@ -944,7 +949,7 @@ export function buildGeminiAssistantPayload(
     contents,
     generationConfig: {
       temperature: 0.2,
-      maxOutputTokens: 1536,
+      maxOutputTokens: 2048,
       candidateCount: 1,
       ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
       // Gemini v1beta rejects responseMimeType: "application/json" combined with googleMaps tools on some model revisions.
