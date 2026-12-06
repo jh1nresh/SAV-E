@@ -1676,6 +1676,283 @@ final class LivePlanningSurfaceTests: XCTestCase {
 #endif
     }
 
+    // MARK: - Build 247: Unified Non-Split Search+AI Sheet + Direct 2-Turn History + Zero Raw `**` Markdown
+
+    func testBuild247UnifiedSheetRouterMarkdownRendererAndPlaceholderContract() throws {
+        // 1. Markdown renderer converts CJK-adjacent **bold**, ### headings, and * bullets cleanly with ZERO raw `**`/`###`
+        let cjkSample = """
+        ### 台北晚餐推薦
+        * **讚鐵板燒**：士林人氣鐵板燒，**地址**：台北市士林區承德路四段 192-1 號 B1
+        - 推薦點**菲力牛排**（五分熟）
+        """
+        let renderedCJK = LiveAssistantMarkdownRenderer.attributedText(from: cjkSample)
+        let renderedString = String(renderedCJK.characters)
+        XCTAssertFalse(renderedString.contains("**"), "Rendered assistant reply must contain ZERO raw ** asterisks")
+        XCTAssertFalse(renderedString.contains("###"), "Rendered assistant reply must contain ZERO raw ### heading tokens")
+        XCTAssertTrue(renderedString.contains("台北晚餐推薦"))
+        XCTAssertTrue(renderedString.contains("• 讚鐵板燒：士林人氣鐵板燒，地址：台北市士林區承德路四段 192-1 號 B1"))
+        XCTAssertTrue(renderedString.contains("• 推薦點菲力牛排（五分熟）"))
+
+        // Verify bold runs genuinely carry .stronglyEmphasized presentation intent
+        let boldRunTexts: [String] = renderedCJK.runs.compactMap { run in
+            guard run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true else { return nil }
+            return String(renderedCJK[run.range].characters)
+        }
+        XCTAssertTrue(boldRunTexts.contains("台北晚餐推薦"), "Heading text should render bold")
+        XCTAssertTrue(boldRunTexts.contains("讚鐵板燒"), "CJK bold span adjacent to full-width colon must render bold")
+        XCTAssertTrue(boldRunTexts.contains("地址"), "Second CJK bold span must render bold")
+        XCTAssertTrue(boldRunTexts.contains("菲力牛排"), "Mid-sentence CJK bold span must render bold")
+
+        // Defensive fallback strips unbalanced stray `**`
+        let unbalanced = LiveAssistantMarkdownRenderer.attributedText(from: "**未閉合的推薦文字")
+        XCTAssertEqual(String(unbalanced.characters), "未閉合的推薦文字")
+        XCTAssertFalse(String(unbalanced.characters).contains("*"))
+
+        // 2. Unified sheet router opens directly into active conversation whenever turns exist or AI is thinking
+        XCTAssertFalse(LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat(existingTurnCount: 0, isThinking: false))
+        XCTAssertTrue(LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat(existingTurnCount: 2, isThinking: false))
+        XCTAssertTrue(LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat(existingTurnCount: 0, isThinking: true))
+
+        // 3. Source contracts: single-layer unified sheet (no split detached dock), readable prompt, markdown rendering
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(mapRootSource.contains("if destination != .passport && bottomDockMode != .primary"), "Detached bottom dock must hide while unified Search+AI sheet is open")
+        XCTAssertTrue(mapRootSource.contains("LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat"))
+        XCTAssertTrue(mapRootSource.contains("composerQuery: $unifiedSearchQuery"))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.switchToSearch"))
+        XCTAssertTrue(mapRootSource.contains("LiveAssistantMarkdownRenderer.attributedText(from: turn.text)"))
+
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(librarySource.contains("Color(hex: \"6E6D6A\")"), "Composer placeholder must use explicit high-contrast #6E6D6A prompt")
+        XCTAssertTrue(librarySource.contains(".tint(EditsPalette.ink)"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"E6E5E2\")"), "Unified sheet must separate content and embedded composer with crisp 1px #E6E5E2 hairline")
+        XCTAssertTrue(librarySource.contains("live.searchAI.close"))
+        XCTAssertTrue(librarySource.contains("LiveAssistantMarkdownRenderer.attributedText(from: answer)"))
+
+        // Verify LiveUnifiedSearchAIUpwardSheet has zero competing simultaneousGesture on body so resumeChat never drops taps
+        let upwardStart = try XCTUnwrap(librarySource.range(of: "struct LiveUnifiedSearchAIUpwardSheet: View"))
+        let upwardEnd = librarySource.range(of: "private var emptyPromptsContent: some View")?.lowerBound ?? librarySource.endIndex
+        let upwardSlice = String(librarySource[upwardStart.lowerBound..<upwardEnd])
+        XCTAssertFalse(upwardSlice.contains(".simultaneousGesture("), "Upward sheet body must not attach competing simultaneousGesture over buttons")
+        XCTAssertTrue(upwardSlice.contains(".contentShape(Capsule())"))
+    }
+
+    @MainActor
+    func testCaptureBuild247UnifiedSheetAndMarkdownVisualProof() async throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD247_SCREENSHOT"] == "1" else { return }
+#if targetEnvironment(simulator)
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let suiteName = "live-planning-build247.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let lang = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+
+        let samplePlaces: [Place] = [
+            Place(
+                id: UUID(uuidString: "00000000-0000-4000-8247-000000000001")!,
+                name: "讚鐵板燒",
+                address: "台北市士林區承德路四段 192-1 號 B1",
+                latitude: 25.0871,
+                longitude: 121.5229,
+                googlePlaceId: nil,
+                category: .food,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                createdAt: Date(timeIntervalSince1970: 1_765_000_000)
+            ),
+            Place(
+                id: UUID(uuidString: "00000000-0000-4000-8247-000000000002")!,
+                name: "Simple Kaffa 興波咖啡",
+                address: "台北市中正區忠孝東路二段 27 號",
+                latitude: 25.0439,
+                longitude: 121.5296,
+                googlePlaceId: nil,
+                category: .cafe,
+                status: .visited,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                createdAt: Date(timeIntervalSince1970: 1_764_900_000)
+            )
+        ]
+
+        let sampleTurns: [LiveUnifiedSearchChatTurn] = [
+            LiveUnifiedSearchChatTurn(
+                role: .user,
+                text: "幫我從收藏挑今晚士林附近吃什麼，順便安排飯後咖啡"
+            ),
+            LiveUnifiedSearchChatTurn(
+                role: .assistant,
+                text: """
+                ### 今晚台北順路推薦
+                * **讚鐵板燒**：士林人氣必吃，**地址**：台北市士林區承德路四段 192-1 號 B1，建議提前預約吧台位。
+                * **Simple Kaffa 興波咖啡**：飯後搭捷運到善導寺站步行 3 分鐘，適合來杯**冠軍手沖**收尾。
+                """,
+                matchedPlaceIDs: [samplePlaces[0].id, samplePlaces[1].id]
+            )
+        ]
+
+        let proofView = VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Build 247 · Unified Sheet, Direct 2-Turn Chat & Clean Markdown")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(Color(hex: "111111"))
+                    Text("Single Cohesive Card (Zero Split Gap) · Readable #6E6D6A Placeholder · Real Bold with Zero `**` Asterisks")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(hex: "6E6E73"))
+                }
+                Spacer()
+                Text("Unified Edits Sheet")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: "1E1D1B"), in: Capsule())
+            }
+
+            HStack(alignment: .top, spacing: 22) {
+                // LEFT: Unified single-layer Search + Embedded Composer
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("A · UNIFIED SEARCH + EMBEDDED COMPOSER (ZERO SPLIT GAP)")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(hex: "6E6E73"))
+
+                    ZStack(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(Color(hex: "E9ECE8"))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                    .stroke(Color(hex: "E5E5EA"), lineWidth: 1)
+                            )
+
+                        LiveUnifiedSearchAIUpwardSheet(
+                            query: "",
+                            places: samplePlaces,
+                            aiState: .idle,
+                            prefersTripPrompts: false,
+                            resumableChatTurnCount: 2,
+                            onResumeChat: {},
+                            onSelectPrompt: { _ in },
+                            onAskSavvy: { _ in },
+                            onStopAI: {},
+                            onResetToSearch: {},
+                            onOpenPlace: { _ in },
+                            onOpenCityPlanner: { _ in },
+                            onCaptureURL: { _ in },
+                            onDismiss: {},
+                            composerQuery: .constant(""),
+                            onComposerClear: {},
+                            onComposerAskSavvy: {}
+                        )
+                        .padding(14)
+                    }
+                    .frame(width: 416, height: 610)
+                }
+
+                // RIGHT: Direct 2-Turn AI Conversation + Styled Bold Markdown + Integrated Bottom Composer
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("B · DIRECT 2-TURN CHAT · REAL BOLD (ZERO `**`) + INTEGRATED COMPOSER")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(hex: "6E6E73"))
+
+                    ZStack(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(Color(hex: "E9ECE8"))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                    .stroke(Color(hex: "E5E5EA"), lineWidth: 1)
+                            )
+
+                        LiveUnifiedSearchAIConversationSheet(
+                            turns: sampleTurns,
+                            places: samplePlaces,
+                            aiState: .idle,
+                            activeCity: .taipei,
+                            isKeyboardFocused: false,
+                            onSendFollowUp: { _ in },
+                            onStopAI: {},
+                            onNewChat: {},
+                            onSwitchToSearch: {},
+                            onDismissKeyboard: nil,
+                            onUpgradeToPro: nil,
+                            onOpenPlace: { _ in },
+                            onCaptureURL: { _ in },
+                            onDismiss: {},
+                            composerQuery: .constant(""),
+                            onComposerClear: {},
+                            onComposerAskSavvy: {}
+                        )
+                        .padding(14)
+                    }
+                    .frame(width: 416, height: 610)
+                }
+            }
+        }
+        .padding(28)
+        .frame(width: 910, height: 740, alignment: .topLeading)
+        .background(Color(hex: "FFFFFF"))
+        .preferredColorScheme(.light)
+        .environment(\.colorScheme, .light)
+        .environment(\.appLanguageSettings, lang)
+
+        let size = CGSize(width: 910, height: 740)
+        let host = UIHostingController(rootView: proofView)
+        host.overrideUserInterfaceStyle = .light
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.overrideUserInterfaceStyle = .light
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = .white
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 350_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: size))
+            _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let png = try XCTUnwrap(image.pngData())
+        let dest = outDir.appendingPathComponent("59-build247-unified-sheet-and-markdown.png")
+        try png.write(to: dest, options: .atomic)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dest.path))
+#endif
+    }
+
     @MainActor
     private func animatedStateCard(
         title: String,

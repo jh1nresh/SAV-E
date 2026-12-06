@@ -5610,13 +5610,124 @@ enum LiveUnifiedSearchAIState: Equatable {
     }
 }
 
-/// Interactive Camille Duprat style bottom search bar embedded directly inside Segment 1 of `LiveExpandableBottomDock`:
-/// Left = Grokbot-style `SavvyMiniCompanionEyes`, Center = `TextField`, Right = `✕` clear/dismiss + `#111111` `✨ 問 Savvy` (or red-square stop).
+/// Renders Savvy AI assistant replies into crisp native styled text (`**bold**`, `*italic*`, `` `code` ``)
+/// with ZERO visible raw `**` or `###` Markdown noise, including CJK-adjacent bold spans like `**讚鐵板燒**：`.
+nonisolated enum LiveAssistantMarkdownRenderer {
+    /// Normalizes heading hashes (`### Title` -> `**Title**`) and bullet asterisks (`* Item` -> `• Item`)
+    /// per line before inline emphasis parsing.
+    static func preprocessMarkdownLines(_ raw: String) -> String {
+        let lines = raw.components(separatedBy: .newlines)
+        let processed: [String] = lines.map { line in
+            let trimmedLeading = line.drop(while: { $0 == " " || $0 == "\t" })
+            // Convert ATX headings (`# ...` .. `###### ...`) into clean bold lines without `###`
+            if trimmedLeading.hasPrefix("#") {
+                let hashPrefix = trimmedLeading.prefix(while: { $0 == "#" })
+                if hashPrefix.count <= 6 {
+                    let afterHashes = trimmedLeading.dropFirst(hashPrefix.count)
+                    if afterHashes.first == " " || afterHashes.first == "\t" {
+                        let headingBody = afterHashes
+                            .trimmingCharacters(in: .whitespaces)
+                            .replacingOccurrences(of: "**", with: "")
+                        return headingBody.isEmpty ? "" : "**\(headingBody)**"
+                    }
+                }
+            }
+            // Convert markdown list bullets (`* ` or `- `) to crisp typographic bullet (`• `)
+            if trimmedLeading.hasPrefix("* ") {
+                return "• " + String(trimmedLeading.dropFirst(2))
+            }
+            if trimmedLeading.hasPrefix("- ") {
+                return "• " + String(trimmedLeading.dropFirst(2))
+            }
+            return line
+        }
+        return processed.joined(separator: "\n")
+    }
+
+    /// Defensive plain-text fallback that guarantees zero stray `**` or leading `###` tokens.
+    static func stripResidualMarkdownTokens(_ text: String) -> String {
+        let lines = text.components(separatedBy: .newlines).map { line -> String in
+            var cleaned = line.replacingOccurrences(of: "**", with: "")
+            let trimmed = cleaned.drop(while: { $0 == " " || $0 == "\t" })
+            if trimmed.hasPrefix("#") {
+                let hashes = trimmed.prefix(while: { $0 == "#" })
+                if hashes.count <= 6 {
+                    let rest = trimmed.dropFirst(hashes.count)
+                    if rest.first == " " || rest.first == "\t" {
+                        cleaned = rest.trimmingCharacters(in: .whitespaces)
+                    }
+                }
+            }
+            return cleaned
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func parseInlineSegment(_ segment: String) -> AttributedString {
+        guard !segment.isEmpty else { return AttributedString() }
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+        if let parsed = try? AttributedString(markdown: segment, options: options) {
+            let rendered = String(parsed.characters)
+            if !rendered.contains("**") {
+                return parsed
+            }
+        }
+        return AttributedString(stripResidualMarkdownTokens(segment))
+    }
+
+    /// Parses Markdown into a clean `AttributedString` with native `.stronglyEmphasized` bold spans
+    /// (working reliably even adjacent to full-width CJK punctuation like `**讚鐵板燒**：`) and zero `**`/`###`.
+    static func attributedText(from raw: String) -> AttributedString {
+        let preprocessed = preprocessMarkdownLines(raw)
+        guard preprocessed.contains("**") else {
+            return parseInlineSegment(preprocessed)
+        }
+
+        // Split explicitly on `**` pairs so CJK punctuation adjacency (`**讚鐵板燒**：`, `**台北（大安）**`)
+        // always renders as real bold instead of falling afoul of CommonMark flanking rules.
+        let parts = preprocessed.components(separatedBy: "**")
+        // Pair count: if parts.count is even, the final `**` was unbalanced — keep it unbolded & stripped.
+        let completeBoldPairCount = (parts.count - 1) / 2
+        var result = AttributedString()
+        for (index, part) in parts.enumerated() {
+            guard !part.isEmpty else { continue }
+            let isBoldSpan = index.isMultiple(of: 2) == false && (index / 2) < completeBoldPairCount
+            if isBoldSpan {
+                var boldPart = parseInlineSegment(part)
+                boldPart.inlinePresentationIntent = .stronglyEmphasized
+                result.append(boldPart)
+            } else {
+                result.append(parseInlineSegment(part))
+            }
+        }
+        // Final guarantee: zero literal `**` or `###` survives
+        if String(result.characters).contains("**") || String(result.characters).contains("###") {
+            return AttributedString(stripResidualMarkdownTokens(preprocessed))
+        }
+        return result
+    }
+}
+
+/// Pure routing helper for unified Search + Savvy AI sheet opening behavior.
+nonisolated enum LiveUnifiedSearchSheetRouter {
+    /// When the user already has an active multi-turn conversation (or Savvy AI is thinking),
+    /// opening the unified sheet jumps directly into the conversation so turns are immediately readable.
+    static func shouldOpenDirectlyIntoChat(existingTurnCount: Int, isThinking: Bool) -> Bool {
+        existingTurnCount > 0 || isThinking
+    }
+}
+
+/// Interactive bottom composer bar embedded directly inside the unified Search / Savvy AI sheet
+/// (also compatible with legacy standalone dock usage):
+/// Left = `SavvyMiniCompanionEyes`, Center = readable `TextField` (`#6E6D6A` prompt), Right = Clear + `#111111` `✨ 問 Savvy` (or red stop).
 @MainActor
 struct LiveUnifiedBottomSearchBar: View {
     @Binding var query: String
     let aiState: LiveUnifiedSearchAIState
     var focusBinding: FocusState<Bool>.Binding? = nil
+    var isEmbeddedInUnifiedSheet: Bool = false
     let onClear: () -> Void
     let onAskSavvy: () -> Void
     let onStopAI: () -> Void
@@ -5636,9 +5747,16 @@ struct LiveUnifiedBottomSearchBar: View {
         return .listening
     }
 
+    private var placeholderText: String {
+        copy("Search places, notes, or ask Savvy…", "搜尋地點、筆記，或問 Savvy…")
+    }
+
     var body: some View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        HStack(spacing: 8) {
+        let promptView = Text(placeholderText)
+            .foregroundStyle(Color(hex: "6E6D6A"))
+
+        HStack(spacing: 10) {
             SavvyMiniCompanionEyes(
                 size: 26,
                 mood: companionMood,
@@ -5647,14 +5765,15 @@ struct LiveUnifiedBottomSearchBar: View {
 
             Group {
                 if let focusBinding {
-                    TextField(copy("Search places, notes, or ask Savvy…", "搜尋地點、筆記，或問 Savvy…"), text: $query)
+                    TextField("", text: $query, prompt: promptView)
                         .focused(focusBinding)
                 } else {
-                    TextField(copy("Search places, notes, or ask Savvy…", "搜尋地點、筆記，或問 Savvy…"), text: $query)
+                    TextField("", text: $query, prompt: promptView)
                 }
             }
             .font(.subheadline)
             .foregroundStyle(EditsPalette.ink)
+            .tint(EditsPalette.ink)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .submitLabel(.search)
@@ -5712,7 +5831,7 @@ struct LiveUnifiedBottomSearchBar: View {
                 .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.searchAI.ask")
-            } else if let onDismiss {
+            } else if !isEmbeddedInUnifiedSheet, let onDismiss {
                 Button {
                     SaveHaptics.tap()
                     onDismiss()
@@ -5730,15 +5849,16 @@ struct LiveUnifiedBottomSearchBar: View {
                 .accessibilityIdentifier("live.searchAI.dismiss")
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 9)
-        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .frame(maxWidth: .infinity, minHeight: isEmbeddedInUnifiedSheet ? 54 : 52, maxHeight: isEmbeddedInUnifiedSheet ? 56 : 52)
+        .background(isEmbeddedInUnifiedSheet ? EditsPalette.canvas : Color.clear)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.searchAI.bar")
     }
 }
 
-/// Camille Duprat style upward Liquid Glass Search + Savvy AI floating card anchored directly above the bottom navbar.
+/// Unified single-layer Search + Savvy AI card with integrated bottom composer (zero detached floating input pill).
 @MainActor
 struct LiveUnifiedSearchAIUpwardSheet: View {
     let query: String
@@ -5755,6 +5875,10 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
     let onOpenCityPlanner: (LiveCityFilter) -> Void
     let onCaptureURL: (String) -> Void
     var onDismiss: (() -> Void)? = nil
+    var composerQuery: Binding<String>? = nil
+    var composerFocusBinding: FocusState<Bool>.Binding? = nil
+    var onComposerClear: (() -> Void)? = nil
+    var onComposerAskSavvy: (() -> Void)? = nil
 
     @Environment(\.appLanguageSettings) private var language
 
@@ -5763,14 +5887,59 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
     }
 
     var body: some View {
-        LiveUpwardGlassSheet(identifier: "live.searchAI.sheet") {
+        VStack(spacing: 0) {
+            // Top grabber + header (drag-to-dismiss lives ONLY here — never competes with buttons or ScrollView!)
             VStack(spacing: 8) {
                 Capsule()
                     .fill(EditsPalette.hairline)
                     .frame(width: 36, height: 4)
-                    .padding(.top, -2)
+                    .padding(.top, 8)
                     .accessibilityHidden(true)
 
+                HStack(spacing: 9) {
+                    SavvyMiniCompanionEyes(size: 28, mood: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .listening : .searching)
+                    Text(copy("Search your map or ask Savvy", "搜尋你的收藏，或直接問 Savvy"))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+
+                    if let onDismiss {
+                        Button {
+                            SaveHaptics.tap()
+                            onDismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 30, height: 30)
+                                .background(EditsPalette.card, in: Circle())
+                                .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(copy("Close search", "關閉搜尋"))
+                        .accessibilityIdentifier("live.searchAI.close")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        if value.translation.height > 44, abs(value.translation.height) > abs(value.translation.width) * 1.3 {
+                            onDismiss?()
+                        }
+                    }
+            )
+
+            Rectangle()
+                .fill(Color(hex: "E6E5E2"))
+                .frame(height: 1)
+
+            VStack(spacing: 10) {
                 if aiState == .idle, resumableChatTurnCount > 0, let onResumeChat {
                     Button {
                         SaveHaptics.tap()
@@ -5793,10 +5962,10 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                         }
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .frame(maxWidth: .infinity, minHeight: 42)
                         .background(EditsPalette.ink, in: Capsule())
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier("live.searchAI.resumeChat")
                 }
@@ -5826,17 +5995,41 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                         }
                     }
                 }
-                .frame(maxHeight: 400)
+                .scrollDismissesKeyboard(.interactively)
+                .frame(maxHeight: 360)
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 28)
-                    .onEnded { value in
-                        if value.translation.height > 48, abs(value.translation.height) > abs(value.translation.width) * 1.4 {
-                            onDismiss?()
-                        }
-                    }
-            )
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+
+            if let composerQuery {
+                Rectangle()
+                    .fill(Color(hex: "E6E5E2"))
+                    .frame(height: 1)
+
+                LiveUnifiedBottomSearchBar(
+                    query: composerQuery,
+                    aiState: aiState,
+                    focusBinding: composerFocusBinding,
+                    isEmbeddedInUnifiedSheet: true,
+                    onClear: onComposerClear ?? {},
+                    onAskSavvy: onComposerAskSavvy ?? { onAskSavvy(composerQuery.wrappedValue) },
+                    onStopAI: onStopAI,
+                    onDismiss: onDismiss
+                )
+            }
         }
+        .background(
+            EditsPalette.canvas.opacity(0.98),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+        )
+        .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.sheet")
     }
 
     private var emptyPromptsContent: some View {
@@ -5861,14 +6054,6 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
         }()
         let recent = Array(places.sorted { $0.createdAt > $1.createdAt }.prefix(3))
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                SavvyMiniCompanionEyes(size: 28, mood: .listening)
-                Text(copy("Search your map or ask Savvy", "搜尋你的收藏，或直接問 Savvy"))
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(EditsPalette.ink)
-                Spacer(minLength: 4)
-            }
-
             // City-aware quick prompt chips
             VStack(alignment: .leading, spacing: 6) {
                 Text(copy("Try asking", "試試這樣問"))
@@ -6121,8 +6306,8 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                 .accessibilityIdentifier("live.searchAI.askMore")
             }
 
-            // Mosey-matched monochrome recommendation card
-            Text(answer)
+            // Mosey-matched monochrome recommendation card (styled Markdown, zero raw `**` asterisks)
+            Text(LiveAssistantMarkdownRenderer.attributedText(from: answer))
                 .font(.subheadline)
                 .foregroundStyle(EditsPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
