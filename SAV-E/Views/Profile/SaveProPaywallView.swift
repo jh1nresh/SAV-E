@@ -1,3 +1,4 @@
+#if DEBUG
 import StoreKit
 import SwiftUI
 
@@ -684,16 +685,6 @@ nonisolated struct SaveDoodlePaywallPaths: Shape {
     }
 }
 
-#Preview("Paywall light") {
-    SaveProPaywallView(trigger: .settings)
-        .preferredColorScheme(.light)
-}
-
-#Preview("Paywall dark") {
-    SaveProPaywallView(trigger: .settings)
-        .preferredColorScheme(.dark)
-}
-
 /// Supporting note only. Headline and benefit stay the same on both entries.
 nonisolated enum SaveProPaywallCopy {
     static func savedNote(for trigger: SaveProPaywallView.Trigger, english: Bool) -> String {
@@ -707,3 +698,4 @@ nonisolated enum SaveProPaywallCopy {
         }
     }
 }
+#endif

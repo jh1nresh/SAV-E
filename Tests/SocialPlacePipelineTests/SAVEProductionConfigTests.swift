@@ -104,11 +104,13 @@ final class SAVEProductionConfigTests: XCTestCase {
         let profile = try source(at: "SAV-E/Views/Profile/ProfileView.swift")
         XCTAssertTrue(profile.contains("english: \"Savvy Pro\""))
         XCTAssertTrue(
-            profile.contains("english: \"Free: \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places\"")
+            profile.contains("english: \"Free \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places · Upgrade for unlimited\"")
+                || profile.contains("english: \"Free: \\(SAVEProAccessPolicy.freeSavedPlaceLimit) places\"")
                 || profile.contains("english: \"Free: 500 places\"")
         )
         XCTAssertTrue(
-            profile.contains("traditionalChinese: \"免費：\\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點\"")
+            profile.contains("traditionalChinese: \"免費 \\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點・升級無限收藏\"")
+                || profile.contains("traditionalChinese: \"免費：\\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點\"")
                 || profile.contains("traditionalChinese: \"免費：500 個地點\"")
         )
         XCTAssertTrue(profile.contains("SavvyPaywallView(trigger: .passport)"))
