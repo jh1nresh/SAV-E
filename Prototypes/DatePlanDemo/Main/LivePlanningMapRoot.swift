@@ -703,7 +703,7 @@ struct LivePlanningMapRoot: View {
         guard let pin = pendingSearchSelection else { return }
         pendingSearchSelection = nil
         guard sessionIsCurrent else { return }
-        selectMapPin(pin)
+        selectMapPin(pin, fromMapFeature: false)
     }
 
     private func mapPage(height: CGFloat) -> some View {
@@ -846,12 +846,31 @@ struct LivePlanningMapRoot: View {
         guideAccess.reconcile(plan: plan, outing: outing, places: groupPlaces)
     }
 
-    private func selectMapPin(_ pin: LiveMapPlace) {
+    static func resolvedSearchPinAfterSelection(
+        currentSearchPin: LiveMapPlace?,
+        resolvedPin: LiveMapPlace,
+        fromMapFeature: Bool
+    ) -> LiveMapPlace? {
+        if fromMapFeature {
+            // Native Apple Maps POI tap must NEVER drop a black Savvy searchPin over Apple's native POI.
+            return nil
+        }
+        if resolvedPin.origin == .search {
+            return resolvedPin
+        }
+        return currentSearchPin
+    }
+
+    private func selectMapPin(_ pin: LiveMapPlace, fromMapFeature: Bool = false) {
         guard sessionIsCurrent, mapCanSelect else { return }
         // Preserve the public post or the friend's sharing context when its
         // branch is also in the owner's collection.
         let resolved = pin.origin == .search ? (pin.existingSavedProjection(in: mapVM.places) ?? pin) : pin
-        if resolved.origin == .search { searchPin = resolved }
+        searchPin = Self.resolvedSearchPinAfterSelection(
+            currentSearchPin: searchPin,
+            resolvedPin: resolved,
+            fromMapFeature: fromMapFeature
+        )
         selected = resolved
     }
 
@@ -875,7 +894,8 @@ struct LivePlanningMapRoot: View {
             heatZones: heatZones,
             savedVenueKeys: savedVenueKeys,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
-            onSelect: selectMapPin,
+            onSelect: { selectMapPin($0, fromMapFeature: false) },
+            onSelectMapFeature: { selectMapPin($0, fromMapFeature: true) },
             onCameraSettled: { _, region in
                 if sessionIsCurrent && destination == .map { searchRegion = region }
             }
