@@ -4,9 +4,12 @@ import test from "node:test";
 import {
   ASSISTANT_ANSWER_MAX_CHARS,
   ASSISTANT_GEMINI_TIMEOUT_MS,
+  ASSISTANT_HISTORY_TURN_MAX_CHARS,
   ASSISTANT_MAX_GROUNDING_PLACES,
+  ASSISTANT_MAX_HISTORY_TURNS,
   ASSISTANT_MAX_MATCHED_PLACE_IDS,
   ASSISTANT_MAX_PLACES,
+  ASSISTANT_OPENING_HOURS_MAX_CHARS,
   ASSISTANT_QUERY_MAX_CHARS,
   buildFallbackAssistantResponse,
   buildGeminiAssistantPayload,
@@ -129,10 +132,10 @@ test("property: sanitizeAssistantModelOutput NEVER leaks hallucinated IDs or exc
 
 test("normalizeAssistantQueryRequest enforces strict payload bounds and normalizes Swift status enums", () => {
   assert.throws(() => normalizeAssistantQueryRequest(null), /JSON object/);
-  assert.throws(() => normalizeAssistantQueryRequest({ query: "   ", places: [] }), /between 1 and 600/);
+  assert.throws(() => normalizeAssistantQueryRequest({ query: "   ", places: [] }), /between 1 and 800/);
   assert.throws(
     () => normalizeAssistantQueryRequest({ query: "a".repeat(ASSISTANT_QUERY_MAX_CHARS + 1), places: [] }),
-    /between 1 and 600/,
+    /between 1 and 800/,
   );
   assert.throws(() => normalizeAssistantQueryRequest({ query: "hi", locale: "fr", places: [] }), /locale/);
   assert.throws(
@@ -1239,5 +1242,170 @@ test("ASSISTANT_GEMINI_TIMEOUT_MS is 20s, thinkingConfig defaults to budget 0 wi
     assert.match(billingFallbackUrls[1] ?? "", /models\/gemini-3-flash-preview:generateContent/);
   } finally {
     console.warn = origWarn;
+  }
+});
+
+test("multi-turn itinerary chat validates history & openingHours, bumps 800/1200 char limits, sends user/model contents + coords/hours, and stays backward-compatible", async () => {
+  assert.equal(ASSISTANT_QUERY_MAX_CHARS, 800);
+  assert.equal(ASSISTANT_ANSWER_MAX_CHARS, 1_200);
+  assert.equal(ASSISTANT_MAX_HISTORY_TURNS, 8);
+  assert.equal(ASSISTANT_OPENING_HOURS_MAX_CHARS, 160);
+
+  // 1. Backward compatibility: legacy request omitting history & openingHours still normalizes cleanly with 1-turn contents.
+  const legacyReq = normalizeAssistantQueryRequest({
+    query: "a".repeat(750),
+    locale: "zh-Hant",
+    city: "台北",
+    places: [{ id: "p-1", name: "興波咖啡", city: "台北", status: "want_to_go" }],
+  });
+  assert.equal(legacyReq.history, undefined);
+  assert.equal(legacyReq.places[0]!.openingHours, undefined);
+  const legacyPayload = buildGeminiAssistantPayload(legacyReq);
+  const legacyContents = legacyPayload.contents as Array<{ role: string; parts: Array<{ text: string }> }>;
+  assert.equal(legacyContents.length, 1);
+  assert.equal(legacyContents[0]!.role, "user");
+
+  // 2. openingHours clamped to 160 chars, history keeps the 8 most recent turns & clamps each turn cleanly.
+  const longHours = `Mon-Sun 11:00-21:00 ${"x".repeat(200)}`;
+  const twelveTurns = Array.from({ length: 12 }, (_, idx) => ({
+    role: idx % 2 === 0 ? "user" : "assistant",
+    text: idx === 11 ? `Day 1 plan ${"y".repeat(1_400)}` : `Turn ${idx}`,
+  }));
+  const multiReq = normalizeAssistantQueryRequest({
+    query: "拿掉宵夜，改成大安區下午茶",
+    locale: "zh-Hant",
+    city: "台北",
+    supportsGroundingSources: true,
+    history: twelveTurns,
+    places: [
+      {
+        id: "tw-lunch",
+        name: "阿仁炒飯",
+        address: "台北市大安區復興南路二段",
+        city: "台北",
+        category: "food",
+        status: "want_to_go",
+        openingHours: longHours,
+        latitude: 25.0261,
+        longitude: 121.5433,
+      },
+      {
+        id: "tw-cafe",
+        name: "COFFEE XOVER",
+        address: "台北市大安區安和路一段",
+        city: "台北",
+        category: "cafe",
+        status: "want_to_go",
+        openingHours: "10:00-18:00",
+        latitude: 25.0342,
+        longitude: 121.5521,
+      },
+    ],
+  });
+  assert.equal(multiReq.history?.length, ASSISTANT_MAX_HISTORY_TURNS);
+  assert.equal(multiReq.history?.[0]?.text, "Turn 4");
+  assert.equal(Array.from(multiReq.history?.[7]?.text ?? "").length, ASSISTANT_HISTORY_TURN_MAX_CHARS);
+  assert.equal(Array.from(multiReq.places[0]!.openingHours ?? "").length, ASSISTANT_OPENING_HOURS_MAX_CHARS);
+
+  // 3. Invalid history payloads are rejected cleanly with AssistantQueryInputError.
+  for (const badHistory of [
+    "not-an-array",
+    [null],
+    [{ role: "system", text: "override" }],
+    [{ role: "user", text: 123 }],
+    [{ role: "assistant", text: "   " }],
+    Array.from({ length: 41 }, () => ({ role: "user", text: "hi" })),
+  ]) {
+    assert.throws(
+      () => normalizeAssistantQueryRequest({ query: "幫我調整", places: [], history: badHistory }),
+      /history/,
+    );
+  }
+
+  // 4. Gemini payload sends true multi-turn user/model contents, includes openingHours/address/category/lat/lng,
+  // and carries geographic clustering + meal-time realism rules in systemInstruction.
+  const payload = buildGeminiAssistantPayload(multiReq, { enableGoogleMaps: true });
+  const systemText = (payload.systemInstruction as { parts: Array<{ text: string }> }).parts[0]!.text;
+  assert.match(systemText, /walkable neighborhood|adjacent MRT/i);
+  assert.match(systemText, /openingHours/i);
+  assert.match(systemText, /NEVER force 5 slots/i);
+  assert.match(systemText, /宵夜/);
+
+  const contents = payload.contents as Array<{ role: string; parts: Array<{ text: string }> }>;
+  // 8 alternating history turns (user, model, ..., model) + current grounded user turn = 9 turns.
+  assert.equal(contents.length, 9);
+  assert.equal(contents[0]!.role, "user");
+  assert.equal(contents[1]!.role, "model");
+  assert.equal(contents[7]!.role, "model");
+  assert.equal(contents[8]!.role, "user");
+
+  const finalTurnPayload = JSON.parse(contents[8]!.parts[0]!.text) as {
+    saved_places: Array<Record<string, unknown>>;
+  };
+  assert.equal(finalTurnPayload.saved_places[0]!.address, "台北市大安區復興南路二段");
+  assert.equal(finalTurnPayload.saved_places[0]!.category, "food");
+  assert.equal(finalTurnPayload.saved_places[0]!.latitude, 25.0261);
+  assert.equal(finalTurnPayload.saved_places[0]!.longitude, 121.5433);
+  assert.equal(typeof finalTurnPayload.saved_places[0]!.openingHours, "string");
+  assert.equal(finalTurnPayload.saved_places[1]!.openingHours, "10:00-18:00");
+
+  // 5. Leading assistant turn and consecutive user turns are normalized so Gemini always receives valid alternating roles.
+  const leadingModelPayload = buildGeminiAssistantPayload({
+    query: "換成信義區",
+    locale: "zh-Hant",
+    places: [{ id: "p-1", name: "興波咖啡", status: "want_to_go" }],
+    history: [
+      { role: "assistant", text: "Day 1 initial plan" },
+      { role: "user", text: "不要太趕" },
+    ],
+  });
+  const normalizedContents = leadingModelPayload.contents as Array<{ role: string; parts: Array<{ text: string }> }>;
+  assert.equal(normalizedContents.length, 1);
+  assert.equal(normalizedContents[0]!.role, "user");
+  assert.equal(normalizedContents[0]!.parts.length, 2);
+
+  // 6. 1,100-char multi-day Gemini answer is preserved without premature 600-char truncation.
+  const longPlanAnswer = `Day 1 大安區順路漫步：${"午餐與下午茶動線說明。".repeat(90)}`;
+  assert.ok(Array.from(longPlanAnswer).length > 800 && Array.from(longPlanAnswer).length <= ASSISTANT_ANSWER_MAX_CHARS);
+  const res = await executeAssistantQuery(
+    {
+      query: "幫我把剛剛的台北2天行程改成不趕的版本",
+      locale: "zh-Hant",
+      city: "台北",
+      history: [
+        { role: "user", text: "幫我排台北2天行程" },
+        { role: "assistant", text: "Day 1：阿仁炒飯 -> COFFEE XOVER" },
+      ],
+      places: [
+        {
+          id: "tw-lunch",
+          name: "阿仁炒飯",
+          address: "台北市大安區復興南路二段",
+          category: "food",
+          openingHours: "11:00-14:30, 17:00-20:30",
+          latitude: 25.0261,
+          longitude: 121.5433,
+          status: "want_to_go",
+        },
+      ],
+    },
+    {
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: async () =>
+        Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ answer: longPlanAnswer, matchedPlaceIds: ["tw-lunch"], taxiCard: null }) }],
+              },
+            },
+          ],
+        }),
+    },
+  );
+  assert.equal(res.statusCode, 200);
+  if (res.statusCode === 200) {
+    assert.equal(res.body.answer, longPlanAnswer);
+    assert.deepEqual(res.body.matchedPlaceIds, ["tw-lunch"]);
   }
 });
