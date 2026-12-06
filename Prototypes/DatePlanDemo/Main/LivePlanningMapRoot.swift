@@ -53,6 +53,8 @@ struct LivePlanningMapRoot: View {
     @State private var settingsEarExpanded = false
     @State private var unifiedSearchQuery = ""
     @State private var unifiedAIState: LiveUnifiedSearchAIState = .idle
+    @State private var unifiedChatTurns: [LiveUnifiedSearchChatTurn] = []
+    @State private var unifiedChatCityContext: LiveCityFilter = .all
     @State private var unifiedAITask: Task<Void, Never>? = nil
     @FocusState private var unifiedSearchFocused: Bool
     @Namespace private var tabIndicatorNS
@@ -587,6 +589,8 @@ struct LivePlanningMapRoot: View {
         unifiedSearchQuery = ""
         cancelUnifiedAI()
         unifiedAIState = .idle
+        unifiedChatTurns = []
+        unifiedChatCityContext = .all
         moseySelectedBadgeID = nil
         moseySegment = .timeline
         tripsLaunchPlan = nil
@@ -1383,7 +1387,10 @@ struct LivePlanningMapRoot: View {
             onImportStarterPack: importStarterPack,
             isImportingStarterPack: isImportingStarterPack,
             isSearchVisible: $tripsSearchVisible,
-            searchQuery: $tripsQuery
+            searchQuery: $tripsQuery,
+            onDiscussWithAI: { prompt in
+                startUnifiedAIDiscussion(prompt: prompt)
+            }
         )
         .sheet(item: $tripsLaunchPlan) { launch in
             LiveCityDayPlannerSheet(
@@ -1398,7 +1405,10 @@ struct LivePlanningMapRoot: View {
                 onCaptureURL: onCaptureLink,
                 initialSelectedDays: launch.dayCount,
                 initialPacing: launch.pacing,
-                autoTriggerAI: launch.autoTriggerAI
+                autoTriggerAI: launch.autoTriggerAI,
+                onDiscussWithAI: { prompt in
+                    startUnifiedAIDiscussion(prompt: prompt, city: launch.city)
+                }
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -1441,7 +1451,10 @@ struct LivePlanningMapRoot: View {
                 onCaptureURL: onCaptureLink,
                 initialSelectedDays: launch.dayCount,
                 initialPacing: launch.pacing,
-                autoTriggerAI: launch.autoTriggerAI
+                autoTriggerAI: launch.autoTriggerAI,
+                onDiscussWithAI: { prompt in
+                    startUnifiedAIDiscussion(prompt: prompt, city: launch.city)
+                }
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -1686,19 +1699,61 @@ struct LivePlanningMapRoot: View {
         }
     }
 
-    private func triggerUnifiedSavvyAI(for rawQuery: String) {
+    private func resetUnifiedAIConversation() {
+        cancelUnifiedAI()
+        withAnimation(moseyGlassAnimation) {
+            unifiedChatTurns = []
+            unifiedChatCityContext = .all
+            unifiedAIState = .idle
+            unifiedSearchQuery = ""
+        }
+        unifiedSearchFocused = true
+    }
+
+    private func startUnifiedAIDiscussion(prompt: String, city: LiveCityFilter? = nil) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        tripsLaunchPlan = nil
+        settingsEarExpanded = false
+        unifiedSearchFocused = false
+        triggerUnifiedSavvyAI(for: trimmed, resetConversation: true, cityContext: city)
+        if bottomDockMode != .primary {
+            withAnimation(moseyGlassAnimation) {
+                bottomDockMode = .primary
+            }
+        }
+    }
+
+    private func triggerUnifiedSavvyAI(
+        for rawQuery: String,
+        resetConversation: Bool = false,
+        cityContext: LiveCityFilter? = nil
+    ) {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        unifiedSearchQuery = trimmed
         unifiedSearchFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         unifiedAITask?.cancel()
 
-        let request = LiveUnifiedSearchEngine.buildAssistantRequest(
+        let priorTurns: [LiveUnifiedSearchChatTurn] = resetConversation ? [] : unifiedChatTurns
+        let effectiveCity = LiveUnifiedSearchConversation.inferCity(
+            query: trimmed,
+            activeCity: cityContext ?? (resetConversation ? .all : unifiedChatCityContext),
+            turns: priorTurns
+        )
+        guard let request = LiveUnifiedSearchConversation.buildAssistantRequest(
             query: trimmed,
             places: mapVM.places,
-            language: language.language
-        )
+            language: language.language,
+            activeCity: effectiveCity,
+            turns: priorTurns
+        ) else { return }
+
+        let userTurn = LiveUnifiedSearchChatTurn(role: .user, text: trimmed)
         withAnimation(moseyGlassAnimation) {
+            unifiedChatCityContext = effectiveCity
+            unifiedChatTurns = priorTurns + [userTurn]
+            unifiedSearchQuery = ""
             unifiedAIState = .thinking(query: trimmed, phase: 0)
         }
 
@@ -1721,28 +1776,48 @@ struct LivePlanningMapRoot: View {
             do {
                 let response = try await SupabaseService.shared.queryAssistant(request)
                 guard !Task.isCancelled, sessionIsCurrent else { return }
-                let matchedIDs = response.matchedPlaceIds.compactMap(UUID.init(uuidString:))
+                let reply = LiveUnifiedSearchConversation.sanitizeResponse(
+                    response,
+                    query: trimmed,
+                    places: mapVM.places,
+                    language: language.language
+                )
+                let matchedIDs = reply.matches.map(\.id)
+                let assistantTurn = LiveUnifiedSearchChatTurn(
+                    role: .assistant,
+                    text: reply.answer,
+                    matchedPlaceIDs: matchedIDs,
+                    groundingPlaces: reply.groundingPlaces,
+                    taxiCard: reply.taxiCard,
+                    detectedURL: reply.detectedURL
+                )
                 withAnimation(moseyGlassAnimation) {
+                    unifiedChatTurns.append(assistantTurn)
                     unifiedAIState = .answered(
                         query: trimmed,
-                        answer: response.answer,
+                        answer: reply.answer,
                         matchedPlaceIDs: matchedIDs,
-                        groundingPlaces: response.groundingPlaces ?? [],
-                        detectedURL: response.detectedUrl
+                        groundingPlaces: reply.groundingPlaces,
+                        detectedURL: reply.detectedURL
                     )
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled, sessionIsCurrent else { return }
+                let errorMessage = copy(
+                    "Couldn't reach Savvy AI right now. Tap Retry or try another message.",
+                    "暫時無法連線至 Savvy AI，可點擊重試或換個說法再問。"
+                )
+                let errorTurn = LiveUnifiedSearchChatTurn(
+                    role: .assistant,
+                    text: errorMessage,
+                    isError: true,
+                    retryQuery: trimmed
+                )
                 withAnimation(moseyGlassAnimation) {
-                    unifiedAIState = .failed(
-                        query: trimmed,
-                        message: copy(
-                            "Couldn't reach Savvy AI right now. Your local matches are still ready.",
-                            "暫時無法連線至 Savvy AI，本機搜尋結果仍可直接使用。"
-                        )
-                    )
+                    unifiedChatTurns.append(errorTurn)
+                    unifiedAIState = .failed(query: trimmed, message: errorMessage)
                 }
             }
         }
@@ -1763,47 +1838,75 @@ struct LivePlanningMapRoot: View {
 
             Group {
                 if bottomDockMode == .primary {
-                    LiveUnifiedSearchAIUpwardSheet(
-                        query: unifiedSearchQuery,
-                        places: mapVM.places,
-                        aiState: unifiedAIState,
-                        prefersTripPrompts: destination == .trips || destination == .mosey,
-                        onSelectPrompt: { prompt in
-                            triggerUnifiedSavvyAI(for: prompt)
-                        },
-                        onAskSavvy: { prompt in
-                            triggerUnifiedSavvyAI(for: prompt)
-                        },
-                        onStopAI: {
-                            cancelUnifiedAI()
-                        },
-                        onResetToSearch: {
-                            cancelUnifiedAI()
-                            unifiedAIState = .idle
-                            unifiedSearchFocused = true
-                        },
-                        onOpenPlace: { place in
-                            dismissUnifiedSearchAndKeyboard()
-                            if let pin = LiveMapPlace.saved(place) { selected = pin }
-                            else { onOpenSaved(place) }
-                        },
-                        onOpenCityPlanner: { city in
-                            dismissUnifiedSearchAndKeyboard()
-                            tripsLaunchPlan = LiveTripDayPlanLaunch(
-                                city: city,
-                                dayCount: tripsAIDays,
-                                pacing: tripsAIPacing,
-                                autoTriggerAI: false
-                            )
-                        },
-                        onCaptureURL: { url in
-                            dismissUnifiedSearchAndKeyboard()
-                            if let onCaptureLink { onCaptureLink(url) } else { onCapture() }
-                        },
-                        onDismiss: {
-                            dismissUnifiedSearchAndKeyboard()
-                        }
-                    )
+                    if !unifiedChatTurns.isEmpty || unifiedAIState != .idle {
+                        LiveUnifiedSearchAIConversationSheet(
+                            turns: unifiedChatTurns,
+                            places: mapVM.places,
+                            aiState: unifiedAIState,
+                            activeCity: unifiedChatCityContext,
+                            onSendFollowUp: { followUp in
+                                triggerUnifiedSavvyAI(for: followUp)
+                            },
+                            onStopAI: {
+                                cancelUnifiedAI()
+                            },
+                            onNewChat: {
+                                resetUnifiedAIConversation()
+                            },
+                            onOpenPlace: { place in
+                                dismissUnifiedSearchAndKeyboard()
+                                if let pin = LiveMapPlace.saved(place) { selected = pin }
+                                else { onOpenSaved(place) }
+                            },
+                            onCaptureURL: { url in
+                                dismissUnifiedSearchAndKeyboard()
+                                if let onCaptureLink { onCaptureLink(url) } else { onCapture() }
+                            },
+                            onDismiss: {
+                                dismissUnifiedSearchAndKeyboard()
+                            }
+                        )
+                    } else {
+                        LiveUnifiedSearchAIUpwardSheet(
+                            query: unifiedSearchQuery,
+                            places: mapVM.places,
+                            aiState: unifiedAIState,
+                            prefersTripPrompts: destination == .trips || destination == .mosey,
+                            onSelectPrompt: { prompt in
+                                triggerUnifiedSavvyAI(for: prompt)
+                            },
+                            onAskSavvy: { prompt in
+                                triggerUnifiedSavvyAI(for: prompt)
+                            },
+                            onStopAI: {
+                                cancelUnifiedAI()
+                            },
+                            onResetToSearch: {
+                                resetUnifiedAIConversation()
+                            },
+                            onOpenPlace: { place in
+                                dismissUnifiedSearchAndKeyboard()
+                                if let pin = LiveMapPlace.saved(place) { selected = pin }
+                                else { onOpenSaved(place) }
+                            },
+                            onOpenCityPlanner: { city in
+                                dismissUnifiedSearchAndKeyboard()
+                                tripsLaunchPlan = LiveTripDayPlanLaunch(
+                                    city: city,
+                                    dayCount: tripsAIDays,
+                                    pacing: tripsAIPacing,
+                                    autoTriggerAI: false
+                                )
+                            },
+                            onCaptureURL: { url in
+                                dismissUnifiedSearchAndKeyboard()
+                                if let onCaptureLink { onCaptureLink(url) } else { onCapture() }
+                            },
+                            onDismiss: {
+                                dismissUnifiedSearchAndKeyboard()
+                            }
+                        )
+                    }
                 } else if destination == .saved {
                     LiveSavedV2ToolsUpwardSheet(
                         selectedCity: cityFilter,
@@ -1865,16 +1968,17 @@ struct LivePlanningMapRoot: View {
                             }
                         },
                         onLaunchAIPlan: {
-                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
                             let topCity = tripsAICity ?? LiveTripCitySummary.build(from: mapVM.places).first?.city
                             if let topCity {
-                                tripsLaunchPlan = LiveTripDayPlanLaunch(
+                                let prompt = LiveCityDayPlannerAI.buildPrompt(
                                     city: topCity,
                                     dayCount: tripsAIDays,
-                                    pacing: tripsAIPacing,
-                                    autoTriggerAI: true
+                                    language: language.language,
+                                    pacing: tripsAIPacing
                                 )
+                                startUnifiedAIDiscussion(prompt: prompt, city: topCity)
                             } else {
+                                withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
                                 onCapture()
                             }
                         },
@@ -2008,7 +2112,9 @@ struct LivePlanningMapRoot: View {
                     onClear: {
                         unifiedSearchQuery = ""
                         cancelUnifiedAI()
-                        unifiedAIState = .idle
+                        if unifiedChatTurns.isEmpty {
+                            unifiedAIState = .idle
+                        }
                     },
                     onAskSavvy: {
                         triggerUnifiedSavvyAI(for: unifiedSearchQuery)
@@ -2816,6 +2922,609 @@ struct LiveFloatingGlassGroup<Content: View>: View {
         } else {
             content
         }
+    }
+}
+
+// MARK: - Build 236 Multi-Turn Conversational Search + Savvy AI Thread
+
+/// One message turn in the unified Bottom Search + Savvy AI multi-turn conversation thread.
+struct LiveUnifiedSearchChatTurn: Identifiable, Equatable {
+    enum Role: String, Equatable, Sendable {
+        case user
+        case assistant
+    }
+
+    let id: UUID
+    let role: Role
+    let text: String
+    let matchedPlaceIDs: [UUID]
+    let groundingPlaces: [LiveAssistantGroundingPlace]
+    let taxiCard: LiveGroundedTaxiCard?
+    let detectedURL: String?
+    let isError: Bool
+    let retryQuery: String?
+
+    init(
+        id: UUID = UUID(),
+        role: Role,
+        text: String,
+        matchedPlaceIDs: [UUID] = [],
+        groundingPlaces: [LiveAssistantGroundingPlace] = [],
+        taxiCard: LiveGroundedTaxiCard? = nil,
+        detectedURL: String? = nil,
+        isError: Bool = false,
+        retryQuery: String? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.matchedPlaceIDs = matchedPlaceIDs
+        self.groundingPlaces = groundingPlaces
+        self.taxiCard = taxiCard
+        self.detectedURL = detectedURL
+        self.isError = isError
+        self.retryQuery = retryQuery
+    }
+}
+
+/// Pure, testable multi-turn request builder & response sanitizer for the unified Search + Savvy AI drawer.
+/// Sends sanitized multi-turn `history` (`LiveCityDayPlannerAI.sanitizeHistory`) plus real `latitude`, `longitude`,
+/// and `openingHours` (`LiveCityDayPlannerAI.extractOpeningHours`) on every saved place.
+enum LiveUnifiedSearchConversation {
+    static func refinementChips(language: AppLanguage) -> [String] {
+        if language == .english {
+            return ["Less rushed", "Add walking & browsing", "Swap in cafes", "Keep in one area"]
+        }
+        return ["不要太趕", "多加散步/逛街", "換成咖啡廳", "集中在同一區"]
+    }
+
+    static func historyPayload(from turns: [LiveUnifiedSearchChatTurn]) -> [SaveAssistantHistoryTurn]? {
+        let raw = turns
+            .filter { !$0.isError }
+            .map { SaveAssistantHistoryTurn(role: $0.role.rawValue, text: $0.text) }
+        return LiveCityDayPlannerAI.sanitizeHistory(raw)
+    }
+
+    static func inferCity(
+        query: String,
+        activeCity: LiveCityFilter,
+        turns: [LiveUnifiedSearchChatTurn]
+    ) -> LiveCityFilter {
+        if let mentioned = detectMentionedCity(in: query) {
+            return mentioned
+        }
+        if activeCity != .all {
+            return activeCity
+        }
+        for turn in turns.reversed() where turn.role == .user && !turn.isError {
+            if let mentioned = detectMentionedCity(in: turn.text) {
+                return mentioned
+            }
+        }
+        return .all
+    }
+
+    private static func detectMentionedCity(in text: String) -> LiveCityFilter? {
+        let normalized = text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "臺", with: "台")
+        guard !normalized.isEmpty else { return nil }
+        return LiveCityFilter.allCases.first { candidate in
+            guard candidate != .all else { return false }
+            let zh = candidate.displayName(language: .traditionalChinese).replacingOccurrences(of: "臺", with: "台")
+            let en = candidate.displayName(language: .english)
+            return normalized.localizedStandardContains(zh) || normalized.localizedStandardContains(en)
+        }
+    }
+
+    static func buildAssistantRequest(
+        query: String,
+        places: [Place],
+        language: AppLanguage,
+        activeCity: LiveCityFilter = .all,
+        turns: [LiveUnifiedSearchChatTurn]
+    ) -> SaveAssistantQueryRequest? {
+        let resolvedCity = inferCity(query: query, activeCity: activeCity, turns: turns)
+        let history = historyPayload(from: turns)
+        return LiveGroundedAssistantClient.buildRequest(
+            query: query,
+            places: places,
+            language: language,
+            activeCity: resolvedCity,
+            history: history
+        )
+    }
+
+    static func sanitizeResponse(
+        _ response: SaveAssistantQueryResponse,
+        query: String,
+        places: [Place],
+        language: AppLanguage
+    ) -> LiveGroundedAssistantReply {
+        let fallback = LiveGroundedPlaceAssistant.evaluate(query: query, in: places)
+        return LiveGroundedAssistantClient.sanitize(
+            response: response,
+            against: places,
+            language: language,
+            fallback: fallback
+        )
+    }
+}
+
+/// Pure Edits Monochrome Light scrollable multi-turn conversation sheet anchored above the bottom search+AI pill.
+@MainActor
+struct LiveUnifiedSearchAIConversationSheet: View {
+    let turns: [LiveUnifiedSearchChatTurn]
+    let places: [Place]
+    let aiState: LiveUnifiedSearchAIState
+    var activeCity: LiveCityFilter = .all
+    let onSendFollowUp: (String) -> Void
+    let onStopAI: () -> Void
+    let onNewChat: () -> Void
+    let onOpenPlace: (Place) -> Void
+    let onCaptureURL: (String) -> Void
+    var onDismiss: (() -> Void)? = nil
+
+    @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var copiedTaxiTurnID: UUID? = nil
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var headerSubtitle: String {
+        if activeCity != .all {
+            let cityName = activeCity.displayName(language: language.language)
+            return copy("Trip & place chat · \(cityName)", "多輪行程討論 · \(cityName)")
+        }
+        return copy("Multi-turn trip & place chat", "多輪行程與收藏對話")
+    }
+
+    private var showsRefinementChips: Bool {
+        guard !aiState.isThinking, let last = turns.last else { return false }
+        return last.role == .assistant && !last.isError
+    }
+
+    var body: some View {
+        let placesByID = Dictionary(uniqueKeysWithValues: places.map { ($0.id, $0) })
+
+        LiveUpwardGlassSheet(identifier: "live.searchAI.sheet") {
+            VStack(spacing: 10) {
+                Capsule()
+                    .fill(EditsPalette.hairline)
+                    .frame(width: 36, height: 4)
+                    .padding(.top, -2)
+                    .accessibilityHidden(true)
+
+                // Compact header with Grokbot avatar + "新對話" / "New chat" pill
+                HStack(spacing: 8) {
+                    SavvyMiniCompanionEyes(
+                        size: 26,
+                        mood: aiState.isThinking ? .thinking : .happy
+                    )
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Savvy AI")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        Text(headerSubtitle)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(EditsPalette.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if !turns.isEmpty {
+                        Button {
+                            SaveHaptics.tap()
+                            onNewChat()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "square.and.pencil")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text(copy("New chat", "新對話"))
+                                    .font(.caption.weight(.bold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 11)
+                            .frame(height: 30)
+                            .background(EditsPalette.card, in: Capsule())
+                            .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                        .accessibilityIdentifier("live.searchAI.newChat")
+                    }
+                }
+
+                // Scrollable multi-turn conversation thread
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(turns) { turn in
+                                if turn.role == .user {
+                                    userBubble(turn)
+                                } else {
+                                    assistantTurnView(turn, placesByID: placesByID)
+                                }
+                            }
+
+                            if case .thinking(_, let phase) = aiState {
+                                thinkingRow(phase: phase)
+                            }
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id("live.searchAI.bottomAnchor")
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .frame(maxHeight: 410)
+                    .onChange(of: turns.count) { _, _ in
+                        scrollToBottom(proxy)
+                    }
+                    .onChange(of: aiState.isThinking) { _, _ in
+                        scrollToBottom(proxy)
+                    }
+                    .onAppear {
+                        scrollToBottom(proxy)
+                    }
+                }
+
+                // Quick 1-tap follow-up refinement chips under the latest AI reply
+                if showsRefinementChips {
+                    let chips = LiveUnifiedSearchConversation.refinementChips(language: language.language)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(Array(chips.enumerated()), id: \.offset) { idx, chip in
+                                Button {
+                                    SaveHaptics.tap()
+                                    onSendFollowUp(chip)
+                                } label: {
+                                    Text(chip)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 34)
+                                        .background(EditsPalette.canvas, in: Capsule())
+                                        .overlay(
+                                            Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .savvyPressFeedback()
+                                .accessibilityIdentifier("live.searchAI.chip.\(idx)")
+                            }
+                        }
+                        .padding(.vertical, 1)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("live.searchAI.refinementChips")
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 28)
+                    .onEnded { value in
+                        if value.translation.height > 48,
+                           abs(value.translation.height) > abs(value.translation.width) * 1.4 {
+                            onDismiss?()
+                        }
+                    }
+            )
+        }
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        if reduceMotion {
+            proxy.scrollTo("live.searchAI.bottomAnchor", anchor: .bottom)
+        } else {
+            withAnimation(.easeOut(duration: 0.22)) {
+                proxy.scrollTo("live.searchAI.bottomAnchor", anchor: .bottom)
+            }
+        }
+    }
+
+    private func userBubble(_ turn: LiveUnifiedSearchChatTurn) -> some View {
+        HStack {
+            Spacer(minLength: 42)
+            Text(turn.text)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("live.searchAI.turn.user")
+    }
+
+    private func assistantTurnView(
+        _ turn: LiveUnifiedSearchChatTurn,
+        placesByID: [UUID: Place]
+    ) -> some View {
+        let matchedPlaces = turn.matchedPlaceIDs.compactMap { placesByID[$0] }
+        let validGrounding: [(place: LiveAssistantGroundingPlace, url: URL)] = turn.groundingPlaces.compactMap { item in
+            guard let url = LiveGroundedAssistantClient.validatedPublicHTTPSURL(item.uri) else { return nil }
+            return (item, url)
+        }
+
+        return VStack(alignment: .leading, spacing: 9) {
+            // Pure Edits monochrome answer card
+            VStack(alignment: .leading, spacing: 8) {
+                Text(turn.text)
+                    .font(.subheadline)
+                    .foregroundStyle(turn.isError ? EditsPalette.muted : EditsPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if turn.isError, let retryQuery = turn.retryQuery {
+                    Button {
+                        SaveHaptics.tap()
+                        onSendFollowUp(retryQuery)
+                    } label: {
+                        Text(copy("Retry", "重試"))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 14)
+                            .frame(height: 32)
+                            .background(EditsPalette.ink, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("live.searchAI.retry")
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(turn.isError ? EditsPalette.hairline : EditsPalette.ink, lineWidth: turn.isError ? 1 : 1.25)
+            )
+
+            // Tappable matched saved place pills
+            if !matchedPlaces.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(matchedPlaces) { place in
+                            Button {
+                                SaveHaptics.tap()
+                                onOpenPlace(place)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: place.category.iconName)
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(place.name)
+                                        .font(.caption.weight(.bold))
+                                        .lineLimit(1)
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .opacity(0.75)
+                                }
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 11)
+                                .frame(height: 34)
+                                .background(EditsPalette.ink, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback(prominent: true)
+                        }
+                    }
+                }
+            }
+
+            // Grounded Driver / Taxi Card when present
+            if let taxiCard = turn.taxiCard {
+                driverTaxiCard(taxiCard, turnID: turn.id)
+            }
+
+            // Verified Google Maps Grounding links
+            if !validGrounding.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(copy("Google Maps grounding", "Google Maps 參考地點"))
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(EditsPalette.muted)
+                    ForEach(validGrounding.prefix(3), id: \.place.id) { row in
+                        HStack(spacing: 8) {
+                            Link(destination: row.url) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "mappin.and.ellipse")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .frame(width: 26, height: 26)
+                                        .background(EditsPalette.card, in: Circle())
+                                    Text(verbatim: row.place.title)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(EditsPalette.muted)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                            }
+                            Button {
+                                SaveHaptics.tap()
+                                onCaptureURL(row.place.uri)
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(Color.white)
+                                    .frame(width: 28, height: 28)
+                                    .background(EditsPalette.ink, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                        )
+                    }
+                }
+            }
+
+            // Validated link handoff CTA
+            if let detectedURL = turn.detectedURL, !detectedURL.isEmpty {
+                Button {
+                    SaveHaptics.tap()
+                    onCaptureURL(detectedURL)
+                } label: {
+                    Label(copy("Extract places from link", "解析此連結中的地點線索"), systemImage: "link.badge.plus")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.turn.assistant")
+    }
+
+    private func driverTaxiCard(_ card: LiveGroundedTaxiCard, turnID: UUID) -> some View {
+        let isCopied = copiedTaxiTurnID == turnID
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "car.fill")
+                    .font(.caption2.weight(.bold))
+                Text(copy("TAXI / DRIVER CARD", "司機地址卡"))
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.5)
+                Spacer()
+            }
+            .foregroundStyle(EditsPalette.muted)
+
+            Text(card.localName)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(EditsPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(card.localAddress)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(EditsPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    SaveHaptics.tap()
+                    UIPasteboard.general.string = card.localAddress
+                    copiedTaxiTurnID = turnID
+                } label: {
+                    Label(
+                        isCopied ? copy("Copied", "已複製地址") : copy("Copy address", "複製地址"),
+                        systemImage: isCopied ? "checkmark" : "doc.on.doc"
+                    )
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .foregroundStyle(Color.white)
+                    .background(EditsPalette.ink, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
+                .accessibilityIdentifier("live.searchAI.taxiCard.copy")
+
+                Button {
+                    SaveHaptics.tap()
+                    onOpenPlace(card.place)
+                } label: {
+                    Text(copy("Open", "查看"))
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .foregroundStyle(EditsPalette.ink)
+                        .background(EditsPalette.card, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityIdentifier("live.searchAI.taxiCard.open")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(EditsPalette.ink, lineWidth: 1.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.taxiCard")
+    }
+
+    private func thinkingRow(phase: Int) -> some View {
+        let bubbleText = phase % 2 == 0
+            ? copy("Planning around your saves…", "正在整理收藏與路線…")
+            : copy("Checking neighborhoods & hours…", "比對區域動線與營業時間…")
+        return HStack(spacing: 10) {
+            SavvyMiniCompanionEyes(size: 34, mood: .thinking)
+            HStack(spacing: 7) {
+                Text(bubbleText)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .lineLimit(1)
+                UnifiedChatThinkingDots()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(EditsPalette.ink, lineWidth: 1.25)
+            )
+            Spacer(minLength: 4)
+            Button {
+                SaveHaptics.tap()
+                onStopAI()
+            } label: {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 9, height: 9)
+                    .frame(width: 30, height: 30)
+                    .background(Color(hex: "E53935"), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copy("Stop Savvy AI", "停止 Savvy AI"))
+            .accessibilityIdentifier("live.searchAI.thinkingStop")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.thinking")
+    }
+}
+
+@MainActor
+private struct UnifiedChatThinkingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var activeDot = 0
+
+    var body: some View {
+        HStack(spacing: 3.5) {
+            ForEach(0..<3, id: \.self) { index in
+                let isElevated = !reduceMotion && activeDot == index
+                Circle()
+                    .fill(EditsPalette.ink)
+                    .frame(width: 4.5, height: 4.5)
+                    .opacity(reduceMotion ? 0.65 : (isElevated ? 1.0 : 0.30))
+                    .scaleEffect(isElevated ? 1.2 : 0.92)
+                    .offset(y: isElevated ? -2.0 : 0)
+                    .animation(
+                        reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.68),
+                        value: activeDot
+                    )
+            }
+        }
+        .task(id: reduceMotion) {
+            guard !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 280_000_000)
+                guard !Task.isCancelled else { break }
+                activeDot = (activeDot + 1) % 3
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
