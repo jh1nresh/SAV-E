@@ -267,6 +267,36 @@ final class LiveMapPlaceTests: XCTestCase {
         XCTAssertNotNil(shanghaiSearch.existingSavedProjection(in: [amapSaved]))
     }
 
+    func testCleanedSearchAddressTableInvariants() {
+        let cases: [(name: String, title: String?, expected: String, label: String)] = [
+            ("鼎泰豐", "鼎泰豐, 台北市大安區信義路二段194號", "台北市大安區信義路二段194號", "CJK comma separator"),
+            ("鼎泰豐", "鼎泰豐，106台灣台北市大安區信義路二段194號", "106台灣台北市大安區信義路二段194號", "CJK fullwidth comma"),
+            ("鼎泰豐", "鼎泰豐 106台灣台北市大安區信義路二段194號", "106台灣台北市大安區信義路二段194號", "CJK space separator"),
+            ("藍瓶咖啡", "藍瓶咖啡 · 台北市信義區松智路17號", "台北市信義區松智路17號", "CJK middle dot separator"),
+            ("藍瓶咖啡", "藍瓶咖啡 - 台北市信義區松智路17號", "台北市信義區松智路17號", "CJK dash separator"),
+            ("Café Luna", "Cafe Luna, 123 Oak St, Taipei", "123 Oak St, Taipei", "Latin diacritic/case-insensitive comma"),
+            ("Blue Bottle", "Blue Bottle 66 Mint St, San Francisco", "66 Mint St, San Francisco", "Latin space separator"),
+            ("中山", "中山北路一段10號", "中山北路一段10號", "CJK street sharing leading characters"),
+            ("Park", "Park Avenue 100, New York", "Park Avenue 100, New York", "Latin street name sharing leading word"),
+            ("Fixture", "Fixture Street 1", "Fixture Street 1", "Latin Street suffix preserved"),
+            ("Fika", "FikaFika Street 33", "FikaFika Street 33", "Non-boundary prefix preserved"),
+            ("Fixture Cafe", "Fixture Cafe", "", "Exact duplicate becomes empty"),
+            ("Fixture Cafe", "Fixture Cafe, ", "", "Duplicate with trailing separator becomes empty"),
+            ("Fixture Cafe", nil, "", "Nil title stays empty"),
+            ("Fixture Cafe", "", "", "Empty title stays empty"),
+            ("Fixture Cafe", "   \n ", "", "Whitespace-only title stays empty"),
+            ("Fixture Cafe", "106台北市大安區永康街15號", "106台北市大安區永康街15號", "Clean address untouched")
+        ]
+
+        for entry in cases {
+            XCTAssertEqual(
+                LiveMapPlace.cleanedSearchAddress(title: entry.title, name: entry.name),
+                entry.expected,
+                entry.label
+            )
+        }
+    }
+
     private var invalidCoordinates: [(Double, Double)] {
         [(.nan, 121.54), (25.03, .nan), (.infinity, 121.54),
          (0, 0), (90.01, 121.54), (25.03, 180.01)]

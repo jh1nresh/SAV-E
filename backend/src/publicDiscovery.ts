@@ -378,21 +378,42 @@ function gcj02Delta(latitude: number, longitude: number): { latitude: number; lo
   };
 }
 
-/** Inverse GCJ-02 -> WGS-84 transform matching iOS ChinaCoordinateTransform.gcj02ToWGS84. */
-export function gcj02ToWgs84(latitude: number, longitude: number): { latitude: number; longitude: number } {
+/** Mainland China boundary matching iOS ChinaCoordinateTransform (excludes TW, HK/Macau, KR, Western JP/Okinawa, while keeping Shenzhen). */
+export function isInsideMainlandChinaBoundary(latitude: number, longitude: number): boolean {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return { latitude, longitude };
+    return false;
   }
   if (latitude < 18.1 || latitude > 53.6 || longitude < 73.4 || longitude > 135.1) {
-    return { latitude, longitude };
+    return false;
   }
-  // Exclude Taiwan/Penghu/Kinmen/Matsu & HK/Macau boxes matching iOS ChinaCoordinateTransform.
   if (
     (latitude >= 21.75 && latitude <= 25.45 && longitude >= 119.3 && longitude <= 122.3)
     || (latitude >= 24.38 && latitude <= 24.53 && longitude >= 118.2 && longitude <= 118.5)
     || (latitude >= 25.94 && latitude <= 26.4 && longitude >= 119.88 && longitude <= 120.55)
-    || (latitude >= 22.1 && latitude <= 22.58 && longitude >= 113.5 && longitude <= 114.45)
+    || (latitude >= 22.1 && latitude <= 22.522 && longitude >= 113.5 && longitude <= 114.45)
+    || (latitude > 22.522 && latitude <= 22.562 && longitude >= 114.135 && longitude <= 114.45)
+    || (latitude < 39.7 && longitude > 123.5)
   ) {
+    return false;
+  }
+  return true;
+}
+
+/** Forward WGS-84 -> GCJ-02 transform matching iOS ChinaCoordinateTransform.wgs84ToGCJ02. */
+export function wgs84ToGcj02(latitude: number, longitude: number): { latitude: number; longitude: number } {
+  if (!isInsideMainlandChinaBoundary(latitude, longitude)) {
+    return { latitude, longitude };
+  }
+  const delta = gcj02Delta(latitude, longitude);
+  return {
+    latitude: latitude + delta.latitude,
+    longitude: longitude + delta.longitude,
+  };
+}
+
+/** Inverse GCJ-02 -> WGS-84 transform matching iOS ChinaCoordinateTransform.gcj02ToWGS84. */
+export function gcj02ToWgs84(latitude: number, longitude: number): { latitude: number; longitude: number } {
+  if (!isInsideMainlandChinaBoundary(latitude, longitude)) {
     return { latitude, longitude };
   }
   let wgsLat = latitude;

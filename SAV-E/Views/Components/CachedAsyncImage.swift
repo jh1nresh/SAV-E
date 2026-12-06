@@ -467,7 +467,7 @@ final class CachedImageStore {
             return diskImage
         }
 
-        let apiBaseURL = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        let apiBaseURL = SAVEProductionConfig.resolvedAPIBaseURL()
 
         // 2. Own Railway API origin (`/v0/places/photo` or `/v0/places/media`): fetch directly with auth, NEVER re-proxy
         if LiveChinaImageProxyPolicy.isOwnAPIOrigin(cacheURL, apiBaseURL: apiBaseURL),

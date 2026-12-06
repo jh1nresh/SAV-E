@@ -60,6 +60,10 @@ enum SAVEProductionConfig {
         configValue(for: keys, bundle: bundle).map(removingTrailingSlashes(from:))
     }
 
+    static func resolvedAPIBaseURL(bundle: Bundle = .main) -> String {
+        URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"], bundle: bundle) ?? defaultAPIBaseURL
+    }
+
     static func keyFromPlist(_ key: String, bundle: Bundle = .main) -> String? {
         guard let url = bundle.url(forResource: "Secrets", withExtension: "plist"),
               let data = try? Data(contentsOf: url),

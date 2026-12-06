@@ -98,7 +98,7 @@ enum LiveSavedPlaceCoverSource: Equatable {
     static func allowsRailwayProxiedGooglePhotos(
         for place: Place,
         mapsPlatformAllowed: Bool = GoogleMapsPlatformAvailability.isAllowed(),
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL
     ) -> Bool {
         if mapsPlatformAllowed { return true }
         guard isNonMainlandVenue(place),
@@ -110,7 +110,7 @@ enum LiveSavedPlaceCoverSource: Equatable {
     static func resolveForSavedSurface(
         _ place: Place,
         mapsPlatformAllowed: Bool = GoogleMapsPlatformAvailability.isAllowed(),
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL
     ) -> Self {
         let direct = resolve(place, allowsGooglePhotos: mapsPlatformAllowed)
         if direct != .missing { return direct }
@@ -140,7 +140,7 @@ enum LiveSavedPlaceCoverSource: Equatable {
     static func resolveAllForSavedSurface(
         _ place: Place,
         mapsPlatformAllowed: Bool = GoogleMapsPlatformAvailability.isAllowed(),
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL,
         maxCount: Int = LiveRailwayPlacePhotoClient.maxResolvedPhotos
     ) -> (urls: [URL], requiresGoogleAttribution: Bool) {
         if mapsPlatformAllowed {
@@ -268,6 +268,7 @@ enum LiveRailwayPlacePhotoClient {
         let address: String?
         let latitude: Double?
         let longitude: Double?
+        let coordinateSystem: String?
         let googlePlaceId: String?
         let providerPlaceId: String?
         let locationProvider: String?
@@ -306,8 +307,8 @@ enum LiveRailwayPlacePhotoClient {
     private static let v1PhotoRefPattern = #"^places/[A-Za-z0-9_-]{1,200}/photos/[A-Za-z0-9_-]{1,1200}$"#
     private static let legacyPhotoRefPattern = #"^legacy:[A-Za-z0-9_-]{10,1200}$"#
 
-    private static var defaultAPIBaseURL: String? {
-        SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+    static var defaultAPIBaseURL: String {
+        SAVEProductionConfig.resolvedAPIBaseURL()
     }
 
     static func isSameAPIOrigin(_ url: URL, apiBaseURL: String?) -> Bool {
@@ -338,7 +339,7 @@ enum LiveRailwayPlacePhotoClient {
 
     static func mediaProxyURL(
         for targetURL: URL,
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL
     ) -> URL? {
         LiveChinaImageProxyPolicy.mediaProxyURL(for: targetURL, apiBaseURL: apiBaseURL)
     }
@@ -380,7 +381,7 @@ enum LiveRailwayPlacePhotoClient {
 
     static func proxyPhotoURL(
         for googlePhotoURL: URL,
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL,
         maxWidth: Int = 800
     ) -> URL? {
         guard let apiBaseURL,
@@ -447,8 +448,10 @@ enum LiveRailwayPlacePhotoClient {
         let name = place.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
         let address = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lat = place.hasValidCoordinate ? place.latitude : nil
-        let lon = place.hasValidCoordinate ? place.longitude : nil
+        let wgs84 = place.hasValidCoordinate ? place.wgs84Coordinate : nil
+        let lat = wgs84?.latitude
+        let lon = wgs84?.longitude
+        let coordinateSystem: String? = wgs84 != nil ? PlaceCoordinateSystem.wgs84.rawValue : nil
         // Only send providerPlaceId when the place came from AMap; never pass Apple MapKit IDs
         // where Mainland AMap matching would reject valid POIs due to ID mismatch.
         let amapProviderPlaceID: String? = place.locationProvider == .amap
@@ -462,6 +465,7 @@ enum LiveRailwayPlacePhotoClient {
             address: address.isEmpty ? nil : address,
             latitude: lat,
             longitude: lon,
+            coordinateSystem: coordinateSystem,
             googlePlaceId: mapSafeOnly ? nil : place.googlePlaceId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             providerPlaceId: amapProviderPlaceID,
             locationProvider: place.locationProvider?.rawValue,
@@ -496,7 +500,7 @@ enum LiveRailwayPlacePhotoClient {
         if LivePlanningReviewFixture.isRequested { return .notFound }
 #endif
         let base = apiBaseURL ?? defaultAPIBaseURL
-        guard let base,
+        guard !base.isEmpty,
               let endpoint = URL(string: "\(base)/v0/places/photos/resolve"),
               let payload = buildResolveRequest(for: place, mapSafeOnly: mapSafeOnly),
               let body = try? JSONEncoder().encode(payload) else { return .notFound }
@@ -649,6 +653,17 @@ final class LiveSavedPlacePhotoHydrator {
             self.metadataFingerprint = metadataFingerprint
             self.expiry = now.addingTimeInterval(ttl)
         }
+
+        var hasBusinessPhotos: Bool {
+            switch cover {
+            case .source(.business(.bundled)):
+                return true
+            case .proxiedGoogle, .source(.business(.available)), .source(.googleBusiness):
+                return !photoURLs.isEmpty
+            case .source(.savedSource), .source(.postPreview), .source(.missing), .source(.business), .socialImage, .missing:
+                return false
+            }
+        }
     }
 
     private let cache = NSCache<NSString, CacheEntry>()
@@ -755,13 +770,25 @@ final class LiveSavedPlacePhotoHydrator {
 
     /// Hydrates up to 6 verified business photos for BOTH saved places and unsaved MapKit POIs.
     @discardableResult
-    func resolveIfNeeded(for place: Place) async -> [URL] {
+    func resolveIfNeeded(
+        for place: Place,
+        forceRetryWhenMissingBusinessPhotos: Bool = false
+    ) async -> [URL] {
         let existing = resolvedPhotos(for: place)
         let fingerprint = Self.metadataFingerprint(for: place)
-        if existing.count >= 2 || cachedEntry(for: place.id, expectedFingerprint: fingerprint) != nil {
+        if existing.count >= 2 {
             return existing
         }
-        _ = await runHydration(for: place, allowWhenDirectCoverExists: true)
+        if let cached = cachedEntry(for: place.id, expectedFingerprint: fingerprint) {
+            if !forceRetryWhenMissingBusinessPhotos || cached.hasBusinessPhotos {
+                return existing
+            }
+        }
+        _ = await runHydration(
+            for: place,
+            allowWhenDirectCoverExists: true,
+            bypassCachedWithoutBusinessPhotos: forceRetryWhenMissingBusinessPhotos
+        )
         return resolvedPhotos(for: place)
     }
 
@@ -774,16 +801,23 @@ final class LiveSavedPlacePhotoHydrator {
     /// Forces business-photo hydration even when a direct `sourceImageUrl` exists
     /// (used when an expired social CDN image fails to load even through `/v0/places/media`).
     func hydrateFallbackBusinessPhoto(_ place: Place) async -> HydratedCover {
-        await runHydration(for: place, allowWhenDirectCoverExists: true)
+        await runHydration(for: place, allowWhenDirectCoverExists: true, bypassCachedWithoutBusinessPhotos: true)
     }
 
-    private func runHydration(for place: Place, allowWhenDirectCoverExists: Bool) async -> HydratedCover {
+    private func runHydration(
+        for place: Place,
+        allowWhenDirectCoverExists: Bool,
+        bypassCachedWithoutBusinessPhotos: Bool = false
+    ) async -> HydratedCover {
         if !allowWhenDirectCoverExists {
             let direct = LiveSavedPlaceCoverSource.resolveForSavedSurface(place)
             if direct != .missing { return .source(direct) }
         }
         let fingerprint = Self.metadataFingerprint(for: place)
-        if let hit = cachedEntry(for: place.id, expectedFingerprint: fingerprint) { return hit.cover }
+        if let hit = cachedEntry(for: place.id, expectedFingerprint: fingerprint),
+           !(bypassCachedWithoutBusinessPhotos && !hit.hasBusinessPhotos) {
+            return hit.cover
+        }
         let flightKey = "\(place.id.uuidString)#\(fingerprint)"
         if let existing = inFlight[flightKey] { return await existing.value }
 
@@ -851,8 +885,26 @@ struct LiveAuthenticatedPhotoView: View {
     let url: URL
     let fallbackCategory: PlaceCategory
     let accessibilityLabelText: String
+    var onFailure: (() -> Void)? = nil
     @State private var image: UIImage?
     @State private var loadedURL: URL?
+
+    /// Attempts to load `url`, performing at most one brief retry on transient `nil` failure.
+    static func loadWithRetry(
+        url: URL,
+        retryDelayNanoseconds: UInt64 = 400_000_000,
+        loader: @MainActor (URL) async -> UIImage? = { await LiveRailwayPlacePhotoClient.loadImage(from: $0) }
+    ) async -> UIImage? {
+        if let first = await loader(url) {
+            return first
+        }
+        guard !Task.isCancelled else { return nil }
+        if retryDelayNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: retryDelayNanoseconds)
+            guard !Task.isCancelled else { return nil }
+        }
+        return await loader(url)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -881,10 +933,13 @@ struct LiveAuthenticatedPhotoView: View {
                 loadedURL = url
                 return
             }
-            let fetched = await LiveRailwayPlacePhotoClient.loadImage(from: url)
+            let fetched = await Self.loadWithRetry(url: url)
             guard !Task.isCancelled else { return }
             image = fetched
             loadedURL = url
+            if fetched == nil {
+                onFailure?()
+            }
         }
     }
 }
@@ -978,7 +1033,7 @@ struct LiveSavedPlaceCover: View {
         }()
         if preferProxy || LiveRailwayPlacePhotoClient.isProxyPhotoURL(
             resolvedURL,
-            apiBaseURL: SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+            apiBaseURL: LiveRailwayPlacePhotoClient.defaultAPIBaseURL
         ) {
             LiveAuthenticatedPhotoView(
                 url: resolvedURL,
@@ -1434,7 +1489,7 @@ enum LiveMapPinPhotoSource: Equatable {
 
     static func isMapKitSafeRemoteURL(
         _ url: URL,
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL
     ) -> Bool {
         guard isMapKitSafeRemoteURLNonisolated(url) else { return false }
         guard !LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBaseURL) else {
@@ -1458,7 +1513,7 @@ enum LiveMapPinPhotoSource: Equatable {
     static func resolve(
         _ place: Place,
         hydratedNonGoogleURLs: [URL] = [],
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL
     ) -> Self {
         // Tier 1a & 1b: Verified non-Google bundled or business photo.
         switch LiveBusinessPhotoSource.resolve(place) {
@@ -1753,7 +1808,7 @@ final class LiveMapPinImageStore: ObservableObject {
     init(
         maxPrefetchPins: Int = LiveMapPinImageStore.maxPrefetchPins,
         maxConcurrent: Int = LiveMapPinImageStore.maxConcurrentFetches,
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL,
         bundledImageLoader: @escaping @MainActor (LiveBundledBusinessPhoto) -> UIImage? = { photo in
             LiveBundledPhotoImage.image(photo)
         },

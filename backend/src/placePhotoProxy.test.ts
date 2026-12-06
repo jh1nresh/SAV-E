@@ -4,7 +4,9 @@ import { readFile } from "node:fs/promises";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import test from "node:test";
 import {
+  buildAddressQualifiedQuery,
   clampPhotoMaxWidth,
+  classifyCandidateNameMatch,
   createPlacePhotoProxyRateLimiter,
   createPlacePhotoResolveRateLimiter,
   executePlaceMediaProxy,
@@ -107,13 +109,39 @@ test("property: clampPhotoMaxWidth always clamps valid numeric widths into [200,
   }
 });
 
-test("isInsideMainlandChinaCoords separates Shanghai/Beijing from Taipei/Hong Kong/Macau/Tokyo", () => {
-  assert.equal(isInsideMainlandChinaCoords(31.2359, 121.4867), true); // Shanghai
-  assert.equal(isInsideMainlandChinaCoords(39.9042, 116.4074), true); // Beijing
-  assert.equal(isInsideMainlandChinaCoords(25.0442, 121.5248), false); // Taipei
-  assert.equal(isInsideMainlandChinaCoords(22.28, 114.16), false); // Hong Kong
-  assert.equal(isInsideMainlandChinaCoords(22.2, 113.54), false); // Macau
-  assert.equal(isInsideMainlandChinaCoords(35.6762, 139.6503), false); // Tokyo
+test("isInsideMainlandChinaCoords boundary table separates Mainland China from TW/HK/MO/KR/JP", () => {
+  const cases: Array<{ label: string; lat: number; lng: number; expected: boolean }> = [
+    { label: "Shanghai", lat: 31.2359, lng: 121.4867, expected: true },
+    { label: "Beijing", lat: 39.9042, lng: 116.4074, expected: true },
+    { label: "Chongqing", lat: 29.563, lng: 106.5516, expected: true },
+    { label: "Chengdu", lat: 30.5728, lng: 104.0668, expected: true },
+    { label: "Guangzhou", lat: 23.1291, lng: 113.2644, expected: true },
+    { label: "Hangzhou", lat: 30.2741, lng: 120.1551, expected: true },
+    { label: "Shenzhen Futian CBD", lat: 22.54, lng: 114.05, expected: true },
+    { label: "Shenzhen (North)", lat: 22.65, lng: 114.03, expected: true },
+    { label: "Yanji", lat: 42.9, lng: 129.5, expected: true },
+    { label: "Qingdao", lat: 36.1, lng: 120.4, expected: true },
+    { label: "Dalian", lat: 38.9, lng: 121.6, expected: true },
+    { label: "Harbin", lat: 45.8038, lng: 126.535, expected: true },
+    { label: "Dandong", lat: 40.0005, lng: 124.3544, expected: true },
+    { label: "Taipei", lat: 25.0442, lng: 121.5248, expected: false },
+    { label: "Kaohsiung", lat: 22.6273, lng: 120.3014, expected: false },
+    { label: "Hong Kong", lat: 22.28, lng: 114.16, expected: false },
+    { label: "Hong Kong NE (Sha Tau Kok)", lat: 22.55, lng: 114.22, expected: false },
+    { label: "Macau", lat: 22.2, lng: 113.54, expected: false },
+    { label: "Seoul", lat: 37.5665, lng: 126.978, expected: false },
+    { label: "Busan", lat: 35.1796, lng: 129.0756, expected: false },
+    { label: "Jeju", lat: 33.4996, lng: 126.5312, expected: false },
+    { label: "Fukuoka", lat: 33.5902, lng: 130.4017, expected: false },
+    { label: "Okinawa Naha", lat: 26.2124, lng: 127.6809, expected: false },
+    { label: "Ishigaki", lat: 24.3407, lng: 124.1556, expected: false },
+    { label: "Hiroshima", lat: 34.3853, lng: 132.4553, expected: false },
+    { label: "Osaka", lat: 34.6937, lng: 135.5023, expected: false },
+    { label: "Tokyo", lat: 35.6762, lng: 139.6503, expected: false },
+  ];
+  for (const tc of cases) {
+    assert.equal(isInsideMainlandChinaCoords(tc.lat, tc.lng), tc.expected, `${tc.label} (${tc.lat}, ${tc.lng})`);
+  }
 });
 
 test("executePlacePhotoResolve routes Mainland China places to AMap first, upgrades http to https, and caches hits", async () => {
@@ -522,7 +550,7 @@ test("executePlacePhotoResolve falls back to Legacy Google Places API when Place
   assert.match(calls[1] ?? "", /^https:\/\/maps\.googleapis\.com\/maps\/api\/place\/details\/json\?/);
 });
 
-test("executePlacePhotoResolve selects nearest candidate within 300m across pageSize=3 and retries name-only when address query misses", async () => {
+test("executePlacePhotoResolve selects nearest candidate within 300m across pageSize=10 and retries name-only with DISTANCE ranking when address query misses", async () => {
   const seenQueries: Array<{ url: string; body?: Record<string, unknown> }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = String(input);
@@ -590,8 +618,10 @@ test("executePlacePhotoResolve selects nearest candidate within 300m across page
     assert.match(res.body.photoUrls[1] ?? "", /closest_photo_2/);
   }
   assert.equal(seenQueries.length, 2);
-  assert.equal(seenQueries[0]?.body?.pageSize, 3);
+  assert.equal(seenQueries[0]?.body?.pageSize, 10);
+  assert.equal(seenQueries[1]?.body?.pageSize, 10);
   assert.equal(seenQueries[1]?.body?.textQuery, "阜杭豆漿");
+  assert.equal(seenQueries[1]?.body?.rankPreference, "DISTANCE");
   assert.equal((seenQueries[1]?.body?.locationBias as { circle?: { radius?: number } })?.circle?.radius, 500);
 });
 
@@ -1984,4 +2014,385 @@ test("executePlaceMediaProxy proxies allowed HTTPS images with pinned-IP DNS reb
   assert.match(serverSource, /handlePlaceMediaProxy\(request, response, url, userId\)/);
   assert.match(serverSource, /"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"/);
   assert.match(serverSource, /"X-Content-Type-Options": "nosniff"/);
+});
+
+test("Apple Maps native POI: deduplicates address prefix, sends pageSize=10 + displayName + DISTANCE ranking, and recovers legacy match at index >= 3", async () => {
+  assert.equal(
+    buildAddressQualifiedQuery("阜杭豆漿", "阜杭豆漿, 100台灣台北市中正區忠孝東路一段108號"),
+    "阜杭豆漿 100台灣台北市中正區忠孝東路一段108號",
+  );
+  assert.equal(buildAddressQualifiedQuery("Starbucks", "Starbucks"), "Starbucks");
+  assert.equal(classifyCandidateNameMatch("鼎泰豐 信義本店", "鼎泰豐"), "strong");
+  assert.equal(classifyCandidateNameMatch("一蘭台北本店", "一蘭拉麵"), "weak");
+  assert.equal(classifyCandidateNameMatch("臺北101", "台北101"), "strong");
+  assert.equal(classifyCandidateNameMatch("台北101觀景台", "臺北101"), "strong");
+  assert.equal(classifyCandidateNameMatch("Shop B", "Shop A"), "none");
+  assert.equal(classifyCandidateNameMatch("星巴克咖啡", "藍瓶咖啡"), "none");
+  assert.equal(classifyCandidateNameMatch("屯京拉麵", "一蘭拉麵"), "none");
+  assert.equal(classifyCandidateNameMatch("藍瓶台北店", "星巴克台北店"), "none");
+  assert.equal(classifyCandidateNameMatch("Random Rooftop Bar", "Bar"), "none");
+  assert.equal(classifyCandidateNameMatch("Starbucks Cafe", "Cafe"), "none");
+  assert.equal(classifyCandidateNameMatch("藍瓶咖啡", "咖啡"), "none");
+
+  // 1. Apple Maps POI with duplicated name prefix in MKPlacemark.title -> clean pass 1, DISTANCE-ranked pass 2.
+  const seenV1: Array<{ body: Record<string, unknown>; fieldMask: string | null }> = [];
+  const applePoiRes = await executePlacePhotoResolve(
+    {
+      name: "鼎泰豐",
+      address: "鼎泰豐, 110台灣台北市信義區市府路45號",
+      latitude: 25.0339,
+      longitude: 121.5645,
+      locationProvider: "apple_maps",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.includes("places:searchText")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          const headers = new Headers(init?.headers);
+          seenV1.push({ body, fieldMask: headers.get("x-goog-fieldmask") });
+          if (seenV1.length === 1) {
+            return Response.json({ places: [] });
+          }
+          return Response.json({
+            places: [
+              {
+                id: "ChIJ_dtf_101",
+                displayName: { text: "鼎泰豐 101店" },
+                location: { latitude: 25.034, longitude: 121.5646 },
+                photos: [{ name: "places/ChIJ_dtf_101/photos/dtf_photo_01" }],
+              },
+            ],
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(applePoiRes.statusCode, 200);
+  assert.equal(seenV1.length, 2);
+  assert.equal(seenV1[0]?.body.textQuery, "鼎泰豐 110台灣台北市信義區市府路45號");
+  assert.equal(seenV1[0]?.body.pageSize, 10);
+  assert.match(seenV1[0]?.fieldMask ?? "", /places\.displayName/);
+  assert.equal(seenV1[1]?.body.textQuery, "鼎泰豐");
+  assert.equal(seenV1[1]?.body.rankPreference, "DISTANCE");
+
+  // 2. Legacy textsearch returns 7 results where indices 0..5 are distant/no-photo and index 6 is within 300m.
+  const legacyDeepMatch = await executePlacePhotoResolve(
+    {
+      name: "Starbucks",
+      latitude: 25.0418,
+      longitude: 121.5435,
+      locationProvider: "apple_maps",
+    },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { GOOGLE_PLACES_API_KEY: "google-key" },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("places:searchText")) {
+          return new Response("forbidden", { status: 403 });
+        }
+        if (url.includes("textsearch/json")) {
+          return Response.json({
+            status: "OK",
+            results: [
+              ...Array.from({ length: 6 }, (_, i) => ({
+                place_id: `ChIJ_far_${i}`,
+                name: `Starbucks Far ${i}`,
+                geometry: { location: { lat: 25.08 + i * 0.01, lng: 121.55 } },
+                photos: [{ photo_reference: `AZose0FarPhotoToken000${i}` }],
+              })),
+              {
+                place_id: "ChIJ_target_idx6",
+                name: "Starbucks SOGO",
+                geometry: { location: { lat: 25.0419, lng: 121.5436 } },
+                photos: [{ photo_reference: "AZose0TargetIdx6Photo99" }],
+              },
+            ],
+          });
+        }
+        if (url.includes("details/json")) {
+          return Response.json({
+            status: "OK",
+            result: {
+              photos: [
+                { photo_reference: "AZose0TargetIdx6Photo99" },
+                { photo_reference: "AZose0TargetIdx6Photo98" },
+              ],
+            },
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  assert.equal(legacyDeepMatch.statusCode, 200);
+  if (legacyDeepMatch.statusCode === 200) {
+    assert.match(legacyDeepMatch.body.url, /AZose0TargetIdx6Photo99/);
+    assert.equal(legacyDeepMatch.body.photoUrls.length, 2);
+  }
+});
+
+test("name-aware selectBestCandidate: prefers matching name over closer unrelated shop, allows 300-600m only for strong match, rejects >300m mismatch and >600m branch", async () => {
+  const cases: Array<{
+    label: string;
+    requestName: string;
+    places: Array<{ id: string; displayName: string; lat: number; lng: number; photo: string }>;
+    expectedStatus: 200 | 404;
+    expectedPhotoSubstr?: string;
+  }> = [
+    {
+      label: "prefers matching name at 120m over unrelated shop at 20m",
+      requestName: "藍瓶咖啡",
+      places: [
+        { id: "ChIJ_unrelated", displayName: "全家便利商店", lat: 25.03395, lng: 121.56455, photo: "wrong_neighbor" },
+        { id: "ChIJ_matched", displayName: "藍瓶咖啡 信義店", lat: 25.035, lng: 121.5645, photo: "blue_bottle_photo" },
+      ],
+      expectedStatus: 200,
+      expectedPhotoSubstr: "blue_bottle_photo",
+    },
+    {
+      label: "allows 450m large park/mall when displayName strongly matches",
+      requestName: "松山文創園區",
+      places: [
+        { id: "ChIJ_songshan", displayName: "松山文創園區", lat: 25.0379, lng: 121.5645, photo: "songshan_park" },
+      ],
+      expectedStatus: 200,
+      expectedPhotoSubstr: "songshan_park",
+    },
+    {
+      label: "normalizes 臺->台 for 450m landmark strong match",
+      requestName: "臺北101",
+      places: [
+        { id: "ChIJ_tp101", displayName: "台北101觀景台", lat: 25.0379, lng: 121.5645, photo: "taipei_101_obs" },
+      ],
+      expectedStatus: 200,
+      expectedPhotoSubstr: "taipei_101_obs",
+    },
+    {
+      label: "rejects generic Latin venue noun 'Bar' at 450m (>300m)",
+      requestName: "Bar",
+      places: [
+        { id: "ChIJ_rooftop_bar", displayName: "Random Rooftop Bar", lat: 25.0379, lng: 121.5645, photo: "wrong_bar" },
+      ],
+      expectedStatus: 404,
+    },
+    {
+      label: "rejects unrelated shop at 380m (>300m)",
+      requestName: "松山文創園區",
+      places: [
+        { id: "ChIJ_other", displayName: "台北大巨蛋", lat: 25.0373, lng: 121.5645, photo: "wrong_venue" },
+      ],
+      expectedStatus: 404,
+    },
+    {
+      label: "rejects even strong-matching distant branch at 850m (>600m)",
+      requestName: "鼎泰豐",
+      places: [
+        { id: "ChIJ_far_branch", displayName: "鼎泰豐", lat: 25.0415, lng: 121.5645, photo: "distant_branch" },
+      ],
+      expectedStatus: 404,
+    },
+  ];
+
+  for (const tc of cases) {
+    const res = await executePlacePhotoResolve(
+      { name: tc.requestName, latitude: 25.0339, longitude: 121.5645, locationProvider: "apple_maps" },
+      {
+        publicOrigin: "https://api.savvy.example",
+        env: { GOOGLE_PLACES_API_KEY: "google-key" },
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.includes("places:searchText")) {
+            return Response.json({
+              places: tc.places.map((p) => ({
+                id: p.id,
+                displayName: { text: p.displayName },
+                location: { latitude: p.lat, longitude: p.lng },
+                photos: [{ name: `places/${p.id}/photos/${p.photo}` }],
+              })),
+            });
+          }
+          if (url.includes("places:searchNearby")) {
+            return Response.json({ places: [] });
+          }
+          return Response.json({ status: "ZERO_RESULTS", results: [] });
+        },
+      },
+    );
+    assert.equal(res.statusCode, tc.expectedStatus, tc.label);
+    if (tc.expectedStatus === 200 && res.statusCode === 200 && tc.expectedPhotoSubstr) {
+      assert.match(res.body.url, new RegExp(tc.expectedPhotoSubstr), tc.label);
+    }
+  }
+});
+
+test("places:searchNearby fallback invariant: recovers named/rooftop cross-script Apple POI while rejecting competing multi-tenant shops within 35m", async () => {
+  const cases: Array<{
+    label: string;
+    requestName: string;
+    nearbyPlaces: Array<{ id: string; displayName: string; lat: number; lng: number; photo?: string }>;
+    expectedStatus: 200 | 404;
+    expectedPhotoSubstr?: string;
+  }> = [
+    {
+      label: "accepts name-matched POI within 60m",
+      requestName: "一蘭拉麵",
+      nearbyPlaces: [
+        { id: "ChIJ_neighbor", displayName: "7-ELEVEN", lat: 25.03391, lng: 121.56451, photo: "seven_eleven" },
+        { id: "ChIJ_ichiran", displayName: "一蘭 台灣台北本店", lat: 25.0343, lng: 121.5645, photo: "ichiran_ramen" },
+      ],
+      expectedStatus: 200,
+      expectedPhotoSubstr: "ichiran_ramen",
+    },
+    {
+      label: "accepts cross-script rooftop match (<=25m) when sole POI within 35m",
+      requestName: "星巴克",
+      nearbyPlaces: [
+        { id: "ChIJ_sbux", displayName: "Starbucks", lat: 25.03398, lng: 121.56452, photo: "starbucks_rooftop" },
+        { id: "ChIJ_farther", displayName: "Other Shop", lat: 25.03435, lng: 121.5645, photo: "other_50m" },
+      ],
+      expectedStatus: 200,
+      expectedPhotoSubstr: "starbucks_rooftop",
+    },
+    {
+      label: "REJECTS competing multi-tenant shop within 35m when names do not match",
+      requestName: "星巴克",
+      nearbyPlaces: [
+        { id: "ChIJ_shopA", displayName: "Shop A", lat: 25.03392, lng: 121.56451, photo: "shop_a_photo" },
+        { id: "ChIJ_shopB", displayName: "Shop B", lat: 25.03405, lng: 121.56455, photo: "shop_b_photo" },
+      ],
+      expectedStatus: 404,
+    },
+    {
+      label: "REJECTS neighboring cafe sharing only generic CJK noun 咖啡 at 45m",
+      requestName: "藍瓶咖啡",
+      nearbyPlaces: [
+        { id: "ChIJ_sbux_cafe", displayName: "星巴克咖啡", lat: 25.0343, lng: 121.5645, photo: "wrong_cafe" },
+      ],
+      expectedStatus: 404,
+    },
+    {
+      label: "REJECTS sole mismatched POI at 30m (>25m rooftop limit)",
+      requestName: "星巴克",
+      nearbyPlaces: [
+        { id: "ChIJ_30m", displayName: "Random Bakery", lat: 25.03417, lng: 121.5645, photo: "bakery_30m" },
+      ],
+      expectedStatus: 404,
+    },
+  ];
+
+  for (const tc of cases) {
+    let sawNearbyRestriction = false;
+    const res = await executePlacePhotoResolve(
+      { name: tc.requestName, latitude: 25.0339, longitude: 121.5645, locationProvider: "apple_maps" },
+      {
+        publicOrigin: "https://api.savvy.example",
+        env: { GOOGLE_PLACES_API_KEY: "google-key" },
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          if (url.includes("places:searchText")) {
+            return Response.json({ places: [] });
+          }
+          if (url.includes("textsearch/json")) {
+            return Response.json({ status: "ZERO_RESULTS", results: [] });
+          }
+          if (url.includes("places:searchNearby")) {
+            const body = JSON.parse(String(init?.body ?? "{}")) as {
+              rankPreference?: string;
+              locationRestriction?: { circle?: { radius?: number } };
+            };
+            sawNearbyRestriction =
+              body.rankPreference === "DISTANCE" && body.locationRestriction?.circle?.radius === 60;
+            return Response.json({
+              places: tc.nearbyPlaces.map((p) => ({
+                id: p.id,
+                displayName: { text: p.displayName },
+                location: { latitude: p.lat, longitude: p.lng },
+                photos: p.photo ? [{ name: `places/${p.id}/photos/${p.photo}` }] : [],
+              })),
+            });
+          }
+          throw new Error(`Unexpected URL: ${url}`);
+        },
+      },
+    );
+    assert.equal(sawNearbyRestriction, true, `${tc.label}: must send tight 60m DISTANCE searchNearby`);
+    assert.equal(res.statusCode, tc.expectedStatus, tc.label);
+    if (tc.expectedStatus === 200 && res.statusCode === 200 && tc.expectedPhotoSubstr) {
+      assert.match(res.body.url, new RegExp(tc.expectedPhotoSubstr), tc.label);
+    }
+  }
+});
+
+test("AMap upstream errors do not negative-cache 404, and /v5/place/around converts WGS-84 near coords to GCJ-02 and recovers Mainland China POIs", async () => {
+  const cache = new PlacePhotoResolveCache();
+  let calls = 0;
+  let capturedAroundLocation: string | null = null;
+
+  // 1. First request hits AMap HTTP 500 -> must NOT negative-cache 404; retry recovers via /v5/place/around with GCJ-02 location.
+  const fetchImpl: typeof fetch = async (input) => {
+    calls += 1;
+    const url = new URL(String(input));
+    if (calls === 1) {
+      return new Response("amap error", { status: 500 });
+    }
+    if (url.pathname.endsWith("/v5/place/text")) {
+      return Response.json({ status: "1", info: "OK", pois: [] });
+    }
+    if (url.pathname.endsWith("/v5/place/around")) {
+      capturedAroundLocation = url.searchParams.get("location");
+      return Response.json({
+        status: "1",
+        info: "OK",
+        pois: [
+          {
+            id: "B00155AROUND",
+            name: "蘭心餐廳",
+            location: "121.464405,31.219209",
+            photos: [{ url: "http://store.is.autonavi.com/showpic/around-recovered.jpg" }],
+          },
+        ],
+      });
+    }
+    throw new Error(`Unexpected URL: ${url.href}`);
+  };
+
+  const failed = await executePlacePhotoResolve(
+    { name: "蘭心餐廳", latitude: 31.22112, longitude: 121.45984, coordinateSystem: "WGS84" },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl,
+      cache,
+    },
+  );
+  assert.equal(failed.statusCode, 404);
+  assert.equal(cache.size, 0, "AMap upstream errors must NEVER be negative-cached");
+
+  const recovered = await executePlacePhotoResolve(
+    { name: "蘭心餐廳", latitude: 31.22112, longitude: 121.45984, coordinateSystem: "WGS84" },
+    {
+      publicOrigin: "https://api.savvy.example",
+      env: { AMAP_USAGE_AUTHORIZED: "true", AMAP_WEB_SERVICE_KEY: "amap-key" },
+      fetchImpl,
+      cache,
+    },
+  );
+  assert.equal(recovered.statusCode, 200);
+  const aroundLocation = capturedAroundLocation as string | null;
+  assert.ok(aroundLocation, "must pass location to /v5/place/around");
+  const [aroundLng, aroundLat] = aroundLocation.split(",").map(Number);
+  assert.ok(
+    Math.abs((aroundLat ?? 0) - 31.219209) < 0.0005 && Math.abs((aroundLng ?? 0) - 121.464405) < 0.0005,
+    `expected GCJ-02 location on domestic /v5/place/around, got ${capturedAroundLocation}`,
+  );
+  if (recovered.statusCode === 200) {
+    assert.equal(recovered.body.provider, "amap");
+    assert.equal(recovered.body.url, "https://store.is.autonavi.com/showpic/around-recovered.jpg");
+  }
+  assert.equal(cache.size, 1);
 });

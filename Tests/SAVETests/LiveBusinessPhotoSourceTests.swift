@@ -1077,6 +1077,267 @@ final class LiveBusinessPhotoSourceTests: XCTestCase {
             XCTAssertFalse(LiveRailwayPlacePhotoClient.isProxyPhotoURL(url, apiBaseURL: apiBase))
         }
     }
+
+    func testBuildResolveRequestNormalizesCoordinatesToWGS84AndIncludesCoordinateSystem() throws {
+        let shanghaiGCJ = (lat: 31.2397, lon: 121.4998)
+        let expectedShanghaiWGS = ChinaCoordinateTransform.gcj02ToWGS84(
+            latitude: shanghaiGCJ.lat,
+            longitude: shanghaiGCJ.lon
+        )
+        let beijingBD09 = (lat: 39.915119, lon: 116.403963)
+        let expectedBeijingWGS = ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: beijingBD09.lat,
+            longitude: beijingBD09.lon,
+            coordinateSystem: PlaceCoordinateSystem.bd09.rawValue
+        )
+
+        struct Case {
+            let label: String
+            let provider: PlaceMatchProvider?
+            let providerPlaceId: String?
+            let coordSystem: PlaceCoordinateSystem?
+            let lat: Double
+            let lon: Double
+            let expectedLat: Double?
+            let expectedLon: Double?
+            let expectedCoordSystem: String?
+            let expectedProviderPlaceId: String?
+        }
+
+        let cases: [Case] = [
+            Case(
+                label: "Apple Maps WGS84 POI",
+                provider: .appleMaps,
+                providerPlaceId: "I12345APPLE",
+                coordSystem: .wgs84,
+                lat: 25.0330,
+                lon: 121.5654,
+                expectedLat: 25.0330,
+                expectedLon: 121.5654,
+                expectedCoordSystem: "WGS84",
+                expectedProviderPlaceId: nil
+            ),
+            Case(
+                label: "AMap GCJ-02 saved place",
+                provider: .amap,
+                providerPlaceId: "B00155SHBUND",
+                coordSystem: .gcj02,
+                lat: shanghaiGCJ.lat,
+                lon: shanghaiGCJ.lon,
+                expectedLat: expectedShanghaiWGS.latitude,
+                expectedLon: expectedShanghaiWGS.longitude,
+                expectedCoordSystem: "WGS84",
+                expectedProviderPlaceId: "B00155SHBUND"
+            ),
+            Case(
+                label: "Baidu BD-09 saved place",
+                provider: .baidu,
+                providerPlaceId: "BD123456",
+                coordSystem: .bd09,
+                lat: beijingBD09.lat,
+                lon: beijingBD09.lon,
+                expectedLat: expectedBeijingWGS.latitude,
+                expectedLon: expectedBeijingWGS.longitude,
+                expectedCoordSystem: "WGS84",
+                expectedProviderPlaceId: nil
+            ),
+            Case(
+                label: "Standard WGS-84 saved place",
+                provider: .googlePlaces,
+                providerPlaceId: nil,
+                coordSystem: .wgs84,
+                lat: 35.6762,
+                lon: 139.6503,
+                expectedLat: 35.6762,
+                expectedLon: 139.6503,
+                expectedCoordSystem: "WGS84",
+                expectedProviderPlaceId: nil
+            ),
+            Case(
+                label: "Invalid zero coordinate",
+                provider: .appleMaps,
+                providerPlaceId: nil,
+                coordSystem: .wgs84,
+                lat: 0,
+                lon: 0,
+                expectedLat: nil,
+                expectedLon: nil,
+                expectedCoordSystem: nil,
+                expectedProviderPlaceId: nil
+            )
+        ]
+
+        for entry in cases {
+            var place = fixture(id: UUID())
+            place.locationProvider = entry.provider
+            place.providerPlaceId = entry.providerPlaceId
+            place.coordinateSystem = entry.coordSystem
+            place.latitude = entry.lat
+            place.longitude = entry.lon
+
+            let req = try XCTUnwrap(LiveRailwayPlacePhotoClient.buildResolveRequest(for: place), entry.label)
+            XCTAssertEqual(req.coordinateSystem, entry.expectedCoordSystem, entry.label)
+            XCTAssertEqual(req.providerPlaceId, entry.expectedProviderPlaceId, entry.label)
+            if let expectedLat = entry.expectedLat, let expectedLon = entry.expectedLon {
+                XCTAssertEqual(try XCTUnwrap(req.latitude), expectedLat, accuracy: 1e-6, entry.label)
+                XCTAssertEqual(try XCTUnwrap(req.longitude), expectedLon, accuracy: 1e-6, entry.label)
+            } else {
+                XCTAssertNil(req.latitude, entry.label)
+                XCTAssertNil(req.longitude, entry.label)
+            }
+        }
+    }
+
+    func testDefaultAPIBaseURLFallsBackWhenConfigKeyAbsent() throws {
+        let emptyBundleDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("savvy-empty-bundle-\(UUID().uuidString).bundle", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyBundleDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: emptyBundleDir) }
+
+        let emptyBundle = try XCTUnwrap(Bundle(url: emptyBundleDir))
+        if ProcessInfo.processInfo.environment["SAVE_API_URL"] == nil,
+           ProcessInfo.processInfo.environment["WANDERLY_API_URL"] == nil {
+            XCTAssertEqual(
+                SAVEProductionConfig.resolvedAPIBaseURL(bundle: emptyBundle),
+                SAVEProductionConfig.defaultAPIBaseURL
+            )
+        }
+        XCTAssertFalse(LiveRailwayPlacePhotoClient.defaultAPIBaseURL.isEmpty)
+        XCTAssertEqual(LiveRailwayPlacePhotoClient.defaultAPIBaseURL, SAVEProductionConfig.resolvedAPIBaseURL())
+    }
+
+    func testPhotoHydratorForceRetryWhenMissingBusinessPhotosInvariants() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let recoveredURL = try XCTUnwrap(URL(string: "https://store.is.autonavi.com/showpic/recovered-detail.jpg"))
+        let singleCachedURL = try XCTUnwrap(URL(string: "https://store.is.autonavi.com/showpic/single-cached.jpg"))
+        let socialSample = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
+            UIColor.systemPink.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+
+        // Case 1: Cached .missing entry is respected when forceRetry=false, bypassed when forceRetry=true.
+        var missingCalls = 0
+        let missingHydrator = LiveSavedPlacePhotoHydrator(
+            railwayResolver: { _ in
+                missingCalls += 1
+                return missingCalls == 1
+                    ? .notFound
+                    : .resolved(.init(urls: [recoveredURL], requiresGoogleAttribution: false))
+            },
+            localEnricher: { _ in nil },
+            socialPreviewLoader: { _ in nil },
+            nowProvider: { now }
+        )
+        let poi = fixture(id: UUID(), photos: nil, sourceImage: nil)
+        let firstMiss = await missingHydrator.resolveIfNeeded(for: poi)
+        XCTAssertTrue(firstMiss.isEmpty)
+        XCTAssertEqual(missingCalls, 1)
+
+        // Default (false) honors negative cache.
+        let cachedMiss = await missingHydrator.resolveIfNeeded(for: poi, forceRetryWhenMissingBusinessPhotos: false)
+        XCTAssertTrue(cachedMiss.isEmpty)
+        XCTAssertEqual(missingCalls, 1)
+
+        // Detail-open (true) bypasses .missing and recovers business photo.
+        let retried = await missingHydrator.resolveIfNeeded(for: poi, forceRetryWhenMissingBusinessPhotos: true)
+        XCTAssertEqual(retried, [recoveredURL])
+        XCTAssertEqual(missingCalls, 2)
+
+        // Case 2: Cached .socialImage entry (e.g. after 429 fallback) is bypassed when forceRetry=true.
+        var socialCalls = 0
+        let socialHydrator = LiveSavedPlacePhotoHydrator(
+            railwayResolver: { _ in
+                socialCalls += 1
+                return socialCalls == 1
+                    ? .transientError
+                    : .resolved(.init(urls: [recoveredURL], requiresGoogleAttribution: false))
+            },
+            localEnricher: { _ in nil },
+            socialPreviewLoader: { _ in socialSample },
+            nowProvider: { now }
+        )
+        var socialPlace = fixture(id: UUID(), photos: nil, sourceImage: nil)
+        socialPlace.sourceUrl = "https://www.instagram.com/p/TestPost123/"
+        let cover = await socialHydrator.hydrate(socialPlace)
+        if case .socialImage = cover {
+            // Expected social fallback cached for 900s
+        } else {
+            XCTFail("Expected cached .socialImage after transient Railway failure")
+        }
+        XCTAssertEqual(socialCalls, 1)
+
+        let stayCached = await socialHydrator.resolveIfNeeded(for: socialPlace, forceRetryWhenMissingBusinessPhotos: false)
+        XCTAssertTrue(stayCached.isEmpty)
+        XCTAssertEqual(socialCalls, 1)
+
+        let upgraded = await socialHydrator.resolveIfNeeded(for: socialPlace, forceRetryWhenMissingBusinessPhotos: true)
+        XCTAssertEqual(upgraded, [recoveredURL])
+        XCTAssertEqual(socialCalls, 2)
+
+        // Case 3: Cached entry WITH business photo (even count == 1) is NOT re-fetched even when forceRetry=true.
+        var cachedBizCalls = 0
+        let cachedBizHydrator = LiveSavedPlacePhotoHydrator(
+            railwayResolver: { _ in
+                cachedBizCalls += 1
+                return .resolved(.init(urls: [singleCachedURL], requiresGoogleAttribution: false))
+            },
+            localEnricher: { _ in nil },
+            socialPreviewLoader: { _ in nil },
+            nowProvider: { now }
+        )
+        let bizPlace = fixture(id: UUID(), photos: nil, sourceImage: nil)
+        let initialBiz = await cachedBizHydrator.resolveIfNeeded(for: bizPlace)
+        XCTAssertEqual(initialBiz, [singleCachedURL])
+        XCTAssertEqual(cachedBizCalls, 1)
+
+        let reusedBiz = await cachedBizHydrator.resolveIfNeeded(for: bizPlace, forceRetryWhenMissingBusinessPhotos: true)
+        XCTAssertEqual(reusedBiz, [singleCachedURL])
+        XCTAssertEqual(cachedBizCalls, 1, "Existing cached business photos must not re-hit Railway")
+    }
+
+    func testAuthenticatedPhotoViewLoadWithRetryRetriesOnceOnTransientNil() async throws {
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let targetURL = try XCTUnwrap(URL(string: "https://save-backend-production.up.railway.app/v0/places/photo?ref=places/ChIJ123/photos/abc&maxWidth=800"))
+
+        // 1) Fails once, succeeds on single retry.
+        var transientAttempts = 0
+        let recovered = await LiveAuthenticatedPhotoView.loadWithRetry(
+            url: targetURL,
+            retryDelayNanoseconds: 0
+        ) { _ in
+            transientAttempts += 1
+            return transientAttempts == 2 ? sample : nil
+        }
+        XCTAssertNotNil(recovered)
+        XCTAssertEqual(transientAttempts, 2)
+
+        // 2) Fails both attempts -> returns nil after exactly 2 attempts.
+        var failingAttempts = 0
+        let failed = await LiveAuthenticatedPhotoView.loadWithRetry(
+            url: targetURL,
+            retryDelayNanoseconds: 0
+        ) { _ in
+            failingAttempts += 1
+            return nil
+        }
+        XCTAssertNil(failed)
+        XCTAssertEqual(failingAttempts, 2)
+
+        // 3) Succeeds first attempt -> does not retry.
+        var immediateAttempts = 0
+        let immediate = await LiveAuthenticatedPhotoView.loadWithRetry(
+            url: targetURL,
+            retryDelayNanoseconds: 0
+        ) { _ in
+            immediateAttempts += 1
+            return sample
+        }
+        XCTAssertNotNil(immediate)
+        XCTAssertEqual(immediateAttempts, 1)
+    }
 }
 #endif
 

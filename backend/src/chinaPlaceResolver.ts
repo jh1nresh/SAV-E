@@ -1,4 +1,5 @@
 import { AnalysisControlError, trackAnalysisOperation } from "./analysisUsage.js";
+import { gcj02ToWgs84, wgs84ToGcj02 } from "./publicDiscovery.js";
 export type ChinaPlaceCoordinateSystem = "WGS84" | "GCJ-02";
 
 export interface ChinaPlaceNearCoordinate {
@@ -37,17 +38,22 @@ export interface ChinaPlaceResolverConfig {
   fetcher?: typeof fetch;
   timeoutMs?: number;
   maxResponseBytes?: number;
+  allowAroundFallback?: boolean;
+  nearCoordinateSystem?: ChinaPlaceCoordinateSystem;
 }
 
 export class ChinaPlaceResolverInputError extends Error {}
 export class ChinaPlaceResolverConfigurationError extends Error {}
 
-// Food (050000), Shopping (060000), Hotels (100000), Attractions/Disneyland (110000),
-// Landmarks/Compounds (120000), Culture/Museums (140000), Transport/Stations (150000).
-export const defaultChinaPlaceTypes = "050000|060000|100000|110000|120000|140000|150000";
+// Food (050000), Shopping (060000), Sports/Leisure/Bars/Parks (080000), Hotels (100000),
+// Attractions/Disneyland (110000), Landmarks/Compounds (120000), Culture/Museums (140000),
+// Transport/Stations (150000).
+export const defaultChinaPlaceTypes = "050000|060000|080000|100000|110000|120000|140000|150000";
 
 const internationalEndpoint = "https://sg-restapi.opnavi.com/v3/place/text";
 const domesticEndpoint = "https://restapi.amap.com/v5/place/text";
+const domesticAroundEndpoint = "https://restapi.amap.com/v5/place/around";
+const domesticAroundRadiusMeters = 1_500;
 const defaultTimeoutMs = 6_000;
 const maximumTimeoutMs = 10_000;
 const defaultMaxResponseBytes = 128 * 1024;
@@ -68,6 +74,7 @@ type AmapPOI = {
 type AmapResponse = {
   status?: unknown;
   info?: unknown;
+  infocode?: unknown;
   pois?: unknown;
 };
 
@@ -105,10 +112,15 @@ function normalizeNearCoordinate(raw: unknown): ChinaPlaceNearCoordinate | undef
   return { latitude, longitude };
 }
 
+export interface ChinaPlaceResolveResult {
+  matches: ChinaPlaceMatch[];
+  hadUpstreamError?: boolean;
+}
+
 export async function resolveChinaPlace(
   request: ChinaPlaceResolveRequest,
   config: ChinaPlaceResolverConfig,
-): Promise<{ matches: ChinaPlaceMatch[] }> {
+): Promise<ChinaPlaceResolveResult> {
   if (config.usageAuthorized !== true) {
     throw new ChinaPlaceResolverConfigurationError("Amap place resolver is not authorized");
   }
@@ -118,29 +130,72 @@ export async function resolveChinaPlace(
     throw new ChinaPlaceResolverConfigurationError("Amap place resolver is not configured");
   }
 
+  let internationalFailed = false;
   if (internationalApiKey) {
-    const matches = await requestAmapMatches(
+    const intl = await requestAmapMatches(
       request,
       internationalApiKey,
       internationalEndpoint,
       "WGS84",
       config,
     );
-    if (matches.length > 0) return { matches };
+    if (intl.matches.length > 0) return { matches: intl.matches };
+    internationalFailed = intl.hadUpstreamError;
   }
 
   if (domesticApiKey) {
-    const matches = await requestAmapMatches(
+    const domestic = await requestAmapMatches(
       request,
       domesticApiKey,
       domesticEndpoint,
       "GCJ-02",
       config,
     );
-    return { matches };
+    if (domestic.matches.length > 0) return { matches: domestic.matches };
+
+    let hadUpstreamError = domestic.hadUpstreamError;
+    if (!domestic.hadUpstreamError && request.near && config.allowAroundFallback !== false) {
+      const around = await requestAmapMatches(
+        request,
+        domesticApiKey,
+        domesticAroundEndpoint,
+        "GCJ-02",
+        config,
+      );
+      if (around.matches.length > 0) return { matches: around.matches };
+      if (around.hadUpstreamError) hadUpstreamError = true;
+    }
+
+    return hadUpstreamError ? { matches: [], hadUpstreamError: true } : { matches: [] };
   }
 
-  return { matches: [] };
+  return internationalFailed ? { matches: [], hadUpstreamError: true } : { matches: [] };
+}
+
+function sanitizeSafeLogCode(value: unknown): string {
+  if (typeof value !== "string") return "unknown";
+  const cleaned = value.trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  return cleaned || "unknown";
+}
+
+function alignNearCoordinate(
+  near: ChinaPlaceNearCoordinate,
+  sourceDatum: ChinaPlaceCoordinateSystem,
+  targetDatum: ChinaPlaceCoordinateSystem,
+): { near: ChinaPlaceNearCoordinate; converted: boolean } {
+  if (sourceDatum === targetDatum) {
+    return { near, converted: false };
+  }
+  const shifted = targetDatum === "GCJ-02"
+    ? wgs84ToGcj02(near.latitude, near.longitude)
+    : gcj02ToWgs84(near.latitude, near.longitude);
+  return {
+    near: {
+      latitude: Number(shifted.latitude.toFixed(6)),
+      longitude: Number(shifted.longitude.toFixed(6)),
+    },
+    converted: true,
+  };
 }
 
 async function requestAmapMatches(
@@ -149,21 +204,31 @@ async function requestAmapMatches(
   endpoint: string,
   coordinateSystem: ChinaPlaceCoordinateSystem,
   config: ChinaPlaceResolverConfig,
-): Promise<ChinaPlaceMatch[]> {
+): Promise<{ matches: ChinaPlaceMatch[]; hadUpstreamError: boolean }> {
+  const isAround = endpoint === domesticAroundEndpoint;
+  const endpointTag = isAround ? "domestic_around" : (coordinateSystem === "WGS84" ? "intl_text" : "domestic_text");
+  const sourceDatum: ChinaPlaceCoordinateSystem = config.nearCoordinateSystem ?? "WGS84";
+  const alignedNear = request.near
+    ? alignNearCoordinate(request.near, sourceDatum, coordinateSystem).near
+    : undefined;
   const url = new URL(endpoint);
   url.searchParams.set("key", apiKey);
   url.searchParams.set("keywords", request.query);
   url.searchParams.set("types", defaultChinaPlaceTypes);
-  if (request.near) {
-    url.searchParams.set("location", `${request.near.longitude},${request.near.latitude}`);
-    const regionHint = inferMainlandCityHint(request.near);
-    if (regionHint) {
-      if (coordinateSystem === "WGS84") {
-        url.searchParams.set("city", regionHint);
-        url.searchParams.set("citylimit", "false");
-      } else {
-        url.searchParams.set("region", regionHint);
-        url.searchParams.set("city_limit", "false");
+  if (alignedNear) {
+    url.searchParams.set("location", `${alignedNear.longitude},${alignedNear.latitude}`);
+    if (isAround) {
+      url.searchParams.set("radius", String(domesticAroundRadiusMeters));
+    } else {
+      const regionHint = inferMainlandCityHint(alignedNear);
+      if (regionHint) {
+        if (coordinateSystem === "WGS84") {
+          url.searchParams.set("city", regionHint);
+          url.searchParams.set("citylimit", "false");
+        } else {
+          url.searchParams.set("region", regionHint);
+          url.searchParams.set("city_limit", "false");
+        }
       }
     }
   }
@@ -195,29 +260,40 @@ async function requestAmapMatches(
       });
       if (response.status >= 300 && response.status < 400) {
         await response.body?.cancel().catch(() => {});
-        throw new Error("Place provider redirect rejected");
+        console.warn(`[china-places] amap_upstream_error endpoint=${endpointTag} reason=redirect status=${response.status}`);
+        return { matches: [], hadUpstreamError: true };
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
-        throw new Error("Place provider unavailable");
+        console.warn(`[china-places] amap_upstream_error endpoint=${endpointTag} reason=http_status status=${response.status}`);
+        return { matches: [], hadUpstreamError: true };
       }
       const declaredLength = Number(response.headers.get("content-length") ?? 0);
       if (Number.isFinite(declaredLength) && declaredLength > maxResponseBytes) {
         await response.body?.cancel().catch(() => {});
-        throw new Error("Place response too large");
+        console.warn(`[china-places] amap_upstream_error endpoint=${endpointTag} reason=oversize`);
+        return { matches: [], hadUpstreamError: true };
       }
       const text = await readBoundedResponseText(response, maxResponseBytes);
       const body = JSON.parse(text) as AmapResponse;
-      if (body.status !== "1" || !Array.isArray(body.pois)) throw new Error("Place provider unavailable");
+      if (body.status !== "1" || !Array.isArray(body.pois)) {
+        const infocode = sanitizeSafeLogCode(body.infocode ?? body.info);
+        console.warn(`[china-places] amap_upstream_error endpoint=${endpointTag} reason=amap_status infocode=${infocode}`);
+        return { matches: [], hadUpstreamError: true };
+      }
       const parsed = body.pois
         .slice(0, 10)
         .map((poi) => parsePOI(poi, coordinateSystem))
         .filter((match): match is ChinaPlaceMatch => match !== undefined);
-      return rankMatchesByNear(parsed, request.near);
+      return { matches: rankMatchesByNear(parsed, alignedNear), hadUpstreamError: false };
     });
   } catch (error) {
     if (error instanceof AnalysisControlError) throw error;
-    return [];
+    const reason = error instanceof Error && error.message === "Place response too large"
+      ? "oversize"
+      : "network_or_timeout";
+    console.warn(`[china-places] amap_upstream_error endpoint=${endpointTag} reason=${reason}`);
+    return { matches: [], hadUpstreamError: true };
   } finally {
     clearTimeout(timeout);
   }
