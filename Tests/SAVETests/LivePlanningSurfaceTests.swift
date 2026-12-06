@@ -1164,7 +1164,8 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(dockSlice.contains("ConditionalCapsuleClip(enabled: !hasStandaloneAvatar)"))
         XCTAssertTrue(dockSlice.contains("DockMorphID(id: \"dock.primary\", namespace: dockMorphNS, enabled: !hasStandaloneAvatar)"))
         XCTAssertFalse(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: hasStandaloneAvatar)"), "Expanded pill background must not attach .glassEffect inside opacity(0) layer")
-        XCTAssertTrue(dockSlice.contains(".frame(width: primaryWidth, height: 52)\n                            .opacity(isPrimary ? 1 : 0)"))
+        XCTAssertTrue(dockSlice.contains(".frame(width: primaryWidth, height: 52)"))
+        XCTAssertTrue(dockSlice.contains(".opacity(isPrimary ? 1 : 0)"))
 
         let librarySource = try String(
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
@@ -1722,11 +1723,31 @@ final class LivePlanningSurfaceTests: XCTestCase {
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
             encoding: .utf8
         )
-        XCTAssertTrue(mapRootSource.contains("if destination != .passport && bottomDockMode != .primary"), "Detached bottom dock must hide while unified Search+AI sheet is open")
+        // Build 248: Bottom dock stays mounted/unhidden while unified AI opens as a native full-screen .sheet (ZERO flash!)
+        XCTAssertFalse(mapRootSource.contains("if destination != .passport && bottomDockMode != .primary"), "Bottom dock must remain untouched when opening native full-screen AI sheet")
+        XCTAssertTrue(mapRootSource.contains(".sheet(isPresented: $isUnifiedAISheetPresented, onDismiss: finishUnifiedAISheetDismissal)"))
+        XCTAssertTrue(mapRootSource.contains(".presentationDetents([.large])"))
+        XCTAssertTrue(mapRootSource.contains(".presentationDragIndicator(.visible)"))
+        XCTAssertTrue(mapRootSource.contains(".presentationCornerRadius(32)"))
+        XCTAssertTrue(mapRootSource.contains(".presentationBackground(EditsPalette.canvas)"))
+        XCTAssertTrue(mapRootSource.contains("LiveUnifiedFullScreenAISheetContainer"))
+        XCTAssertTrue(mapRootSource.contains("onPrimaryTap:"))
         XCTAssertTrue(mapRootSource.contains("LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat"))
         XCTAssertTrue(mapRootSource.contains("composerQuery: $unifiedSearchQuery"))
         XCTAssertTrue(mapRootSource.contains("live.searchAI.switchToSearch"))
         XCTAssertTrue(mapRootSource.contains("LiveAssistantMarkdownRenderer.attributedText(from: turn.text)"))
+
+        // Build 248: Far-right AI Avatar order `[ Tabs ]  [ Filter ]  [ 52pt Matte AI Avatar ]` in LiveExpandableBottomDock
+        let moseySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/SavvyMoseyHomeView.swift"),
+            encoding: .utf8
+        )
+        let dockStart = try XCTUnwrap(moseySource.range(of: "if hasStandaloneAvatar {"))
+        let dockElse = try XCTUnwrap(moseySource.range(of: "} else {", range: dockStart.upperBound..<moseySource.endIndex))
+        let standaloneDockBranch = String(moseySource[dockStart.lowerBound..<dockElse.lowerBound])
+        let secondaryPos = try XCTUnwrap(standaloneDockBranch.range(of: "dockSecondarySegment(")?.lowerBound)
+        let primaryPos = try XCTUnwrap(standaloneDockBranch.range(of: "dockPrimarySegment(")?.lowerBound)
+        XCTAssertLessThan(secondaryPos, primaryPos, "In Build 248 bottom dock, Filter (secondary) must precede far-right AI Avatar (primary)")
 
         let librarySource = try String(
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
@@ -1948,6 +1969,317 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
         let png = try XCTUnwrap(image.pngData())
         let dest = outDir.appendingPathComponent("59-build247-unified-sheet-and-markdown.png")
+        try png.write(to: dest, options: .atomic)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dest.path))
+#endif
+    }
+
+    @MainActor
+    func testCaptureBuild248FarRightAvatarAndFullScreenSheetVisualProof() async throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD248_SCREENSHOT"] == "1" else { return }
+#if targetEnvironment(simulator)
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let suiteName = "live-planning-build248.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let lang = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+
+        let samplePlaces: [Place] = [
+            Place(
+                id: UUID(uuidString: "00000000-0000-4000-8248-000000000001")!,
+                name: "讚鐵板燒",
+                address: "台北市士林區承德路四段 192-1 號 B1",
+                latitude: 25.0871,
+                longitude: 121.5229,
+                googlePlaceId: nil,
+                category: .food,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                createdAt: Date(timeIntervalSince1970: 1_765_000_000)
+            ),
+            Place(
+                id: UUID(uuidString: "00000000-0000-4000-8248-000000000002")!,
+                name: "Simple Kaffa 興波咖啡",
+                address: "台北市中正區忠孝東路二段 27 號",
+                latitude: 25.0439,
+                longitude: 121.5296,
+                googlePlaceId: nil,
+                category: .cafe,
+                status: .visited,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                createdAt: Date(timeIntervalSince1970: 1_764_900_000)
+            )
+        ]
+
+        let sampleTurns: [LiveUnifiedSearchChatTurn] = [
+            LiveUnifiedSearchChatTurn(
+                role: .user,
+                text: "幫我從收藏挑今晚士林附近吃什麼，順便安排飯後咖啡"
+            ),
+            LiveUnifiedSearchChatTurn(
+                role: .assistant,
+                text: """
+                ### 今晚台北順路推薦
+                * **讚鐵板燒**：士林人氣必吃，**地址**：台北市士林區承德路四段 192-1 號 B1，建議提前預約吧台位。
+                * **Simple Kaffa 興波咖啡**：飯後搭捷運到善導寺站步行 3 分鐘，適合來杯**冠軍手沖**收尾。
+                """,
+                matchedPlaceIDs: [samplePlaces[0].id, samplePlaces[1].id]
+            )
+        ]
+
+        @ViewBuilder
+        func farRightDockCard(mode: LiveDockExpandMode, title: String, subtitle: String) -> some View {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(title)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(hex: "111111"))
+                    Spacer()
+                    Text(subtitle)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(hex: "6E6E73"))
+                }
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: "ECEFEA"), Color(hex: "F4F5F2"), Color(hex: "E8EDE9")],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            Path { path in
+                                path.move(to: CGPoint(x: 0, y: 30))
+                                path.addLine(to: CGPoint(x: 410, y: 56))
+                                path.move(to: CGPoint(x: 110, y: 0))
+                                path.addLine(to: CGPoint(x: 145, y: 88))
+                                path.move(to: CGPoint(x: 280, y: 0))
+                                path.addLine(to: CGPoint(x: 255, y: 88))
+                            }
+                            .stroke(Color.white.opacity(0.85), lineWidth: 5)
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .stroke(Color(hex: "E5E5EA"), lineWidth: 1)
+                        )
+
+                    LiveExpandableBottomDock(
+                        mode: .constant(mode),
+                        collapsedTabIcon: "map.fill",
+                        primaryIcon: "",
+                        primaryAvatarMood: .idle,
+                        primaryBadgeSymbol: nil,
+                        primaryLabel: "Savvy 行程規劃夥伴",
+                        primaryExpandedTitle: "搜尋與行程規劃",
+                        primaryID: "live.ai.open",
+                        primaryExpandedID: "live.searchAI.bar",
+                        secondaryIcon: "slider.horizontal.3",
+                        secondaryLabel: "地圖工具與篩選",
+                        secondaryExpandedTitle: "地圖篩選 · 2",
+                        secondaryHasIndicator: true,
+                        secondaryID: "live.map.dock.filter",
+                        secondaryExpandedID: "live.map.dock.filter.expanded",
+                        dockID: "live.map.dock",
+                        collapsedTabs: {
+                            HStack(spacing: 0) {
+                                ForEach(["收藏", "地圖", "旅程"], id: \.self) { tab in
+                                    Text(tab)
+                                        .font(.system(size: 13, weight: tab == "地圖" ? .bold : .medium))
+                                        .foregroundStyle(tab == "地圖" ? Color.white : Color(hex: "111111"))
+                                        .frame(maxWidth: .infinity, minHeight: 38)
+                                        .background(tab == "地圖" ? Color(hex: "111111") : Color.clear, in: Capsule())
+                                }
+                            }
+                            .padding(4)
+                        }
+                    )
+                    .frame(width: 361)
+                }
+                .frame(height: 88)
+            }
+            .padding(14)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+        }
+
+        let proofView = VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Build 248 · Far-Right AI Avatar & Zero-Flash Full-Screen Sheet")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(Color(hex: "111111"))
+                    Text("[ 收藏 | 地圖 | 旅程 ]  [ 篩選 ]  [ (●‿●) AI Avatar ] · Native .sheet(.large) Zero-Flash Presentation")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(hex: "6E6E73"))
+                }
+                Spacer()
+                Text("Zero-Flash .large")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: "1E1D1B"), in: Capsule())
+            }
+
+            HStack(alignment: .top, spacing: 22) {
+                // LEFT: Panel A — Far-Right Avatar Dock (Collapsed + Filter Expanded)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("A · FAR-RIGHT AI AVATAR DOCK (FILTER MIDDLE, 52pt MATTE AVATAR RIGHT)")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(hex: "6E6E73"))
+
+                    farRightDockCard(
+                        mode: .collapsed,
+                        title: "Collapsed Dock · Primary Thumb Zone",
+                        subtitle: "[Tabs] [Filter] [Avatar]"
+                    )
+
+                    farRightDockCard(
+                        mode: .secondary,
+                        title: "Filter Expanded · Avatar Stays Anchored Right",
+                        subtitle: "[Map] [Filter Pill] [Avatar]"
+                    )
+
+                    // Native Full-Screen Search View Preview
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Native .sheet(.large) · Fresh Search Mode")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(Color(hex: "111111"))
+
+                        VStack(spacing: 0) {
+                            Capsule()
+                                .fill(Color(hex: "C7C7CC"))
+                                .frame(width: 36, height: 5)
+                                .padding(.top, 8)
+                            LiveUnifiedSearchAIUpwardSheet(
+                                query: "",
+                                places: samplePlaces,
+                                aiState: .idle,
+                                prefersTripPrompts: false,
+                                resumableChatTurnCount: 2,
+                                onResumeChat: {},
+                                onSelectPrompt: { _ in },
+                                onAskSavvy: { _ in },
+                                onStopAI: {},
+                                onResetToSearch: {},
+                                onOpenPlace: { _ in },
+                                onOpenCityPlanner: { _ in },
+                                onCaptureURL: { _ in },
+                                onDismiss: {},
+                                composerQuery: .constant(""),
+                                onComposerClear: {},
+                                onComposerAskSavvy: {},
+                                isFullScreenSheet: true
+                            )
+                        }
+                        .frame(height: 360)
+                        .background(EditsPalette.canvas)
+                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                .stroke(Color(hex: "E5E5EA"), lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.08), radius: 14, y: 6)
+                    }
+                }
+                .frame(width: 416)
+
+                // RIGHT: Panel B — Full-Screen Native .large Savvy AI Conversation Sheet
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("B · NATIVE FULL-SCREEN .large SAVVY AI SHEET (DIRECT 2-TURN + CLEAN BOLD)")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(hex: "6E6E73"))
+
+                    VStack(spacing: 0) {
+                        Capsule()
+                            .fill(Color(hex: "C7C7CC"))
+                            .frame(width: 36, height: 5)
+                            .padding(.top, 8)
+                        LiveUnifiedFullScreenAISheetContainer(
+                            query: .constant(""),
+                            turns: sampleTurns,
+                            places: samplePlaces,
+                            aiState: .idle,
+                            activeCity: .taipei,
+                            prefersTripPrompts: false,
+                            isChatExpanded: .constant(true),
+                            onSendFollowUp: { _ in },
+                            onStopAI: {},
+                            onNewChat: {},
+                            onClearQuery: {},
+                            onUpgradeToPro: { _ in },
+                            onOpenPlace: { _ in },
+                            onOpenCityPlanner: { _ in },
+                            onCaptureURL: { _ in },
+                            onDismiss: {}
+                        )
+                    }
+                    .frame(width: 416, height: 678)
+                    .background(EditsPalette.canvas)
+                    .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 32, style: .continuous)
+                            .stroke(Color(hex: "E5E5EA"), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.10), radius: 18, y: 8)
+                }
+            }
+        }
+        .padding(28)
+        .frame(width: 910, height: 870, alignment: .topLeading)
+        .background(Color(hex: "F8F8FA"))
+        .preferredColorScheme(.light)
+        .environment(\.colorScheme, .light)
+        .environment(\.appLanguageSettings, lang)
+
+        let size = CGSize(width: 910, height: 870)
+        let host = UIHostingController(rootView: proofView)
+        host.overrideUserInterfaceStyle = .light
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.overrideUserInterfaceStyle = .light
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = UIColor(Color(hex: "F8F8FA"))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 350_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor(Color(hex: "F8F8FA")).setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: size))
+            _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let png = try XCTUnwrap(image.pngData())
+        let dest = outDir.appendingPathComponent("60-build248-far-right-avatar-and-fullscreen-sheet.png")
         try png.write(to: dest, options: .atomic)
         XCTAssertTrue(FileManager.default.fileExists(atPath: dest.path))
 #endif

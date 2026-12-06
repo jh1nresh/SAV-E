@@ -56,6 +56,11 @@ struct LivePlanningMapRoot: View {
     @State private var unifiedChatTurns: [LiveUnifiedSearchChatTurn] = []
     @State private var unifiedChatCityContext: LiveCityFilter = .all
     @State private var isUnifiedAIChatExpanded = false
+    @State private var isUnifiedAISheetPresented = false
+    @State private var pendingUnifiedPlace: Place? = nil
+    @State private var pendingUnifiedCaptureURL: String? = nil
+    @State private var pendingUnifiedCityPlanner: LiveCityFilter? = nil
+    @State private var pendingUnifiedPaywallLimit: Int? = nil
     @State private var unifiedAITask: Task<Void, Never>? = nil
     @State private var dockRecentlySavedCelebration = false
     @State private var dockCelebrationTask: Task<Void, Never>? = nil
@@ -398,7 +403,7 @@ struct LivePlanningMapRoot: View {
         .preferredColorScheme(.light)
         .environment(\.colorScheme, .light)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if destination != .passport && bottomDockMode != .primary {
+            if destination != .passport {
                 dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .simultaneousGesture(pageSwipe)
                     .padding(.horizontal, 16).padding(.vertical, 6)
@@ -573,6 +578,59 @@ struct LivePlanningMapRoot: View {
                 .presentationDragIndicator(.visible)
                 .modifier(LivePlaceSheetMaterial())
         }
+        .sheet(isPresented: $isUnifiedAISheetPresented, onDismiss: finishUnifiedAISheetDismissal) {
+            LiveUnifiedFullScreenAISheetContainer(
+                query: $unifiedSearchQuery,
+                turns: unifiedChatTurns,
+                places: mapVM.places,
+                aiState: unifiedAIState,
+                activeCity: unifiedChatCityContext,
+                prefersTripPrompts: destination == .trips || destination == .mosey,
+                isChatExpanded: $isUnifiedAIChatExpanded,
+                onSendFollowUp: { followUp in
+                    triggerUnifiedSavvyAI(for: followUp)
+                },
+                onStopAI: {
+                    cancelUnifiedAI()
+                },
+                onNewChat: {
+                    resetUnifiedAIConversation()
+                },
+                onClearQuery: {
+                    unifiedSearchQuery = ""
+                    cancelUnifiedAI()
+                    if unifiedChatTurns.isEmpty {
+                        unifiedAIState = .idle
+                    }
+                },
+                onUpgradeToPro: { limit in
+                    pendingUnifiedPaywallLimit = limit
+                    isUnifiedAISheetPresented = false
+                },
+                onOpenPlace: { place in
+                    pendingUnifiedPlace = place
+                    isUnifiedAISheetPresented = false
+                },
+                onOpenCityPlanner: { city in
+                    pendingUnifiedCityPlanner = city
+                    isUnifiedAISheetPresented = false
+                },
+                onCaptureURL: { url in
+                    pendingUnifiedCaptureURL = url
+                    isUnifiedAISheetPresented = false
+                },
+                onDismiss: {
+                    dismissUnifiedSearchAndKeyboard()
+                }
+            )
+            .preferredColorScheme(.light)
+            .environment(\.colorScheme, .light)
+            .environment(\.appLanguageSettings, language)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(32)
+            .presentationBackground(EditsPalette.canvas)
+        }
         .sheet(isPresented: $assistantPresented, onDismiss: finishAssistantDismissal) {
             LiveGroundedAssistantSheet(
                 places: mapVM.places,
@@ -618,6 +676,11 @@ struct LivePlanningMapRoot: View {
         unifiedChatTurns = []
         unifiedChatCityContext = .all
         isUnifiedAIChatExpanded = false
+        isUnifiedAISheetPresented = false
+        pendingUnifiedPlace = nil
+        pendingUnifiedCaptureURL = nil
+        pendingUnifiedCityPlanner = nil
+        pendingUnifiedPaywallLimit = nil
         moseySelectedBadgeID = nil
         moseySegment = .timeline
         tripsLaunchPlan = nil
@@ -1725,11 +1788,43 @@ struct LivePlanningMapRoot: View {
         unifiedSearchFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         cancelUnifiedAI()
+        isUnifiedAISheetPresented = false
         isUnifiedAIChatExpanded = false
         if bottomDockMode != .collapsed {
             withAnimation(moseyGlassAnimation) {
                 bottomDockMode.dismiss()
             }
+        }
+    }
+
+    private func finishUnifiedAISheetDismissal() {
+        unifiedSearchFocused = false
+        cancelUnifiedAI()
+
+        if let limit = pendingUnifiedPaywallLimit {
+            pendingUnifiedPaywallLimit = nil
+            paywallTrigger = .dailyAILimitReached(limit: limit)
+            showProPaywall = true
+            return
+        }
+        if let place = pendingUnifiedPlace {
+            pendingUnifiedPlace = nil
+            if let pin = LiveMapPlace.saved(place) { selected = pin }
+            else { onOpenSaved(place) }
+            return
+        }
+        if let city = pendingUnifiedCityPlanner {
+            pendingUnifiedCityPlanner = nil
+            tripsLaunchPlan = LiveTripDayPlanLaunch(
+                city: city,
+                dayCount: tripsAIDays,
+                pacing: tripsAIPacing
+            )
+            return
+        }
+        if let url = pendingUnifiedCaptureURL {
+            pendingUnifiedCaptureURL = nil
+            if let onCaptureLink { onCaptureLink(url) } else { onCapture() }
         }
     }
 
@@ -2156,7 +2251,7 @@ struct LivePlanningMapRoot: View {
         if unifiedAIState.isThinking { return .thinking }
         if unifiedAIState.isFailed { return .confused }
         if dockRecentlySavedCelebration { return .happy }
-        if bottomDockMode == .primary {
+        if isUnifiedAISheetPresented || bottomDockMode == .primary {
             if unifiedAIState.isAnswered { return .happy }
             if !unifiedSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return .searching
@@ -2189,6 +2284,18 @@ struct LivePlanningMapRoot: View {
             dockID: cfg.dockID,
             hidesSecondaryWhenPrimaryExpanded: true,
             usesLightPrimaryExpandedSurface: true,
+            onPrimaryTap: {
+                if bottomDockMode != .collapsed {
+                    withAnimation(moseyGlassAnimation) {
+                        bottomDockMode.dismiss()
+                    }
+                }
+                isUnifiedAIChatExpanded = LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat(
+                    existingTurnCount: unifiedChatTurns.count,
+                    isThinking: unifiedAIState.isThinking
+                )
+                isUnifiedAISheetPresented = true
+            },
             onBeforeToggle: {
                 moseyQuickCheckInError = nil
                 if settingsEarExpanded {
@@ -3200,6 +3307,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
     var composerFocusBinding: FocusState<Bool>.Binding? = nil
     var onComposerClear: (() -> Void)? = nil
     var onComposerAskSavvy: (() -> Void)? = nil
+    var isFullScreenSheet: Bool = false
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -3241,14 +3349,17 @@ struct LiveUnifiedSearchAIConversationSheet: View {
     var body: some View {
         let placesByID = Dictionary(uniqueKeysWithValues: places.map { ($0.id, $0) })
 
-        VStack(spacing: 0) {
-            // Fixed top header bar (drag-to-dismiss lives ONLY here — never competes with vertical scroll)
+        let sheetBody = VStack(spacing: 0) {
+            // Fixed top header bar (in legacy overlay mode includes grabber + drag-to-dismiss;
+            // in native full-screen `.sheet` uses native `.presentationDragIndicator(.visible)`)
             VStack(spacing: 8) {
-                Capsule()
-                    .fill(EditsPalette.hairline)
-                    .frame(width: 36, height: 4)
-                    .padding(.top, 8)
-                    .accessibilityHidden(true)
+                if !isFullScreenSheet {
+                    Capsule()
+                        .fill(EditsPalette.hairline)
+                        .frame(width: 36, height: 4)
+                        .padding(.top, 8)
+                        .accessibilityHidden(true)
+                }
 
                 HStack(spacing: 10) {
                     SavvyMiniCompanionEyes(
@@ -3356,13 +3467,15 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
+                .padding(.horizontal, isFullScreenSheet ? 16 : 14)
+                .padding(.top, isFullScreenSheet ? 14 : 0)
+                .padding(.bottom, isFullScreenSheet ? 12 : 10)
             }
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: isFullScreenSheet ? 10_000 : 24)
                     .onEnded { value in
+                        guard !isFullScreenSheet else { return }
                         if value.translation.height > 44,
                            abs(value.translation.height) > abs(value.translation.width) * 1.3 {
                             onDismiss?()
@@ -3451,7 +3564,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                 .accessibilityIdentifier("live.searchAI.refinementChips")
             }
 
-            if let composerQuery {
+            if !isFullScreenSheet, let composerQuery {
                 Rectangle()
                     .fill(Color(hex: "E6E5E2"))
                     .frame(height: 1)
@@ -3468,17 +3581,48 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                 )
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            EditsPalette.canvas.opacity(0.98),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(EditsPalette.hairline, lineWidth: 0.75)
-        )
-        .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+
+        Group {
+            if isFullScreenSheet {
+                sheetBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(EditsPalette.canvas)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if let composerQuery {
+                            VStack(spacing: 0) {
+                                Rectangle()
+                                    .fill(Color(hex: "E6E5E2"))
+                                    .frame(height: 1)
+
+                                LiveUnifiedBottomSearchBar(
+                                    query: composerQuery,
+                                    aiState: aiState,
+                                    focusBinding: composerFocusBinding,
+                                    isEmbeddedInUnifiedSheet: true,
+                                    onClear: onComposerClear ?? {},
+                                    onAskSavvy: onComposerAskSavvy ?? { onSendFollowUp(composerQuery.wrappedValue) },
+                                    onStopAI: onStopAI,
+                                    onDismiss: onDismiss
+                                )
+                            }
+                            .background(EditsPalette.canvas)
+                        }
+                    }
+            } else {
+                sheetBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        EditsPalette.canvas.opacity(0.98),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                    )
+                    .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.searchAI.sheet")
     }
@@ -3840,6 +3984,129 @@ private struct UnifiedChatThinkingDots: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Native full-screen `.sheet` container for Unified Search + Savvy AI Trip Planner (Build 248).
+/// Owns its own `@FocusState` so the bottom composer rides cleanly with the iOS keyboard with ZERO
+/// presentation jump or flash, while keeping the underlying bottom dock completely untouched.
+@MainActor
+struct LiveUnifiedFullScreenAISheetContainer: View {
+    @Binding var query: String
+    let turns: [LiveUnifiedSearchChatTurn]
+    let places: [Place]
+    let aiState: LiveUnifiedSearchAIState
+    let activeCity: LiveCityFilter
+    let prefersTripPrompts: Bool
+    @Binding var isChatExpanded: Bool
+    let onSendFollowUp: (String) -> Void
+    let onStopAI: () -> Void
+    let onNewChat: () -> Void
+    let onClearQuery: () -> Void
+    let onUpgradeToPro: (Int) -> Void
+    let onOpenPlace: (Place) -> Void
+    let onOpenCityPlanner: (LiveCityFilter) -> Void
+    let onCaptureURL: (String) -> Void
+    let onDismiss: () -> Void
+
+    @FocusState private var composerFocused: Bool
+
+    private var showsConversation: Bool {
+        isChatExpanded || aiState.isThinking
+    }
+
+    var body: some View {
+        Group {
+            if showsConversation {
+                LiveUnifiedSearchAIConversationSheet(
+                    turns: turns,
+                    places: places,
+                    aiState: aiState,
+                    activeCity: activeCity,
+                    isKeyboardFocused: composerFocused,
+                    onSendFollowUp: { followUp in
+                        composerFocused = false
+                        onSendFollowUp(followUp)
+                    },
+                    onStopAI: onStopAI,
+                    onNewChat: {
+                        onNewChat()
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(120))
+                            composerFocused = true
+                        }
+                    },
+                    onSwitchToSearch: {
+                        isChatExpanded = false
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(120))
+                            composerFocused = true
+                        }
+                    },
+                    onDismissKeyboard: {
+                        composerFocused = false
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    },
+                    onUpgradeToPro: onUpgradeToPro,
+                    onOpenPlace: onOpenPlace,
+                    onCaptureURL: onCaptureURL,
+                    onDismiss: onDismiss,
+                    composerQuery: $query,
+                    composerFocusBinding: $composerFocused,
+                    onComposerClear: onClearQuery,
+                    onComposerAskSavvy: {
+                        composerFocused = false
+                        onSendFollowUp(query)
+                    },
+                    isFullScreenSheet: true
+                )
+            } else {
+                LiveUnifiedSearchAIUpwardSheet(
+                    query: query,
+                    places: places,
+                    aiState: .idle,
+                    prefersTripPrompts: prefersTripPrompts,
+                    resumableChatTurnCount: turns.count,
+                    onResumeChat: {
+                        composerFocused = false
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        isChatExpanded = true
+                    },
+                    onSelectPrompt: { prompt in
+                        composerFocused = false
+                        onSendFollowUp(prompt)
+                    },
+                    onAskSavvy: { prompt in
+                        composerFocused = false
+                        onSendFollowUp(prompt)
+                    },
+                    onStopAI: onStopAI,
+                    onResetToSearch: onNewChat,
+                    onOpenPlace: onOpenPlace,
+                    onOpenCityPlanner: onOpenCityPlanner,
+                    onCaptureURL: onCaptureURL,
+                    onDismiss: onDismiss,
+                    composerQuery: $query,
+                    composerFocusBinding: $composerFocused,
+                    onComposerClear: onClearQuery,
+                    onComposerAskSavvy: {
+                        composerFocused = false
+                        onSendFollowUp(query)
+                    },
+                    isFullScreenSheet: true
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(EditsPalette.canvas)
+        .task {
+            // Avoid premature synchronous keyboard-focus bounce during native .sheet presentation:
+            // only focus after the .large detent settles when opening fresh empty Search.
+            guard !showsConversation, turns.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(320))
+            guard !Task.isCancelled, !showsConversation else { return }
+            composerFocused = true
+        }
     }
 }
 
