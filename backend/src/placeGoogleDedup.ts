@@ -1,5 +1,15 @@
 import type { PoolClient } from "pg";
 
+export class DuplicateGooglePlaceError extends Error {
+  readonly status = 409;
+  readonly code = "duplicate_google_place_id" as const;
+
+  constructor(readonly existingPlace: Record<string, unknown>) {
+    super("Place already saved");
+    this.name = "DuplicateGooglePlaceError";
+  }
+}
+
 export type ExistingGooglePlaceLookupResult =
   | { kind: "none" }
   | { kind: "id_conflict" }
@@ -7,9 +17,9 @@ export type ExistingGooglePlaceLookupResult =
   | { kind: "duplicate_google_place_id"; row: Record<string, unknown> };
 
 /**
- * Resolves `(user_id, google_place_id)` uniqueness before `POST /places` runs
- * `INSERT ... ON CONFLICT (id)` so re-saving an already-saved Google Place does
- * not throw a PostgreSQL `23505` (`places_user_google_place_id_unique`) HTTP 500:
+ * Resolves `(user_id, google_place_id)` uniqueness before `POST /places` or
+ * `PATCH /places/:id` mutates `places` so duplicate Google Places return a
+ * clean `409` instead of throwing a PostgreSQL `23505` HTTP 500:
  * - Same UUID or omitted UUID -> `existing_same_id` (safe idempotent 201)
  * - Different explicit client UUID -> `duplicate_google_place_id` (409 Conflict with
  *   canonical `existing_place`, so callers that discard POST bodies like
@@ -26,12 +36,16 @@ export async function resolveExistingUserGooglePlace(
 
   const incomingId = typeof body.id === "string" ? body.id.trim() : "";
   if (incomingId) {
-    const byId = await client.query(
-      "select user_id from places where id = $1 limit 1",
-      [incomingId],
-    );
-    if (byId.rows[0] && byId.rows[0].user_id !== userId) {
-      return { kind: "id_conflict" };
+    try {
+      const byId = await client.query(
+        "select user_id from places where id = $1 limit 1",
+        [incomingId],
+      );
+      if (byId.rows[0] && byId.rows[0].user_id !== userId) {
+        return { kind: "id_conflict" };
+      }
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== "22P02") throw error;
     }
   }
 

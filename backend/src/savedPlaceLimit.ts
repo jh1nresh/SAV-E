@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { entitlementTier, isEntitlementSchemaUnavailable } from "./entitlementPersistence.js";
+import { DuplicateGooglePlaceError, resolveExistingUserGooglePlace } from "./placeGoogleDedup.js";
 import { isInsideMainlandChinaCoords } from "./placePhotoProxy.js";
 import { gcj02ToWgs84 } from "./publicDiscovery.js";
 
@@ -127,7 +128,7 @@ export async function updateSavedPlaceWithinLimit(
   database: Pick<Pool, "connect">,
   userId: string,
   placeId: string,
-  update: { sql: string; values: unknown[] },
+  update: { sql: string; values: unknown[]; googlePlaceId?: unknown },
 ): Promise<Record<string, unknown> | undefined> {
   const client = await database.connect();
   try {
@@ -140,6 +141,15 @@ export async function updateSavedPlaceWithinLimit(
     if (!current.rows[0]) {
       await client.query("rollback");
       return undefined;
+    }
+    if (typeof update.googlePlaceId === "string" && update.googlePlaceId.trim()) {
+      const dedup = await resolveExistingUserGooglePlace(client, userId, {
+        id: placeId,
+        google_place_id: update.googlePlaceId,
+      });
+      if (dedup.kind === "duplicate_google_place_id") {
+        throw new DuplicateGooglePlaceError(dedup.row);
+      }
     }
     const before = await savedPlaceGrowthSnapshot(client, userId);
     const values = [...update.values, placeId, userId];

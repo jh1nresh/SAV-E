@@ -5,9 +5,42 @@ import {
   ASSISTANT_MAX_GROUNDING_PLACES,
   extractGroundingPlacesFromGeminiResponse,
   isInsideMainlandChinaAssistantCoords,
+  looksLikeJsonEnvelope,
+  normalizeAssistantQueryRequest,
+  parseGeminiCandidateResponse,
   resolveAssistantGeminiModels,
   resolveAssistantGroundingConfig,
+  sanitizeAssistantModelOutput,
+  stripAssistantMarkdownNoise,
 } from "./assistantQuery.js";
+import {
+  DailyAIQuotaStore,
+  DailyAIQuotaUnavailableError,
+  FREE_DAILY_AI_LIMIT,
+  type DailyAIQuotaQueryable,
+} from "./aiQuota.js";
+import { isInsideMainlandChinaTerritory } from "./chinaTerritory.js";
+import {
+  GOOGLE_MAPS_LIST_MAX_ENTRIES,
+  GoogleMapsListInputError,
+  GoogleMapsListUnreadableError,
+  extractGoogleMapsListId,
+  parseGoogleMapsEntityListPayload,
+  parseTrustedGoogleMapsUrl,
+} from "./googleMapsListImport.js";
+import {
+  isGooglePlacesPhotoURL,
+  sanitizePlacePatchBody,
+  sanitizePlacePostBody,
+} from "./googlePlacesPhotoWrite.js";
+import { DuplicateGooglePlaceError, resolveExistingUserGooglePlace } from "./placeGoogleDedup.js";
+import {
+  SCREENSHOT_CAPTURE_MAX_IMAGE_BYTES,
+  SCREENSHOT_CAPTURE_MAX_PLACES,
+  ScreenshotCaptureInputError,
+  normalizeScreenshotCaptureRequest,
+  sanitizeScreenshotPromptPlan,
+} from "./screenshotPrompt.js";
 import {
   normalizeAmapPhotoUrls,
   normalizeChinaPlaceResolveRequest,
@@ -40,6 +73,7 @@ import {
 import {
   PublicDiscoveryError,
   gcj02ToWgs84,
+  isInsideMainlandChinaBoundary,
   servePublicDiscoveryIndex,
   validatePublicDiscoveryManifest,
   type PublicDiscoveryIndex,
@@ -49,6 +83,7 @@ import {
   decideSavedPlaceInsert,
   freeSavedPlaceLimit,
   savedPlacesMatch,
+  updateSavedPlaceWithinLimit,
   type SavedPlaceIdentity,
 } from "./savedPlaceLimit.js";
 
@@ -141,7 +176,8 @@ test("property: China coord classifiers reject NaN/Infinity and preserve Taiwan/
   // Non-Mainland East Asian exclusion regions must NEVER be classified as Mainland China in assistant routing.
   const excludedRegions = [
     { name: "Taiwan", minLat: 22.0, maxLat: 25.2, minLon: 120.0, maxLon: 122.0 },
-    { name: "HK/Macau", minLat: 22.15, maxLat: 22.52, minLon: 113.52, maxLon: 114.4 },
+    { name: "Hong Kong", minLat: 22.18, maxLat: 22.44, minLon: 113.86, maxLon: 114.35 },
+    { name: "Macau", minLat: 22.11, maxLat: 22.21, minLon: 113.53, maxLon: 113.59 },
     { name: "South Korea", minLat: 33.2, maxLat: 38.5, minLon: 126.0, maxLon: 129.5 },
     { name: "Western Japan", minLat: 31.0, maxLat: 35.5, minLon: 129.8, maxLon: 135.0 },
     { name: "Okinawa", minLat: 24.3, maxLat: 28.5, minLon: 124.0, maxLon: 130.0 },
@@ -328,7 +364,7 @@ function bruteForceUniqueClipListItems(items: unknown[]): Record<string, unknown
   return unique;
 }
 
-test("property: clipListSave Null-Island non-collision + 200-trial exact parity with O(N^2) oracle + 500-cap boundary", () => {
+test("property: clipListSave Null-Island non-collision + 200-trial exact parity with O(N^2) oracle + 100-cap boundary", () => {
   // Counterexample lock: two same-name places with null or empty coords MUST NOT collide at Null Island (0, 0).
   const nullTaipei = { id: "id-tpe", name: "Starbucks", latitude: null, longitude: null };
   const nullTokyo = { id: "id-tyo", name: "Starbucks", latitude: "", longitude: "" };
@@ -389,11 +425,12 @@ test("property: clipListSave Null-Island non-collision + 200-trial exact parity 
       items,
       existingIdentities,
       existingPlaces,
-      savedPlaceCount: 495,
+      savedPlaceCount: FREE_LIST_SAVE_LIMIT - 5,
     });
     const countable = items.filter((row) => clipListPlaceIdentities(row).length > 0).length;
     assert.equal(plan.newlySaved + plan.alreadySaved + plan.overCap, countable);
     assert.ok(plan.newlySaved <= 5);
+    assert.equal(plan.remaining, Math.max(0, 5 - plan.newlySaved));
     assert.ok(CLIP_LIST_NEARBY_DUPLICATE_METERS === 120);
   }
 });
@@ -717,7 +754,7 @@ test("property: mapsExperienceTools SSRF/stream-cancel + assistantQuery groundin
 });
 
 // ============================================================================
-// 7. savedPlaceLimit 200-Trial Consolidation & 500-Cap + server.ts Bearer 401 Invariant
+// 7. savedPlaceLimit 200-Trial Consolidation & 100-Cap + server.ts Bearer 401 Invariant
 // ============================================================================
 
 test("property: savedPlaceLimit consolidation determinism & 100-cap + server.ts rejects malformed Bearer JWT with 401 (never 500)", async () => {
@@ -1126,5 +1163,632 @@ test("property: mapSafeOnly URL validators and resolver NEVER emit Google/proxy/
     } else {
       assert.equal(res.statusCode, 404);
     }
+  }
+});
+
+
+// ============================================================================
+// P3-01. Savvy AI Non-Leak & Zero-Markdown Output Invariant (200 Seeded Trials)
+// ============================================================================
+
+test("P3-01: Savvy AI never leaks broken/drifted JSON envelopes, preserves valid quoted prose, strips Markdown noise, and bounds matched IDs across 200 trials", () => {
+  const rng = mulberry32(2026120601);
+  const request = normalizeAssistantQueryRequest({
+    query: "Recommend dinner spots from my saved list",
+    locale: "en",
+    places: [
+      { id: "p-1", name: "Din Tai Fung", address: "194 Xinyi Rd, Taipei", city: "Taipei", latitude: 25.0338, longitude: 121.5297 },
+      { id: "p-2", name: "Simple Kaffa", address: "27 Zhongxiao E Rd, Taipei", city: "Taipei", latitude: 25.0441, longitude: 121.5293 },
+      { id: "p-3", name: "Fuhang Soy Milk", address: "108 Zhongxiao E Rd, Taipei", city: "Taipei", latitude: 25.0442, longitude: 121.5248 },
+    ],
+  });
+  const allowedIds = new Set(request.places.map((p) => p.id));
+
+  // INV-E2 Counterexample 1: drifted/truncated/single-quoted JSON MUST NEVER leak even when groundingEnabled=true.
+  const brokenEnvelopes = [
+    `{"reply": "Go to Din Tai Fung", "ids": [`,
+    `{'answer': 'Go to Din Tai Fung'`,
+    `{"ans`,
+    `[{"name": "Din Tai Fung"}`,
+    "```json\n{\"reply\": \"Try Simple Kaffa\"\n",
+    `{"answer": "nested", "matchedPlaceIds": ["p-1"`,
+  ];
+  for (const broken of brokenEnvelopes) {
+    assert.equal(looksLikeJsonEnvelope(broken), true, `must classify broken envelope as JSON: ${broken}`);
+    const wrapped = JSON.stringify({ candidates: [{ content: { parts: [{ text: broken }] } }] });
+    let result: { parsed: unknown } | null = null;
+    try {
+      result = parseGeminiCandidateResponse(wrapped, true);
+    } catch {
+      continue;
+    }
+    if (result?.parsed) {
+      const sanitized = sanitizeAssistantModelOutput(result.parsed, request, "gemini-2.5-flash");
+      if (sanitized) {
+        assert.ok(!sanitized.answer.trim().startsWith("{"), `raw JSON leaked: ${sanitized.answer}`);
+        assert.ok(!sanitized.answer.includes(`"matchedPlaceIds"`));
+      }
+    }
+  }
+
+  // INV-E2 Counterexample 2: valid JSON whose prose quotes `"answer":` MUST NOT false-trip sanitize_empty.
+  const quotedProsePayload = JSON.stringify({
+    candidates: [
+      {
+        content: {
+          parts: [
+            {
+              text: JSON.stringify({
+                answer: `The clue says "answer": yes — start at Din Tai Fung!`,
+                matchedPlaceIds: ["p-1"],
+                taxiCard: null,
+              }),
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const quotedParsed = parseGeminiCandidateResponse(quotedProsePayload, true);
+  const quotedSanitized = sanitizeAssistantModelOutput(quotedParsed.parsed, request, "gemini-2.5-flash");
+  assert.ok(quotedSanitized !== null, "valid prose quoting '\"answer\":' must survive sanitization");
+  assert.match(quotedSanitized.answer, /Din Tai Fung/);
+  assert.deepEqual(quotedSanitized.matchedPlaceIds, ["p-1"]);
+
+  // 200 seeded trials fuzzing Markdown noise, hallucinated IDs, and nested JSON envelopes.
+  for (let trial = 0; trial < 200; trial += 1) {
+    const mode = trial % 4;
+    if (mode === 0) {
+      const noisyAnswer = `### Top Picks\n* **Din Tai Fung** — try __xiaolongbao__ at *Xinyi* (#${trial})\n- **Simple Kaffa** for coffee`;
+      const rawIds = [
+        "p-1",
+        rng() < 0.5 ? "p-2" : "hallucinated-id-999",
+        "p-1",
+        `evil-${trial}`,
+      ];
+      const taxiPlaceId = rng() < 0.5 ? "p-2" : "hallucinated-taxi-id";
+      const out = sanitizeAssistantModelOutput(
+        {
+          answer: noisyAnswer,
+          matchedPlaceIds: rawIds,
+          taxiCard: { placeId: taxiPlaceId, localName: "興波咖啡", localAddress: "忠孝東路二段27號" },
+        },
+        request,
+        "gemini-2.5-flash",
+      );
+      assert.ok(out !== null);
+      assert.ok(!out.answer.includes("**"), `raw ** leaked: ${out.answer}`);
+      assert.ok(!/^#{1,6}\s/m.test(out.answer), `raw ### heading leaked: ${out.answer}`);
+      assert.ok(!/^\*\s+/m.test(out.answer), `raw * bullet leaked: ${out.answer}`);
+      assert.ok(out.matchedPlaceIds.every((id) => allowedIds.has(id)));
+      assert.equal(new Set(out.matchedPlaceIds).size, out.matchedPlaceIds.length);
+      if (taxiPlaceId === "p-2") {
+        assert.equal(out.taxiCard?.placeId, "p-2");
+      } else {
+        assert.equal(out.taxiCard, null);
+      }
+    } else if (mode === 1) {
+      // Nested JSON envelope stuffed inside `raw.answer` must be rejected.
+      const nested = sanitizeAssistantModelOutput(
+        {
+          answer: `{"answer": "inner ${trial}", "matchedPlaceIds": ["p-1"], "taxiCard": null}`,
+          matchedPlaceIds: ["p-1"],
+          taxiCard: null,
+        },
+        request,
+        "gemini-2.5-flash",
+      );
+      assert.equal(nested, null);
+    } else if (mode === 2) {
+      // Drifted unparseable JSON under groundingEnabled=true must throw instead of leaking.
+      const drifted = `{"response_${trial}": "Visit Fuhang Soy Milk", "places": [`;
+      const wrapped = JSON.stringify({ candidates: [{ content: { parts: [{ text: drifted }] } }] });
+      assert.throws(() => parseGeminiCandidateResponse(wrapped, true), /Invalid Gemini JSON/);
+    } else {
+      // Pure natural-language grounded prose survives without raw asterisks.
+      const prose = stripAssistantMarkdownNoise(`Visit **Fuhang Soy Milk** early at 7am (trial ${trial}).`);
+      assert.ok(!prose.includes("**"));
+      const wrapped = JSON.stringify({ candidates: [{ content: { parts: [{ text: prose }] } }] });
+      const parsed = parseGeminiCandidateResponse(wrapped, true);
+      const out = sanitizeAssistantModelOutput(parsed.parsed, request, "gemini-2.5-flash");
+      assert.ok(out !== null && out.answer.includes("Fuhang Soy Milk"));
+    }
+  }
+});
+
+// ============================================================================
+// P3-02. Daily AI Quota State Machine (200 Seeded Trials + INV-B4 Fail-Closed)
+// ============================================================================
+
+test("P3-02: DailyAIQuotaStore state machine preserves 10/day Free cap, unlimited Pro, UTC rollover, fail-closed 503, and pre-validation in server.ts across 200 trials", async () => {
+  const rng = mulberry32(2026120602);
+  let nowMs = Date.UTC(2026, 11, 6, 12, 0, 0);
+  const dbTable = new Map<string, number>();
+  let dbMode: "ok" | "transient" | "42P01" = "ok";
+
+  const pool: DailyAIQuotaQueryable = {
+    async query(sql, values = []) {
+      if (dbMode === "transient") throw new Error("ECONNRESET");
+      if (dbMode === "42P01") {
+        const err = new Error("relation daily_ai_quota_usage does not exist") as Error & { code?: string };
+        err.code = "42P01";
+        throw err;
+      }
+      const key = `${String(values[0])}|${String(values[1])}`;
+      if (sql.includes("insert into daily_ai_quota_usage")) {
+        const limit = Number(values[2]);
+        const current = dbTable.get(key) ?? 0;
+        if (current >= limit) return { rows: [] };
+        const next = current + 1;
+        dbTable.set(key, next);
+        return { rows: [{ used_count: next }] };
+      }
+      if (sql.includes("update daily_ai_quota_usage")) {
+        const current = dbTable.get(key) ?? 0;
+        const next = Math.max(0, current - 1);
+        dbTable.set(key, next);
+        return { rows: [{ used_count: next }] };
+      }
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+
+  const store = new DailyAIQuotaStore({ pool, freeLimit: FREE_DAILY_AI_LIMIT, maxTrackedUsers: 4, now: () => nowMs });
+  const users = ["free-a", "free-b", "free-c", "pro-a"];
+  const expectedDb = new Map<string, number>();
+  const currentDay = () => new Date(nowMs).toISOString().slice(0, 10);
+
+  for (let step = 0; step < 200; step += 1) {
+    if (step === 100) nowMs += 24 * 60 * 60 * 1_000; // UTC day rollover
+    const userId = users[Math.floor(rng() * users.length)]!;
+    const tier = userId.startsWith("pro-") ? "pro" : "free";
+    const key = `${userId}|${currentDay()}`;
+
+    const roll = rng();
+    if (roll < 0.15 && tier === "free") {
+      // Transient DB error MUST fail closed (503) and NEVER mutate DB or memory counters.
+      dbMode = "transient";
+      const beforeTracked = store.trackedUserCount;
+      await assert.rejects(
+        () => store.consume(userId, "free"),
+        (err: unknown) => err instanceof DailyAIQuotaUnavailableError && err.status === 503,
+      );
+      assert.equal(store.trackedUserCount, beforeTracked);
+      dbMode = "ok";
+    } else if (roll < 0.25 && tier === "free") {
+      // Missing relation (42P01) uses memory storage only and refunds memory only.
+      dbMode = "42P01";
+      const d = await store.consume(userId, "free");
+      assert.equal(d.tier, "free");
+      if (d.tier === "free") {
+        assert.equal(d.storage, "memory");
+        assert.ok(store.trackedUserCount <= 4);
+        if (d.allowed) {
+          dbMode = "ok";
+          const refunded = await store.refund(userId, d.dayKey, d.storage);
+          assert.equal(refunded.tier === "free" && refunded.storage, "memory");
+        }
+      }
+      dbMode = "ok";
+      assert.equal(dbTable.get(key) ?? 0, expectedDb.get(key) ?? 0, "42P01 refund must never mutate DB count");
+    } else if (roll < 0.8) {
+      const d = await store.consume(userId, tier);
+      if (tier === "pro") {
+        assert.equal(d.allowed, true);
+        assert.equal(d.tier, "pro");
+      } else {
+        const prev = expectedDb.get(key) ?? 0;
+        if (prev < FREE_DAILY_AI_LIMIT) {
+          assert.equal(d.allowed, true);
+          expectedDb.set(key, prev + 1);
+          assert.equal(d.used, prev + 1);
+        } else {
+          assert.equal(d.allowed, false);
+          assert.equal(d.used, FREE_DAILY_AI_LIMIT);
+        }
+      }
+    } else if (tier === "free") {
+      const prev = expectedDb.get(key) ?? 0;
+      const refunded = await store.refund(userId, currentDay(), "db");
+      const next = Math.max(0, prev - 1);
+      expectedDb.set(key, next);
+      assert.equal(refunded.used, next);
+      assert.ok(refunded.used >= 0);
+    }
+    assert.ok((dbTable.get(key) ?? 0) <= FREE_DAILY_AI_LIMIT);
+  }
+
+  // Verify server.ts validates payloads BEFORE consuming daily AI quota (INV-B4).
+  const serverSource = await readFile(new URL("../src/server.ts", import.meta.url), "utf8");
+  const assistantFn = serverSource.slice(
+    serverSource.indexOf("async function handleAssistantQuery"),
+    serverSource.indexOf("async function handleScreenshotCapture"),
+  );
+  assert.ok(
+    assistantFn.indexOf("normalizeAssistantQueryRequest(body)") > 0
+    && assistantFn.indexOf("normalizeAssistantQueryRequest(body)") < assistantFn.indexOf("dailyAIQuotaStore.consume"),
+    "handleAssistantQuery must validate body before consuming daily quota",
+  );
+  const screenshotFn = serverSource.slice(
+    serverSource.indexOf("async function handleScreenshotCapture"),
+    serverSource.indexOf("async function handleGoogleMapsListImport"),
+  );
+  assert.ok(
+    screenshotFn.indexOf("validateScreenshotCaptureBody(body)") > 0
+    && screenshotFn.indexOf("validateScreenshotCaptureBody(body)") < screenshotFn.indexOf("dailyAIQuotaStore.consume"),
+    "handleScreenshotCapture must validate body before consuming daily quota",
+  );
+});
+
+// ============================================================================
+// P3-03. Google Maps Shared List Importer Fuzzing (200 Seeded Trials + INV-E3B)
+// ============================================================================
+
+test("P3-03: googleMapsListImport accepts regional ccTLDs, blocks SSRF lookalikes, rejects (0,0), and avoids lone UTF-16 surrogates across 200 trials", () => {
+  const rng = mulberry32(2026120603);
+  const validHosts = [
+    "www.google.com",
+    "maps.google.com",
+    "google.com",
+    "www.google.com.tw",
+    "maps.google.co.jp",
+    "www.google.com.hk",
+    "www.google.co.uk",
+    "www.google.com.sg",
+    "www.google.de",
+    "www.google.fr",
+  ];
+  for (const host of validHosts) {
+    const url = parseTrustedGoogleMapsUrl(`https://${host}/maps/placelists/list/AbCdEfGhIj12345`);
+    assert.equal(extractGoogleMapsListId(url), "AbCdEfGhIj12345", `must extract listId for ${host}`);
+  }
+  assert.equal(parseTrustedGoogleMapsUrl("https://maps.app.goo.gl/abc123XYZ").hostname, "maps.app.goo.gl");
+
+  const hostileUrls = [
+    "http://www.google.com/maps/placelists/list/AbCdEfGhIj12345",
+    "https://user:pass@www.google.com/maps/placelists/list/AbCdEfGhIj12345",
+    "https://www.google.com:8443/maps/placelists/list/AbCdEfGhIj12345",
+    "https://www.google.com.evil.com/maps/placelists/list/AbCdEfGhIj12345",
+    "https://evil.google.com/maps/placelists/list/AbCdEfGhIj12345",
+    "https://maps.google.com.tw.attacker.org/maps/placelists/list/AbCdEfGhIj12345",
+    "https://google.local/maps/placelists/list/AbCdEfGhIj12345",
+    "https://google.zz/maps/placelists/list/AbCdEfGhIj12345",
+    "https://google.io/maps/placelists/list/AbCdEfGhIj12345",
+    "https://google.ai/maps/placelists/list/AbCdEfGhIj12345",
+    "https://169.254.169.254/latest/meta-data",
+    "https://127.0.0.1/maps/placelists/list/AbCdEfGhIj12345",
+  ];
+  for (const hostile of hostileUrls) {
+    assert.throws(() => parseTrustedGoogleMapsUrl(hostile), GoogleMapsListInputError, `must reject ${hostile}`);
+  }
+
+  // 200 seeded payload trials testing prefixes, Null Island (0,0), astral emoji title clamping, dedup, and 500-item cap.
+  const listId = "ListId_1234567890";
+  for (let trial = 0; trial < 200; trial += 1) {
+    const emojiTitle = `${"a".repeat(199)}🍜🍕✨${"b".repeat(20)}`;
+    const rowCount = 4 + Math.floor(rng() * 12);
+    const rows: unknown[] = [
+      // Always inject a Null Island (0,0) row to prove it is dropped every trial!
+      [null, [null, null, null, null, "Null Island St", [null, null, 0, 0], ["0x0", "0x1"]], "Ghost Place"],
+    ];
+    for (let i = 0; i < rowCount; i += 1) {
+      const dup = i > 0 && rng() < 0.3;
+      const idx = dup ? 0 : i;
+      const lat = 25.01 + idx * 0.005;
+      const lng = 121.51 + idx * 0.005;
+      rows.push([
+        null,
+        [null, null, null, null, `Addr ${idx}`, [null, null, lat, lng], [`0x${trial}`, `0x${idx}`]],
+        `Spot ${idx} 🍜`,
+      ]);
+    }
+    const prefix = trial % 3 === 0 ? ")]}'\r\n" : trial % 3 === 1 ? ")]}'\n" : "";
+    const listTuple = new Array(13).fill(null);
+    listTuple[0] = [listId];
+    listTuple[4] = emojiTitle;
+    listTuple[8] = rows;
+    listTuple[12] = rowCount;
+    const raw = Buffer.from(`${prefix}${JSON.stringify([listTuple])}`, "utf8");
+    const parsed = parseGoogleMapsEntityListPayload(raw, listId);
+    assert.ok(parsed.places.length > 0 && parsed.places.length <= GOOGLE_MAPS_LIST_MAX_ENTRIES);
+    assert.equal(hasLoneSurrogate(parsed.title), false, `lone surrogate in title on trial ${trial}`);
+    assert.ok(Array.from(parsed.title).length <= 200);
+    assert.ok(parsed.places.every((p) => !(p.latitude === 0 && p.longitude === 0)), "Null Island row must be filtered out");
+    assert.equal(new Set(parsed.places.map((p) => p.placeKey)).size, parsed.places.length, "placeKeys must be deduplicated");
+  }
+
+  // Mismatched listId must always reject as unreadable.
+  const mismatchTuple = new Array(13).fill(null);
+  mismatchTuple[0] = ["OtherList_9999999"];
+  mismatchTuple[4] = "Tokyo Eats";
+  mismatchTuple[8] = [[null, [null, null, null, null, "Shibuya", [null, null, 35.66, 139.7], ["0x1", "0x2"]], "Ramen"]];
+  mismatchTuple[12] = 1;
+  assert.throws(
+    () => parseGoogleMapsEntityListPayload(Buffer.from(JSON.stringify([mismatchTuple]), "utf8"), listId),
+    GoogleMapsListUnreadableError,
+  );
+});
+
+// ============================================================================
+// P3-04. Screenshot-as-Prompt Magic Bytes, Size Gate & Sanitizer (200 Trials)
+// ============================================================================
+
+test("P3-04: screenshotPrompt enforces mime/magic-byte matrix, 3 MiB 413 boundary, and sanitizer bounds across 200 trials", () => {
+  const rng = mulberry32(2026120604);
+  const jpegBuf = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(32, 0x11)]);
+  const pngBuf = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 0x22)]);
+  const webpBuf = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0x24, 0, 0, 0]), Buffer.from("WEBP"), Buffer.alloc(24, 0x33)]);
+  const gifBuf = Buffer.from("GIF89a0123456789012345");
+  const pdfBuf = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>");
+  const htmlBuf = Buffer.from("<!doctype html><html><body>hi</body></html>");
+
+  const samples: Array<{ kind: string; buf: Buffer; expectedMime: string | null }> = [
+    { kind: "jpeg", buf: jpegBuf, expectedMime: "image/jpeg" },
+    { kind: "png", buf: pngBuf, expectedMime: "image/png" },
+    { kind: "webp", buf: webpBuf, expectedMime: "image/webp" },
+    { kind: "gif", buf: gifBuf, expectedMime: null },
+    { kind: "pdf", buf: pdfBuf, expectedMime: null },
+    { kind: "html", buf: htmlBuf, expectedMime: null },
+  ];
+  const mimes = ["image/jpeg", "image/png", "image/webp"] as const;
+  for (const sample of samples) {
+    for (const mime of mimes) {
+      if (sample.expectedMime === mime) {
+        const req = normalizeScreenshotCaptureRequest({ imageBase64: sample.buf.toString("base64"), mimeType: mime, locale: "en" });
+        assert.equal(req.mimeType, mime);
+      } else {
+        assert.throws(
+          () => normalizeScreenshotCaptureRequest({ imageBase64: sample.buf.toString("base64"), mimeType: mime, locale: "en" }),
+          (err: unknown) => err instanceof ScreenshotCaptureInputError && err.statusCode === 400,
+          `must reject ${sample.kind} declared as ${mime}`,
+        );
+      }
+    }
+  }
+
+  // Exact 3 MiB + 1 byte must fail pre-decode with 413.
+  const oversizeB64 = Buffer.alloc(SCREENSHOT_CAPTURE_MAX_IMAGE_BYTES + 1, 0xff).toString("base64");
+  assert.throws(
+    () => normalizeScreenshotCaptureRequest({ imageBase64: oversizeB64, mimeType: "image/jpeg", locale: "en" }),
+    (err: unknown) => err instanceof ScreenshotCaptureInputError && err.statusCode === 413,
+  );
+
+  // 200 seeded trials fuzzing sanitizeScreenshotPromptPlan with adversarial fields.
+  const partyCandidates = [-5, 0, 2.7, 51, 9999, Number.NaN, 4, null];
+  for (let trial = 0; trial < 200; trial += 1) {
+    const rawPlaces = Array.from({ length: 12 }, (_, idx) => ({
+      name: idx === 0
+        ? "restaurant"
+        : idx === 1
+          ? `Bad https://evil.example/spot-${idx}`
+          : `${"🍜".repeat(50)} Place ${idx}`,
+      address: `123 Road\u0000\u0007 Taipei ${idx}`,
+      city: `Taipei ${"🏙️".repeat(35)}`,
+      category: rng() < 0.5 ? "ramen" : "bogus_category",
+      confidence: rng() < 0.5 ? "high" : "invalid",
+      mustOrderDishes: Array.from({ length: 8 }, (__, d) => (d === 0 ? "https://bad.test/d" : `Dish ${d}`)),
+      partySize: partyCandidates[(trial + idx) % partyCandidates.length],
+      note: `Note ${"✨".repeat(120)}`,
+    }));
+    const plan = sanitizeScreenshotPromptPlan(
+      {
+        intent: rng() < 0.5 ? "dining_plan" : "invalid_intent",
+        headline: `${"🍣".repeat(50)} Plan ${trial}`,
+        suggestedSteps: Array.from({ length: 7 }, (_, s) => `Step ${s}`),
+        places: rawPlaces,
+      },
+      trial % 2 === 0 ? "zh-Hant" : "en",
+      "gemini-2.5-flash",
+    );
+    assert.ok(plan !== null);
+    assert.ok(plan.places.length <= SCREENSHOT_CAPTURE_MAX_PLACES);
+    assert.ok(plan.suggestedSteps.length <= 4);
+    assert.equal(hasLoneSurrogate(plan.headline), false);
+    for (const p of plan.places) {
+      assert.equal(hasLoneSurrogate(p.name), false);
+      assert.ok(!/https?:\/\//i.test(p.name), "URL-containing place name must be dropped");
+      assert.notEqual(p.name.toLowerCase(), "restaurant", "generic place name must be dropped");
+      assert.ok(!p.address || !/[\u0000-\u0008]/.test(p.address), "control chars must be stripped");
+      assert.ok(!p.city || !hasLoneSurrogate(p.city));
+      assert.ok(!p.note || !hasLoneSurrogate(p.note));
+      if (p.partySize !== undefined) {
+        assert.ok(Number.isInteger(p.partySize) && p.partySize >= 1 && p.partySize <= 50);
+      }
+      if (p.mustOrderDishes !== undefined) {
+        assert.ok(p.mustOrderDishes.length <= 5);
+        assert.ok(p.mustOrderDishes.every((d) => !/https?:\/\//i.test(d)));
+      }
+    }
+  }
+});
+
+// ============================================================================
+// P3-05. Backend G5 Trailing-Dot Photo Sanitizer + /places UUID & Dedup Parity
+// ============================================================================
+
+test("P3-05: G5 photo sanitizer strips trailing-dot Google FQDNs (INV-E3A) and /places enforces UUID validation (INV-C3) + PATCH 409 dedup (INV-C4) across 200 trials", async () => {
+  const rng = mulberry32(2026120605);
+  const googlePhotoVariants = [
+    "https://lh3.googleusercontent.com./place-photos/abc123",
+    "https://lh5.googleusercontent.com../gps-cs-s/xyz789",
+    "https://maps.googleapis.com./maps/api/place/photo?maxwidth=400&photoreference=abc",
+    "https://places.googleapis.com./v1/places/ChIJ123/photos/p1/media?key=k",
+    "https%3A%2F%2Flh3.googleusercontent.com.%2Fplaces%2FChIJ123%2Fphoto",
+    "https%253A%252F%252Flh3.googleusercontent.com.%252Fgps-proxy%252Fabc",
+  ];
+  for (let trial = 0; trial < 200; trial += 1) {
+    const googleUrl = googlePhotoVariants[trial % googlePhotoVariants.length]!;
+    assert.equal(isGooglePlacesPhotoURL(googleUrl), true, `G5 must detect Google photo URL: ${googleUrl}`);
+    const postSanitized = sanitizePlacePostBody({ name: "Cafe", source_image_url: googleUrl, business_photo_urls: [googleUrl] }, "u-1");
+    assert.equal(postSanitized.source_image_url, null);
+    assert.equal("business_photo_urls" in postSanitized, false);
+
+    const patchSanitized = sanitizePlacePatchBody({ source_image_url: googleUrl });
+    assert.equal(patchSanitized.persist.source_image_url, null);
+
+    // Avatar /a/ URLs and non-Google editorial URLs must still be preserved!
+    const safeUrl = rng() < 0.5
+      ? `https://lh3.googleusercontent.com./a/avatar-${trial}`
+      : `https://cdn.example.com/marketplace/photo/${trial}.jpg`;
+    assert.equal(isGooglePlacesPhotoURL(safeUrl), false, `must not false-trip on safe URL: ${safeUrl}`);
+    assert.equal(sanitizePlacePostBody({ name: "Cafe", source_image_url: safeUrl }, "u-1").source_image_url, safeUrl);
+  }
+
+  // INV-C3: resolveExistingUserGooglePlace survives PG 22P02 on non-UUID IDs cleanly without throwing 500.
+  const pg22p02Client = {
+    async query(sql: string) {
+      if (sql.includes("from places where id = $1")) {
+        const err = new Error("invalid input syntax for type uuid") as Error & { code?: string };
+        err.code = "22P02";
+        throw err;
+      }
+      return { rows: [] };
+    },
+  };
+  assert.deepEqual(
+    await resolveExistingUserGooglePlace(pg22p02Client as never, "user-1", {
+      id: "quarter-sheets-pizza-club",
+      google_place_id: "ChIJ_quarter_sheets",
+    }),
+    { kind: "none" },
+  );
+
+  // INV-C4: updateSavedPlaceWithinLimit throws DuplicateGooglePlaceError (409) instead of letting PG throw 23505 -> 500.
+  const existingOwnedRow = {
+    id: "11111111-1111-4111-8111-111111111111",
+    user_id: "user-1",
+    name: "Existing Cafe",
+    google_place_id: "ChIJ_already_owned",
+  };
+  let rolledBack = false;
+  const mockDb = {
+    async connect() {
+      return {
+        async query(sql: string, values?: unknown[]) {
+          if (sql === "rollback") {
+            rolledBack = true;
+            return { rows: [] };
+          }
+          if (sql === "begin" || sql.startsWith("select pg_advisory_xact_lock")) return { rows: [] };
+          if (sql.includes("where id = $1 and user_id = $2 for update")) {
+            return { rows: [{ id: "22222222-2222-4222-8222-222222222222", user_id: "user-1", google_place_id: null }] };
+          }
+          if (sql.includes("select user_id from places where id = $1")) {
+            return { rows: [{ user_id: "user-1" }] };
+          }
+          if (sql.includes("where user_id = $1 and google_place_id = $2")) {
+            return { rows: values?.[1] === "ChIJ_already_owned" ? [existingOwnedRow] : [] };
+          }
+          throw new Error(`Unexpected SQL: ${sql}`);
+        },
+        release() {},
+      };
+    },
+  };
+  await assert.rejects(
+    () =>
+      updateSavedPlaceWithinLimit(
+        mockDb as never,
+        "user-1",
+        "22222222-2222-4222-8222-222222222222",
+        { sql: "update places set google_place_id = $1", values: ["ChIJ_already_owned"], googlePlaceId: "ChIJ_already_owned" },
+      ),
+    (err: unknown) =>
+      err instanceof DuplicateGooglePlaceError
+      && err.status === 409
+      && err.code === "duplicate_google_place_id"
+      && err.existingPlace.id === existingOwnedRow.id,
+  );
+  assert.equal(rolledBack, true);
+
+  // Verify server.ts guards placeId + rawBody.id with isUuid and coerces non-UUID batch IDs in saveClipListPlaces (INV-C3).
+  const serverSource = await readFile(new URL("../src/server.ts", import.meta.url), "utf8");
+  const handlePlacesFn = serverSource.slice(
+    serverSource.indexOf("async function handlePlaces("),
+    serverSource.indexOf("function providerCoordinateFieldError("),
+  );
+  assert.match(handlePlacesFn, /if \(placeId !== undefined && !isUuid\(placeId\)\)/);
+  assert.match(handlePlacesFn, /typeof rawBody\.id !== "string" \|\| !isUuid\(rawBody\.id\.trim\(\)\)/);
+  assert.match(handlePlacesFn, /if \(typeof body\.id !== "string" \|\| !isUuid\(body\.id\.trim\(\)\)\) body\.id = randomUUID\(\)/);
+});
+
+// ============================================================================
+// P3-06. Unified Mainland China Polygon & Border Parity (300+ Points, INV-D2)
+// ============================================================================
+
+test("P3-06: all backend China territory classifiers agree 100% across 300+ Shenzhen/Zhuhai/HK/Macau/TW/KR/JP/SE-Asia/India border points", () => {
+  const landmarkCases: Array<{ label: string; lat: number; lon: number; expected: boolean }> = [
+    // Mainland China — including urban Shenzhen border districts & southern Zhuhai (previously broken!)
+    { label: "Beijing Tiananmen", lat: 39.9042, lon: 116.4074, expected: true },
+    { label: "Shanghai Bund", lat: 31.2304, lon: 121.4737, expected: true },
+    { label: "Guangzhou Tianhe", lat: 23.1291, lon: 113.2644, expected: true },
+    { label: "Shenzhen Futian CBD", lat: 22.5431, lon: 114.0579, expected: true },
+    { label: "Shenzhen Futian Shuiwei", lat: 22.518, lon: 114.065, expected: true },
+    { label: "Shenzhen Nanshan", lat: 22.5333, lon: 113.9304, expected: true },
+    { label: "Shenzhen Shekou", lat: 22.482, lon: 113.915, expected: true },
+    { label: "Shenzhen Luohu Port", lat: 22.532, lon: 114.1135, expected: true },
+    { label: "Shenzhen Wenjindu", lat: 22.542, lon: 114.138, expected: true },
+    { label: "Shenzhen Shatoujiao", lat: 22.555, lon: 114.225, expected: true },
+    { label: "Zhuhai Gongbei", lat: 22.22, lon: 113.55, expected: true },
+    { label: "Zhuhai Xiangzhou", lat: 22.2707, lon: 113.5767, expected: true },
+    { label: "Xiamen", lat: 24.4798, lon: 118.0894, expected: true },
+    { label: "Chengdu", lat: 30.5728, lon: 104.0668, expected: true },
+    { label: "Kunming", lat: 25.0389, lon: 102.7183, expected: true },
+    { label: "Sanya Hainan", lat: 18.2528, lon: 109.512, expected: true },
+    { label: "Xuwen Leizhou Peninsula", lat: 20.326, lon: 110.175, expected: true },
+    { label: "Shidao Rongcheng", lat: 36.89, lon: 122.42, expected: true },
+    { label: "Weihai", lat: 37.51, lon: 122.12, expected: true },
+    { label: "Qingdao", lat: 36.07, lon: 120.38, expected: true },
+    { label: "Dalian", lat: 38.9, lon: 121.6, expected: true },
+    { label: "Dandong", lat: 40.0005, lon: 124.3544, expected: true },
+    { label: "Harbin", lat: 45.8038, lon: 126.535, expected: true },
+    { label: "Urumqi", lat: 43.8256, lon: 87.6168, expected: true },
+    // Hong Kong SAR & Macau SAR
+    { label: "HK Central", lat: 22.2819, lon: 114.1588, expected: false },
+    { label: "HK Tsim Sha Tsui", lat: 22.2988, lon: 114.1722, expected: false },
+    { label: "HK Airport", lat: 22.308, lon: 113.9185, expected: false },
+    { label: "HK Lok Ma Chau", lat: 22.5136, lon: 114.0655, expected: false },
+    { label: "HK Sha Tau Kok", lat: 22.55, lon: 114.22, expected: false },
+    { label: "Macau Ruins of St Paul", lat: 22.1977, lon: 113.5408, expected: false },
+    { label: "Macau Cotai", lat: 22.148, lon: 113.562, expected: false },
+    // Taiwan / Kinmen / Matsu
+    { label: "Taipei 101", lat: 25.033, lon: 121.5654, expected: false },
+    { label: "Kaohsiung", lat: 22.6273, lon: 120.3014, expected: false },
+    { label: "Kinmen", lat: 24.4367, lon: 118.3186, expected: false },
+    { label: "Matsu", lat: 26.1506, lon: 119.9289, expected: false },
+    // Foreign cities inside outer China box (INV-D2 counterexamples!)
+    { label: "Seoul", lat: 37.5665, lon: 126.978, expected: false },
+    { label: "Busan", lat: 35.1796, lon: 129.0756, expected: false },
+    { label: "Jeju", lat: 33.4996, lon: 126.5312, expected: false },
+    { label: "Fukuoka", lat: 33.5902, lon: 130.4017, expected: false },
+    { label: "Okinawa Naha", lat: 26.2124, lon: 127.6809, expected: false },
+    { label: "Tokyo", lat: 35.6762, lon: 139.6503, expected: false },
+    { label: "Hanoi", lat: 21.0285, lon: 105.8542, expected: false },
+    { label: "Chiang Mai", lat: 18.7883, lon: 98.9853, expected: false },
+    { label: "New Delhi", lat: 28.6139, lon: 77.209, expected: false },
+    { label: "Kathmandu", lat: 27.7172, lon: 85.324, expected: false },
+    { label: "Ulaanbaatar", lat: 47.8864, lon: 106.9057, expected: false },
+  ];
+
+  for (const c of landmarkCases) {
+    const a = isInsideMainlandChinaTerritory(c.lat, c.lon);
+    const b = isInsideMainlandChinaBoundary(c.lat, c.lon);
+    const d = isInsideMainlandChinaCoords(c.lat, c.lon);
+    const e = isInsideMainlandChinaAssistantCoords(c.lat, c.lon);
+    assert.equal(a, c.expected, `${c.label} (${c.lat}, ${c.lon}) expected ${c.expected}`);
+    assert.equal(b, a, `publicDiscovery diverged on ${c.label}`);
+    assert.equal(d, a, `placePhotoProxy diverged on ${c.label}`);
+    assert.equal(e, a, `assistantQuery diverged on ${c.label}`);
+  }
+
+  // 300 seeded coordinates across East/South/SE Asia: all 4 backend entrypoints MUST agree 100%.
+  const rng = mulberry32(2026120606);
+  for (let i = 0; i < 300; i += 1) {
+    const lat = 15.0 + rng() * 40.0;
+    const lon = 72.0 + rng() * 68.0;
+    const canonical = isInsideMainlandChinaTerritory(lat, lon);
+    assert.equal(isInsideMainlandChinaBoundary(lat, lon), canonical);
+    assert.equal(isInsideMainlandChinaCoords(lat, lon), canonical);
+    assert.equal(isInsideMainlandChinaAssistantCoords(lat, lon), canonical);
   }
 });

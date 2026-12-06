@@ -77,7 +77,7 @@ export function isGooglePlacesPhotoURL(value: string): boolean {
 
   try {
     const url = new URL(decoded);
-    const host = url.hostname.toLowerCase();
+    const host = url.hostname.toLowerCase().replace(/\.+$/, "");
     const path = url.pathname.toLowerCase();
     if (host === "maps.googleapis.com" && path.includes("/maps/api/place/photo")) {
       return true;

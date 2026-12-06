@@ -36,19 +36,21 @@ export const GOOGLE_MAPS_LIST_MAX_RESPONSE_BYTES = 4_000_000;
 export const GOOGLE_MAPS_LIST_MAX_ENTRIES = 500;
 export const GOOGLE_MAPS_LIST_TIMEOUT_MS = 15_000;
 
-const TRUSTED_GOOGLE_MAPS_HOSTS = new Set([
+const SHORT_LINK_HOSTS = new Set([
   "maps.app.goo.gl",
   "goo.gl",
-  "google.com",
-  "www.google.com",
-  "maps.google.com",
 ]);
 
-const LIST_PAGE_HOSTS = new Set([
-  "google.com",
-  "www.google.com",
-  "maps.google.com",
-]);
+// Official Google Maps regional ccTLD allowlist (strictly anchored, explicit ccTLDs only — no wildcard [a-z]{2}).
+const GOOGLE_MAPS_REGIONAL_HOST_RE = /^(?:(?:www|maps)\.)?google\.(?:com|co\.(?:jp|uk|kr|in|id|th|nz|za|il)|com\.(?:tw|hk|sg|au|my|ph|vn|br|mx|ar|tr|ua)|ca|de|fr|it|es|nl|be|ch|at|se|no|dk|fi|pl|pt|ie|cz|gr|hu|ro|sk|bg|hr|si|lt|lv|ee|is|lu|cl|pe|cn)$/;
+
+function isTrustedListPageHost(host: string): boolean {
+  return GOOGLE_MAPS_REGIONAL_HOST_RE.test(host);
+}
+
+function isTrustedGoogleMapsHost(host: string): boolean {
+  return SHORT_LINK_HOSTS.has(host) || isTrustedListPageHost(host);
+}
 
 const PLACELIST_PATH_RE = /^\/maps\/placelists\/list\/([A-Za-z0-9_-]{10,256})\/?$/;
 const DATA_LIST_PATH_RE = /^\/maps\/@\/data=.*!11m1!2s([A-Za-z0-9_-]{10,256})(?:!|$)/;
@@ -98,7 +100,7 @@ export function parseTrustedGoogleMapsUrl(rawUrl: string): URL {
     throw new GoogleMapsListInputError("URL must not include credentials or a custom port");
   }
   const host = normalizedHost(parsed);
-  if (!TRUSTED_GOOGLE_MAPS_HOSTS.has(host)) {
+  if (!isTrustedGoogleMapsHost(host)) {
     throw new GoogleMapsListInputError("Only trusted Google Maps hosts are allowed");
   }
   return parsed;
@@ -106,7 +108,7 @@ export function parseTrustedGoogleMapsUrl(rawUrl: string): URL {
 
 export function extractGoogleMapsListId(url: URL): string | null {
   const host = normalizedHost(url);
-  if (!LIST_PAGE_HOSTS.has(host)) return null;
+  if (!isTrustedListPageHost(host)) return null;
   const path = url.pathname;
   const direct = path.match(PLACELIST_PATH_RE);
   if (direct?.[1]) return direct[1];
@@ -278,7 +280,7 @@ export function parseGoogleMapsEntityListPayload(
   if (typeof rawTitle !== "string" || !rawTitle.trim()) {
     throw new GoogleMapsListUnreadableError(unreadableMsg);
   }
-  const title = rawTitle.trim().slice(0, 200);
+  const title = Array.from(rawTitle.trim()).slice(0, 200).join("");
 
   const rawTotal = list[12];
   if (
@@ -321,7 +323,8 @@ export function parseGoogleMapsEntityListPayload(
       lat < -90 ||
       lat > 90 ||
       lng < -180 ||
-      lng > 180
+      lng > 180 ||
+      (lat === 0 && lng === 0)
     ) {
       continue;
     }

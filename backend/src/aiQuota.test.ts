@@ -5,6 +5,7 @@ import {
   applyDailyAIQuotaHeaders,
   dailyAILimitExceededBody,
   DailyAIQuotaStore,
+  DailyAIQuotaUnavailableError,
   type DailyAIQuotaQueryable,
   FREE_DAILY_AI_LIMIT,
 } from "./aiQuota.js";
@@ -98,13 +99,18 @@ test("DailyAIQuotaStore persists usage across store recreation (restarts) via Po
   }
 });
 
-test("DailyAIQuotaStore refunds ONLY the storage backend that reserved the slot across transient DB outage & recovery", async () => {
+test("DailyAIQuotaStore fails closed (503) on transient DB errors and isolates 42P01 memory refunds from DB counts", async () => {
   const nowMs = Date.UTC(2026, 11, 6, 16, 0, 0);
   const { pool: basePool, table } = createMockQuotaPool();
-  let dbDown = false;
+  let mode: "ok" | "transient_error" | "missing_table" = "ok";
   const flakyPool: DailyAIQuotaQueryable = {
     async query(sql, values) {
-      if (dbDown) throw new Error("transient connection reset");
+      if (mode === "transient_error") throw new Error("transient connection reset");
+      if (mode === "missing_table") {
+        const err = new Error("relation daily_ai_quota_usage does not exist") as Error & { code?: string };
+        err.code = "42P01";
+        throw err;
+      }
       return basePool.query(sql, values);
     },
   };
@@ -117,15 +123,23 @@ test("DailyAIQuotaStore refunds ONLY the storage backend that reserved the slot 
   assert.equal(d2.allowed && d2.tier === "free" && d2.storage, "db");
   assert.equal(table.get("user-flaky|2026-12-06"), 2);
 
-  // Transient DB failure -> 3rd call falls back to memory (storage: "memory")
-  dbDown = true;
+  // INV-B4: Transient DB outage MUST fail closed instead of granting a fresh 10/10 memory bucket.
+  mode = "transient_error";
+  await assert.rejects(
+    () => store.consume("user-flaky", "free"),
+    (err: unknown) => err instanceof DailyAIQuotaUnavailableError && err.status === 503 && err.code === "daily_ai_quota_unavailable",
+  );
+  assert.equal(store.trackedUserCount, 0);
+
+  // Missing table (42P01) falls back cleanly to memory (storage: "memory")
+  mode = "missing_table";
   const d3 = await store.consume("user-flaky", "free");
   assert.equal(d3.allowed, true);
   assert.equal(d3.tier === "free" && d3.storage, "memory");
   assert.equal(store.trackedUserCount, 1);
 
-  // DB recovers before refund -> refunding d3 MUST touch memory only, leaving DB count = 2 and memory = 0!
-  dbDown = false;
+  // Table migration lands before refund -> refunding d3 MUST touch memory only, leaving DB count = 2 and memory = 0!
+  mode = "ok";
   if (d3.allowed && d3.tier === "free") {
     const refunded = await store.refund("user-flaky", d3.dayKey, d3.storage);
     assert.equal(refunded.tier === "free" && refunded.storage, "memory");

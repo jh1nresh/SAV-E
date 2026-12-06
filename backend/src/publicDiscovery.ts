@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isInsideMainlandChinaTerritory } from "./chinaTerritory.js";
 import { isCatalogDestinationID, matchesCatalogDestination } from "./publicDiscoveryCatalog.js";
 
 const platforms = ["instagram", "threads", "xiaohongshu"] as const;
@@ -378,25 +379,9 @@ function gcj02Delta(latitude: number, longitude: number): { latitude: number; lo
   };
 }
 
-/** Mainland China boundary matching iOS ChinaCoordinateTransform (excludes TW, HK/Macau, KR, Western JP/Okinawa, while keeping Shenzhen). */
+/** Mainland China boundary delegated to unified chinaTerritory.ts polygon (excludes TW/HK/Macau/KR/JP/SE-Asia/India while keeping Shenzhen & Zhuhai). */
 export function isInsideMainlandChinaBoundary(latitude: number, longitude: number): boolean {
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return false;
-  }
-  if (latitude < 18.1 || latitude > 53.6 || longitude < 73.4 || longitude > 135.1) {
-    return false;
-  }
-  if (
-    (latitude >= 21.75 && latitude <= 25.45 && longitude >= 119.3 && longitude <= 122.3)
-    || (latitude >= 24.38 && latitude <= 24.53 && longitude >= 118.2 && longitude <= 118.5)
-    || (latitude >= 25.94 && latitude <= 26.4 && longitude >= 119.88 && longitude <= 120.55)
-    || (latitude >= 22.1 && latitude <= 22.522 && longitude >= 113.5 && longitude <= 114.45)
-    || (latitude > 22.522 && latitude <= 22.562 && longitude >= 114.135 && longitude <= 114.45)
-    || (latitude < 39.7 && longitude > 123.5)
-  ) {
-    return false;
-  }
-  return true;
+  return isInsideMainlandChinaTerritory(latitude, longitude);
 }
 
 /** Forward WGS-84 -> GCJ-02 transform matching iOS ChinaCoordinateTransform.wgs84ToGCJ02. */

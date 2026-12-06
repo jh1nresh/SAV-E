@@ -608,17 +608,7 @@ function findAnyCityAnchor(text: string | undefined): {
 }
 
 export function isInsideMainlandChinaAssistantCoords(latitude: number, longitude: number): boolean {
-  if (!isInsideMainlandChinaCoords(latitude, longitude)) return false;
-  // Exclude South Korea (incl. Jeju), Western Japan / Kyushu / Honshu, and Okinawa / Ryukyu
-  // which fall inside the coarse Mainland China outer bounding box.
-  if (
-    (latitude >= 33.0 && latitude <= 38.7 && longitude >= 124.5 && longitude <= 131.5)
-    || (latitude >= 30.0 && latitude <= 38.7 && longitude >= 128.5 && longitude <= 136.0)
-    || (latitude >= 24.0 && latitude <= 29.0 && longitude >= 122.8 && longitude <= 131.5)
-  ) {
-    return false;
-  }
-  return true;
+  return isInsideMainlandChinaCoords(latitude, longitude);
 }
 
 function isMainlandChinaPlace(place: AssistantPlaceInput): boolean {
@@ -805,7 +795,7 @@ export function sanitizeAssistantModelOutput(
   const raw = parsed as Record<string, unknown>;
   if (typeof raw.answer !== "string") return null;
   const answer = clampChars(stripAssistantMarkdownNoise(raw.answer), ASSISTANT_ANSWER_MAX_CHARS);
-  if (!answer || looksLikeJsonEnvelope(answer)) return null;
+  if (!answer || looksLikeLeakedJsonInAnswer(answer)) return null;
 
   const placeById = new Map(request.places.map((place) => [place.id, place]));
 
@@ -987,13 +977,25 @@ export function buildGeminiAssistantPayload(
 }
 
 const JSON_ENVELOPE_KEY_PATTERN = /"(?:answer|matchedPlaceIds|taxiCard)"\s*:/;
+const JSON_STRUCTURAL_ENVELOPE_KEY_PATTERN = /"(?:matchedPlaceIds|taxiCard)"\s*:/;
 const FENCED_JSON_BLOCK_PATTERN = /```(?:json)?\s*([\s\S]*?)```/i;
 
 export function looksLikeJsonEnvelope(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[") || /^```/i.test(trimmed)) return true;
   if (JSON_ENVELOPE_KEY_PATTERN.test(trimmed)) return true;
-  if (/^```(?:json)?\b/i.test(trimmed) && trimmed.includes("{")) return true;
+  return false;
+}
+
+/// Narrower check for an already-parsed `raw.answer` string so valid natural
+/// language quoting `"answer":` is preserved while nested JSON envelopes/fences
+/// are still rejected (INV-E2).
+function looksLikeLeakedJsonInAnswer(answer: string): boolean {
+  const trimmed = answer.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[") || /^```(?:json)?\b/i.test(trimmed)) return true;
+  if (JSON_STRUCTURAL_ENVELOPE_KEY_PATTERN.test(trimmed)) return true;
   return false;
 }
 
@@ -1102,7 +1104,7 @@ function extractFallbackFieldsFromBrokenJsonEnvelope(
   }
 
   const answer = unescapeJsonFragment(rawAnswerSlice).trim();
-  if (!answer || looksLikeJsonEnvelope(answer)) return null;
+  if (!answer || looksLikeLeakedJsonInAnswer(answer)) return null;
 
   const matchedPlaceIds: string[] = [];
   const idsMatch = raw.match(/"matchedPlaceIds"\s*:\s*\[([\s\S]*?)(?:\]|$)/);
