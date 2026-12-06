@@ -1163,7 +1163,8 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: !hasStandaloneAvatar)"))
         XCTAssertTrue(dockSlice.contains("ConditionalCapsuleClip(enabled: !hasStandaloneAvatar)"))
         XCTAssertTrue(dockSlice.contains("DockMorphID(id: \"dock.primary\", namespace: dockMorphNS, enabled: !hasStandaloneAvatar)"))
-        XCTAssertTrue(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: hasStandaloneAvatar)"))
+        XCTAssertFalse(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: hasStandaloneAvatar)"), "Expanded pill background must not attach .glassEffect inside opacity(0) layer")
+        XCTAssertTrue(dockSlice.contains(".frame(width: primaryWidth, height: 52)\n                            .opacity(isPrimary ? 1 : 0)"))
 
         let librarySource = try String(
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),

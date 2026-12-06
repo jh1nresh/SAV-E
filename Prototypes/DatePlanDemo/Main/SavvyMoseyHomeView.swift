@@ -4501,18 +4501,22 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                 // Segment 1: Persistent primary circle <-> expanded primary pill / interactive search bar
                 // Note: outer modifiers key ONLY on constant `hasStandaloneAvatar` (never `isPrimary`)
                 // so SwiftUI never remounts `TextField` / `@FocusState` / spring morph on expand/collapse.
+                // Background Capsule uses pure SwiftUI fill+shadow (zero `.glassEffect`) so `.opacity(0)`
+                // stays 100% invisible when collapsed and never tints/obscures the expanded search bar.
                 ZStack {
                     if !usesLightPrimaryExpandedSurface {
                         Capsule()
                             .fill(EditsPalette.ink)
-                            .modifier(MoseyLiquidGlassSurface(shape: Capsule(), enabled: hasStandaloneAvatar))
+                            .shadow(color: hasStandaloneAvatar ? .black.opacity(0.12) : .clear, radius: 14, y: 4)
+                            .frame(width: primaryWidth, height: 52)
                             .opacity(isPrimary ? 1 : 0)
                             .allowsHitTesting(false)
                     } else {
                         Capsule()
                             .fill(Color.white.opacity(0.96))
                             .overlay(Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1))
-                            .modifier(MoseyLiquidGlassSurface(shape: Capsule(), enabled: hasStandaloneAvatar))
+                            .shadow(color: hasStandaloneAvatar ? .black.opacity(0.10) : .clear, radius: 14, y: 4)
+                            .frame(width: primaryWidth, height: 52)
                             .opacity(isPrimary ? 1 : 0)
                             .allowsHitTesting(false)
                     }
@@ -4596,6 +4600,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                             .accessibilityIdentifier(primaryExpandedID)
                         }
                     }
+                    .frame(width: primaryWidth, height: 52)
                     .clipShape(Capsule())
                     .modifier(DockMorphBlur(isVisible: isPrimary, reduceMotion: reduceMotion))
                 }
