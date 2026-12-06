@@ -79,7 +79,7 @@ import {
   RelatedPlaceSourcesOwnerRateLimiter,
 } from "./relatedPlaceSourcesEndpoint.js";
 import { PgRelatedPlaceSourcesStore } from "./relatedPlaceSourcesStore.js";
-import { resolveExistingUserGooglePlace } from "./placeGoogleDedup.js";
+import { DuplicateGooglePlaceError, resolveExistingUserGooglePlace } from "./placeGoogleDedup.js";
 import { buildClearingBlockDraft } from "./clearingBlocks.js";
 import {
   formatPublicSharedPlaceLink,
@@ -265,16 +265,20 @@ import {
   ASSISTANT_QUERY_MAX_BODY_BYTES,
   createAssistantQueryRateLimiter,
   executeAssistantQuery,
+  normalizeAssistantQueryRequest,
 } from "./assistantQuery.js";
 import {
   createScreenshotCaptureRateLimiter,
   executeScreenshotCapture,
+  normalizeScreenshotCaptureRequest,
   SCREENSHOT_CAPTURE_MAX_BODY_BYTES,
+  ScreenshotCaptureInputError,
 } from "./screenshotPrompt.js";
 import {
   applyDailyAIQuotaHeaders,
   dailyAILimitExceededBody,
   DailyAIQuotaStore,
+  DailyAIQuotaUnavailableError,
 } from "./aiQuota.js";
 import {
   createGoogleMapsListImportRateLimiter,
@@ -1168,6 +1172,14 @@ createServer(async (request, response) => {
   } catch (error) {
     if (error instanceof FriendRatingError) return sendJson(response, { error: error.message }, error.status);
     if (error instanceof SavedPlaceLimitError) return sendJson(response, error.body, error.status);
+    if (error instanceof DailyAIQuotaUnavailableError) return sendJson(response, { error: error.message, code: error.code }, error.status);
+    if (error instanceof DuplicateGooglePlaceError) {
+      return sendJson(response, {
+        error: error.message,
+        code: error.code,
+        existing_place: formatPlace(error.existingPlace),
+      }, error.status);
+    }
     if (error instanceof AnalysisProviderError) return sendJson(response,{error:"Gemini upstream request failed",status:error.upstreamStatus},502);
     if (error instanceof AnalysisControlError) return sendJson(response,{error:error.message,code:error.code},error.status);
     const status = error instanceof ApiError
@@ -1339,6 +1351,9 @@ async function handlePlaces(
   userId: string,
   url: URL,
 ): Promise<void> {
+  if (placeId !== undefined && !isUuid(placeId)) {
+    return sendJson(response, { error: "Invalid place ID" }, 400);
+  }
   if (request.method === "GET" && !placeId) {
     const rows = await fetchPlacesWithOptionalVisibility(userId);
     return sendJson(response, rows.map(formatPlace));
@@ -1348,6 +1363,12 @@ async function handlePlaces(
     const rawBody = await readJson(request, clipListPlacesBodyMaxBytes);
     if (Array.isArray(rawBody.places)) {
       return await saveClipListPlaces(response, userId, rawBody.places);
+    }
+    if (rawBody.id !== undefined && rawBody.id !== null) {
+      if (typeof rawBody.id !== "string" || !isUuid(rawBody.id.trim())) {
+        return sendJson(response, { error: "Invalid place ID" }, 400);
+      }
+      rawBody.id = rawBody.id.trim();
     }
     const providerFieldError = providerCoordinateFieldError(rawBody);
     if (providerFieldError) return sendJson(response, { error: providerFieldError }, 400);
@@ -1515,7 +1536,7 @@ async function handlePlaces(
       return sendJson(response, { error: "created_at must be a valid timestamp" }, 400);
     }
     const { persist: body, silentPhotoNoop } = sanitizePlacePatchBody(rawBody);
-    let update = buildUpdate("places", body, placeFields);
+    let update: { sql: string; values: unknown[]; googlePlaceId?: unknown } | undefined = buildUpdate("places", body, placeFields);
     if (typeof createdAt === "string") {
       const separator = update ? "," : "";
       update ??= { sql: "update places set", values: [] };
@@ -1536,6 +1557,9 @@ async function handlePlaces(
       return sendJson(response, { error: "No writable fields" }, 400);
     }
 
+    if (typeof body.google_place_id === "string" && body.google_place_id.trim()) {
+      update.googlePlaceId = body.google_place_id;
+    }
     const updated = await updateSavedPlaceWithinLimit(pool, userId, placeId, update);
     if (!updated) return sendJson(response, { error: "Place not found" }, 404);
     return sendJson(response, formatPlace(updated));
@@ -1593,7 +1617,8 @@ async function saveClipListPlaces(
     const inserted: Record<string, unknown>[] = [];
     for (const item of plan.toInsert) {
       const body = withOwner(item, userId);
-      if (typeof body.id !== "string" || !body.id) body.id = randomUUID();
+      if (typeof body.id !== "string" || !isUuid(body.id.trim())) body.id = randomUUID();
+      else body.id = body.id.trim();
       const insert = buildInsert("places", body, [...placeFields, "user_id"]);
       const { rows } = await client.query(
         `${insert.sql}
@@ -2667,6 +2692,11 @@ async function handleAssistantQuery(
   }
   response.setHeader("Cache-Control", "private, no-store");
   const body = await readJson(request, ASSISTANT_QUERY_MAX_BODY_BYTES);
+  try {
+    normalizeAssistantQueryRequest(body);
+  } catch (error) {
+    return sendJson(response, { error: error instanceof Error ? error.message : "Invalid assistant query" }, 400);
+  }
   const tier = await currentEntitlementTier(userId);
   const dailyQuota = await dailyAIQuotaStore.consume(userId, tier);
   if (!dailyQuota.allowed) {
@@ -2705,6 +2735,16 @@ async function handleAssistantQuery(
   return sendJson(response, result.body, result.statusCode);
 }
 
+function validateScreenshotCaptureBody(body: unknown): { statusCode: number; error: string } | null {
+  try {
+    normalizeScreenshotCaptureRequest(body);
+    return null;
+  } catch (error) {
+    if (error instanceof ScreenshotCaptureInputError) return { statusCode: error.statusCode, error: error.message };
+    return { statusCode: 400, error: "Invalid screenshot capture request" };
+  }
+}
+
 async function handleScreenshotCapture(
   request: IncomingMessage,
   response: ServerResponse,
@@ -2735,6 +2775,8 @@ async function handleScreenshotCapture(
   }
 
   const body = await readJson(request, SCREENSHOT_CAPTURE_MAX_BODY_BYTES);
+  const validationError = validateScreenshotCaptureBody(body);
+  if (validationError) return sendJson(response, { error: validationError.error }, validationError.statusCode);
   const tier = await currentEntitlementTier(userId);
   const dailyQuota = await dailyAIQuotaStore.consume(userId, tier);
   if (!dailyQuota.allowed) {

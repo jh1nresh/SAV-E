@@ -48,6 +48,22 @@ export type DailyAILimitExceededBody = {
   resetAt: string;
 };
 
+export class DailyAIQuotaUnavailableError extends Error {
+  readonly status = 503;
+  readonly code = "daily_ai_quota_unavailable" as const;
+
+  constructor(message = "Daily AI quota service is temporarily unavailable") {
+    super(message);
+    this.name = "DailyAIQuotaUnavailableError";
+  }
+}
+
+function isUndefinedTableError(error: unknown): boolean {
+  return typeof error === "object"
+    && error !== null
+    && (error as { code?: unknown }).code === "42P01";
+}
+
 export type DailyAIQuotaStoreOptions = {
   pool?: DailyAIQuotaQueryable;
   freeLimit?: number;
@@ -137,9 +153,13 @@ export class DailyAIQuotaStore {
           dayKey,
           storage: "db",
         };
-      } catch {
-        // Fall back gracefully to bounded in-memory counter if daily_ai_quota_usage
-        // table is not yet migrated (42P01) or DB is transiently unreachable.
+      } catch (error) {
+        // Fall back to the bounded in-memory counter ONLY when the migration
+        // table is absent (PostgreSQL 42P01). Transient DB outages MUST fail
+        // closed (503) rather than granting a fresh 10/10 per-replica bucket.
+        if (!isUndefinedTableError(error)) {
+          throw new DailyAIQuotaUnavailableError();
+        }
       }
     }
 
