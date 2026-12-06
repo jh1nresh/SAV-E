@@ -60,6 +60,7 @@ struct PendingSharedPlace: Codable {
     var locationProvider: String? = nil
     var providerPlaceId: String? = nil
     var providerMapUrl: String? = nil
+    var visitStatus: String? = nil
 }
 
 struct RecommendedItem: Codable, Hashable {
@@ -1473,6 +1474,14 @@ extension Place {
         let providerMapUrl = pendingPlace.providerMapUrl
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .flatMap { $0.isEmpty ? nil : $0 }
+        let resolvedStatus: PlaceStatus = {
+            switch pendingPlace.visitStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "visited":
+                return .visited
+            default:
+                return .wantToGo
+            }
+        }()
         return Place(
             id: id,
             name: pendingPlace.name,
@@ -1481,7 +1490,7 @@ extension Place {
             longitude: pendingPlace.longitude,
             googlePlaceId: pendingPlace.googlePlaceId,
             category: PlaceCategory(rawValue: pendingPlace.category) ?? .food,
-            status: .wantToGo,
+            status: resolvedStatus,
             rating: nil,
             note: hasSource ? linkNote : pendingPlace.sourceText,
             sourceUrl: pendingPlace.sourceURL,
@@ -1532,6 +1541,10 @@ extension Place {
         let coordinateSystem: PlaceCoordinateSystem = refinedMatch != nil || candidate.hasReliableCoordinates
             ? .wgs84
             : (providerLocation?.coordinateSystem ?? .wgs84)
+        let resolvedStatus: PlaceStatus = candidate.evidence.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare("Intent: visited") == .orderedSame
+        } ? .visited : .wantToGo
         var place = Place(
             id: UUID(),
             name: displayName,
@@ -1541,7 +1554,7 @@ extension Place {
             googlePlaceId: refinedMatch?.id ?? candidate.googlePlaceId,
             category: PlaceCategory.from(googleTypes: refinedMatch?.types ?? []) ?? candidate.category ??
                 PlaceCategory.inferred(from: "\(candidate.name) \(candidate.address)"),
-            status: .wantToGo,
+            status: resolvedStatus,
             rating: nil,
             note: hasSource ? linkNote : classified.note,
             sourceUrl: sourceURL,

@@ -14,6 +14,17 @@ struct SAVEAppShortcuts: AppShortcutsProvider {
         )
 
         AppShortcut(
+            intent: SaveScreenshotIntent(),
+            phrases: [
+                "Save screenshot to \(.applicationName)",
+                "Analyze screenshot with \(.applicationName)",
+                "截圖存進 \(.applicationName)"
+            ],
+            shortTitle: "Save Screenshot",
+            systemImageName: "camera.viewfinder"
+        )
+
+        AppShortcut(
             intent: AskSaveMemoryIntent(),
             phrases: [
                 "Ask \(.applicationName) memory",

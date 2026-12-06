@@ -44,6 +44,238 @@ struct ParsedPlace {
     var locationProvider: String? = nil
     var providerPlaceId: String? = nil
     var providerMapUrl: String? = nil
+    var visitStatus: String? = nil
+}
+
+// MARK: - Build 237 Share-as-Prompt & Screenshot Capture Models
+
+nonisolated struct ShareScreenshotPromptPlace: Codable, Equatable, Sendable {
+    var name: String
+    var address: String?
+    var city: String?
+    var category: String
+    var mustOrderDishes: [String]?
+    var scheduledTimeText: String?
+    var partySize: Int?
+    var note: String?
+    var confidence: String
+}
+
+nonisolated struct ShareScreenshotPromptPlan: Codable, Equatable, Sendable {
+    var intent: String
+    var headline: String
+    var suggestedSteps: [String]
+    var places: [ShareScreenshotPromptPlace]
+    var mode: String
+    var model: String?
+}
+
+private struct SharePlanPlaceExtras: Equatable {
+    var mustOrderDishes: [String] = []
+    var scheduledTimeText: String? = nil
+    var partySize: Int? = nil
+    var note: String? = nil
+    var city: String? = nil
+    var confidenceLabel: String? = nil
+}
+
+private enum SharePlanVisitIntent: String, CaseIterable {
+    case wantToGo = "want_to_go"
+    case visited = "visited"
+
+    func label(isChinese: Bool) -> String {
+        switch self {
+        case .wantToGo: return isChinese ? "想去" : "Want to go"
+        case .visited: return isChinese ? "去過" : "Been here"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .wantToGo: return "bookmark"
+        case .visited: return "checkmark.circle"
+        }
+    }
+}
+
+private final class ShareScreenshotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+nonisolated enum ShareScreenshotCaptureHelper {
+    static let maxPixelDimension: CGFloat = 1_200
+    static let maxJPEGBytes: Int = 2_500_000
+    static let maxResponseBytes: Int = 1_000_000
+
+    static func compressedJPEGData(
+        from imageData: Data,
+        maxPixelSize: CGFloat = maxPixelDimension,
+        maxByteCount: Int = maxJPEGBytes
+    ) -> Data? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, sourceOptions) else {
+            return nil
+        }
+        let thumbOptions = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ] as CFDictionary
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) else {
+            return nil
+        }
+        let uiImage = UIImage(cgImage: cgImage)
+        for quality in [CGFloat(0.80), CGFloat(0.65), CGFloat(0.50), CGFloat(0.38)] {
+            if let jpeg = uiImage.jpegData(compressionQuality: quality), jpeg.count <= maxByteCount {
+                return jpeg
+            }
+        }
+        return nil
+    }
+
+    static func thumbnailImage(from imageData: Data, maxPixelSize: CGFloat = 240) -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, sourceOptions) else {
+            return nil
+        }
+        let thumbOptions = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ] as CFDictionary
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
+    }
+
+    static func normalizedSavvyCategory(from raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "food", "restaurant", "dining":
+            return "food"
+        case "cafe", "coffee", "bakery", "dessert":
+            return "cafe"
+        case "bar", "pub", "nightlife":
+            return "bar"
+        case "spot", "culture", "attraction", "sight", "museum", "park":
+            return "attraction"
+        case "shop", "shopping", "store":
+            return "shopping"
+        case "hotel", "stay", "lodging":
+            return "stay"
+        default:
+            return "food"
+        }
+    }
+
+    static func confidenceScore(from raw: String) -> Double {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "high": return 0.86
+        case "medium": return 0.68
+        case "low": return 0.48
+        default: return 0.62
+        }
+    }
+
+    static func capturePlan(
+        imageData: Data,
+        caption: String?,
+        credential: ShareAnalysisCredential,
+        locale: String,
+        session: URLSession = .shared
+    ) async -> ShareScreenshotPromptPlan? {
+        guard !credential.token.isEmpty,
+              !credential.ownerSubject.isEmpty,
+              credential.expiresAt > Date(),
+              let origin = URL(string: credential.apiBaseURL),
+              origin.scheme == "https",
+              origin.host != nil,
+              origin.user == nil,
+              origin.password == nil,
+              origin.query == nil,
+              origin.fragment == nil,
+              let endpoint = URL(
+                  string: credential.apiBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                      + "/v0/capture/screenshot"
+              ),
+              let jpegData = compressedJPEGData(from: imageData) else {
+            return nil
+        }
+
+        var payload: [String: Any] = [
+            "imageBase64": jpegData.base64EncodedString(),
+            "mimeType": "image/jpeg",
+            "locale": locale,
+            "sourceHint": "share_extension"
+        ]
+        if let trimmedCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedCaption.isEmpty {
+            payload["caption"] = String(trimmedCaption.prefix(1_000))
+        }
+
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return nil
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 22
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(credential.token, forHTTPHeaderField: "x-save-share-token")
+        request.httpBody = body
+
+        do {
+            let (data, response) = try await session.data(for: request, delegate: ShareScreenshotNoRedirect())
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  data.count <= maxResponseBytes else {
+                return nil
+            }
+            let plan = try JSONDecoder().decode(ShareScreenshotPromptPlan.self, from: data)
+            guard plan.mode.lowercased() == "gemini", !plan.places.isEmpty else {
+                return nil
+            }
+            return plan
+        } catch {
+            return nil
+        }
+    }
+}
+
+private struct ShareSavvyCompanionEyes: View {
+    var size: CGFloat = 28
+
+    var body: some View {
+        let eyeWidth = max(2.8, size * 0.145)
+        let eyeHeight = max(6.0, size * 0.34)
+        let spacing = max(3.2, size * 0.17)
+
+        ZStack {
+            Circle()
+                .fill(SaveTheme.ink)
+            HStack(spacing: spacing) {
+                Capsule()
+                    .fill(SaveTheme.canvas)
+                    .frame(width: eyeWidth, height: eyeHeight)
+                Capsule()
+                    .fill(SaveTheme.canvas)
+                    .frame(width: eyeWidth, height: eyeHeight)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    }
 }
 
 private enum SaveTheme {
@@ -53,6 +285,7 @@ private enum SaveTheme {
     static let hairline = Color(hex: "E5E5EA")
     static let ink = Color(hex: "111111")
     static let muted = Color(hex: "6E6E73")
+    static let accentDot = Color(hex: "FF4D6D")
     static let brandFill = Color(hex: "FADCE8")
     static let brandInk = Color(hex: "4946C7")
 }
@@ -108,14 +341,20 @@ private struct ShareScrapbookBackground: View {
 
 private struct ShareBrandWordmarkPill: View {
     var body: some View {
-        Text("Savvy")
-            .font(.system(size: 13, weight: .bold))
-            .tracking(-0.2)
-            .foregroundStyle(SaveTheme.brandInk)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(SaveTheme.brandFill, in: Capsule())
-            .accessibilityLabel("Savvy")
+        HStack(spacing: 5) {
+            Circle()
+                .fill(SaveTheme.accentDot)
+                .frame(width: 6, height: 6)
+            Text("Savvy")
+                .font(.system(size: 13, weight: .bold))
+                .tracking(-0.2)
+                .foregroundStyle(SaveTheme.ink)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .background(SaveTheme.surface, in: Capsule())
+        .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+        .accessibilityLabel("Savvy")
     }
 }
 
@@ -483,6 +722,7 @@ private struct PendingSharedPlace: Codable {
     var locationProvider: String? = nil
     var providerPlaceId: String? = nil
     var providerMapUrl: String? = nil
+    var visitStatus: String? = nil
 }
 
 private struct ShareMetadata {
@@ -625,6 +865,17 @@ struct ShareExtensionView: View {
     @State private var rotateAnalysisIDOnRetry = false
     @State private var isSocialAnalysis = false
     @State private var shareOwnerSnapshot: ShareOwnerSnapshot?
+    @State private var sharedScreenshotThumbnail: UIImage?
+    @State private var screenshotPromptPlan: ShareScreenshotPromptPlan?
+    @State private var planPlaceExtrasByIndex: [Int: SharePlanPlaceExtras] = [:]
+    @State private var selectedCandidateIndices: Set<Int>? = nil
+    @State private var isEditingPlan = false
+    @State private var editableCandidateNames: [Int: String] = [:]
+    @State private var editableCandidateCategories: [Int: String] = [:]
+    @State private var editablePlaceName: String = ""
+    @State private var planVisitIntent: SharePlanVisitIntent = .wantToGo
+    @State private var planQuickNote: String = ""
+    @State private var showQuickNoteField = false
 
     private let categories = ["food", "cafe", "bar", "attraction", "stay", "shopping"]
 
@@ -701,13 +952,8 @@ struct ShareExtensionView: View {
                     .frame(maxHeight: .infinity)
                     .accessibilityIdentifier("share.capture.error")
                 } else if socialSelection != nil {
-                    SharePlaceSelectionView(
-                        selection: Binding(get: { socialSelection! }, set: { socialSelection = $0 }),
-                        error: selectionError,
-                        isSaving: isSavingSelection,
-                        onConfirm: saveSocialSelection,
-                        onOpenSafariURL: presentSafariURL,
-                        onCallPhone: callOrCopyPhone
+                    socialPlanToReviewSheet(
+                        selection: Binding(get: { socialSelection! }, set: { socialSelection = $0 })
                     )
                 } else if !reviewCandidates.isEmpty {
                     reviewCandidatesPreview(reviewCandidates)
@@ -786,6 +1032,17 @@ struct ShareExtensionView: View {
             responseQuickFacts = nil
             responseSuggestedActions = nil
             candidateQuickFactsByIndex = [:]
+            sharedScreenshotThumbnail = nil
+            screenshotPromptPlan = nil
+            planPlaceExtrasByIndex = [:]
+            selectedCandidateIndices = nil
+            isEditingPlan = false
+            editableCandidateNames = [:]
+            editableCandidateCategories = [:]
+            editablePlaceName = ""
+            planVisitIntent = .wantToGo
+            planQuickNote = ""
+            showQuickNoteField = false
             await extractAndParse()
         }
     }
@@ -965,294 +1222,899 @@ struct ShareExtensionView: View {
             : "They will wait in Savvy Review before becoming Map Stamps."
     }
 
-    // MARK: - Place Preview
+    // MARK: - Unified Edits Monochrome Light "Plan to review" Floating Agent Sheet
 
-    private func placePreview(_ place: ParsedPlace) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                if let host = ShareDisplayHost.compactHost(from: sharedURL) {
-                    ShareHostBadge(host: host)
-                }
-                Spacer()
-                ShareStatusPill(text: "Map Stamp ready", prominent: true)
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 12) {
-                    ShareCategoryGlyph(systemImage: iconForCategory(selectedCategory))
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(ShareDisplayHost.sanitizeDisplayLine(place.name))
-                            .font(ShareAtlasType.display(21, relativeTo: .title3))
-                            .foregroundStyle(SaveTheme.ink)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Text(place.address.isEmpty ? "Address confirmed from source" : ShareDisplayHost.sanitizeDisplayLine(place.address))
-                            .font(ShareAtlasType.body(13))
-                            .foregroundStyle(SaveTheme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                ShareQuickFactsStrip(facts: responseQuickFacts)
-
-                if !place.dishes.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(place.dishes, id: \.self) { dish in
-                                Text(dish)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(SaveTheme.ink)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(SaveTheme.canvas, in: Capsule())
-                                    .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
-                            }
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Category")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(SaveTheme.muted)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(categories, id: \.self) { cat in
-                                let selected = cat == selectedCategory
-                                Button(action: { selectedCategory = cat }) {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: iconForCategory(cat))
-                                            .font(.system(size: 11, weight: .semibold))
-                                        Text(cat.capitalized)
-                                    }
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(selected ? SaveTheme.canvas : SaveTheme.ink)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(selected ? SaveTheme.ink : SaveTheme.canvas, in: Capsule())
-                                    .overlay(Capsule().stroke(selected ? Color.clear : SaveTheme.hairline, lineWidth: 0.5))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-
-                let handoffActions = ShareHandoffResolver.secondaryHandoffActions(
-                    suggestedActions: responseSuggestedActions,
-                    quickFacts: responseQuickFacts,
-                    isSourceOnly: false
-                )
-
-                VStack(spacing: 8) {
-                    ShareScrapbookButton(
-                        title: "Save Map Stamp",
-                        systemImage: "checkmark.seal.fill",
-                        isPrimary: true,
-                        action: savePlace
-                    )
-                    .accessibilityIdentifier("share.capture.saveMapStamp")
-
-                    ShareSmartHandoffRow(actions: handoffActions, onSelect: handleHandoffAction)
-                }
-                .padding(.top, 2)
-            }
-            .padding(16)
-            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
-            )
-
-            Spacer(minLength: 8)
-
-            ShareCaptureFooter()
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+    private var isChineseLocale: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("zh") == true
     }
 
-    private func reviewCandidatesPreview(_ candidates: [PendingReviewCandidate]) -> some View {
-        let primaryCandidate = candidates.first
-
-        return VStack(spacing: 14) {
-            if let candidate = primaryCandidate, candidates.count == 1 {
-                singleCandidateResult(candidate)
+    private func planSourceBadge(urlString: String?, isScreenshot: Bool) -> some View {
+        Group {
+            if isScreenshot {
+                HStack(spacing: 4) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(shareText("截圖", "Screenshot"))
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(SaveTheme.muted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(SaveTheme.surface, in: Capsule())
+                .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+            } else if let host = ShareDisplayHost.compactHost(from: urlString) {
+                ShareHostBadge(host: host)
             } else {
-                multipleCandidatesResult(candidates)
+                HStack(spacing: 4) {
+                    Image(systemName: "text.quote")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(shareText("文字", "Text"))
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(SaveTheme.muted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(SaveTheme.surface, in: Capsule())
+                .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
             }
-
-            Spacer(minLength: 8)
-
-            ShareCaptureFooter()
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
     }
 
-    private func singleCandidateResult(_ candidate: PendingReviewCandidate) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                if let host = ShareDisplayHost.compactHost(from: candidate.sourceURL ?? sharedURL) {
-                    ShareHostBadge(host: host)
-                }
-                Spacer()
-                ShareStatusPill(
-                    text: candidate.isSourceOnly ? "Source clue" : "Review Candidate",
-                    prominent: !candidate.isSourceOnly
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 12) {
-                    ShareCategoryGlyph(systemImage: iconForCategory(candidate.category))
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(ShareDisplayHost.sanitizeDisplayLine(candidate.candidateName))
-                            .font(ShareAtlasType.display(21, relativeTo: .title3))
-                            .foregroundStyle(SaveTheme.ink)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Text(ShareDisplayHost.sanitizeDisplayLine(candidateLocationSubtitle(candidate)))
-                            .font(ShareAtlasType.body(13))
-                            .foregroundStyle(SaveTheme.muted)
-
-                        HStack(spacing: 5) {
-                            Image(systemName: "link")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(sourceLine(candidate))
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundStyle(SaveTheme.muted)
-                    }
-                }
-
-                let singleFacts = candidateQuickFactsByIndex[0] ?? responseQuickFacts
-                let handoffActions = ShareHandoffResolver.secondaryHandoffActions(
-                    suggestedActions: responseSuggestedActions,
-                    quickFacts: singleFacts,
-                    isSourceOnly: candidate.isSourceOnly
-                )
-
-                ShareQuickFactsStrip(facts: singleFacts)
-
-                ShareBadge(text: candidate.reviewState == "analysis_pending" ? semanticPendingLabel
-                    : candidate.isSourceOnly ? "Source clue"
-                    : candidate.address.isEmpty ? "Almost ready · 1 clue missing" : "Ready to review")
-
-                Text(candidateExplanation(candidate))
-                    .font(ShareAtlasType.body(13))
-                    .lineSpacing(2)
-                    .foregroundStyle(SaveTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                VStack(spacing: 8) {
-                    ShareScrapbookButton(
-                        title: candidate.isSourceOnly ? "Keep Source Clue" : "Add to Review",
-                        systemImage: candidate.isSourceOnly ? "link" : "tray.and.arrow.down.fill",
-                        isPrimary: true,
-                        action: saveReviewCandidates
-                    )
-                    .accessibilityIdentifier("share.capture.addToReview")
-
-                    ShareSmartHandoffRow(actions: handoffActions, onSelect: handleHandoffAction)
-
-                    Text(candidate.isSourceOnly
-                        ? "Savvy will preserve the source without adding a map pin."
-                        : "Confirm the exact place in Savvy before it becomes a Map Stamp.")
-                        .font(ShareAtlasType.body(12))
-                        .foregroundStyle(SaveTheme.muted)
-                        .multilineTextAlignment(.center)
-                }
+    private func planHeaderBar(
+        headline: String,
+        sourceURL: String?,
+        isScreenshot: Bool,
+        statusBadgeText: String? = nil
+    ) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            ShareSavvyCompanionEyes(size: 32)
                 .padding(.top, 2)
-            }
-            .padding(16)
-            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
-            )
 
-            ShareEvidenceReceipt(candidate: candidate)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(shareText("Plan to review", "Plan to review"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SaveTheme.muted)
+                        .lineLimit(1)
+                    if let statusBadgeText, !statusBadgeText.isEmpty {
+                        Text(statusBadgeText)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(SaveTheme.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(SaveTheme.surface, in: Capsule())
+                            .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 4)
+                    planSourceBadge(urlString: sourceURL, isScreenshot: isScreenshot)
+                }
+
+                Text(headline)
+                    .font(ShareAtlasType.display(18, relativeTo: .headline))
+                    .foregroundStyle(SaveTheme.ink)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func multipleCandidatesResult(_ candidates: [PendingReviewCandidate]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                if let host = ShareDisplayHost.compactHost(from: candidates.first?.sourceURL ?? sharedURL) {
-                    ShareHostBadge(host: host)
-                }
-                Spacer()
-                ShareStatusPill(text: "\(candidates.count) clues found")
-            }
+    private func planSummaryStrip(steps: [String], thumbnail: UIImage?) -> some View {
+        let visibleSteps = Array(steps.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(3))
+        return Group {
+            if thumbnail != nil || !visibleSteps.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    if let thumbnail {
+                        Image(uiImage: thumbnail)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 52, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                            )
+                            .accessibilityIdentifier("share.plan.thumbnail")
+                    }
 
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Choose what to add to Review")
-                    .font(ShareAtlasType.display(20, relativeTo: .title3))
-                    .foregroundStyle(SaveTheme.ink)
-
-                Text("These are clues from this share. Nothing becomes a Map Stamp until you confirm it in Savvy.")
-                    .font(ShareAtlasType.body(13))
-                    .foregroundStyle(SaveTheme.muted)
-
-                ShareQuickFactsStrip(facts: responseQuickFacts, compact: true)
-
-                ForEach(Array(candidates.prefix(4).enumerated()), id: \.offset) { index, candidate in
-                    Button {
-                        saveReviewCandidates([candidate])
-                    } label: {
-                        HStack(spacing: 10) {
-                            ShareCategoryGlyph(systemImage: iconForCategory(candidate.category))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(ShareDisplayHost.sanitizeDisplayLine(candidate.candidateName))
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(SaveTheme.ink)
-                                    .lineLimit(2)
-                                Text(candidate.address.isEmpty ? "Address still needed" : ShareDisplayHost.sanitizeDisplayLine(candidate.address))
-                                    .font(.system(size: 12, weight: .regular))
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(visibleSteps.enumerated()), id: \.offset) { _, step in
+                            HStack(alignment: .top, spacing: 7) {
+                                Circle()
+                                    .fill(SaveTheme.ink)
+                                    .frame(width: 4, height: 4)
+                                    .padding(.top, 6)
+                                Text(step)
+                                    .font(.system(size: 12.5, weight: .regular))
                                     .foregroundStyle(SaveTheme.muted)
                                     .lineLimit(2)
-                                ShareQuickFactsStrip(facts: candidateQuickFactsByIndex[index], compact: true)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
-                            Text("Review")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(SaveTheme.ink)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(SaveTheme.surface, in: Capsule())
-                                .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
                         }
-                        .padding(10)
-                        .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(SaveTheme.hairline, lineWidth: 0.5)
-                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(11)
+                .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                )
+            }
+        }
+    }
+
+    private var planQuickControlsBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(SharePlanVisitIntent.allCases, id: \.self) { intent in
+                        let isSelected = planVisitIntent == intent
+                        Button {
+                            planVisitIntent = intent
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: intent.systemImage)
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(intent.label(isChinese: isChineseLocale))
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundStyle(isSelected ? SaveTheme.canvas : SaveTheme.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(isSelected ? SaveTheme.ink : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("share.plan.intent.\(intent.rawValue)")
+                    }
+                }
+                .padding(3)
+                .background(SaveTheme.surface, in: Capsule())
+                .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+
+                Spacer(minLength: 6)
+
+                Button {
+                    showQuickNoteField.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: planQuickNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "plus.bubble" : "text.bubble.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(planQuickNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                             ? shareText("補一句備註", "Add note")
+                             : shareText("已加備註", "Note added"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(SaveTheme.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(SaveTheme.surface, in: Capsule())
+                    .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("share.plan.noteToggle")
+            }
+
+            if showQuickNoteField || isEditingPlan {
+                TextField(
+                    shareText("例如：週六晚上跟朋友吃、必點鴨血…", "e.g. Saturday dinner with friends, must-order…"),
+                    text: $planQuickNote
+                )
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(SaveTheme.ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                )
+                .accessibilityIdentifier("share.plan.noteField")
+            }
+        }
+    }
+
+    private func planActionBar(
+        editTitle: String,
+        confirmTitle: String,
+        confirmDisabled: Bool = false,
+        confirmIdentifier: String,
+        onEdit: @escaping () -> Void,
+        onConfirm: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            Button(action: onEdit) {
+                Text(editTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SaveTheme.ink)
+                    .frame(minWidth: 92, minHeight: 48)
+                    .padding(.horizontal, 16)
+                    .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("share.plan.edit")
+
+            Button(action: onConfirm) {
+                Text(confirmTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SaveTheme.canvas)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .padding(.horizontal, 14)
+                    .background(SaveTheme.ink.opacity(confirmDisabled ? 0.35 : 1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(confirmDisabled)
+            .accessibilityIdentifier(confirmIdentifier)
+        }
+    }
+
+    private func categoryEditorRow(selected: String, onSelect: @escaping (String) -> Void) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(categories, id: \.self) { cat in
+                    let isSelected = cat == selected
+                    Button { onSelect(cat) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: iconForCategory(cat))
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(cat.capitalized)
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(isSelected ? SaveTheme.canvas : SaveTheme.ink)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(isSelected ? SaveTheme.ink : SaveTheme.surface, in: Capsule())
+                        .overlay(Capsule().stroke(isSelected ? Color.clear : SaveTheme.hairline, lineWidth: 0.5))
                     }
                     .buttonStyle(.plain)
                 }
-
-                ShareScrapbookButton(
-                    title: "Add all \(candidates.count) to Review",
-                    systemImage: "tray.and.arrow.down.fill",
-                    isPrimary: true,
-                    action: saveReviewCandidates
-                )
-                .accessibilityIdentifier("share.capture.addAllToReview")
             }
-            .padding(16)
-            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(SaveTheme.hairline, lineWidth: 0.5)
-            )
         }
+    }
+
+    private func planDetailChips(extras: SharePlanPlaceExtras?) -> some View {
+        let timeText = extras?.scheduledTimeText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let party = extras?.partySize
+        let dishes = Array((extras?.mustOrderDishes ?? []).prefix(3))
+        let hasAny = (timeText?.isEmpty == false) || (party != nil && (party ?? 0) > 0) || !dishes.isEmpty
+
+        return Group {
+            if hasAny {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if let timeText, !timeText.isEmpty {
+                            HStack(spacing: 4) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(timeText)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(SaveTheme.canvas)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(SaveTheme.ink, in: Capsule())
+                        }
+                        if let party, party > 0 {
+                            HStack(spacing: 4) {
+                                Image(systemName: "person.2")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(shareText("\(party) 人", "\(party) people"))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(SaveTheme.ink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(SaveTheme.surface, in: Capsule())
+                            .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+                        }
+                        ForEach(dishes, id: \.self) { dish in
+                            Text(dish)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(SaveTheme.ink)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(SaveTheme.surface, in: Capsule())
+                                .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func inferredPlanHeadline(for candidates: [PendingReviewCandidate]) -> String {
+        if let customHeadline = screenshotPromptPlan?.headline.trimmingCharacters(in: .whitespacesAndNewlines),
+           !customHeadline.isEmpty {
+            return customHeadline
+        }
+        if candidates.count == 1, let first = candidates.first {
+            if first.isSourceOnly {
+                return shareText("先保留這筆靈感來源", "Keep this source clue")
+            }
+            let cleanName = ShareDisplayHost.sanitizeDisplayLine(first.candidateName)
+            return shareText("儲存「\(cleanName)」", "Save \(cleanName)")
+        }
+        return shareText("找到 \(candidates.count) 個待確認地點", "Found \(candidates.count) places to review")
+    }
+
+    private func inferredPlanSteps(for candidates: [PendingReviewCandidate]) -> [String] {
+        if let steps = screenshotPromptPlan?.suggestedSteps, !steps.isEmpty {
+            return Array(steps.prefix(3))
+        }
+        if candidates.count == 1, let first = candidates.first {
+            if first.isSourceOnly {
+                return [
+                    shareText("保留原文來源到待確認清單", "Keep the source clue in Review"),
+                    shareText("回 Savvy 補上店名或地址再釘上地圖", "Add the venue or address in Savvy before pinning")
+                ]
+            }
+            return [
+                shareText("確認店名與分類，加入 Savvy 待確認", "Check place details and add to Savvy Review"),
+                first.address.isEmpty
+                    ? shareText("回 Savvy 補齊精確地址後即可釘上地圖", "Verify exact address in Savvy to pin on your map")
+                    : shareText("已擷取地址線索，確認後即可變成地圖標記", "Address clue ready; confirm in Savvy to pin")
+            ]
+        }
+        return [
+            shareText("勾選想存的地點，一次加入待確認清單", "Pick the places to save into Savvy Review"),
+            shareText("確認細節前不會直接變成地圖標記", "Verify each place in Savvy before pinning on your map")
+        ]
+    }
+
+    // MARK: - Place Preview (Unified Plan to review)
+
+    private func placePreview(_ place: ParsedPlace) -> some View {
+        let displayName = editablePlaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ShareDisplayHost.sanitizeDisplayLine(place.name)
+            : editablePlaceName
+        let handoffActions = ShareHandoffResolver.secondaryHandoffActions(
+            suggestedActions: responseSuggestedActions,
+            quickFacts: responseQuickFacts,
+            isSourceOnly: false
+        )
+
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    planHeaderBar(
+                        headline: shareText("儲存「\(displayName)」到地圖", "Save \(displayName)"),
+                        sourceURL: sharedURL,
+                        isScreenshot: false,
+                        statusBadgeText: shareText("座標已就緒", "Map ready")
+                    )
+
+                    planSummaryStrip(
+                        steps: [
+                            shareText("核對地點名稱、分類與想去的狀態", "Check place name, category, and visit status"),
+                            shareText("確認後直接加入你的 Savvy 地圖收藏", "Confirm to save straight into your Savvy map")
+                        ],
+                        thumbnail: nil
+                    )
+
+                    planQuickControlsBar
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 11) {
+                            ShareCategoryGlyph(systemImage: iconForCategory(selectedCategory))
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                if isEditingPlan {
+                                    TextField(
+                                        shareText("地點名稱", "Place name"),
+                                        text: Binding(
+                                            get: { editablePlaceName.isEmpty ? place.name : editablePlaceName },
+                                            set: { editablePlaceName = $0 }
+                                        )
+                                    )
+                                    .font(ShareAtlasType.strong(16))
+                                    .foregroundStyle(SaveTheme.ink)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                } else {
+                                    Text(displayName)
+                                        .font(ShareAtlasType.strong(16))
+                                        .foregroundStyle(SaveTheme.ink)
+                                        .lineLimit(2)
+                                }
+
+                                Text(place.address.isEmpty ? shareText("已從地圖來源確認地址", "Address confirmed from source") : ShareDisplayHost.sanitizeDisplayLine(place.address))
+                                    .font(ShareAtlasType.body(12.5))
+                                    .foregroundStyle(SaveTheme.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+
+                        ShareQuickFactsStrip(facts: responseQuickFacts)
+
+                        if !place.dishes.isEmpty {
+                            planDetailChips(extras: SharePlanPlaceExtras(mustOrderDishes: place.dishes))
+                        }
+
+                        if isEditingPlan {
+                            categoryEditorRow(selected: selectedCategory) { selectedCategory = $0 }
+                        }
+                    }
+                    .padding(14)
+                    .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                    )
+                }
+                .padding(16)
+                .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 14)
+            }
+
+            VStack(spacing: 8) {
+                planActionBar(
+                    editTitle: isEditingPlan ? shareText("完成", "Done") : shareText("編輯", "Edit"),
+                    confirmTitle: shareText("確認儲存", "Confirm & Save"),
+                    confirmIdentifier: "share.capture.saveMapStamp",
+                    onEdit: { isEditingPlan.toggle() },
+                    onConfirm: savePlace
+                )
+                ShareSmartHandoffRow(actions: handoffActions, onSelect: handleHandoffAction)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 14)
+            .background(SaveTheme.canvas)
+            .overlay(alignment: .top) {
+                Rectangle().fill(SaveTheme.hairline).frame(height: 0.5)
+            }
+        }
+        .background(SaveTheme.surface.ignoresSafeArea())
+    }
+
+    // MARK: - Review Candidates Preview (Unified Plan to review)
+
+    private func reviewCandidatesPreview(_ candidates: [PendingReviewCandidate]) -> some View {
+        let activeSelection = resolvedSelectedCandidateIndices(for: candidates)
+        let selectedCount = activeSelection.count
+        let isScreenshot = sharedScreenshotThumbnail != nil || screenshotPromptPlan != nil
+        let firstSourceURL = candidates.first?.sourceURL ?? (sharedURL.isEmpty ? nil : sharedURL)
+        let singleFacts = candidates.count == 1 ? (candidateQuickFactsByIndex[0] ?? responseQuickFacts) : responseQuickFacts
+        let singleHandoffActions = candidates.count == 1
+            ? ShareHandoffResolver.secondaryHandoffActions(
+                suggestedActions: responseSuggestedActions,
+                quickFacts: singleFacts,
+                isSourceOnly: candidates.first?.isSourceOnly ?? false
+            )
+            : []
+        let confirmLabel: String = {
+            if candidates.count == 1, candidates.first?.isSourceOnly == true {
+                return shareText("確認保留來源", "Keep Source Clue")
+            }
+            if candidates.count > 1 {
+                return shareText("確認儲存 (\(selectedCount))", "Confirm & Save (\(selectedCount))")
+            }
+            return shareText("確認儲存", "Confirm & Save")
+        }()
+
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    planHeaderBar(
+                        headline: inferredPlanHeadline(for: candidates),
+                        sourceURL: firstSourceURL,
+                        isScreenshot: isScreenshot,
+                        statusBadgeText: screenshotPromptPlan?.mode == "gemini"
+                            ? shareText("AI 辨識", "AI parsed")
+                            : (candidates.first?.isSourceOnly == true ? shareText("來源線索", "Source clue") : nil)
+                    )
+
+                    planSummaryStrip(
+                        steps: inferredPlanSteps(for: candidates),
+                        thumbnail: sharedScreenshotThumbnail
+                    )
+
+                    ShareQuickFactsStrip(facts: responseQuickFacts, compact: candidates.count > 1)
+
+                    planQuickControlsBar
+
+                    VStack(spacing: 8) {
+                        ForEach(Array(candidates.enumerated()), id: \.offset) { index, candidate in
+                            let isSelected = activeSelection.contains(index)
+                            let currentCategory = editableCandidateCategories[index] ?? candidate.category
+                            let currentName = editableCandidateNames[index] ?? ShareDisplayHost.sanitizeDisplayLine(candidate.candidateName)
+                            let extras = planPlaceExtrasByIndex[index]
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    if candidates.count > 1 {
+                                        Button {
+                                            toggleCandidateSelection(index, totalCount: candidates.count)
+                                        } label: {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 20, weight: .semibold))
+                                                .foregroundStyle(isSelected ? SaveTheme.ink : SaveTheme.muted)
+                                                .frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityIdentifier("share.plan.row.\(index).toggle")
+                                    } else {
+                                        ShareCategoryGlyph(systemImage: iconForCategory(currentCategory))
+                                    }
+
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        if isEditingPlan {
+                                            TextField(
+                                                shareText("地點名稱", "Place name"),
+                                                text: Binding(
+                                                    get: { editableCandidateNames[index] ?? candidate.candidateName },
+                                                    set: { editableCandidateNames[index] = $0 }
+                                                )
+                                            )
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(SaveTheme.ink)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(SaveTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        } else {
+                                            Text(currentName)
+                                                .font(.system(size: 15, weight: .semibold))
+                                                .foregroundStyle(SaveTheme.ink)
+                                                .lineLimit(2)
+                                        }
+
+                                        let subtitle = candidatePlanSubtitle(candidate, extras: extras)
+                                        if !subtitle.isEmpty {
+                                            Text(ShareDisplayHost.sanitizeDisplayLine(subtitle))
+                                                .font(.system(size: 12.5, weight: .regular))
+                                                .foregroundStyle(SaveTheme.muted)
+                                                .lineLimit(2)
+                                        }
+
+                                        planDetailChips(extras: extras)
+
+                                        if let note = extras?.note?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                           !note.isEmpty {
+                                            Text(note)
+                                                .font(.system(size: 12, weight: .regular))
+                                                .foregroundStyle(SaveTheme.muted)
+                                                .lineLimit(2)
+                                        }
+
+                                        ShareQuickFactsStrip(facts: candidateQuickFactsByIndex[index], compact: true)
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    if candidates.count > 1 {
+                                        Image(systemName: iconForCategory(currentCategory))
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(SaveTheme.muted)
+                                            .frame(width: 26, height: 26)
+                                            .background(SaveTheme.surface, in: Circle())
+                                    }
+                                }
+
+                                if isEditingPlan {
+                                    categoryEditorRow(selected: currentCategory) { newCat in
+                                        editableCandidateCategories[index] = newCat
+                                    }
+                                }
+                            }
+                            .padding(12)
+                            .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(isSelected ? SaveTheme.ink.opacity(0.28) : SaveTheme.hairline, lineWidth: isSelected && candidates.count > 1 ? 1 : 0.5)
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if candidates.count > 1 && !isEditingPlan {
+                                    toggleCandidateSelection(index, totalCount: candidates.count)
+                                }
+                            }
+                        }
+                    }
+
+                    Text(shareText(
+                        "確認前不會直接變成地圖標記，會在 Savvy 待確認清單等你核對。",
+                        "Nothing becomes a Map Stamp until you confirm it in Savvy."
+                    ))
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(SaveTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(16)
+                .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 14)
+            }
+
+            VStack(spacing: 8) {
+                planActionBar(
+                    editTitle: isEditingPlan ? shareText("完成", "Done") : shareText("編輯", "Edit"),
+                    confirmTitle: confirmLabel,
+                    confirmDisabled: selectedCount == 0,
+                    confirmIdentifier: "share.capture.addToReview",
+                    onEdit: { isEditingPlan.toggle() },
+                    onConfirm: { saveSelectedReviewCandidates(from: candidates) }
+                )
+
+                ShareSmartHandoffRow(actions: singleHandoffActions, onSelect: handleHandoffAction)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 14)
+            .background(SaveTheme.canvas)
+            .overlay(alignment: .top) {
+                Rectangle().fill(SaveTheme.hairline).frame(height: 0.5)
+            }
+        }
+        .background(SaveTheme.surface.ignoresSafeArea())
+    }
+
+    // MARK: - Social Analysis Preview (Unified Plan to review)
+
+    private func socialPlanToReviewSheet(selection: Binding<SharePlaceSelection>) -> some View {
+        let current = selection.wrappedValue
+        let readyCount = current.pendingSelection.filter { $0.destination == .saved }.count
+        let pendingCount = current.pendingSelection.count - readyCount
+        let confirmDisabled = isSavingSelection || current.pendingSelection.isEmpty
+        let singleRowHandoffs: [ShareHandoffAction] = {
+            guard current.rows.count == 1, let row = current.rows.first else { return [] }
+            return ShareHandoffResolver.secondaryHandoffActions(
+                suggestedActions: row.candidate.suggestedActions ?? current.suggestedActions,
+                quickFacts: row.candidate.quickFacts ?? current.quickFacts,
+                isSourceOnly: false,
+                isChinese: isChineseLocale
+            )
+        }()
+
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    planHeaderBar(
+                        headline: current.rows.count == 1
+                            ? shareText("儲存「\(current.rows[0].candidate.name)」", "Save \(current.rows[0].candidate.name)")
+                            : shareText("找到 \(current.rows.count) 間推薦地點", "Found \(current.rows.count) places"),
+                        sourceURL: current.sourceURL,
+                        isScreenshot: false
+                    )
+
+                    planSummaryStrip(
+                        steps: [
+                            shareText("勾選想收進 Savvy 的地點，一次儲存", "Select the places you want to keep together"),
+                            shareText("已核對的店直接進收藏，其餘先放待確認", "Matched places save directly; others stay in Review")
+                        ],
+                        thumbnail: nil
+                    )
+
+                    planQuickControlsBar
+
+                    if isEditingPlan {
+                        Button {
+                            let allSelected = current.rows
+                                .filter { current.completed[$0.id] == nil }
+                                .allSatisfy { current.selectedIDs.contains($0.id) }
+                            selection.wrappedValue.selectAll(!allSelected)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checklist")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text(shareText("全選／取消全選", "Select / deselect all"))
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundStyle(SaveTheme.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(SaveTheme.surface, in: Capsule())
+                            .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("share.selection.all")
+                    }
+
+                    VStack(spacing: 8) {
+                        ForEach(current.rows) { row in
+                            let done = current.completed[row.id] != nil
+                            let selected = current.selectedIDs.contains(row.id)
+                            let facts = row.candidate.quickFacts ?? (current.rows.count == 1 ? current.quickFacts : nil)
+                            let isAmbiguousBranch = row.candidate.evidence.contains("Map identity: ambiguous")
+                                || row.candidate.missingInfo.contains("Choose the correct map candidate")
+
+                            Button {
+                                selection.wrappedValue.toggle(row.id)
+                            } label: {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: done ? "checkmark.circle.fill" : (selected ? "checkmark.circle.fill" : "circle"))
+                                        .font(.system(size: 20, weight: .semibold))
+                                        .foregroundStyle((done || selected) ? SaveTheme.ink : SaveTheme.muted)
+                                        .frame(width: 24, height: 24)
+
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(row.candidate.name)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(SaveTheme.ink)
+                                            .multilineTextAlignment(.leading)
+
+                                        if !row.candidate.address.isEmpty {
+                                            Text(row.candidate.address)
+                                                .font(.system(size: 12.5, weight: .regular))
+                                                .foregroundStyle(SaveTheme.muted)
+                                                .multilineTextAlignment(.leading)
+                                        }
+
+                                        ShareQuickFactsStrip(facts: facts, compact: true)
+
+                                        Text(done ? shareText("已加入", "Added")
+                                             : row.destination == .saved
+                                                ? shareText("已找到 · 加入收藏", "Matched · add to Saved")
+                                                : isAmbiguousBranch
+                                                    ? shareText("有多家分店 · 選擇分店", "Multiple branches · choose branch")
+                                                    : shareText("待補精確地址 · 先存待確認", "Location unclear · keep in Review"))
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(SaveTheme.muted)
+                                    }
+                                    Spacer(minLength: 4)
+                                }
+                                .padding(12)
+                                .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(selected ? SaveTheme.ink.opacity(0.28) : SaveTheme.hairline, lineWidth: selected ? 1 : 0.5)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(done || isSavingSelection)
+                            .accessibilityIdentifier("share.selection.row.\(row.id)")
+                            .accessibilityValue(done ? "added" : selected ? "selected" : "not selected")
+                        }
+                    }
+
+                    if let url = ShareHandoffResolver.sanitizedHTTPSURL(current.sourceURL) {
+                        Button {
+                            presentSafariURL(url)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.up.right.square")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text(shareText("查看原文", "View original post"))
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundStyle(SaveTheme.ink)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("share.selection.source")
+                    }
+                }
+                .padding(16)
+                .background(SaveTheme.canvas, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(SaveTheme.hairline, lineWidth: 0.5)
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 14)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                if !current.completed.isEmpty {
+                    Text(shareText(
+                        "已加入：\(current.savedCount) 家收藏、\(current.reviewCount) 家待確認",
+                        "Added: \(current.savedCount) saved, \(current.reviewCount) to review"
+                    ))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(SaveTheme.ink)
+                    .accessibilityIdentifier("share.selection.completed")
+                }
+                if let selectionError {
+                    Text(selectionError)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(SaveTheme.muted)
+                        .accessibilityIdentifier("share.selection.error")
+                }
+                Text(shareText(
+                    "本次：\(readyCount) 家收藏 · \(pendingCount) 家待確認",
+                    "Selection: \(readyCount) saved · \(pendingCount) to review"
+                ))
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(SaveTheme.muted)
+
+                planActionBar(
+                    editTitle: isEditingPlan ? shareText("完成", "Done") : shareText("編輯", "Edit"),
+                    confirmTitle: isSavingSelection
+                        ? shareText("儲存中…", "Saving…")
+                        : shareText("確認儲存 (\(current.pendingSelection.count))", "Confirm & Save (\(current.pendingSelection.count))"),
+                    confirmDisabled: confirmDisabled,
+                    confirmIdentifier: "share.selection.confirm",
+                    onEdit: { isEditingPlan.toggle() },
+                    onConfirm: saveSocialSelection
+                )
+
+                ShareSmartHandoffRow(actions: singleRowHandoffs, onSelect: handleHandoffAction)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 14)
+            .background(SaveTheme.canvas)
+            .overlay(alignment: .top) {
+                Rectangle().fill(SaveTheme.hairline).frame(height: 0.5)
+            }
+        }
+        .background(SaveTheme.surface.ignoresSafeArea())
+    }
+
+    private func resolvedSelectedCandidateIndices(for candidates: [PendingReviewCandidate]) -> Set<Int> {
+        let validIndices = Set(0..<candidates.count)
+        return (selectedCandidateIndices ?? validIndices).intersection(validIndices)
+    }
+
+    private func toggleCandidateSelection(_ index: Int, totalCount: Int) {
+        var current = selectedCandidateIndices ?? Set(0..<totalCount)
+        if current.contains(index) {
+            current.remove(index)
+        } else {
+            current.insert(index)
+        }
+        selectedCandidateIndices = current
+    }
+
+    private func candidatePlanSubtitle(_ candidate: PendingReviewCandidate, extras: SharePlanPlaceExtras?) -> String {
+        if !candidate.address.isEmpty { return candidate.address }
+        if let city = extras?.city?.trimmingCharacters(in: .whitespacesAndNewlines), !city.isEmpty {
+            return city
+        }
+        return candidateLocationSubtitle(candidate)
+    }
+
+    private func saveSelectedReviewCandidates(from candidates: [PendingReviewCandidate]) {
+        let activeSelection = resolvedSelectedCandidateIndices(for: candidates)
+        let trimmedNote = planQuickNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let intentTag = "Intent: \(planVisitIntent.rawValue)"
+
+        let prepared: [PendingReviewCandidate] = candidates.enumerated().compactMap { index, candidate in
+            guard activeSelection.contains(index) else { return nil }
+            var updated = candidate
+            if let editedName = editableCandidateNames[index]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !editedName.isEmpty {
+                updated.candidateName = editedName
+            }
+            if let editedCategory = editableCandidateCategories[index], !editedCategory.isEmpty {
+                updated.category = editedCategory
+            }
+            if !updated.evidence.contains(intentTag) {
+                updated.evidence.append(intentTag)
+            }
+            if !trimmedNote.isEmpty {
+                let noteLine = "User note: \(trimmedNote)"
+                if !updated.evidence.contains(noteLine) {
+                    updated.evidence.append(noteLine)
+                }
+                let existingSource = updated.sourceText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                updated.sourceText = existingSource.isEmpty ? trimmedNote : "\(existingSource)\n\(trimmedNote)"
+            }
+            return updated
+        }
+        guard !prepared.isEmpty else { return }
+        saveReviewCandidates(prepared)
     }
 
     private func candidateLocationSubtitle(_ candidate: PendingReviewCandidate) -> String {
@@ -1472,6 +2334,18 @@ struct ShareExtensionView: View {
         let resolvedShareURLString = sharedURL.isEmpty ? (shareBundle?.primaryURLString ?? "") : sharedURL
         let content = resolvedShareURLString.isEmpty ? sharedText : resolvedShareURLString
         if let imageData = extractedImageData, resolvedShareURLString.isEmpty {
+            sharedScreenshotThumbnail = ShareScreenshotCaptureHelper.thumbnailImage(from: imageData)
+            if let planCandidates = await screenshotPromptCandidates(
+                from: imageData,
+                sharedTitle: sharedTitle,
+                sharedText: sharedText
+            ), !planCandidates.isEmpty {
+                reviewCandidates = planCandidates
+                selectedCandidateIndices = Set(0..<planCandidates.count)
+                selectedCategory = planCandidates.first?.category ?? "food"
+                isParsing = false
+                return
+            }
             let candidates = await sharedImageReviewCandidates(
                 from: imageData,
                 sharedTitle: sharedTitle,
@@ -1479,6 +2353,7 @@ struct ShareExtensionView: View {
             )
             if !candidates.isEmpty {
                 reviewCandidates = candidates
+                selectedCandidateIndices = Set(0..<candidates.count)
                 selectedCategory = reviewCandidates.first?.category ?? "food"
                 isParsing = false
                 return
@@ -1745,6 +2620,12 @@ struct ShareExtensionView: View {
         selectionError = nil
         defer { socialSelection = selection; isSavingSelection = false }
         do {
+            let trimmedNote = planQuickNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            let intentTag = "Intent: \(planVisitIntent.rawValue)"
+            let enrichedCaption: String = {
+                let parts = [socialCaption, trimmedNote].filter { !$0.isEmpty }
+                return parts.joined(separator: "\n")
+            }()
             try selection.addSelected { row, sourceURL in
                 guard shareSessionStillMatches() else { throw ShareAnalysisError.sessionChanged }
                 let candidate = row.candidate
@@ -1756,22 +2637,26 @@ struct ShareExtensionView: View {
                         address: candidate.address, category: candidate.category,
                         latitude: candidate.latitude!, longitude: candidate.longitude!,
                         dishes: [], sourceURL: sourceURL,
-                        sourceText: socialCaption.isEmpty ? nil : socialCaption, savedAt: Date(),
+                        sourceText: enrichedCaption.isEmpty ? nil : enrichedCaption, savedAt: Date(),
                         coordinateSystem: candidate.coordinateSystem,
                         locationProvider: candidate.locationProvider,
                         providerPlaceId: candidate.providerPlaceId,
-                        providerMapUrl: candidate.providerMapUrl)
+                        providerMapUrl: candidate.providerMapUrl,
+                        visitStatus: planVisitIntent.rawValue)
                     guard let url = appGroupFileURL(named: SAVEProductionConfig.pendingPlacesFileName),
                           appendPendingItems([place], to: url, as: PendingSharedPlace.self) else {
                         throw CocoaError(.fileWriteUnknown)
                     }
                 } else {
+                    var enrichedEvidence = candidate.evidence
+                    if !enrichedEvidence.contains(intentTag) { enrichedEvidence.append(intentTag) }
+                    if !trimmedNote.isEmpty { enrichedEvidence.append("User note: \(trimmedNote)") }
                     let review = PendingReviewCandidate(ownerSubject: shareOwnerSubject,
                         candidateName: candidate.name, address: candidate.address, category: candidate.category,
                         latitude: candidate.isVerified ? candidate.latitude : nil,
                         longitude: candidate.isVerified ? candidate.longitude : nil,
-                        sourceURL: sourceURL, sourceText: socialCaption,
-                        evidence: candidate.evidence, confidence: candidate.confidence,
+                        sourceURL: sourceURL, sourceText: enrichedCaption,
+                        evidence: enrichedEvidence, confidence: candidate.confidence,
                         missingInfo: candidate.missingInfo + ["User confirmation before saving as Map Stamp"],
                         savedAt: Date(), googlePlaceId: candidate.placeId, reviewState: "unresolved_place_candidate")
                     guard let url = appGroupFileURL(named: SAVEProductionConfig.pendingReviewCandidatesFileName),
@@ -2530,6 +3415,120 @@ struct ShareExtensionView: View {
             missingInfo: SocialPlaceEvidenceScorer.missingInfo(tier: tier, hasAddress: true),
             savedAt: Date()
         )
+    }
+
+    private func screenshotPromptCandidates(
+        from imageData: Data,
+        sharedTitle: String,
+        sharedText: String
+    ) async -> [PendingReviewCandidate]? {
+        guard let snapshot = shareOwnerSnapshot,
+              let credential = try? snapshot.validatedAnalysisCredential(
+                cachedActiveOwner: SavePlaceLimitHandoff.cachedActiveOwner(),
+                credential: ShareAnalysisKeychain.read()
+              ) else {
+            return nil
+        }
+
+        let caption = [sharedTitle, sharedText]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        let locale = isChineseLocale ? "zh-Hant" : "en"
+
+        guard let plan = await ShareScreenshotCaptureHelper.capturePlan(
+            imageData: imageData,
+            caption: caption.isEmpty ? nil : caption,
+            credential: credential,
+            locale: locale
+        ) else {
+            return nil
+        }
+
+        guard shareSessionStillMatches(requireAnalysisCredential: false) else {
+            return nil
+        }
+
+        screenshotPromptPlan = plan
+        var extrasMap: [Int: SharePlanPlaceExtras] = [:]
+        var candidates: [PendingReviewCandidate] = []
+
+        for (index, place) in plan.places.enumerated() {
+            let trimmedName = place.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedName.isEmpty else { continue }
+            let trimmedAddress = place.address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let trimmedCity = place.city?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let resolvedAddress = trimmedAddress.isEmpty ? trimmedCity : trimmedAddress
+            let dishes = (place.mustOrderDishes ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let scheduledTime = place.scheduledTimeText?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let note = place.note?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let category = ShareScreenshotCaptureHelper.normalizedSavvyCategory(from: place.category)
+            let confidence = ShareScreenshotCaptureHelper.confidenceScore(from: place.confidence)
+
+            var evidence: [String] = [
+                "Input: shared screenshot (Gemini Vision)",
+                "Plan intent: \(plan.intent)",
+                "Plan headline: \(plan.headline)"
+            ]
+            if !resolvedAddress.isEmpty {
+                evidence.append("Location clue: \(resolvedAddress)")
+            }
+            if !dishes.isEmpty {
+                evidence.append("Must-order dishes: \(dishes.joined(separator: ", "))")
+            }
+            if let scheduledTime, !scheduledTime.isEmpty {
+                evidence.append("Scheduled time: \(scheduledTime)")
+            }
+            if let partySize = place.partySize, partySize > 0 {
+                evidence.append("Party size: \(partySize)")
+            }
+            if let note, !note.isEmpty {
+                evidence.append("Note: \(note)")
+            }
+
+            let sourceSummary = [
+                plan.headline,
+                scheduledTime.flatMap { $0.isEmpty ? nil : $0 },
+                note.flatMap { $0.isEmpty ? nil : $0 },
+                caption.isEmpty ? nil : caption
+            ]
+            .compactMap { $0 }
+            .joined(separator: "\n")
+
+            let missing: [String] = resolvedAddress.isEmpty
+                ? ["Confirm exact address / coordinates before saving as a Map Stamp"]
+                : ["User confirmation before saving as Map Stamp"]
+
+            let candidate = PendingReviewCandidate(
+                ownerSubject: shareOwnerSubject,
+                candidateName: trimmedName,
+                address: resolvedAddress,
+                category: category,
+                sourceURL: nil,
+                sourceText: sourceSummary.isEmpty ? nil : sourceSummary,
+                evidence: evidence,
+                confidence: confidence,
+                missingInfo: missing,
+                savedAt: Date(),
+                isSourceOnly: false,
+                reviewState: "screenshot_prompt_candidate"
+            )
+            extrasMap[candidates.count] = SharePlanPlaceExtras(
+                mustOrderDishes: dishes,
+                scheduledTimeText: scheduledTime,
+                partySize: place.partySize,
+                note: note,
+                city: trimmedCity.isEmpty ? nil : trimmedCity,
+                confidenceLabel: place.confidence
+            )
+            candidates.append(candidate)
+            _ = index
+        }
+
+        planPlaceExtrasByIndex = extrasMap
+        return candidates.isEmpty ? nil : candidates
     }
 
     private func sharedImageReviewCandidates(
@@ -3995,10 +4994,18 @@ struct ShareExtensionView: View {
         let chinaFallbackMatch: SharedMapLinkMatch? = place.coordinateSystem == nil
             ? SharedChinaMapLinkParser.match(from: sharedURL.isEmpty ? sharedText : sharedURL)
             : nil
+        let resolvedPlaceName = editablePlaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? place.name
+            : editablePlaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNote = planQuickNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let enrichedSourceText: String? = {
+            let parts = [sharedText, trimmedNote].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            return parts.isEmpty ? nil : parts.joined(separator: "\n")
+        }()
         let pendingPlace = PendingSharedPlace(
             ownerSubject: shareOwnerSubject,
             googlePlaceId: place.googlePlaceId,
-            name: place.name,
+            name: resolvedPlaceName,
             address: place.address,
             category: selectedCategory,
             latitude: latitude,
@@ -4006,12 +5013,13 @@ struct ShareExtensionView: View {
             dishes: place.dishes,
             priceRange: place.priceRange,
             sourceURL: sharedURL.isEmpty ? nil : sharedURL,
-            sourceText: sharedText.isEmpty ? nil : sharedText,
+            sourceText: enrichedSourceText,
             savedAt: Date(),
             coordinateSystem: place.coordinateSystem ?? chinaFallbackMatch?.coordinateSystem.rawValue,
             locationProvider: place.locationProvider ?? chinaFallbackMatch?.provider.rawValue,
             providerPlaceId: place.providerPlaceId ?? (chinaFallbackMatch?.id.isEmpty == false ? chinaFallbackMatch?.id : nil),
-            providerMapUrl: place.providerMapUrl ?? (chinaFallbackMatch != nil && !sharedURL.isEmpty ? sharedURL : nil)
+            providerMapUrl: place.providerMapUrl ?? (chinaFallbackMatch != nil && !sharedURL.isEmpty ? sharedURL : nil),
+            visitStatus: planVisitIntent.rawValue
         )
 
         guard let fileURL = appGroupFileURL(named: SAVEProductionConfig.pendingPlacesFileName) else {

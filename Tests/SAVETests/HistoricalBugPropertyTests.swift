@@ -4959,5 +4959,455 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png47 = try XCTUnwrap(img47.pngData())
         try png47.write(to: outDir.appendingPathComponent("47-build234-oneline-streak-theme.png"))
     }
+
+    func testBuild237ScreenshotAndShareAsPromptContracts() throws {
+        // 1. Decode backend POST /v0/capture/screenshot ScreenshotPromptPlan JSON
+        let planJSON = """
+        {
+          "intent": "dining_plan",
+          "headline": "週六 19:45 約飯計畫",
+          "suggestedSteps": [
+            "確認 2 間台北餐廳加入待確認清單",
+            "記下 週六 19:45 · 4 人聚餐備註"
+          ],
+          "places": [
+            {
+              "name": "詹記麻辣火鍋 敦南店",
+              "address": "台北市大安區和平東路三段60號",
+              "city": "台北",
+              "category": "food",
+              "mustOrderDishes": ["招牌鴨血", "老油條", "雪花牛"],
+              "scheduledTimeText": "週六 19:45",
+              "partySize": 4,
+              "note": "記得提早訂位",
+              "confidence": "high"
+            },
+            {
+              "name": "Simple Kaffa 興波咖啡",
+              "address": null,
+              "city": "台北",
+              "category": "cafe",
+              "mustOrderDishes": ["皺皺"],
+              "scheduledTimeText": null,
+              "partySize": null,
+              "note": "飯後甜點續攤",
+              "confidence": "medium"
+            }
+          ],
+          "mode": "gemini",
+          "model": "gemini-2.5-flash"
+        }
+        """
+        let decoded = try JSONDecoder().decode(ScreenshotPromptPlan.self, from: Data(planJSON.utf8))
+        XCTAssertEqual(decoded.intent, "dining_plan")
+        XCTAssertEqual(decoded.headline, "週六 19:45 約飯計畫")
+        XCTAssertEqual(decoded.suggestedSteps.count, 2)
+        XCTAssertEqual(decoded.places.count, 2)
+        XCTAssertEqual(decoded.places[0].mustOrderDishes, ["招牌鴨血", "老油條", "雪花牛"])
+        XCTAssertEqual(decoded.places[0].scheduledTimeText, "週六 19:45")
+        XCTAssertEqual(decoded.places[0].partySize, 4)
+        XCTAssertEqual(decoded.mode, "gemini")
+
+        // 2. Category & confidence normalization
+        XCTAssertEqual(ScreenshotPromptCaptureClient.normalizedSavvyCategory(from: "food"), "food")
+        XCTAssertEqual(ScreenshotPromptCaptureClient.normalizedSavvyCategory(from: "cafe"), "cafe")
+        XCTAssertEqual(ScreenshotPromptCaptureClient.normalizedSavvyCategory(from: "bar"), "bar")
+        XCTAssertEqual(ScreenshotPromptCaptureClient.normalizedSavvyCategory(from: "spot"), "attraction")
+        XCTAssertEqual(ScreenshotPromptCaptureClient.normalizedSavvyCategory(from: "culture"), "attraction")
+        XCTAssertEqual(ScreenshotPromptCaptureClient.normalizedSavvyCategory(from: "shop"), "shopping")
+        XCTAssertEqual(ScreenshotPromptCaptureClient.normalizedSavvyCategory(from: "hotel"), "stay")
+        XCTAssertEqual(ScreenshotPromptCaptureClient.normalizedSavvyCategory(from: "other"), "food")
+        XCTAssertGreaterThan(
+            ScreenshotPromptCaptureClient.confidenceScore(from: "high"),
+            ScreenshotPromptCaptureClient.confidenceScore(from: "low")
+        )
+
+        // 3. JPEG compression downsamples large screenshots <= 1200px & <= 2.5MB
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 2_400, height: 1_800))
+        let largeImage = renderer.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 2_400, height: 1_800))
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 200, y: 200, width: 1_000, height: 400))
+        }
+        let rawPNG = try XCTUnwrap(largeImage.pngData())
+        let compressed = try XCTUnwrap(ScreenshotPromptCaptureClient.compressedJPEGData(from: rawPNG))
+        XCTAssertLessThanOrEqual(compressed.count, ScreenshotPromptCaptureClient.maxJPEGBytes)
+        let compressedImage = try XCTUnwrap(UIImage(data: compressed))
+        XCTAssertLessThanOrEqual(max(compressedImage.size.width, compressedImage.size.height), 1_200.5)
+
+        // 4. Request builder enforces HTTPS, Bearer auth, and exact backend schema keys
+        XCTAssertNil(ScreenshotPromptCaptureClient.buildRequest(
+            jpegData: compressed,
+            caption: nil,
+            bearerToken: "tok",
+            apiBaseURL: "http://insecure.example.com",
+            locale: "zh-Hant"
+        ))
+        XCTAssertNil(ScreenshotPromptCaptureClient.buildRequest(
+            jpegData: compressed,
+            caption: nil,
+            bearerToken: "",
+            apiBaseURL: "https://save-backend-production.up.railway.app",
+            locale: "zh-Hant"
+        ))
+        let req = try XCTUnwrap(ScreenshotPromptCaptureClient.buildRequest(
+            jpegData: compressed,
+            caption: "週六聚餐",
+            bearerToken: "privy-jwt-123",
+            apiBaseURL: "https://save-backend-production.up.railway.app/",
+            locale: "zh-Hant",
+            sourceHint: "shortcut"
+        ))
+        XCTAssertEqual(req.url?.absoluteString, "https://save-backend-production.up.railway.app/v0/capture/screenshot")
+        XCTAssertEqual(req.httpMethod, "POST")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer privy-jwt-123")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let reqBody = try XCTUnwrap(req.httpBody)
+        let reqJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: reqBody) as? [String: Any])
+        XCTAssertEqual(reqJSON["mimeType"] as? String, "image/jpeg")
+        XCTAssertEqual(reqJSON["locale"] as? String, "zh-Hant")
+        XCTAssertEqual(reqJSON["sourceHint"] as? String, "shortcut")
+        XCTAssertEqual(reqJSON["caption"] as? String, "週六聚餐")
+        XCTAssertFalse((reqJSON["imageBase64"] as? String ?? "").isEmpty)
+
+        // 5. Candidate conversion stamps owner & never silently confirms as Map Stamp
+        let candidates = ScreenshotPromptCaptureClient.reviewCandidates(
+            from: decoded,
+            note: "跟阿明一起",
+            ownerSubject: "did:privy:build237-user"
+        )
+        XCTAssertEqual(candidates.count, 2)
+        XCTAssertEqual(candidates[0].ownerSubject, "did:privy:build237-user")
+        XCTAssertEqual(candidates[0].candidateName, "詹記麻辣火鍋 敦南店")
+        XCTAssertEqual(candidates[0].category, "food")
+        XCTAssertTrue(candidates[0].evidence.contains("Must-order dishes: 招牌鴨血, 老油條, 雪花牛"))
+        XCTAssertTrue(candidates[0].evidence.contains("Scheduled time: 週六 19:45"))
+        XCTAssertTrue(candidates[0].evidence.contains("Party size: 4"))
+        XCTAssertTrue(candidates[0].evidence.contains("User note: 跟阿明一起"))
+        XCTAssertNil(candidates[0].latitude)
+        XCTAssertEqual(candidates[1].address, "台北")
+        XCTAssertEqual(candidates[1].category, "cafe")
+
+        // 6. Source contracts for ShareViewController + SaveScreenshotIntent + SAVEAppShortcuts
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let shareSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-EShareExtension/ShareViewController.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(shareSource.contains("/v0/capture/screenshot"))
+        XCTAssertTrue(shareSource.contains("x-save-share-token"))
+        XCTAssertTrue(shareSource.contains("ShareSavvyCompanionEyes"))
+        XCTAssertTrue(shareSource.contains("Plan to review"))
+        XCTAssertTrue(shareSource.contains("socialPlanToReviewSheet"))
+        XCTAssertTrue(shareSource.contains("SharePlanVisitIntent"))
+        XCTAssertTrue(shareSource.contains("sharedImageReviewCandidates"))
+        XCTAssertTrue(shareSource.contains("Nothing becomes a Map Stamp until you confirm it in Savvy."))
+        XCTAssertTrue(shareSource.contains("selectedCandidateIndices: Set<Int>? = nil"))
+        XCTAssertTrue(shareSource.contains("(selectedCandidateIndices ?? validIndices).intersection(validIndices)"))
+        XCTAssertTrue(shareSource.contains("visitStatus: planVisitIntent.rawValue"))
+        XCTAssertTrue(shareSource.contains("FF4D6D"))
+        let pillRange = try XCTUnwrap(shareSource.range(of: "private struct ShareBrandWordmarkPill: View"))
+        let nextStructRange = try XCTUnwrap(shareSource.range(of: "private struct ShareHostBadge: View", range: pillRange.upperBound..<shareSource.endIndex))
+        let pillSlice = String(shareSource[pillRange.lowerBound..<nextStructRange.lowerBound])
+        XCTAssertTrue(pillSlice.contains("SaveTheme.surface"))
+        XCTAssertTrue(pillSlice.contains("SaveTheme.ink"))
+        XCTAssertTrue(pillSlice.contains("SaveTheme.accentDot"))
+        XCTAssertFalse(pillSlice.contains("SaveTheme.brandFill"))
+        XCTAssertFalse(pillSlice.contains("SaveTheme.brandInk"))
+        XCTAssertFalse(shareSource.contains("FDF8F3"))
+        XCTAssertFalse(shareSource.contains("Savvy ✨"))
+
+        // 7. PendingSharedPlace preserves visitStatus ("visited" -> .visited, nil/"want_to_go" -> .wantToGo)
+        let visitedPending = PendingSharedPlace(
+            ownerSubject: "did:privy:build237-user",
+            name: "詹記麻辣火鍋 敦南店",
+            address: "台北市大安區和平東路三段60號",
+            category: "food",
+            latitude: 25.0241,
+            longitude: 121.5535,
+            dishes: ["招牌鴨血"],
+            priceRange: "$$",
+            sourceURL: "https://maps.google.com/?q=25.0241,121.5535",
+            sourceText: nil,
+            savedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            visitStatus: "visited"
+        )
+        let visitedRoundTrip = try JSONDecoder().decode(PendingSharedPlace.self, from: JSONEncoder().encode(visitedPending))
+        XCTAssertEqual(visitedRoundTrip.visitStatus, "visited")
+        XCTAssertEqual(Place.from(visitedRoundTrip).status, .visited)
+
+        var wantToGoPending = visitedPending
+        wantToGoPending.visitStatus = "want_to_go"
+        XCTAssertEqual(Place.from(wantToGoPending).status, .wantToGo)
+
+        var legacyPending = visitedPending
+        legacyPending.visitStatus = nil
+        XCTAssertEqual(Place.from(legacyPending).status, .wantToGo)
+
+        // 8. PlaceReviewCandidate preserves "Intent: visited" when confirmed into a Map Stamp
+        let visitedReviewCandidate = PlaceReviewCandidate(
+            id: UUID(),
+            captureId: nil,
+            name: "詹記麻辣火鍋 敦南店",
+            address: "台北市大安區和平東路三段60號",
+            city: "台北",
+            latitude: 25.0241,
+            longitude: 121.5535,
+            evidence: ["Input: shared screenshot (Gemini Vision)", "Intent: visited"],
+            confidence: 0.9,
+            missingInfo: [],
+            status: "review",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            category: .food
+        )
+        XCTAssertEqual(Place.from(visitedReviewCandidate).status, .visited)
+
+        let wantToGoReviewCandidate = PlaceReviewCandidate(
+            id: UUID(),
+            captureId: nil,
+            name: "Simple Kaffa 興波咖啡",
+            address: "台北市中正區忠孝東路二段27號",
+            city: "台北",
+            latitude: 25.0439,
+            longitude: 121.5296,
+            evidence: ["Input: shared screenshot (Gemini Vision)", "Intent: want_to_go"],
+            confidence: 0.9,
+            missingInfo: [],
+            status: "review",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            category: .cafe
+        )
+        XCTAssertEqual(Place.from(wantToGoReviewCandidate).status, .wantToGo)
+
+        let intentSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Intents/SavePlaceFromURLIntent.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(intentSource.contains("struct SaveScreenshotIntent: AppIntent"))
+        XCTAssertTrue(intentSource.contains("var screenshot: IntentFile"))
+        XCTAssertTrue(intentSource.contains("try SavePlaceFromURLIntent.ensureInitiatingSession(snapshot)"))
+        XCTAssertFalse(intentSource.contains("persistScreenshotToAppGroup"))
+        XCTAssertFalse(intentSource.contains("pending-screenshots"))
+
+        let shortcutsSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Intents/SAVEAppShortcuts.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(shortcutsSource.contains("SaveScreenshotIntent()"))
+        XCTAssertTrue(shortcutsSource.contains("Save screenshot to"))
+        XCTAssertTrue(shortcutsSource.contains("截圖存進"))
+    }
+
+    func testCaptureBuild237ScreenshotPlanVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD237_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(
+            fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        // Generate a crisp miniature chat screenshot thumbnail for Frame 1
+        let thumbRenderer = UIGraphicsImageRenderer(size: CGSize(width: 150, height: 190))
+        let mockScreenshotThumb = thumbRenderer.image { ctx in
+            UIColor(red: 245 / 255, green: 245 / 255, blue: 248 / 255, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 150, height: 190))
+            UIColor(red: 22 / 255, green: 22 / 255, blue: 24 / 255, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 14, y: 24, width: 96, height: 34), cornerRadius: 10).fill()
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 34, y: 72, width: 102, height: 42), cornerRadius: 10).fill()
+            UIBezierPath(roundedRect: CGRect(x: 14, y: 128, width: 106, height: 36), cornerRadius: 10).fill()
+        }
+
+        let screenshotPlan = ScreenshotPromptPlan(
+            intent: "dining_plan",
+            headline: "週六 19:45 約飯計畫",
+            suggestedSteps: [
+                "確認 3 間台北餐廳加入待確認清單",
+                "自動記下 週六 19:45 · 4 人聚餐與必點菜色"
+            ],
+            places: [
+                ScreenshotPromptPlace(
+                    name: "詹記麻辣火鍋 敦南店",
+                    address: "大安區和平東路三段 60 號",
+                    city: "台北",
+                    category: "food",
+                    mustOrderDishes: ["招牌鴨血", "老油條"],
+                    scheduledTimeText: "週六 19:45",
+                    partySize: 4,
+                    note: "記得先訂位",
+                    confidence: "high"
+                ),
+                ScreenshotPromptPlace(
+                    name: "金豬食堂 Gold Pig",
+                    address: "中山區南京東路一段 29 號",
+                    city: "台北",
+                    category: "food",
+                    mustOrderDishes: ["帶骨五花肉", "泡菜鍋"],
+                    scheduledTimeText: nil,
+                    partySize: nil,
+                    note: nil,
+                    confidence: "high"
+                ),
+                ScreenshotPromptPlace(
+                    name: "Simple Kaffa 興波咖啡",
+                    address: "中正區忠孝東路二段 27 號",
+                    city: "台北",
+                    category: "cafe",
+                    mustOrderDishes: ["皺皺", "西西里"],
+                    scheduledTimeText: nil,
+                    partySize: nil,
+                    note: nil,
+                    confidence: "medium"
+                )
+            ],
+            mode: "gemini",
+            model: "gemini-2.5-flash"
+        )
+
+        let socialLinkPlan = ScreenshotPromptPlan(
+            intent: "save_list",
+            headline: "找到 3 間台北咖啡廳",
+            suggestedSteps: [
+                "勾選想存的地點，一次加入待確認清單",
+                "已核對進收藏，待補地址留在待確認"
+            ],
+            places: [
+                ScreenshotPromptPlace(
+                    name: "Fika Fika Cafe",
+                    address: "中山區伊通街 33 號",
+                    city: "台北",
+                    category: "cafe",
+                    mustOrderDishes: ["卡布奇諾", "肉桂捲"],
+                    scheduledTimeText: nil,
+                    partySize: nil,
+                    note: nil,
+                    confidence: "high"
+                ),
+                ScreenshotPromptPlace(
+                    name: "Rufous Coffee Roasters",
+                    address: "大安區復興南路二段 339 號",
+                    city: "台北",
+                    category: "cafe",
+                    mustOrderDishes: ["冰滴咖啡"],
+                    scheduledTimeText: nil,
+                    partySize: nil,
+                    note: nil,
+                    confidence: "high"
+                ),
+                ScreenshotPromptPlace(
+                    name: "小廢墟咖啡館",
+                    address: "文山區木柵路三段 242 號",
+                    city: "台北",
+                    category: "cafe",
+                    mustOrderDishes: ["手沖單品", "提拉米蘇"],
+                    scheduledTimeText: nil,
+                    partySize: nil,
+                    note: nil,
+                    confidence: "medium"
+                )
+            ],
+            mode: "gemini",
+            model: "gemini-2.5-flash"
+        )
+
+        @ViewBuilder
+        func shareSheetFrame(
+            plan: ScreenshotPromptPlan,
+            thumbnail: UIImage?,
+            sourceLabel: String,
+            sourceIcon: String,
+            selected: Set<Int>
+        ) -> some View {
+            VStack(spacing: 0) {
+                // Share Extension top bar
+                HStack {
+                    Text("取消")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color(hex: "111111"))
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color(hex: "FF4D6D"))
+                            .frame(width: 6, height: 6)
+                        Text("Savvy")
+                            .font(.system(size: 13, weight: .bold))
+                            .tracking(-0.2)
+                            .foregroundStyle(Color(hex: "111111"))
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(Color(hex: "F2F2F5"), in: Capsule())
+                    .overlay(Capsule().stroke(Color(hex: "E5E5EA"), lineWidth: 0.5))
+                    Spacer()
+                    Text("取消").font(.system(size: 16, weight: .medium)).opacity(0)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 20)
+                .padding(.bottom, 12)
+                .background(Color.white)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(Color(hex: "E5E5EA")).frame(height: 0.5)
+                }
+
+                VStack(spacing: 12) {
+                    SavvyPlanToReviewCard(
+                        plan: plan,
+                        thumbnailImage: thumbnail,
+                        sourceLabel: sourceLabel,
+                        sourceSystemImage: sourceIcon,
+                        isChinese: true,
+                        showQuickControls: true,
+                        showActionBar: true,
+                        selectedIndices: selected
+                    )
+
+                    Text("確認前不會直接變成地圖標記，會在 Savvy 待確認清單等你核對。")
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(Color(hex: "6E6E73"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 6)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(hex: "F2F2F5"))
+            }
+            .frame(width: 393, height: 844)
+            .background(Color(hex: "F2F2F5"))
+            .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Color.black.opacity(0.14), lineWidth: 1))
+        }
+
+        let composite53 = HStack(alignment: .top, spacing: 20) {
+            shareSheetFrame(
+                plan: screenshotPlan,
+                thumbnail: mockScreenshotThumb,
+                sourceLabel: "截圖",
+                sourceIcon: "photo",
+                selected: [0, 1]
+            )
+
+            shareSheetFrame(
+                plan: socialLinkPlan,
+                thumbnail: nil,
+                sourceLabel: "xiaohongshu.com",
+                sourceIcon: "link",
+                selected: [0, 1, 2]
+            )
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .preferredColorScheme(.light)
+
+        let img53 = renderHostedSnapshot(composite53, size: CGSize(width: 846, height: 884))
+        let png53 = try XCTUnwrap(img53.pngData())
+        try png53.write(to: outDir.appendingPathComponent("53-build237-screenshot-plan-review.png"))
+    }
 }
 #endif
