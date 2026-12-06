@@ -1184,6 +1184,35 @@ createServer(async (request, response) => {
       : status < 500 && error instanceof Error
         ? error.message
         : "Internal server error";
+    if (status >= 500) {
+      let safePath = "/";
+      try {
+        safePath = new URL(request.url ?? "/", "http://localhost").pathname;
+      } catch {
+        safePath = "/";
+      }
+      const pgCode =
+        error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
+          ? (error as { code: string }).code.slice(0, 32)
+          : error instanceof Error
+            ? error.name.slice(0, 32)
+            : undefined;
+      const rawMsg = error instanceof Error ? error.message : "Unknown server error";
+      const safeMessage = rawMsg
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+        .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[jwt]")
+        .replace(/\b(?:AIza[0-9A-Za-z_-]{16,}|sk-[0-9A-Za-z_-]{12,})\b/g, "[key]")
+        .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
+        .trim()
+        .slice(0, 160);
+      console.error("[api] unhandled_500", {
+        method: request.method ?? "UNKNOWN",
+        path: safePath,
+        ...(pgCode ? { code: pgCode } : {}),
+        message: safeMessage,
+      });
+    }
     return sendJson(response, { error: message }, status);
   }
 }).listen(Number(process.env.PORT ?? 3000), () => {
