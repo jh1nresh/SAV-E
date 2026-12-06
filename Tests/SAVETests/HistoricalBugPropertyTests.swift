@@ -5480,6 +5480,76 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertFalse(librarySource.contains("Loading saved places…"), "Saved view must not show Loading saved places… text")
     }
 
+    func testOneLineWelcomeToSignInFlowContracts() throws {
+        // 1. Exhaustive routing truth table for unauthenticated welcome -> sign-in flow
+        XCTAssertEqual(
+            SavvyUnauthenticatedEntryRoute.resolve(hasCompletedOneLineWelcome: false, forceOnboardingForUITests: false),
+            .oneLineWelcome
+        )
+        XCTAssertEqual(
+            SavvyUnauthenticatedEntryRoute.resolve(hasCompletedOneLineWelcome: true, forceOnboardingForUITests: false),
+            .signIn(canGoBackToWelcome: true)
+        )
+        XCTAssertEqual(
+            SavvyUnauthenticatedEntryRoute.resolve(hasCompletedOneLineWelcome: true, forceOnboardingForUITests: true),
+            .oneLineWelcome
+        )
+        XCTAssertEqual(
+            SavvyUnauthenticatedEntryRoute.resolve(hasCompletedOneLineWelcome: false, forceOnboardingForUITests: true),
+            .oneLineWelcome
+        )
+
+        // 2. Returning signed-in users must never flash welcome before auth restores; fresh installs open straight into welcome
+        XCTAssertTrue(
+            SavvyUnauthenticatedEntryRoute.shouldShowWelcomeBeforeAuthResolves(
+                hasCompletedOnboarding: false,
+                forceOnboardingForUITests: false
+            )
+        )
+        XCTAssertFalse(
+            SavvyUnauthenticatedEntryRoute.shouldShowWelcomeBeforeAuthResolves(
+                hasCompletedOnboarding: true,
+                forceOnboardingForUITests: false
+            )
+        )
+        XCTAssertTrue(
+            SavvyUnauthenticatedEntryRoute.shouldShowWelcomeBeforeAuthResolves(
+                hasCompletedOnboarding: true,
+                forceOnboardingForUITests: true
+            )
+        )
+
+        // 3. One-Line welcome ink opacity stays 1.0 in loading mode, softens monotonically to 0.18 at end in welcome mode
+        for step in 0...20 {
+            let p = CGFloat(step) / 20.0
+            XCTAssertEqual(SavvyOneLineOpeningView.inkLineOpacity(progress: p, showsGetStartedCTA: false), 1.0, accuracy: 0.0001)
+        }
+        XCTAssertEqual(SavvyOneLineOpeningView.inkLineOpacity(progress: 0.90, showsGetStartedCTA: true), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(SavvyOneLineOpeningView.inkLineOpacity(progress: 1.0, showsGetStartedCTA: true), 0.18, accuracy: 0.001)
+
+        // 4. Get started CTA stays hidden while tracing, reveals monotonically in [0.84, 1.0]
+        XCTAssertEqual(SavvyOneLineOpeningView.ctaRevealProgress(progress: 0.50), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(SavvyOneLineOpeningView.ctaRevealProgress(progress: 0.84), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(SavvyOneLineOpeningView.ctaRevealProgress(progress: 0.92), 0.5, accuracy: 0.01)
+        XCTAssertEqual(SavvyOneLineOpeningView.ctaRevealProgress(progress: 1.0), 1.0, accuracy: 0.0001)
+
+        // 5. Source & view compilation contracts
+        _ = SavvyOneLineOpeningView(debugProgress: 1.0, showsGetStartedCTA: true, onGetStarted: {})
+        _ = SignInView(onBack: {})
+
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let saveAppSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/App/SaveApp.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(saveAppSource.contains(".accessibilityIdentifier(\"onboarding.primary\")"))
+        XCTAssertTrue(saveAppSource.contains(".accessibilityIdentifier(\"signin.back\")"))
+        XCTAssertFalse(saveAppSource.contains("DeferredBrowseRootView"))
+    }
+
     func testCaptureBuild240MinimalLaunchAndSkeletonVisualProof() throws {
         guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD240_SCREENSHOT"] == "1" else { return }
         let outDir = URL(

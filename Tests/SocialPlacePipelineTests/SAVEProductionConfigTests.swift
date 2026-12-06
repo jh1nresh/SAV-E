@@ -7372,8 +7372,60 @@ final class SAVEProductionConfigTests: XCTestCase {
     func testConfigNormalizationRejectsPlaceholders() {
         XCTAssertNil(SAVEProductionConfig.normalizedConfigValue("YOUR_KEY_HERE"))
         XCTAssertNil(SAVEProductionConfig.normalizedConfigValue("REPLACE_ME"))
+        XCTAssertNil(SAVEProductionConfig.normalizedConfigValue("clxxxxx"))
         XCTAssertNil(SAVEProductionConfig.normalizedConfigValue("  "))
         XCTAssertEqual(SAVEProductionConfig.normalizedConfigValue(" https://sav-e-app.vercel.app/p "), "https://sav-e-app.vercel.app/p")
+    }
+
+    @MainActor
+    func testPrivyConfigFallbackAndHeterogeneousPlistParsing() throws {
+        let mainTemplate = try plistTemplate(at: "SAV-E/Resources/Secrets.plist.template")
+        XCTAssertEqual(SAVEProductionConfig.defaultPrivyAppID, mainTemplate["PRIVY_APP_ID"] as? String)
+        XCTAssertEqual(SAVEProductionConfig.defaultPrivyAppClientID, mainTemplate["PRIVY_APP_CLIENT_ID"] as? String)
+
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("SaveConfigTest-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        // 1. Bundle without Secrets.plist must fall back to public production Privy IDs
+        let emptyBundleDir = tempRoot.appendingPathComponent("Empty.bundle", isDirectory: true)
+        try fm.createDirectory(at: emptyBundleDir, withIntermediateDirectories: true)
+        let emptyBundle = try XCTUnwrap(Bundle(url: emptyBundleDir))
+        XCTAssertEqual(SAVEProductionConfig.resolvedPrivyAppID(bundle: emptyBundle), SAVEProductionConfig.defaultPrivyAppID)
+        XCTAssertEqual(SAVEProductionConfig.resolvedPrivyAppClientID(bundle: emptyBundle), SAVEProductionConfig.defaultPrivyAppClientID)
+
+        // 2. Heterogeneous Secrets.plist (with Bool/Int alongside String keys) must NOT drop String keys
+        let mixedBundleDir = tempRoot.appendingPathComponent("Mixed.bundle", isDirectory: true)
+        try fm.createDirectory(at: mixedBundleDir, withIntermediateDirectories: true)
+        let mixedPlist: [String: Any] = [
+            "SAVE_ALLOW_CLIENT_GEMINI": false,
+            "SOME_NUMERIC_FLAG": 42,
+            "PRIVY_APP_ID": "custom-staging-app-id",
+            "PRIVY_APP_CLIENT_ID": "custom-staging-client-id"
+        ]
+        let mixedData = try PropertyListSerialization.data(fromPropertyList: mixedPlist, format: .xml, options: 0)
+        try mixedData.write(to: mixedBundleDir.appendingPathComponent("Secrets.plist"))
+        let mixedBundle = try XCTUnwrap(Bundle(url: mixedBundleDir))
+        XCTAssertEqual(SAVEProductionConfig.keyFromPlist("PRIVY_APP_ID", bundle: mixedBundle), "custom-staging-app-id")
+        XCTAssertEqual(SAVEProductionConfig.resolvedPrivyAppID(bundle: mixedBundle), "custom-staging-app-id")
+        XCTAssertEqual(SAVEProductionConfig.resolvedPrivyAppClientID(bundle: mixedBundle), "custom-staging-client-id")
+        XCTAssertNil(SAVEProductionConfig.keyFromPlist("SOME_NUMERIC_FLAG", bundle: mixedBundle))
+
+        // 3. Blank or placeholder values in Secrets.plist must fall back to production defaults
+        for invalid in ["", "   ", "YOUR_KEY_HERE", "REPLACE_ME", "clxxxxx"] {
+            let placeholderBundleDir = tempRoot.appendingPathComponent("Invalid-\(UUID().uuidString).bundle", isDirectory: true)
+            try fm.createDirectory(at: placeholderBundleDir, withIntermediateDirectories: true)
+            let plist: [String: Any] = [
+                "PRIVY_APP_ID": invalid,
+                "PRIVY_APP_CLIENT_ID": invalid
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: placeholderBundleDir.appendingPathComponent("Secrets.plist"))
+            let bundle = try XCTUnwrap(Bundle(url: placeholderBundleDir))
+            XCTAssertEqual(SAVEProductionConfig.resolvedPrivyAppID(bundle: bundle), SAVEProductionConfig.defaultPrivyAppID)
+            XCTAssertEqual(SAVEProductionConfig.resolvedPrivyAppClientID(bundle: bundle), SAVEProductionConfig.defaultPrivyAppClientID)
+        }
     }
 
     @MainActor

@@ -81,6 +81,28 @@ cp "$template" "$wrong_type_plist"
 plutil -replace GOOGLE_PLACES_API_KEY -integer 123 "$wrong_type_plist"
 expect_failure release_wrong_type run_packager Release "${temporary_root}/release-wrong-type-build" "$wrong_type_plist"
 
+missing_privy_app_plist="${temporary_root}/missing-privy-app.plist"
+cp "$dummy_plist" "$missing_privy_app_plist"
+plutil -remove PRIVY_APP_ID "$missing_privy_app_plist"
+expect_failure release_missing_privy_app run_packager Release "${temporary_root}/release-missing-privy-app" "$missing_privy_app_plist"
+[[ ! -e "${temporary_root}/release-missing-privy-app/SAVE.app/Secrets.plist" ]] || exit 1
+
+placeholder_privy_app_plist="${temporary_root}/placeholder-privy-app.plist"
+cp "$dummy_plist" "$placeholder_privy_app_plist"
+plutil -replace PRIVY_APP_ID -string 'clxxxxx' "$placeholder_privy_app_plist"
+expect_failure release_placeholder_privy_app run_packager Release "${temporary_root}/release-placeholder-privy-app" "$placeholder_privy_app_plist"
+
+missing_privy_client_plist="${temporary_root}/missing-privy-client.plist"
+cp "$dummy_plist" "$missing_privy_client_plist"
+plutil -remove PRIVY_APP_CLIENT_ID "$missing_privy_client_plist"
+expect_failure release_missing_privy_client run_packager Release "${temporary_root}/release-missing-privy-client" "$missing_privy_client_plist"
+[[ ! -e "${temporary_root}/release-missing-privy-client/SAVE.app/Secrets.plist" ]] || exit 1
+
+blank_privy_client_plist="${temporary_root}/blank-privy-client.plist"
+cp "$dummy_plist" "$blank_privy_client_plist"
+plutil -replace PRIVY_APP_CLIENT_ID -string '   ' "$blank_privy_client_plist"
+expect_failure release_blank_privy_client run_packager Release "${temporary_root}/release-blank-privy-client" "$blank_privy_client_plist"
+
 expect_failure release_target_missing run_packager Release "${temporary_root}/no-target" "$dummy_plist" ""
 expect_failure release_stale_backend run_packager Release "${temporary_root}/stale-backend" "$dummy_plist" "https://wanderly-api-production.up.railway.app"
 [[ ! -e "${temporary_root}/stale-backend/SAVE.app/Secrets.plist" ]] || exit 1
