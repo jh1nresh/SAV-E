@@ -564,20 +564,6 @@ final class TripPackStore: ObservableObject {
         return await persistUpdate(Self.normalized(trip))
     }
 
-    func selectTrip(_ tripID: UUID?) {
-        guard let tripID else {
-            selectedTripID = nil
-            return
-        }
-        if trips.contains(where: { $0.id == tripID }) {
-            selectedTripID = tripID
-        }
-    }
-
-    func clearStatus() {
-        state = .idle
-    }
-
     func timing(for trip: Trip) -> TripPackTiming {
         Self.timing(for: trip, on: nowProvider(), calendar: calendar)
     }
