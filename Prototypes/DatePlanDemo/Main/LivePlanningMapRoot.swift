@@ -2141,8 +2141,8 @@ struct LivePlanningMapRoot: View {
             primaryIcon: "",
             primaryAvatarMood: dockAvatarMood,
             primaryBadgeSymbol: nil,
-            primaryLabel: copy("Search & Savvy AI", "搜尋與 Savvy AI"),
-            primaryExpandedTitle: copy("Search & Savvy AI", "搜尋與 Savvy AI"),
+            primaryLabel: copy("Savvy Trip Planner", "Savvy 行程規劃夥伴"),
+            primaryExpandedTitle: copy("Search & Trip Planner", "搜尋與行程規劃"),
             primaryExpandedSubtitle: nil,
             primaryHasIndicator: false,
             primaryID: "live.ai.open",
@@ -3180,9 +3180,9 @@ struct LiveUnifiedSearchAIConversationSheet: View {
             return copy("Trip & place chat · \(cityName)", "多輪行程討論 · \(cityName)")
         }
         if turns.count > 1 {
-            return copy("Multi-turn chat · \(turns.count) msgs", "多輪對話 · \(turns.count) 則")
+            return copy("Trip planner · \(turns.count) msgs", "行程規劃討論 · \(turns.count) 則")
         }
-        return copy("Multi-turn trip & place chat", "多輪行程與收藏對話")
+        return copy("Trip planner & saved spots", "行程規劃與收藏夥伴")
     }
 
     private var showsRefinementChips: Bool {
@@ -3218,7 +3218,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                         mood: headerAvatarMood,
                         interactive: true
                     )
-                    .accessibilityLabel(copy("Savvy companion", "Savvy 夥伴"))
+                    .accessibilityLabel(copy("Savvy trip planner companion", "Savvy 行程規劃夥伴"))
                     .accessibilityIdentifier("live.searchAI.headerAvatar")
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Savvy AI")

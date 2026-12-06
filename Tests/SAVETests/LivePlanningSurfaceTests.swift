@@ -1006,21 +1006,24 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(SavvyAvatarFace.inspecting.supportsBlinking)
         XCTAssertTrue(SavvyAvatarFace.confused.supportsBlinking)
 
-        // 2. SavvyLogoAvatarBodyShape faithfully matches brand-g4d S-silhouette (NOT a plain circle or square!)
+        // 2. SavvyLogoAvatarBodyShape is a Notch-Free Diagonal Asymmetric Savvy Squircle (1:1 aspect,
+        //    sweeping Top-Left & Bottom-Right curves, crisp tight Top-Right & Bottom-Left corners, ZERO side notches)
         let shape = SavvyLogoAvatarBodyShape()
         let path = shape.path(in: CGRect(x: 0, y: 0, width: 100, height: 100))
         XCTAssertFalse(path.isEmpty)
         let bounds = path.boundingRect
         let aspect = bounds.width / bounds.height
-        XCTAssertEqual(aspect, 557.5 / 585.0, accuracy: 0.03, "Body silhouette must preserve brand-g4d S proportions")
-        // Center face must be solid for clipped eyes
-        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 50)), "Center eye zone must be solid inside Savvy logo body")
-        // Upper-right & lower-left tabs exist
-        XCTAssertTrue(path.contains(CGPoint(x: 90, y: 12)), "Upper-right brand-g4d stepped tab must be filled")
-        XCTAssertTrue(path.contains(CGPoint(x: 10, y: 88)), "Lower-left brand-g4d stepped tab must be filled")
-        // Architectural side notches carve out the right waist & left waist (proving it's NOT a solid circle/rect)
-        XCTAssertFalse(path.contains(CGPoint(x: 94, y: 33)), "Upper-right brand-g4d architectural notch must be carved out")
-        XCTAssertFalse(path.contains(CGPoint(x: 6, y: 67)), "Lower-left brand-g4d architectural notch must be carved out")
+        XCTAssertEqual(aspect, 1.0, accuracy: 0.02, "Diagonal Savvy squircle must stay balanced 1:1")
+        // Center face & both left/right mid-edges must be completely solid (ZERO stair-step notches)
+        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 50)), "Center eye zone must be solid inside Savvy squircle")
+        XCTAssertTrue(path.contains(CGPoint(x: 6, y: 50)), "Left edge must be smooth with zero side notch")
+        XCTAssertTrue(path.contains(CGPoint(x: 94, y: 50)), "Right edge must be smooth with zero side notch")
+        // Tight diagonal corners (Top-Right & Bottom-Left, r=0.13) stay filled near corners
+        XCTAssertTrue(path.contains(CGPoint(x: 91, y: 9)), "Top-Right tight continuous corner must be filled")
+        XCTAssertTrue(path.contains(CGPoint(x: 9, y: 91)), "Bottom-Left tight continuous corner must be filled")
+        // Sweeping diagonal corners (Top-Left & Bottom-Right, r=0.44) curve deeply inward
+        XCTAssertFalse(path.contains(CGPoint(x: 9, y: 9)), "Top-Left sweeping continuous curve must carve smoothly")
+        XCTAssertFalse(path.contains(CGPoint(x: 91, y: 91)), "Bottom-Right sweeping continuous curve must carve smoothly")
 
         // 3. All animated SavvyCompanionMood states evaluate cleanly across 120Hz engine
         let idleFrame = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 5.25)
@@ -1116,6 +1119,14 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(moseySource.contains("if let primaryAvatarMood"))
         XCTAssertTrue(moseySource.contains("SavvyLogoAvatarBodyShape"))
         XCTAssertTrue(moseySource.contains("TimelineView(.animation(paused: isPaused))"))
+        // Regression guard: non-interactive SavvyMiniCompanionEyes must NEVER attach .onTapGesture
+        // (would swallow taps inside parent dock Button `live.ai.open`), and must disable hit testing.
+        let companionRange = try XCTUnwrap(moseySource.range(of: "struct SavvyMiniCompanionEyes: View"))
+        let companionEnd = moseySource.range(of: "struct LiveAmpersandStatusClock: View")?.lowerBound ?? moseySource.endIndex
+        let companionSlice = String(moseySource[companionRange.lowerBound..<companionEnd])
+        XCTAssertFalse(companionSlice.contains(".onTapGesture"), "SavvyMiniCompanionEyes must not attach unconditional .onTapGesture that swallows parent dock Button taps")
+        XCTAssertTrue(companionSlice.contains("if interactive {"))
+        XCTAssertTrue(companionSlice.contains(".allowsHitTesting(false)"))
 
         let librarySource = try String(
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
@@ -1147,10 +1158,10 @@ final class LivePlanningSurfaceTests: XCTestCase {
             // Header
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Build 244 · Savvy Logo Companion Avatar")
+                    Text("Build 244 · Savvy Trip Planner Companion")
                         .font(.system(size: 26, weight: .bold))
                         .foregroundStyle(Color(hex: "111111"))
-                    Text("brand-g4d S-silhouette × Bible Strong Avatar Lab · 120Hz Procedural SwiftUI · Zero Magnifying Glass")
+                    Text("Notch-Free Diagonal Savvy Squircle × Bible Strong Avatar Lab · 120Hz SwiftUI · Zero Magnifying Glass")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Color(hex: "6E6E73"))
                 }
@@ -1215,16 +1226,16 @@ final class LivePlanningSurfaceTests: XCTestCase {
 
                     // Interactive Chat Header Preview (40pt Avatar)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("AI Chat Header (40pt · Tap for Impulses)")
+                        Text("AI Trip Planner Header (40pt · Tap for Impulses)")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color(hex: "6E6E73"))
                         HStack(spacing: 12) {
-                            SavvyMiniCompanionEyes(size: 44, mood: .happy, interactive: true, frozenPhase: 0.34)
+                            SavvyMiniCompanionEyes(size: 40, mood: .happy, interactive: true, frozenPhase: 0.34)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Savvy AI")
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(Color(hex: "111111"))
-                                Text("多輪行程討論 · 台北 · 4 則")
+                                Text("行程規劃討論 · 台北 · 4 則")
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(Color(hex: "6E6E73"))
                             }
@@ -1251,7 +1262,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
 
             // MIDDLE: All 9 Bible-Strong Expressions on the brand-g4d Savvy-Logo body
             VStack(alignment: .leading, spacing: 10) {
-                Text("2 · ALL 9 BIBLE-STRONG EXPRESSIONS ON THE BRAND-G4D SAVVY LOGO BODY")
+                Text("2 · ALL 9 BIBLE-STRONG EXPRESSIONS ON THE NOTCH-FREE DIAGONAL SAVVY SQUIRCLE")
                     .font(.system(size: 11, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(Color(hex: "6E6E73"))

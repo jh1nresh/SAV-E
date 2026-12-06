@@ -1938,94 +1938,33 @@ struct MoseyLiquidGlassSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// Unified sculptural `brand-g4d` Savvy logo body silhouette derived from
-/// `design-assets/brand-g4d/savvy-icon-g4d.svg` (`viewBox 1024×1024`, bbox `233.25...790.75 × 219.5...804.5`).
-/// Preserves the iconic 180°-symmetric interlocking `S` contour: rounded upper-left & lower-right curves,
-/// crisp upper-right & lower-left stepped tabs, and architectural side notches while keeping a generous
-/// solid central face for clipped `#FAF9F4` procedural eyes even at `26pt`.
+/// Clean, notch-free Diagonal Asymmetric Savvy Squircle echoing `brand-g4d`'s signature corner rhythm
+/// (and doubling as a sleek map/compass badge for Savvy's Trip Planner companion):
+/// - Top-Left & Bottom-Right: big sweeping continuous curves (`radius = 0.44 * side`)
+/// - Top-Right & Bottom-Left: crisp tight continuous curves (`radius = 0.13 * side`)
+/// Zero side notches so `#FAF9F4` procedural eyes sit cleanly centered with generous padding at `26pt` and `40pt`.
 nonisolated struct SavvyLogoAvatarBodyShape: Shape {
     func path(in rect: CGRect) -> Path {
         guard rect.width > 0, rect.height > 0 else { return Path() }
 
-        // Exact aspect ratio of brand-g4d S-mark: 557.5 / 585.0 ≈ 0.953
-        let targetAspect: CGFloat = 557.5 / 585.0
-        let drawW: CGFloat
-        let drawH: CGFloat
-        if rect.width / rect.height > targetAspect {
-            drawH = rect.height
-            drawW = drawH * targetAspect
-        } else {
-            drawW = rect.width
-            drawH = drawW / targetAspect
-        }
-        let ox = rect.midX - drawW * 0.5
-        let oy = rect.midY - drawH * 0.5
-        func pt(_ nx: CGFloat, _ ny: CGFloat) -> CGPoint {
-            CGPoint(x: ox + nx * drawW, y: oy + ny * drawH)
-        }
-
-        let tabCorner = min(drawW, drawH) * 0.055
-        let notchCorner = min(drawW, drawH) * 0.025
-
-        var p = Path()
-        // Start at top-left arc end (matching SVG x=403.25, y=219.5 -> nx=0.305, ny=0)
-        p.move(to: pt(0.305, 0.0))
-
-        // Top flat bar -> crisp architectural upper-right tab
-        p.addLine(to: pt(1.0 - tabCorner / drawW, 0.0))
-        p.addQuadCurve(to: pt(1.0, tabCorner / drawH), control: pt(1.0, 0.0))
-        p.addLine(to: pt(1.0, 0.291 - notchCorner / drawH))
-        p.addQuadCurve(to: pt(1.0 - notchCorner / drawW, 0.291), control: pt(1.0, 0.291))
-
-        // Iconic upper-right step-in notch of the brand-g4d S
-        p.addLine(to: pt(0.735 + notchCorner / drawW, 0.291))
-        p.addQuadCurve(to: pt(0.735, 0.291 + notchCorner / drawH), control: pt(0.735, 0.291))
-        p.addLine(to: pt(0.735, 0.358 - notchCorner / drawH))
-        p.addQuadCurve(to: pt(0.735 + notchCorner / drawW, 0.358), control: pt(0.735, 0.358))
-
-        // Smooth outward sweep into lower-right S belly (matching SVG r=170 arc from x=620.75, y=427 to x=790.75, y=597)
-        p.addCurve(
-            to: pt(1.0, 0.625),
-            control1: pt(0.905, 0.358),
-            control2: pt(1.0, 0.468)
+        let side = min(rect.width, rect.height)
+        let square = CGRect(
+            x: rect.midX - side * 0.5,
+            y: rect.midY - side * 0.5,
+            width: side,
+            height: side
         )
-        p.addLine(to: pt(1.0, 0.709))
-
-        // Rounded lower-right corner (matching SVG r=170 arc to x=620.75, y=804.5 -> nx=0.695, ny=1.0)
-        p.addCurve(
-            to: pt(0.695, 1.0),
-            control1: pt(1.0, 0.870),
-            control2: pt(0.864, 1.0)
-        )
-
-        // Bottom flat bar -> crisp architectural lower-left tab (180°-rotated twin)
-        p.addLine(to: pt(tabCorner / drawW, 1.0))
-        p.addQuadCurve(to: pt(0.0, 1.0 - tabCorner / drawH), control: pt(0.0, 1.0))
-        p.addLine(to: pt(0.0, 0.709 + notchCorner / drawH))
-        p.addQuadCurve(to: pt(notchCorner / drawW, 0.709), control: pt(0.0, 0.709))
-
-        // Iconic lower-left step-in notch (180°-rotated twin)
-        p.addLine(to: pt(0.265 - notchCorner / drawW, 0.709))
-        p.addQuadCurve(to: pt(0.265, 0.709 - notchCorner / drawH), control: pt(0.265, 0.709))
-        p.addLine(to: pt(0.265, 0.642 + notchCorner / drawH))
-        p.addQuadCurve(to: pt(0.265 - notchCorner / drawW, 0.642), control: pt(0.265, 0.642))
-
-        // Smooth outward sweep into upper-left S shoulder
-        p.addCurve(
-            to: pt(0.0, 0.375),
-            control1: pt(0.095, 0.642),
-            control2: pt(0.0, 0.532)
-        )
-        p.addLine(to: pt(0.0, 0.291))
-
-        // Rounded upper-left corner back to start
-        p.addCurve(
-            to: pt(0.305, 0.0),
-            control1: pt(0.0, 0.130),
-            control2: pt(0.136, 0.0)
-        )
-        p.closeSubpath()
-        return p
+        let sweepingRadius = side * 0.44
+        let tightRadius = side * 0.13
+        return UnevenRoundedRectangle(
+            cornerRadii: RectangleCornerRadii(
+                topLeading: sweepingRadius,
+                bottomLeading: tightRadius,
+                bottomTrailing: sweepingRadius,
+                topTrailing: tightRadius
+            ),
+            style: .continuous
+        ).path(in: square)
     }
 }
 
@@ -2619,7 +2558,7 @@ struct SavvyMiniCompanionEyes: View {
         reduceMotion || frozenPhase != nil
     }
 
-    var body: some View {
+    private var timelineBody: some View {
         TimelineView(.animation(paused: isPaused)) { timeline in
             let now = timeline.date
             let elapsed = frozenPhase ?? max(0, now.timeIntervalSince(moodOriginDate))
@@ -2638,22 +2577,38 @@ struct SavvyMiniCompanionEyes: View {
             avatarContent(frame: frame)
         }
         .frame(width: size, height: size)
-        .contentShape(Rectangle())
+    }
+
+    private func triggerInteractiveImpulse() {
+        SaveHaptics.tap()
+        let all = SavvyAvatarImpulse.allCases
+        activeImpulse = all[impulseCounter % all.count]
+        impulseCounter += 1
+        impulseStartDate = Date()
+    }
+
+    var body: some View {
+        Group {
+            if interactive {
+                Button {
+                    triggerInteractiveImpulse()
+                } label: {
+                    timelineBody
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                timelineBody
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .onChange(of: mood) { _, _ in
             moodOriginDate = Date()
         }
         .onChange(of: typingPulse) { _, _ in
             lastTypingPulseDate = Date()
         }
-        .onTapGesture {
-            guard interactive else { return }
-            SaveHaptics.tap()
-            let all = SavvyAvatarImpulse.allCases
-            activeImpulse = all[impulseCounter % all.count]
-            impulseCounter += 1
-            impulseStartDate = Date()
-        }
-        .accessibilityHidden(!interactive)
     }
 
     @ViewBuilder
