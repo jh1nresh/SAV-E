@@ -388,8 +388,8 @@ final class SAVEClipScreenshotTests: XCTestCase {
         }
     }
 
-    /// Named-dark captures must actually resolve `ClipCanvas` dark `#1E1C17`.
-    /// `XCUIDevice.appearance` alone left CI shots on light paper.
+    /// Build 236 locks the App Clip to Pure Edits Monochrome Light (`#FFFFFF` canvas),
+    /// even when launched with `--uitest-force-dark` / `-AppleInterfaceStyle Dark`.
     private func assertDarkCanvas(_ screenshot: XCUIScreenshot, name: String) {
         guard let image = screenshot.image.cgImage else {
             XCTFail("\(name): missing CGImage")
@@ -411,12 +411,10 @@ final class SAVEClipScreenshotTests: XCTestCase {
         note.name = "\(name)-canvas-luminance"
         note.lifetime = .keepAlways
         add(note)
-        let looksLikeLightPaper = samples.contains { $0.0 > 220 && $0.1 > 210 && $0.2 > 200 }
-        XCTAssertFalse(looksLikeLightPaper, "\(name) is labeled dark but sampled light paper #FFF9EB")
-        XCTAssertLessThan(
+        XCTAssertGreaterThan(
             median,
-            90,
-            "\(name) is labeled dark but canvas luminance \(Int(median.rounded())) is not near #1E1C17"
+            235,
+            "\(name) must stay Pure Edits Monochrome Light (#FFFFFF) under dark system appearance, got luminance \(Int(median.rounded()))"
         )
     }
 
