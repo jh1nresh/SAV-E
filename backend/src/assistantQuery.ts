@@ -10,6 +10,12 @@ import {
 
 export type AssistantLocale = "zh-Hant" | "en";
 export type AssistantPlaceStatus = "want_to_go" | "visited";
+export type AssistantHistoryRole = "user" | "assistant";
+
+export type AssistantHistoryTurn = {
+  role: AssistantHistoryRole;
+  text: string;
+};
 
 export type AssistantPlaceInput = {
   id: string;
@@ -18,6 +24,7 @@ export type AssistantPlaceInput = {
   city?: string;
   category?: string;
   status: AssistantPlaceStatus;
+  openingHours?: string;
   note?: string;
   latitude?: number;
   longitude?: number;
@@ -28,6 +35,7 @@ export type AssistantQueryRequest = {
   locale: AssistantLocale;
   city?: string;
   places: AssistantPlaceInput[];
+  history?: AssistantHistoryTurn[];
   supportsGroundingSources?: boolean;
 };
 
@@ -64,8 +72,11 @@ export type AssistantQueryResponse = {
 };
 
 export const ASSISTANT_QUERY_MAX_BODY_BYTES = 128 * 1_024;
-export const ASSISTANT_QUERY_MAX_CHARS = 600;
-export const ASSISTANT_ANSWER_MAX_CHARS = 600;
+export const ASSISTANT_QUERY_MAX_CHARS = 800;
+export const ASSISTANT_ANSWER_MAX_CHARS = 1_200;
+export const ASSISTANT_MAX_HISTORY_TURNS = 8;
+export const ASSISTANT_HISTORY_TURN_MAX_CHARS = 1_200;
+export const ASSISTANT_OPENING_HOURS_MAX_CHARS = 160;
 export const ASSISTANT_MAX_PLACES = 200;
 export const ASSISTANT_MAX_MATCHED_PLACE_IDS = 12;
 export const ASSISTANT_MAX_GROUNDING_PLACES = 6;
@@ -191,10 +202,12 @@ export function normalizeAssistantQueryRequest(raw: unknown): AssistantQueryRequ
     const address = optionalStringField(obj.address, 300);
     const placeCity = optionalStringField(obj.city, 100);
     const category = optionalStringField(obj.category, 80);
+    const openingHours = optionalStringField(obj.openingHours, ASSISTANT_OPENING_HOURS_MAX_CHARS);
     const note = optionalStringField(obj.note, 400);
     if (address !== undefined) place.address = address;
     if (placeCity !== undefined) place.city = placeCity;
     if (category !== undefined) place.category = category;
+    if (openingHours !== undefined) place.openingHours = openingHours;
     if (note !== undefined) place.note = note;
     if (
       typeof obj.latitude === "number"
@@ -213,6 +226,39 @@ export function normalizeAssistantQueryRequest(raw: unknown): AssistantQueryRequ
     places.push(place);
   }
 
+  let history: AssistantHistoryTurn[] | undefined;
+  if (body.history !== undefined && body.history !== null) {
+    if (!Array.isArray(body.history)) {
+      throw new AssistantQueryInputError("history must be an array");
+    }
+    if (body.history.length > 40) {
+      throw new AssistantQueryInputError("history cannot exceed 40 turns");
+    }
+    const normalizedTurns: AssistantHistoryTurn[] = [];
+    for (let i = 0; i < body.history.length; i += 1) {
+      const turn = body.history[i];
+      if (!turn || typeof turn !== "object" || Array.isArray(turn)) {
+        throw new AssistantQueryInputError(`history[${i}] must be an object`);
+      }
+      const entry = turn as Record<string, unknown>;
+      if (entry.role !== "user" && entry.role !== "assistant") {
+        throw new AssistantQueryInputError(`history[${i}].role must be 'user' or 'assistant'`);
+      }
+      if (typeof entry.text !== "string") {
+        throw new AssistantQueryInputError(`history[${i}].text must be a string`);
+      }
+      const text = clampChars(entry.text, ASSISTANT_HISTORY_TURN_MAX_CHARS);
+      if (!text) {
+        throw new AssistantQueryInputError(`history[${i}].text must not be empty`);
+      }
+      normalizedTurns.push({ role: entry.role, text });
+    }
+    const recentTurns = normalizedTurns.slice(-ASSISTANT_MAX_HISTORY_TURNS);
+    if (recentTurns.length > 0) {
+      history = recentTurns;
+    }
+  }
+
   let supportsGroundingSources = false;
   if (body.supportsGroundingSources !== undefined && body.supportsGroundingSources !== null) {
     if (typeof body.supportsGroundingSources !== "boolean") {
@@ -226,6 +272,7 @@ export function normalizeAssistantQueryRequest(raw: unknown): AssistantQueryRequ
     locale,
     ...(city ? { city } : {}),
     places,
+    ...(history ? { history } : {}),
     ...(supportsGroundingSources ? { supportsGroundingSources: true } : {}),
   };
 }
@@ -815,8 +862,16 @@ export function buildGeminiAssistantPayload(
 ): Record<string, unknown> {
   const disableThinking = options.disableThinking ?? true;
   const languageHint = request.locale === "en"
-    ? "Respond concisely in English (<= 550 characters)."
-    : "Respond concisely in Traditional Chinese (繁體中文, <= 550 characters).";
+    ? "Respond concisely in English (<= 1150 characters)."
+    : "Respond concisely in Traditional Chinese (繁體中文, <= 1150 characters).";
+
+  const itineraryAndChatRules = [
+    "ITINERARY & MULTI-TURN PLANNING RULES:",
+    "- Geographic clustering: Group each day tightly within ONE walkable neighborhood or 1–2 adjacent MRT/metro stops using each venue's latitude, longitude, and address. NEVER zig-zag across distant districts in the same day.",
+    "- Strict meal-time & opening-hours realism: Respect every venue's `openingHours` and `category`. NEVER schedule heavy main-meal venues (fried rice, ramen, hotpot, steak, izakaya, dinner restaurants) for morning breakfast, and NEVER schedule daytime coffee shops/bakeries for late-night snacks (宵夜).",
+    "- Natural daily pacing: NEVER force 5 slots when saved_places lacks true breakfast or late-night venues. Default to a realistic 3–4 stop flow per day (e.g., Lunch -> Afternoon Cafe/Dessert -> Dinner) matching actual venue types and opening hours, and briefly explain the geographic flow.",
+    "- Multi-turn refinement: When prior conversation turns are provided, treat them as the active trip plan discussion and directly apply the user's latest feedback (swapping stops, slowing pace, switching neighborhoods, dropping late-night slots, or answering follow-up questions).",
+  ];
 
   const systemText = grounding.enableGoogleMaps
     ? [
@@ -826,6 +881,7 @@ export function buildGeminiAssistantPayload(
         "2. Use Google Maps grounding to enrich saved places with live opening hours, review highlights, standout dishes, and relevant nearby recommendations when helpful.",
         "3. NEVER invent fake IDs in matchedPlaceIds or taxiCard.placeId; every ID in matchedPlaceIds and taxiCard MUST exist in saved_places.",
         "4. Only populate `taxiCard` when the user asks for a driver/taxi/address card; its `placeId` MUST come from saved_places.",
+        ...itineraryAndChatRules,
         languageHint,
         "Return strict raw JSON (no markdown fences) matching: {\"answer\": string, \"matchedPlaceIds\": string[], \"taxiCard\": {\"placeId\": string, \"localName\": string, \"localAddress\": string} | null}.",
       ].join("\n")
@@ -837,6 +893,7 @@ export function buildGeminiAssistantPayload(
         "3. Answer situational questions (who/elders/kids/vibe/spicy/city/category/want_to_go vs visited/route order among saved places/driver taxi card).",
         "4. If no saved place matches, say so honestly and return matchedPlaceIds: [].",
         "5. Only populate `taxiCard` when the user asks for a driver/taxi/address card; its `placeId` MUST come from saved_places.",
+        ...itineraryAndChatRules,
         languageHint,
         "Return strict JSON matching: {\"answer\": string, \"matchedPlaceIds\": string[], \"taxiCard\": {\"placeId\": string, \"localName\": string, \"localAddress\": string} | null}.",
       ].join("\n");
@@ -852,16 +909,42 @@ export function buildGeminiAssistantPayload(
       city: place.city ?? null,
       category: place.category ?? null,
       status: place.status,
+      openingHours: place.openingHours ?? null,
+      latitude: place.latitude ?? null,
+      longitude: place.longitude ?? null,
       note: place.note ?? null,
     })),
   };
 
+  const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+  if (request.history && request.history.length > 0) {
+    for (const turn of request.history) {
+      const geminiRole: "user" | "model" = turn.role === "assistant" ? "model" : "user";
+      if (contents.length === 0 && geminiRole === "model") {
+        continue;
+      }
+      const previous = contents[contents.length - 1];
+      if (previous && previous.role === geminiRole) {
+        previous.parts.push({ text: turn.text });
+      } else {
+        contents.push({ role: geminiRole, parts: [{ text: turn.text }] });
+      }
+    }
+  }
+  const currentUserTurnText = JSON.stringify(userPayload);
+  const lastTurn = contents[contents.length - 1];
+  if (lastTurn && lastTurn.role === "user") {
+    lastTurn.parts.push({ text: currentUserTurnText });
+  } else {
+    contents.push({ role: "user", parts: [{ text: currentUserTurnText }] });
+  }
+
   const payload: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: systemText }] },
-    contents: [{ role: "user", parts: [{ text: JSON.stringify(userPayload) }] }],
+    contents,
     generationConfig: {
       temperature: 0.2,
-      maxOutputTokens: 1024,
+      maxOutputTokens: 1536,
       candidateCount: 1,
       ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
       // Gemini v1beta rejects responseMimeType: "application/json" combined with googleMaps tools on some model revisions.
