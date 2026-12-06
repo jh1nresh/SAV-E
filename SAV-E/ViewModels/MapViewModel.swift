@@ -299,8 +299,9 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
     }
 
     private func makeCandidate(from item: MKMapItem, seed: SearchSeed, searchCenter: CLLocationCoordinate2D?) -> SaveMapCandidate? {
-        let title = (item.name ?? item.placemark.name ?? "")
+        let rawTitle = (item.name ?? item.placemark.name ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = SavePlaceScriptNormalizer.normalizePlaceName(rawTitle)
         guard !title.isEmpty else { return nil }
 
         let coordinate = item.placemark.coordinate
@@ -312,7 +313,7 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
             longitude: coordinate.longitude
         )
         let wgsCoordinate = CLLocationCoordinate2D(latitude: wgs84.latitude, longitude: wgs84.longitude)
-        let subtitle = subtitle(for: item.placemark)
+        let subtitle = SavePlaceScriptNormalizer.normalizePlaceAddress(subtitle(for: item.placemark))
         var evidence = [
             "Apple Maps result",
             "Search: \(seed.query)"

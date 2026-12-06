@@ -31,13 +31,20 @@ struct SaveAddressLocality: Equatable {
         let isCJK: Bool
     }
 
+    private struct ResolveCacheKey: Hashable {
+        let address: String
+        let prefersTraditional: Bool
+    }
+
     private static let resolveCacheLock = NSLock()
     private static let resolveCacheMaxEntries = 4_096
-    private static var resolveCache: [String: SaveAddressLocality?] = [:]
+    private static var resolveCache: [ResolveCacheKey: SaveAddressLocality?] = [:]
 
     static func resolve(_ address: String) -> SaveAddressLocality? {
+        let prefersTraditional = SavePlaceScriptNormalizer.prefersTraditionalChinese()
+        let cacheKey = ResolveCacheKey(address: address, prefersTraditional: prefersTraditional)
         resolveCacheLock.lock()
-        if let cached = resolveCache[address] {
+        if let cached = resolveCache[cacheKey] {
             resolveCacheLock.unlock()
             return cached
         }
@@ -54,8 +61,18 @@ struct SaveAddressLocality: Equatable {
             } else {
                 cityID = parsed.stableLocality
             }
+            let displayLabel: String
+            if parsed.isCJK, prefersTraditional, parsed.country != "japan",
+               !SavePlaceScriptNormalizer.looksJapanese(address) {
+                displayLabel = SavePlaceScriptNormalizer.normalizeDisplayLocality(
+                    parsed.label,
+                    prefersTraditional: true
+                )
+            } else {
+                displayLabel = parsed.label
+            }
             computed = SaveAddressLocality(
-                label: parsed.label,
+                label: displayLabel,
                 cityID: cityID,
                 metroKey: metro,
                 region: parsed.region,
@@ -69,9 +86,21 @@ struct SaveAddressLocality: Equatable {
         if resolveCache.count >= resolveCacheMaxEntries {
             resolveCache.removeAll(keepingCapacity: true)
         }
-        resolveCache[address] = computed
+        resolveCache[cacheKey] = computed
         resolveCacheLock.unlock()
         return computed
+    }
+
+    /// Normalizes a display locality/district subtitle (e.g. `"台北市 · 士林区"` -> `"台北市 · 士林區"`)
+    /// when Traditional Chinese is active, leaving English & Japanese strings untouched.
+    static func normalizedDisplayLabel(
+        _ raw: String,
+        prefersTraditional: Bool? = nil
+    ) -> String {
+        SavePlaceScriptNormalizer.normalizeDisplayLocality(
+            raw,
+            prefersTraditional: prefersTraditional
+        )
     }
 
     static func parse(_ address: String) -> Parsed? {
@@ -533,4 +562,236 @@ private extension SaveAddressLocality {
         "dadra and nagar haveli and daman and diu": "dh",
         "jammu and kashmir": "jk", "ladakh": "la", "lakshadweep": "ld",
     ]
+}
+
+// MARK: - Build 247 Traditional Chinese Place & AutoNavi Address Normalization
+
+/// Offline Traditional Chinese normalization for Apple Maps / Beijing AutoNavi
+/// place names, addresses, and display locality subtitles.
+///
+/// Design rules:
+/// - Respects Savvy's active app language (`save.appLanguage` -> `.traditionalChinese`,
+///   or `.system` resolving to `zh-Hant`/`zh-TW`/`zh-HK`/`zh-MO`).
+/// - Leaves strings untouched when active app language is `.english`, and never
+///   rewrites Japanese addresses/names containing kana or Japanese prefecture markers.
+/// - Cleans China/AutoNavi address artifacts: collapses duplicate `"號號"` / `"号号"` -> `"號"`,
+///   strips synthetic trailing `", 臺灣省, 中國"` / `", 台灣省, 中國"` / `", 台湾省, 中国"`
+///   (and trailing `", 中國"`) on Taiwan addresses, and removes trailing comma segments
+///   already verbatim-present inside the primary address segment.
+nonisolated enum SavePlaceScriptNormalizer {
+    private static let appLanguageStorageKey = "save.appLanguage"
+    private static let hansToHantTransform = StringTransform(rawValue: "Hans-Hant")
+
+    private static let duplicateNumberRegex = try! NSRegularExpression(pattern: #"(?:號|号){2,}"#)
+    private static let multiSpaceRegex = try! NSRegularExpression(pattern: #"[ \t]{2,}"#)
+
+    private static let japaneseMarkers = [
+        "日本", "東京都", "大阪府", "京都府", "北海道", "神奈川県", "埼玉県", "千葉県",
+        "愛知県", "福岡県", "兵庫県", "沖縄県", "県"
+    ]
+
+    private static let taiwanIndicators = [
+        "台灣", "臺灣", "台北市", "臺北市", "新北市", "基隆市", "桃園市",
+        "新竹市", "新竹縣", "苗栗縣", "台中市", "臺中市", "彰化縣", "南投縣",
+        "雲林縣", "嘉義市", "嘉義縣", "台南市", "臺南市", "高雄市", "屏東縣",
+        "宜蘭縣", "花蓮縣", "台東縣", "臺東縣", "澎湖縣", "金門縣", "連江縣"
+    ]
+
+    private static let syntheticTaiwanTrailingSegments: Set<String> = [
+        "台灣省", "臺灣省", "台湾省", "中國", "中国", "中華人民共和國", "中华人民共和国"
+    ]
+
+    /// Safe Taiwan Traditional Chinese post-fixes where Foundation ICU `Hans-Hant`
+    /// outputs a mainland/variant glyph instead of standard Taiwanese usage.
+    private static let taiwanCanonicalReplacements: [(String, String)] = [
+        ("稱贊", "稱讚"),
+        ("按贊", "按讚"),
+        ("點贊", "點讚"),
+        ("面線", "麵線"),
+        ("牛肉面", "牛肉麵"),
+        ("陽春面", "陽春麵"),
+        ("乾面", "乾麵"),
+        ("湯面", "湯麵"),
+        ("炒面", "炒麵"),
+        ("拌面", "拌麵"),
+        ("烏龍面", "烏龍麵"),
+        ("義大利面", "義大利麵"),
+        ("意大利面", "義大利麵"),
+        ("涼面", "涼麵"),
+        ("擔仔面", "擔仔麵"),
+        ("切仔面", "切仔麵"),
+        ("意面", "意麵"),
+        ("面店", "麵店"),
+        ("面館", "麵館"),
+        ("面攤", "麵攤"),
+        ("姜母鴨", "薑母鴨"),
+        ("鹵肉", "滷肉"),
+        ("鹵味", "滷味")
+    ]
+
+    /// Compounds where `贊` (rather than `讚`) is canonical in Traditional Chinese.
+    private static let zanPreservedCompounds = [
+        "贊助", "贊成", "贊同", "贊許", "參贊", "協贊", "襄贊", "附贊"
+    ]
+
+    static func prefersTraditionalChinese(
+        userDefaults: UserDefaults = .standard,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> Bool {
+        switch userDefaults.string(forKey: appLanguageStorageKey) {
+        case "zh-Hant":
+            return true
+        case "en":
+            return false
+        default:
+            let supported = ["en", "zh-Hant"]
+            if let resolved = Bundle.preferredLocalizations(
+                from: supported,
+                forPreferences: preferredLanguages
+            ).first {
+                return resolved == "zh-Hant"
+            }
+            guard let first = preferredLanguages.first?.lowercased() else { return false }
+            return first.hasPrefix("zh-hant")
+                || first.hasPrefix("zh-tw")
+                || first.hasPrefix("zh-hk")
+                || first.hasPrefix("zh-mo")
+        }
+    }
+
+    static func containsHanIdeograph(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v)
+        }
+    }
+
+    static func looksJapanese(_ text: String) -> Bool {
+        if text.unicodeScalars.contains(where: { (0x3040...0x30FF).contains($0.value) }) {
+            return true
+        }
+        return japaneseMarkers.contains(where: { text.contains($0) })
+    }
+
+    /// Deterministic Simplified -> Taiwan Traditional Chinese conversion (used both
+    /// for display normalization and script-invariant Apple Maps POI matching).
+    static func convertSimplifiedToTraditional(_ text: String) -> String {
+        guard !text.isEmpty, containsHanIdeograph(text), !looksJapanese(text) else {
+            return text
+        }
+        var result = text.applyingTransform(hansToHantTransform, reverse: false) ?? text
+
+        for (source, target) in taiwanCanonicalReplacements {
+            if result.contains(source) {
+                result = result.replacingOccurrences(of: source, with: target)
+            }
+        }
+
+        if result.contains("贊") {
+            result = normalizeZanToPraise(result)
+        }
+
+        return result
+    }
+
+    /// Normalizes a venue name returned from Apple Maps / AutoNavi.
+    static func normalizePlaceName(
+        _ name: String,
+        prefersTraditional: Bool? = nil
+    ) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let useTraditional = prefersTraditional ?? prefersTraditionalChinese()
+        guard useTraditional else { return trimmed }
+        return collapseWhitespace(convertSimplifiedToTraditional(trimmed))
+    }
+
+    /// Normalizes an address returned from Apple Maps / AutoNavi:
+    /// converts Simplified -> Traditional, collapses duplicate `"號號"` -> `"號"`,
+    /// strips synthetic trailing `", 台灣省, 中國"` / `", 臺灣省, 中國"` on Taiwan
+    /// addresses, and drops redundant trailing comma segments already present in the
+    /// primary street segment.
+    static func normalizePlaceAddress(
+        _ address: String,
+        prefersTraditional: Bool? = nil
+    ) -> String {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let useTraditional = prefersTraditional ?? prefersTraditionalChinese()
+        guard useTraditional else { return trimmed }
+
+        var converted = convertSimplifiedToTraditional(trimmed)
+        let fullRange = NSRange(converted.startIndex..<converted.endIndex, in: converted)
+        converted = duplicateNumberRegex.stringByReplacingMatches(
+            in: converted,
+            range: fullRange,
+            withTemplate: "號"
+        )
+
+        var segments = converted
+            .split(whereSeparator: { $0 == "," || $0 == "，" })
+            .map { collapseWhitespace(String($0)) }
+            .filter { !$0.isEmpty }
+
+        guard !segments.isEmpty else { return "" }
+
+        let isTaiwanAddress = taiwanIndicators.contains(where: { converted.contains($0) })
+        if isTaiwanAddress {
+            while segments.count > 1, let last = segments.last,
+                  syntheticTaiwanTrailingSegments.contains(last) {
+                segments.removeLast()
+            }
+        }
+
+        // Drop redundant trailing admin segments already verbatim-contained in the leading street segment
+        // (e.g. `111台灣台北市士林區承德路四段 192-1號 B1, 士林區, 台北市` -> `111台灣台北市士林區承德路四段 192-1號 B1`).
+        if segments.count > 1 {
+            let primaryFolded = segments[0].replacingOccurrences(of: "臺", with: "台")
+            var deduped: [String] = [segments[0]]
+            var seen: Set<String> = [primaryFolded]
+            for segment in segments.dropFirst() {
+                let folded = segment.replacingOccurrences(of: "臺", with: "台")
+                if seen.contains(folded) { continue }
+                if primaryFolded.contains(folded) { continue }
+                seen.insert(folded)
+                deduped.append(segment)
+            }
+            segments = deduped
+        }
+
+        return segments.joined(separator: ", ")
+    }
+
+    /// Normalizes display locality / district subtitles (e.g. `"台北市 · 士林区"` -> `"台北市 · 士林區"`).
+    static func normalizeDisplayLocality(
+        _ locality: String,
+        prefersTraditional: Bool? = nil
+    ) -> String {
+        let trimmed = locality.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let useTraditional = prefersTraditional ?? prefersTraditionalChinese()
+        guard useTraditional else { return trimmed }
+        return collapseWhitespace(convertSimplifiedToTraditional(trimmed))
+    }
+
+    private static func collapseWhitespace(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        return multiSpaceRegex.stringByReplacingMatches(in: trimmed, range: range, withTemplate: " ")
+    }
+
+    private static func normalizeZanToPraise(_ text: String) -> String {
+        var masked = text
+        var placeholders: [(String, String)] = []
+        for (index, compound) in zanPreservedCompounds.enumerated() where masked.contains(compound) {
+            let token = "\u{E000}ZAN\(index)\u{E001}"
+            placeholders.append((token, compound))
+            masked = masked.replacingOccurrences(of: compound, with: token)
+        }
+        masked = masked.replacingOccurrences(of: "贊", with: "讚")
+        for (token, original) in placeholders {
+            masked = masked.replacingOccurrences(of: token, with: original)
+        }
+        return masked
+    }
 }

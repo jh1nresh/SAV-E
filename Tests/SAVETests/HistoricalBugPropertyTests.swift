@@ -5625,5 +5625,153 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png55 = try XCTUnwrap(img55.pngData())
         try png55.write(to: outDir.appendingPathComponent("55-build240-minimal-launch-and-skeleton.png"))
     }
+
+    func testBuild247TraditionalChinesePlaceScriptAndAutoNaviNormalization() throws {
+        // 1. Real-world Beijing AutoNavi / Apple Maps Simplified Chinese & glitch cases
+        let nameCases: [(String, String)] = [
+            ("赞铁板烧", "讚鐵板燒"),
+            ("阿宗面线", "阿宗麵線"),
+            ("林东芳牛肉面", "林東芳牛肉麵"),
+            ("帝王食补姜母鸭", "帝王食補薑母鴨"),
+            ("金峰卤肉饭", "金峰滷肉飯"),
+            ("鼎泰丰 信义店", "鼎泰豐 信義店"),
+            ("兴波咖啡 华山旗舰店", "興波咖啡 華山旗艦店"),
+            ("企业赞助中心", "企業贊助中心"),
+            ("Blue Bottle Coffee", "Blue Bottle Coffee")
+        ]
+        for (input, expected) in nameCases {
+            XCTAssertEqual(
+                SavePlaceScriptNormalizer.normalizePlaceName(input, prefersTraditional: true),
+                expected,
+                "Traditional name normalization failed for \(input)"
+            )
+            XCTAssertEqual(
+                SavePlaceScriptNormalizer.normalizePlaceName(input, prefersTraditional: false),
+                input,
+                "English mode must not mutate venue name \(input)"
+            )
+        }
+
+        // 2. AutoNavi Taiwan & China address cleanup
+        let autoNaviShilin = "111台湾台北市士林区承德路四段 192-1号号 B1, 士林区, 台北市, 台湾省, 中国"
+        XCTAssertEqual(
+            SavePlaceScriptNormalizer.normalizePlaceAddress(autoNaviShilin, prefersTraditional: true),
+            "111台灣台北市士林區承德路四段 192-1號 B1"
+        )
+        XCTAssertEqual(
+            SavePlaceScriptNormalizer.normalizePlaceAddress(autoNaviShilin, prefersTraditional: false),
+            autoNaviShilin,
+            "English mode must leave AutoNavi address verbatim"
+        )
+
+        let autoNaviUnprefixedStreet = "承德路四段 192-1号号 B1, 士林区, 台北市, 台湾省, 中国"
+        XCTAssertEqual(
+            SavePlaceScriptNormalizer.normalizePlaceAddress(autoNaviUnprefixedStreet, prefersTraditional: true),
+            "承德路四段 192-1號 B1, 士林區, 台北市"
+        )
+
+        let autoNaviTraditionalTaiwanProvince = "106臺北市大安區信義路四段 12號號, 臺灣省, 中國"
+        XCTAssertEqual(
+            SavePlaceScriptNormalizer.normalizePlaceAddress(autoNaviTraditionalTaiwanProvince, prefersTraditional: true),
+            "106臺北市大安區信義路四段 12號"
+        )
+
+        let autoNaviBeijing = "北京市朝阳区三里屯路19号号, 中国"
+        XCTAssertEqual(
+            SavePlaceScriptNormalizer.normalizePlaceAddress(autoNaviBeijing, prefersTraditional: true),
+            "北京市朝陽區三里屯路19號, 中國"
+        )
+
+        // 3. Display locality / Saved card subtitle normalization
+        let localityCases: [(String, String)] = [
+            ("台北市 · 士林区", "台北市 · 士林區"),
+            ("台北市 · 信义区", "台北市 · 信義區"),
+            ("桃园市 · 中坜区", "桃園市 · 中壢區"),
+            ("新竹县 · 竹北市", "新竹縣 · 竹北市"),
+            ("San Francisco · Mission", "San Francisco · Mission")
+        ]
+        for (input, expected) in localityCases {
+            XCTAssertEqual(
+                SaveAddressLocality.normalizedDisplayLabel(input, prefersTraditional: true),
+                expected
+            )
+            XCTAssertEqual(
+                SaveAddressLocality.normalizedDisplayLabel(input, prefersTraditional: false),
+                input
+            )
+        }
+
+        // 4. Japanese kanji & kana must NEVER be rewritten by Chinese Hans-Hant
+        for jp in ["神奈川県横浜市", "東京都渋谷区道玄坂1-2-3", "ラーメン一蘭 渋谷店"] {
+            XCTAssertEqual(SavePlaceScriptNormalizer.normalizePlaceName(jp, prefersTraditional: true), jp)
+            XCTAssertEqual(SavePlaceScriptNormalizer.normalizePlaceAddress(jp, prefersTraditional: true), jp)
+        }
+
+        // 5. AppLanguageSettings preference resolution (explicit zh-Hant overrides Beijing zh-Hans iOS locale)
+        let suiteName = "savvy.build247.scriptnorm.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set("zh-Hant", forKey: "save.appLanguage")
+        XCTAssertTrue(SavePlaceScriptNormalizer.prefersTraditionalChinese(userDefaults: defaults, preferredLanguages: ["zh-Hans-CN"]))
+        defaults.set("en", forKey: "save.appLanguage")
+        XCTAssertFalse(SavePlaceScriptNormalizer.prefersTraditionalChinese(userDefaults: defaults, preferredLanguages: ["zh-Hant-TW"]))
+        defaults.set("system", forKey: "save.appLanguage")
+        XCTAssertTrue(SavePlaceScriptNormalizer.prefersTraditionalChinese(userDefaults: defaults, preferredLanguages: ["zh-Hant-TW"]))
+        XCTAssertFalse(SavePlaceScriptNormalizer.prefersTraditionalChinese(userDefaults: defaults, preferredLanguages: ["en-US"]))
+
+        // 6. SaveAddressLocality.resolve + LiveMapPlace.search + Place.matchesMapFeature integration
+        let savedLang = UserDefaults.standard.string(forKey: "save.appLanguage")
+        defer {
+            if let savedLang {
+                UserDefaults.standard.set(savedLang, forKey: "save.appLanguage")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "save.appLanguage")
+            }
+        }
+        UserDefaults.standard.set("zh-Hant", forKey: "save.appLanguage")
+
+        let taoyuanLocality = try XCTUnwrap(SaveAddressLocality.resolve("桃园市中坜区中央路100号"))
+        XCTAssertEqual(taoyuanLocality.label, "桃園市")
+
+        let shilinCoord = CLLocationCoordinate2D(latitude: 25.0910, longitude: 121.5220)
+        let placemark = MKPlacemark(
+            coordinate: shilinCoord,
+            addressDictionary: [
+                "FormattedAddressLines": [autoNaviShilin]
+            ]
+        )
+        let mapItem = MKMapItem(placemark: placemark)
+        mapItem.name = "赞铁板烧"
+        let livePin = try XCTUnwrap(LiveMapPlace.search(mapItem))
+        XCTAssertEqual(livePin.place.name, "讚鐵板燒")
+        XCTAssertFalse(livePin.place.address.contains("号号"))
+        XCTAssertFalse(livePin.place.address.contains("號號"))
+        XCTAssertFalse(livePin.place.address.contains("台湾省"))
+        XCTAssertFalse(livePin.place.address.contains("台灣省"))
+
+        let savedTraditionalPlace = makePlace(
+            name: "讚鐵板燒",
+            address: "111台灣台北市士林區承德路四段 192-1號 B1",
+            latitude: shilinCoord.latitude,
+            longitude: shilinCoord.longitude
+        )
+        XCTAssertTrue(savedTraditionalPlace.matchesMapFeature(title: "赞铁板烧", coordinate: shilinCoord))
+
+        // 7. Idempotence property across mixed samples
+        let idempotenceInputs = nameCases.map(\.0) + [
+            autoNaviShilin, autoNaviUnprefixedStreet, autoNaviTraditionalTaiwanProvince, autoNaviBeijing
+        ] + localityCases.map(\.0)
+        for sample in idempotenceInputs {
+            let onceName = SavePlaceScriptNormalizer.normalizePlaceName(sample, prefersTraditional: true)
+            let twiceName = SavePlaceScriptNormalizer.normalizePlaceName(onceName, prefersTraditional: true)
+            XCTAssertEqual(onceName, twiceName)
+
+            let onceAddr = SavePlaceScriptNormalizer.normalizePlaceAddress(sample, prefersTraditional: true)
+            let twiceAddr = SavePlaceScriptNormalizer.normalizePlaceAddress(onceAddr, prefersTraditional: true)
+            XCTAssertEqual(onceAddr, twiceAddr)
+        }
+    }
 }
 #endif

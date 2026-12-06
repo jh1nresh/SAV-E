@@ -783,8 +783,8 @@ struct Place: Identifiable, Codable, Hashable {
             .distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
         guard distance < 120 else { return false }
 
-        let featureName = title.normalizedMapMatchText
-        let placeName = name.normalizedMapMatchText
+        let featureName = SavePlaceScriptNormalizer.convertSimplifiedToTraditional(title).normalizedMapMatchText
+        let placeName = SavePlaceScriptNormalizer.convertSimplifiedToTraditional(name).normalizedMapMatchText
         let sameName = !featureName.isEmpty &&
             (featureName == placeName ||
              featureName.contains(placeName) ||

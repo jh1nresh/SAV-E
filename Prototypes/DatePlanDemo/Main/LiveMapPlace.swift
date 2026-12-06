@@ -568,9 +568,9 @@ struct LiveMapPlace: Identifiable {
     }
 
     static func search(_ item: MKMapItem) -> LiveMapPlace? {
-        let name = (item.name ?? item.placemark.name ?? "")
+        let rawName = (item.name ?? item.placemark.name ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return nil }
+        guard !rawName.isEmpty else { return nil }
         let coordinate = item.placemark.coordinate
         guard ChinaCoordinateTransform.isValid(latitude: coordinate.latitude, longitude: coordinate.longitude) else {
             return nil
@@ -579,7 +579,9 @@ struct LiveMapPlace: Identifiable {
             fromMapKitLatitude: coordinate.latitude,
             longitude: coordinate.longitude
         )
-        let address = Self.cleanedSearchAddress(title: item.placemark.title, name: name)
+        let rawAddress = Self.cleanedSearchAddress(title: item.placemark.title, name: rawName)
+        let name = SavePlaceScriptNormalizer.normalizePlaceName(rawName)
+        let address = SavePlaceScriptNormalizer.normalizePlaceAddress(rawAddress)
         let providerID: String?
         if #available(iOS 18.0, *) {
             providerID = item.identifier?.rawValue
