@@ -5428,12 +5428,45 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertTrue(authSlice.contains("struct SavvyMinimalLaunchView: View"))
         XCTAssertTrue(authSlice.contains("SavvyOneLineOpeningView()"))
         XCTAssertTrue(authSlice.contains("SaveInkEntryBrand(usesBrandTint: false)"))
+        XCTAssertTrue(authSlice.contains("TimelineView(.animation(paused: reduceMotion"))
         XCTAssertTrue(authSlice.contains("accessibilityReduceMotion"))
         XCTAssertTrue(authSlice.contains(".accessibilityIdentifier(\"opening.loading\")"))
         XCTAssertTrue(authSlice.contains(".accessibilityLabel(languageSettings.text(.opening))"))
+        XCTAssertFalse(authSlice.contains("roseDot"), "Build 242: SavvyMinimalLaunchView must not render a dot beside SavvyWordmark")
+        XCTAssertFalse(authSlice.contains("Circle()"), "Build 242: SavvyMinimalLaunchView must not render a dot beside SavvyWordmark")
         XCTAssertFalse(authSlice.contains("ProgressView"), "AuthLoadingView must not render a spinning ProgressView")
         XCTAssertFalse(authSlice.contains("稍等一下"), "AuthLoadingView must not render visible loading copy")
         XCTAssertFalse(authSlice.contains("Just a moment"), "AuthLoadingView must not render visible loading copy")
+
+        // 1b. Build 242 fluid indeterminate rail math: enters smoothly at 0, stretches across center, exits at 1
+        let startEdge = SavvyMinimalLaunchView.indeterminateSpan(progress: 0.0)
+        XCTAssertEqual(startEdge.start, 0, accuracy: 0.0001)
+        XCTAssertEqual(startEdge.end, 0, accuracy: 0.0001)
+
+        let midSweep = SavvyMinimalLaunchView.indeterminateSpan(progress: 0.45)
+        XCTAssertGreaterThan(midSweep.end, midSweep.start)
+        XCTAssertGreaterThan(midSweep.end - midSweep.start, 0.35)
+
+        let nearExit = SavvyMinimalLaunchView.indeterminateSpan(progress: 0.999)
+        XCTAssertEqual(nearExit.end, 1.0, accuracy: 0.001)
+        XCTAssertGreaterThan(nearExit.start, 0.99)
+
+        // Monotonic non-decreasing head & tail with zero ping-pong reversal across the cycle
+        var prevStart: CGFloat = 0
+        var prevEnd: CGFloat = 0
+        for step in 1...40 {
+            let p = CGFloat(step) / 41.0
+            let span = SavvyMinimalLaunchView.indeterminateSpan(progress: p)
+            XCTAssertGreaterThanOrEqual(span.start, prevStart - 0.0001)
+            XCTAssertGreaterThanOrEqual(span.end, prevEnd - 0.0001)
+            XCTAssertLessThanOrEqual(span.start, span.end + 0.0001)
+            prevStart = span.start
+            prevEnd = span.end
+        }
+
+        let reduced = SavvyMinimalLaunchView.indeterminateSpan(progress: 0.2, reduceMotion: true)
+        XCTAssertEqual(reduced.start, 0.34, accuracy: 0.0001)
+        XCTAssertEqual(reduced.end, 0.66, accuracy: 0.0001)
 
         // 2. Saved view: silent 2-column Edits skeleton grid with live.saved.loading, zero spinner/loading text
         let librarySource = try String(
@@ -5487,7 +5520,7 @@ final class HistoricalBugPropertyTests: XCTestCase {
 
         let composite55 = HStack(alignment: .top, spacing: 20) {
             // Left: Minimalist Architectural Cold-Launch Loading
-            SavvyMinimalLaunchView(debugRailPhase: -0.15)
+            SavvyMinimalLaunchView(debugRailPhase: 0.45)
                 .frame(width: 393, height: 844)
                 .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
                 .overlay(
