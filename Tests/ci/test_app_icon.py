@@ -54,11 +54,12 @@ class AppIconTests(unittest.TestCase):
 
     def test_master_is_opaque_1024_rgb(self):
         self.assertTrue(MASTER.is_file(), MASTER)
-        width, height, color_type, has_trns = png_header(MASTER)
-        self.assertEqual((width, height), (1024, 1024))
-        # 2 = RGB, no alpha channel. tRNS would still introduce transparency.
-        self.assertEqual(color_type, 2)
-        self.assertFalse(has_trns)
+        for png in sorted(ICONSET.glob("*.png")):
+            width, height, color_type, has_trns = png_header(png)
+            self.assertEqual((width, height), (1024, 1024), png.name)
+            # 2 = RGB, no alpha channel. tRNS would still introduce transparency.
+            self.assertEqual(color_type, 2, f"{png.name} must be opaque RGB (no alpha)")
+            self.assertFalse(has_trns, f"{png.name} must not carry tRNS transparency")
 
     def test_contents_covers_ipad_or_universal_1024(self):
         catalog = json.loads(CONTENTS.read_text())
@@ -71,8 +72,27 @@ class AppIconTests(unittest.TestCase):
             and image.get("size") == "1024x1024"
         ]
         if universal:
-            self.assertEqual(len(images), 1, "universal 1024 must be the only slot")
-            self.assertEqual(universal[0].get("filename"), MASTER.name)
+            self.assertEqual(
+                len(universal),
+                len(images),
+                "all slots must be universal 1024x1024 when using single-size format",
+            )
+            default_slots = [image for image in universal if not image.get("appearances")]
+            self.assertEqual(len(default_slots), 1, "must have exactly one default universal 1024 slot")
+            self.assertEqual(default_slots[0].get("filename"), MASTER.name)
+            allowed_luminosity = {"dark", "tinted"}
+            seen_luminosity: set[str] = set()
+            for image in universal:
+                filename = image.get("filename")
+                self.assertTrue(filename and (ICONSET / filename).is_file(), f"missing icon file: {filename}")
+                appearances = image.get("appearances") or []
+                if appearances:
+                    self.assertEqual(len(appearances), 1)
+                    self.assertEqual(appearances[0].get("appearance"), "luminosity")
+                    value = appearances[0].get("value")
+                    self.assertIn(value, allowed_luminosity)
+                    self.assertNotIn(value, seen_luminosity)
+                    seen_luminosity.add(value)
             return
         ipad = {
             (image.get("size"), image.get("scale"))
