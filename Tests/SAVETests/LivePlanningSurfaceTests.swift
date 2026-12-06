@@ -2935,6 +2935,453 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(shareSlice.contains("safeHeroPhotoURL"))
     }
 
+    func testBuild236UnifiedSearchAIConversationMultiTurnAndTripsHandoff() throws {
+        // 1. Exact quick refinement chips (ZH & EN)
+        XCTAssertEqual(
+            LiveUnifiedSearchConversation.refinementChips(language: .traditionalChinese),
+            ["不要太趕", "多加散步/逛街", "換成咖啡廳", "集中在同一區"]
+        )
+        XCTAssertEqual(
+            LiveUnifiedSearchConversation.refinementChips(language: .english),
+            ["Less rushed", "Add walking & browsing", "Swap in cafes", "Keep in one area"]
+        )
+
+        // 2. Multi-turn request includes history (excluding errors, clamped to 8), real lat/lng, openingHours, and inferred city continuity
+        let now = Date(timeIntervalSince1970: 1_733_800_000)
+        let taipeiCafe = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8236-100000000001")!,
+            name: "興波咖啡 Simple Kaffa",
+            address: "台北市中正區忠孝東路二段27號",
+            latitude: 25.0442,
+            longitude: 121.5295,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .wantToGo,
+            rating: nil,
+            note: "手沖阿里山\nSource URL: https://private.example/secret",
+            sourceUrl: nil,
+            sourcePlatform: .threads,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: 4.7,
+            googlePriceLevel: 2,
+            openingHours: "10:00-17:00",
+            createdAt: now
+        )
+        let taipeiWalk = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8236-100000000002")!,
+            name: "華山1914文創園區",
+            address: "台北市中正區八德路一段1號",
+            latitude: 25.0441,
+            longitude: 121.5294,
+            googlePlaceId: nil,
+            category: .attraction,
+            status: .wantToGo,
+            rating: nil,
+            note: "看展覽散步\nHours: 09:30-21:00 https://ignore.example/hours",
+            sourceUrl: nil,
+            sourcePlatform: .instagram,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: 4.5,
+            googlePriceLevel: nil,
+            openingHours: nil,
+            createdAt: now.addingTimeInterval(-60)
+        )
+
+        var turns: [LiveUnifiedSearchChatTurn] = [
+            LiveUnifiedSearchChatTurn(role: .user, text: "幫我從收藏安排台北 2 天順路行程"),
+            LiveUnifiedSearchChatTurn(role: .assistant, text: "Day 1 中正區：興波咖啡 → 華山散步"),
+            LiveUnifiedSearchChatTurn(role: .assistant, text: "error ignored", isError: true, retryQuery: "retry")
+        ]
+        for idx in 1...8 {
+            turns.append(
+                LiveUnifiedSearchChatTurn(
+                    role: idx.isMultiple(of: 2) ? .assistant : .user,
+                    text: "Follow-up \(idx)"
+                )
+            )
+        }
+
+        let followUpRequest = try XCTUnwrap(
+            LiveUnifiedSearchConversation.buildAssistantRequest(
+                query: "不要太趕",
+                places: [taipeiCafe, taipeiWalk],
+                language: .traditionalChinese,
+                activeCity: .all,
+                turns: turns
+            )
+        )
+        XCTAssertEqual(followUpRequest.query, "不要太趕")
+        XCTAssertEqual(followUpRequest.city, "Taipei", "Follow-up turn must preserve inferred city from earlier user turn")
+        XCTAssertEqual(followUpRequest.history?.count, 8, "History must clamp to 8 valid recent turns")
+        XCTAssertFalse(followUpRequest.history?.contains(where: { $0.text == "error ignored" }) ?? true)
+        XCTAssertEqual(followUpRequest.history?.first?.text, "Follow-up 1")
+        XCTAssertEqual(followUpRequest.history?.last?.text, "Follow-up 8")
+
+        let cafeInput = try XCTUnwrap(followUpRequest.places.first(where: { $0.id == taipeiCafe.id.uuidString }))
+        XCTAssertEqual(try XCTUnwrap(cafeInput.latitude), 25.0442, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(cafeInput.longitude), 121.5295, accuracy: 0.0001)
+        XCTAssertEqual(cafeInput.openingHours, "10:00-17:00")
+        XCTAssertFalse(cafeInput.note?.contains("https://") ?? false)
+
+        let walkInput = try XCTUnwrap(followUpRequest.places.first(where: { $0.id == taipeiWalk.id.uuidString }))
+        XCTAssertEqual(walkInput.openingHours, "09:30-21:00")
+
+        // 3. Defense-in-depth grounding sanitizer drops forged IDs & non-HTTPS grounding while preserving valid taxi card
+        let response = SaveAssistantQueryResponse(
+            answer: "已幫你放慢節奏，下午就在華山附近喝杯咖啡再散步。",
+            matchedPlaceIds: [taipeiCafe.id.uuidString, UUID().uuidString],
+            detectedUrl: nil,
+            taxiCard: SaveAssistantTaxiCard(
+                placeId: taipeiCafe.id.uuidString,
+                localName: "興波咖啡 Simple Kaffa",
+                localAddress: "台北市中正區忠孝東路二段27號"
+            ),
+            mode: "gemini",
+            model: "gemini-2.5-flash",
+            groundingPlaces: [
+                LiveAssistantGroundingPlace(title: "Simple Kaffa", uri: "https://maps.google.com/?cid=123", placeId: "ChIJ1"),
+                LiveAssistantGroundingPlace(title: "Unsafe", uri: "http://evil.example/x", placeId: "ChIJ2")
+            ]
+        )
+        let sanitized = LiveUnifiedSearchConversation.sanitizeResponse(
+            response,
+            query: "不要太趕",
+            places: [taipeiCafe, taipeiWalk],
+            language: .traditionalChinese
+        )
+        XCTAssertEqual(sanitized.matches.map(\.id), [taipeiCafe.id])
+        XCTAssertEqual(sanitized.taxiCard?.place.id, taipeiCafe.id)
+        XCTAssertEqual(sanitized.groundingPlaces.count, 1)
+        XCTAssertEqual(sanitized.groundingPlaces.first?.title, "Simple Kaffa")
+
+        // 4. Source contracts for Trips -> Unified Search+AI handoff & session reset hygiene
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(mapRootSource.contains("struct LiveUnifiedSearchAIConversationSheet: View"))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.newChat"))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.refinementChips"))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.taxiCard"))
+        XCTAssertTrue(mapRootSource.contains("onDiscussWithAI: { prompt in"))
+        XCTAssertTrue(mapRootSource.contains("startUnifiedAIDiscussion(prompt: prompt"))
+        XCTAssertTrue(mapRootSource.contains("unifiedChatTurns = []"))
+        XCTAssertTrue(mapRootSource.contains("unifiedChatCityContext = .all"))
+        let discussOccurrences = mapRootSource.components(separatedBy: "onDiscussWithAI:").count - 1
+        XCTAssertGreaterThanOrEqual(discussOccurrences, 3, "LiveTripsHomeView and both LiveCityDayPlannerSheet sheets must wire onDiscussWithAI")
+    }
+
+    func testBuild236UnifiedSearchAIChatVisualProof() async throws {
+#if targetEnvironment(simulator)
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive },
+            "Component proof requires the simulator test host's foreground UIWindowScene"
+        )
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "live-planning-build236-chat.\(UUID().uuidString)"))
+        let language = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+        XCTAssertEqual(language.language, .traditionalChinese)
+
+        let now = Date(timeIntervalSince1970: 1_733_800_000)
+        let kaffa = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8236-200000000001")!,
+            name: "興波咖啡 Simple Kaffa",
+            address: "台北市中正區忠孝東路二段27號",
+            latitude: 25.0442,
+            longitude: 121.5295,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .wantToGo,
+            rating: nil,
+            note: "手沖阿里山",
+            sourceUrl: nil,
+            sourcePlatform: .threads,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: 4.7,
+            googlePriceLevel: 2,
+            openingHours: "10:00-17:00",
+            createdAt: now
+        )
+        let huashan = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8236-200000000002")!,
+            name: "華山1914文創園區",
+            address: "台北市中正區八德路一段1號",
+            latitude: 25.0441,
+            longitude: 121.5294,
+            googlePlaceId: nil,
+            category: .attraction,
+            status: .wantToGo,
+            rating: nil,
+            note: "散步看展",
+            sourceUrl: nil,
+            sourcePlatform: .instagram,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: 4.6,
+            googlePriceLevel: nil,
+            openingHours: "09:30-21:00",
+            createdAt: now.addingTimeInterval(-60)
+        )
+        let yongkang = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8236-200000000003")!,
+            name: "永康牛肉麵",
+            address: "台北市大安區金山南路二段31巷17號",
+            latitude: 25.0327,
+            longitude: 121.5284,
+            googlePlaceId: nil,
+            category: .food,
+            status: .wantToGo,
+            rating: nil,
+            note: "紅燒半筋半肉麵",
+            sourceUrl: nil,
+            sourcePlatform: .threads,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: 4.5,
+            googlePriceLevel: 2,
+            openingHours: "11:00-20:50",
+            createdAt: now.addingTimeInterval(-120)
+        )
+        let samplePlaces = [kaffa, huashan, yongkang]
+
+        let multiTurns: [LiveUnifiedSearchChatTurn] = [
+            LiveUnifiedSearchChatTurn(
+                role: .user,
+                text: "幫我從台北收藏排 2 天順路行程，每天 3–4 站、不要全程一直吃"
+            ),
+            LiveUnifiedSearchChatTurn(
+                role: .assistant,
+                text: "Day 1（中正・華山生活圈）\n• 10:30 興波咖啡 Simple Kaffa（10:00 開門，先喝手沖）\n• 12:30 華山1914文創園區散步看展（步行 3 分鐘）\n• 17:30 永康牛肉麵晚餐（離峰少排隊）",
+                matchedPlaceIDs: [kaffa.id, huashan.id, yongkang.id]
+            ),
+            LiveUnifiedSearchChatTurn(
+                role: .user,
+                text: "不要太趕"
+            ),
+            LiveUnifiedSearchChatTurn(
+                role: .assistant,
+                text: "沒問題，把上午拉鬆到 11:00 出門：先在興波咖啡慢坐一小時，再去華山逛小店與看展，傍晚順路去永康街吃碗牛肉麵收尾，全程不繞路。",
+                matchedPlaceIDs: [kaffa.id, huashan.id],
+                taxiCard: LiveGroundedTaxiCard(
+                    place: kaffa,
+                    localName: "興波咖啡 Simple Kaffa",
+                    localAddress: "台北市中正區忠孝東路二段27號"
+                )
+            )
+        ]
+
+        let thinkingTurns: [LiveUnifiedSearchChatTurn] = Array(multiTurns.prefix(2)) + [
+            LiveUnifiedSearchChatTurn(role: .user, text: "多加散步/逛街")
+        ]
+
+        @ViewBuilder
+        func phoneFrame<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: "6E6E73"))
+                    .padding(.leading, 4)
+
+                content()
+                    .frame(width: 393, height: 844, alignment: .bottom)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 42, style: .continuous)
+                            .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
+            }
+        }
+
+        let panel1 = phoneFrame(title: "1. Multi-Turn Trip Chat + Chips + Light Pill") {
+            ZStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("旅程")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(EditsPalette.ink)
+                    Text("台北 · 3 間收藏")
+                        .font(.subheadline)
+                        .foregroundStyle(EditsPalette.muted)
+                    Spacer()
+                }
+                .padding(.top, 56)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                Color.black.opacity(0.10)
+
+                VStack(spacing: 10) {
+                    LiveUnifiedSearchAIConversationSheet(
+                        turns: multiTurns,
+                        places: samplePlaces,
+                        aiState: .answered(
+                            query: "不要太趕",
+                            answer: multiTurns.last?.text ?? "",
+                            matchedPlaceIDs: [kaffa.id, huashan.id],
+                            groundingPlaces: [],
+                            detectedURL: nil
+                        ),
+                        activeCity: .taipei,
+                        onSendFollowUp: { _ in },
+                        onStopAI: {},
+                        onNewChat: {},
+                        onOpenPlace: { _ in },
+                        onCaptureURL: { _ in }
+                    )
+                    .padding(.horizontal, 16)
+
+                    // Real white Liquid Glass expanded bottom search+AI pill with black Grokbot avatar
+                    LiveUnifiedBottomSearchBar(
+                        query: .constant(""),
+                        aiState: .answered(
+                            query: "不要太趕",
+                            answer: multiTurns.last?.text ?? "",
+                            matchedPlaceIDs: [kaffa.id, huashan.id],
+                            groundingPlaces: [],
+                            detectedURL: nil
+                        ),
+                        onClear: {},
+                        onAskSavvy: {},
+                        onStopAI: {},
+                        onDismiss: {}
+                    )
+                    .background(Color.white, in: Capsule())
+                    .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 22)
+                }
+            }
+        }
+
+        let panel2 = phoneFrame(title: "2. Follow-Up Thinking State + Stop Control") {
+            ZStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("旅程")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(EditsPalette.ink)
+                    Text("台北 · 3 間收藏")
+                        .font(.subheadline)
+                        .foregroundStyle(EditsPalette.muted)
+                    Spacer()
+                }
+                .padding(.top, 56)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                Color.black.opacity(0.10)
+
+                VStack(spacing: 10) {
+                    LiveUnifiedSearchAIConversationSheet(
+                        turns: thinkingTurns,
+                        places: samplePlaces,
+                        aiState: .thinking(query: "多加散步/逛街", phase: 1),
+                        activeCity: .taipei,
+                        onSendFollowUp: { _ in },
+                        onStopAI: {},
+                        onNewChat: {},
+                        onOpenPlace: { _ in },
+                        onCaptureURL: { _ in }
+                    )
+                    .padding(.horizontal, 16)
+
+                    LiveUnifiedBottomSearchBar(
+                        query: .constant("幫我再加一家大安區書店"),
+                        aiState: .thinking(query: "多加散步/逛街", phase: 1),
+                        onClear: {},
+                        onAskSavvy: {},
+                        onStopAI: {},
+                        onDismiss: {}
+                    )
+                    .background(Color.white, in: Capsule())
+                    .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 22)
+                }
+            }
+        }
+
+        let composite = HStack(alignment: .top, spacing: 24) {
+            panel1
+            panel2
+        }
+        .padding(24)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, language)
+        .environment(\.colorScheme, .light)
+        .environment(\.dynamicTypeSize, .large)
+
+        let size = CGSize(width: 858, height: 922)
+        let host = UIHostingController(rootView: composite)
+        host.safeAreaRegions = []
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = .light
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = UIColor(Color(hex: "EFEFF4"))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 900_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        format.preferredRange = .standard
+        var complete = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(Color(hex: "EFEFF4")).setFill()
+            context.cgContext.fill(CGRect(origin: .zero, size: size))
+            complete = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        XCTAssertTrue(complete, "UIKit reported an incomplete Build 236 unified chat render")
+        let png = try XCTUnwrap(image.pngData())
+        XCTAssertGreaterThan(png.count, 10_000)
+
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("live-planning-ui-proof", isDirectory: true)
+            .appendingPathComponent("build236-unified-chat-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let outURL = directory.appendingPathComponent("52-build236-unified-search-ai-chat.png")
+        try png.write(to: outURL, options: .atomic)
+        print("LIVE_BUILD236_UNIFIED_CHAT_PROOF \(outURL.path)")
+#else
+        throw XCTSkip("Component render proof runs only in the simulator test host")
+#endif
+    }
+
     func testBuild236ShareAndTripDiscussComponentProof() async throws {
 #if targetEnvironment(simulator)
         let scene = try XCTUnwrap(
