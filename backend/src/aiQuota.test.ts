@@ -86,15 +86,53 @@ test("DailyAIQuotaStore persists usage across store recreation (restarts) via Po
   }
 
   // Refunding 1 slot restores remaining=1 in DB and updates post-refund headers.
-  const refunded = await storeAfterRestart.refund("user-free", blocked.dayKey);
+  const refunded = await storeAfterRestart.refund("user-free", blocked.dayKey, blocked.storage);
   assert.equal(refunded.allowed, true);
   if (refunded.allowed && refunded.tier === "free") {
     assert.equal(refunded.used, 9);
     assert.equal(refunded.remaining, 1);
+    assert.equal(refunded.storage, "db");
     const headers: Record<string, string> = {};
     applyDailyAIQuotaHeaders({ setHeader: (k, v) => { headers[k] = String(v); } }, refunded);
     assert.equal(headers["X-Savvy-AI-Remaining"], "1");
   }
+});
+
+test("DailyAIQuotaStore refunds ONLY the storage backend that reserved the slot across transient DB outage & recovery", async () => {
+  const nowMs = Date.UTC(2026, 11, 6, 16, 0, 0);
+  const { pool: basePool, table } = createMockQuotaPool();
+  let dbDown = false;
+  const flakyPool: DailyAIQuotaQueryable = {
+    async query(sql, values) {
+      if (dbDown) throw new Error("transient connection reset");
+      return basePool.query(sql, values);
+    },
+  };
+  const store = new DailyAIQuotaStore({ pool: flakyPool, freeLimit: 10, now: () => nowMs });
+
+  // 2 persisted DB calls -> DB count = 2
+  const d1 = await store.consume("user-flaky", "free");
+  const d2 = await store.consume("user-flaky", "free");
+  assert.equal(d1.allowed && d1.tier === "free" && d1.storage, "db");
+  assert.equal(d2.allowed && d2.tier === "free" && d2.storage, "db");
+  assert.equal(table.get("user-flaky|2026-12-06"), 2);
+
+  // Transient DB failure -> 3rd call falls back to memory (storage: "memory")
+  dbDown = true;
+  const d3 = await store.consume("user-flaky", "free");
+  assert.equal(d3.allowed, true);
+  assert.equal(d3.tier === "free" && d3.storage, "memory");
+  assert.equal(store.trackedUserCount, 1);
+
+  // DB recovers before refund -> refunding d3 MUST touch memory only, leaving DB count = 2 and memory = 0!
+  dbDown = false;
+  if (d3.allowed && d3.tier === "free") {
+    const refunded = await store.refund("user-flaky", d3.dayKey, d3.storage);
+    assert.equal(refunded.tier === "free" && refunded.storage, "memory");
+    assert.equal(refunded.used, 0);
+  }
+  assert.equal(table.get("user-flaky|2026-12-06"), 2);
+  assert.equal(store.trackedUserCount, 0);
 });
 
 test("DailyAIQuotaStore bypasses daily limit for Pro users, resets on UTC day rollover, and falls back gracefully on 42P01", async () => {
@@ -168,8 +206,8 @@ test("server.ts backs DailyAIQuotaStore with pool, refunds on error/non-200, and
   ] as const) {
     assert.match(handler, /currentEntitlementTier\(userId\)/, `${label} must check entitlement tier`);
     assert.match(handler, /await dailyAIQuotaStore\.consume\(userId, tier\)/, `${label} must await durable daily quota`);
-    assert.match(handler, /catch \(error\)[\s\S]*await dailyAIQuotaStore\.refund\(userId, dailyQuota\.dayKey\)/, `${label} must refund on thrown error`);
-    assert.match(handler, /const refundedQuota = await dailyAIQuotaStore\.refund\(userId, dailyQuota\.dayKey\);\s*applyDailyAIQuotaHeaders\(response, refundedQuota\)/, `${label} must emit post-refund headers`);
+    assert.match(handler, /catch \(error\)[\s\S]*await dailyAIQuotaStore\.refund\(userId, dailyQuota\.dayKey, dailyQuota\.storage\)/, `${label} must refund matching storage on thrown error`);
+    assert.match(handler, /const refundedQuota = await dailyAIQuotaStore\.refund\(userId, dailyQuota\.dayKey, dailyQuota\.storage\);\s*applyDailyAIQuotaHeaders\(response, refundedQuota\)/, `${label} must emit post-refund headers`);
     assert.match(handler, /dailyAILimitExceededBody\(dailyQuota\)/, `${label} must return daily_ai_limit_reached 429`);
   }
 });

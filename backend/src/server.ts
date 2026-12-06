@@ -2660,12 +2660,12 @@ async function handleAssistantQuery(
     });
   } catch (error) {
     if (dailyQuota.tier === "free") {
-      await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+      await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey, dailyQuota.storage);
     }
     throw error;
   }
   if (result.statusCode !== 200 && dailyQuota.tier === "free") {
-    const refundedQuota = await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+    const refundedQuota = await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey, dailyQuota.storage);
     applyDailyAIQuotaHeaders(response, refundedQuota);
   } else {
     applyDailyAIQuotaHeaders(response, dailyQuota);
@@ -2728,12 +2728,12 @@ async function handleScreenshotCapture(
     });
   } catch (error) {
     if (dailyQuota.tier === "free") {
-      await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+      await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey, dailyQuota.storage);
     }
     throw error;
   }
   if (result.statusCode !== 200 && dailyQuota.tier === "free") {
-    const refundedQuota = await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+    const refundedQuota = await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey, dailyQuota.storage);
     applyDailyAIQuotaHeaders(response, refundedQuota);
   } else {
     applyDailyAIQuotaHeaders(response, dailyQuota);

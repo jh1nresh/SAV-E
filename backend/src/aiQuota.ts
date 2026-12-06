@@ -2,6 +2,7 @@ export const FREE_DAILY_AI_LIMIT = 10;
 export const DAILY_AI_QUOTA_MAX_TRACKED_USERS = 20_000;
 
 export type AIQuotaTier = "free" | "pro";
+export type DailyAIQuotaStorage = "db" | "memory";
 
 export type DailyAIQuotaQueryable = {
   query(sql: string, values?: readonly unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
@@ -25,6 +26,7 @@ export type DailyAIQuotaDecision =
       remaining: number;
       resetAt: string;
       dayKey: string;
+      storage: DailyAIQuotaStorage;
     }
   | {
       allowed: false;
@@ -35,6 +37,7 @@ export type DailyAIQuotaDecision =
       resetAt: string;
       retryAfterSeconds: number;
       dayKey: string;
+      storage: DailyAIQuotaStorage;
     };
 
 export type DailyAILimitExceededBody = {
@@ -119,6 +122,7 @@ export class DailyAIQuotaStore {
             remaining: Math.max(0, this.freeLimit - used),
             resetAt,
             dayKey,
+            storage: "db",
           };
         }
         const retryAfterSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1_000));
@@ -131,6 +135,7 @@ export class DailyAIQuotaStore {
           resetAt,
           retryAfterSeconds,
           dayKey,
+          storage: "db",
         };
       } catch {
         // Fall back gracefully to bounded in-memory counter if daily_ai_quota_usage
@@ -141,37 +146,53 @@ export class DailyAIQuotaStore {
     return this.consumeInMemory(userId, nowMs, dayKey, resetAtMs, resetAt);
   }
 
-  /// Refund a consumed slot when the request failed client-side input
-  /// validation (400/413), per-minute burst throttling (429), or threw before
-  /// completion. Returns the updated post-refund quota decision so response
-  /// headers stay accurate.
-  async refund(userId: string, dayKey: string): Promise<DailyAIQuotaDecision> {
+  /// Refund a consumed slot on the exact storage backend that reserved it
+  /// (`"db"` refunds Postgres only; `"memory"` refunds the in-memory counter
+  /// only) so transient DB outages/recoveries never corrupt persisted counts.
+  async refund(
+    userId: string,
+    dayKey: string,
+    storage: DailyAIQuotaStorage = this.pool ? "db" : "memory",
+  ): Promise<DailyAIQuotaDecision> {
     const nowMs = this.now();
     const { resetAt } = utcDayWindow(nowMs);
 
-    if (this.pool) {
-      try {
-        const { rows } = await this.pool.query(
-          `update daily_ai_quota_usage
-           set used_count = greatest(used_count - 1, 0),
-               updated_at = now()
-           where user_id = $1 and utc_day = $2::date
-           returning used_count`,
-          [userId, dayKey],
-        );
-        const used = rows.length > 0 ? Math.max(0, Number(rows[0]?.used_count ?? 0)) : 0;
-        return {
-          allowed: true,
-          tier: "free",
-          limit: this.freeLimit,
-          used,
-          remaining: Math.max(0, this.freeLimit - used),
-          resetAt,
-          dayKey,
-        };
-      } catch {
-        // Fall through to in-memory refund fallback.
+    if (storage === "db") {
+      if (this.pool) {
+        try {
+          const { rows } = await this.pool.query(
+            `update daily_ai_quota_usage
+             set used_count = greatest(used_count - 1, 0),
+                 updated_at = now()
+             where user_id = $1 and utc_day = $2::date
+             returning used_count`,
+            [userId, dayKey],
+          );
+          const used = rows.length > 0 ? Math.max(0, Number(rows[0]?.used_count ?? 0)) : 0;
+          return {
+            allowed: true,
+            tier: "free",
+            limit: this.freeLimit,
+            used,
+            remaining: Math.max(0, this.freeLimit - used),
+            resetAt,
+            dayKey,
+            storage: "db",
+          };
+        } catch {
+          // Do not mutate the in-memory fallback map for a DB reservation.
+        }
       }
+      return {
+        allowed: true,
+        tier: "free",
+        limit: this.freeLimit,
+        used: 0,
+        remaining: this.freeLimit,
+        resetAt,
+        dayKey,
+        storage: "db",
+      };
     }
 
     const existing = this.counters.get(userId);
@@ -193,6 +214,7 @@ export class DailyAIQuotaStore {
       remaining: Math.max(0, this.freeLimit - nextUsed),
       resetAt,
       dayKey,
+      storage: "memory",
     };
   }
 
@@ -221,6 +243,7 @@ export class DailyAIQuotaStore {
         resetAt,
         retryAfterSeconds,
         dayKey,
+        storage: "memory",
       };
     }
 
@@ -241,6 +264,7 @@ export class DailyAIQuotaStore {
       remaining: Math.max(0, this.freeLimit - nextUsed),
       resetAt,
       dayKey,
+      storage: "memory",
     };
   }
 
