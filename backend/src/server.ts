@@ -271,6 +271,16 @@ import {
   executeScreenshotCapture,
   SCREENSHOT_CAPTURE_MAX_BODY_BYTES,
 } from "./screenshotPrompt.js";
+import {
+  applyDailyAIQuotaHeaders,
+  dailyAILimitExceededBody,
+  DailyAIQuotaStore,
+} from "./aiQuota.js";
+import {
+  createGoogleMapsListImportRateLimiter,
+  executeGoogleMapsListImport,
+  GOOGLE_MAPS_LIST_IMPORT_MAX_BODY_BYTES,
+} from "./googleMapsListImport.js";
 import { loadPublicDiscoverySaveIntake } from "./publicDiscoverySaveIntake.js";
 import {
   normalizeShareAnalyzeInput,
@@ -297,6 +307,7 @@ const geminiProxyResponseMaxBytes = 512 * 1024;
 const relatedPlaceSourcesRateLimiter = new RelatedPlaceSourcesOwnerRateLimiter();
 const assistantQueryRateLimiter = createAssistantQueryRateLimiter();
 const screenshotCaptureRateLimiter = createScreenshotCaptureRateLimiter();
+const googleMapsListImportRateLimiter = createGoogleMapsListImportRateLimiter();
 const verifyRelatedSourcesPublicVenue = createCachedGooglePublicVenueVerifier({
   apiKey: process.env.GOOGLE_PLACES_API_KEY,
 });
@@ -314,6 +325,7 @@ const pool = new Pool({
   ssl: databaseSSLConfig(databaseUrl),
   options: "-c search_path=public",
 });
+const dailyAIQuotaStore = new DailyAIQuotaStore({ pool });
 // Isolate health probes from user requests; bound connection, queue and SQL waits.
 const analysisHealthPool = new Pool({
   connectionString: databaseUrl, ssl: databaseSSLConfig(databaseUrl),
@@ -1022,6 +1034,9 @@ createServer(async (request, response) => {
     }
     if (isV0 && resource === "assistant" && id === "query" && segments.length === 2) {
       return await handleAssistantQuery(request, response, userId);
+    }
+    if (isV0 && resource === "import" && id === "google-maps-list" && segments.length === 2) {
+      return await handleGoogleMapsListImport(request, response, userId);
     }
     if (isV0 && resource === "places" && id && segments[2] === "verified-claims") {
       return await handlePlaceVerifiedClaims(request, response, id, segments[3], url, userId);
@@ -2623,17 +2638,38 @@ async function handleAssistantQuery(
   }
   response.setHeader("Cache-Control", "private, no-store");
   const body = await readJson(request, ASSISTANT_QUERY_MAX_BODY_BYTES);
-  const result = await executeAssistantQuery(body, {
-    consumeQuota: () => assistantQueryRateLimiter.consume(userId),
-    onTelemetry: async (event) => {
-      await recordAIUsageEvent(userId, buildGeminiUsageEvent({
-        model: event.model,
-        outcome: event.outcome,
-        upstreamStatus: event.upstreamStatus,
-        latencyMs: event.latencyMs,
-      }));
-    },
-  });
+  const tier = await currentEntitlementTier(userId);
+  const dailyQuota = await dailyAIQuotaStore.consume(userId, tier);
+  if (!dailyQuota.allowed) {
+    applyDailyAIQuotaHeaders(response, dailyQuota);
+    response.setHeader("Retry-After", String(dailyQuota.retryAfterSeconds));
+    return sendJson(response, dailyAILimitExceededBody(dailyQuota), 429);
+  }
+  let result;
+  try {
+    result = await executeAssistantQuery(body, {
+      consumeQuota: () => assistantQueryRateLimiter.consume(userId),
+      onTelemetry: async (event) => {
+        await recordAIUsageEvent(userId, buildGeminiUsageEvent({
+          model: event.model,
+          outcome: event.outcome,
+          upstreamStatus: event.upstreamStatus,
+          latencyMs: event.latencyMs,
+        }));
+      },
+    });
+  } catch (error) {
+    if (dailyQuota.tier === "free") {
+      await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey, dailyQuota.storage);
+    }
+    throw error;
+  }
+  if (result.statusCode !== 200 && dailyQuota.tier === "free") {
+    const refundedQuota = await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey, dailyQuota.storage);
+    applyDailyAIQuotaHeaders(response, refundedQuota);
+  } else {
+    applyDailyAIQuotaHeaders(response, dailyQuota);
+  }
   if (result.statusCode === 429) {
     response.setHeader("Retry-After", String(result.retryAfterSeconds));
   }
@@ -2670,16 +2706,57 @@ async function handleScreenshotCapture(
   }
 
   const body = await readJson(request, SCREENSHOT_CAPTURE_MAX_BODY_BYTES);
-  const result = await executeScreenshotCapture(body, {
-    consumeQuota: () => screenshotCaptureRateLimiter.consume(userId),
-    onTelemetry: async (event) => {
-      await recordAIUsageEvent(userId, buildGeminiUsageEvent({
-        model: event.model,
-        outcome: event.outcome,
-        upstreamStatus: event.upstreamStatus,
-        latencyMs: event.latencyMs,
-      }));
-    },
+  const tier = await currentEntitlementTier(userId);
+  const dailyQuota = await dailyAIQuotaStore.consume(userId, tier);
+  if (!dailyQuota.allowed) {
+    applyDailyAIQuotaHeaders(response, dailyQuota);
+    response.setHeader("Retry-After", String(dailyQuota.retryAfterSeconds));
+    return sendJson(response, dailyAILimitExceededBody(dailyQuota), 429);
+  }
+  let result;
+  try {
+    result = await executeScreenshotCapture(body, {
+      consumeQuota: () => screenshotCaptureRateLimiter.consume(userId),
+      onTelemetry: async (event) => {
+        await recordAIUsageEvent(userId, buildGeminiUsageEvent({
+          model: event.model,
+          outcome: event.outcome,
+          upstreamStatus: event.upstreamStatus,
+          latencyMs: event.latencyMs,
+        }));
+      },
+    });
+  } catch (error) {
+    if (dailyQuota.tier === "free") {
+      await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey, dailyQuota.storage);
+    }
+    throw error;
+  }
+  if (result.statusCode !== 200 && dailyQuota.tier === "free") {
+    const refundedQuota = await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey, dailyQuota.storage);
+    applyDailyAIQuotaHeaders(response, refundedQuota);
+  } else {
+    applyDailyAIQuotaHeaders(response, dailyQuota);
+  }
+  if (result.statusCode === 429) {
+    response.setHeader("Retry-After", String(result.retryAfterSeconds));
+  }
+  return sendJson(response, result.body, result.statusCode);
+}
+
+async function handleGoogleMapsListImport(
+  request: IncomingMessage,
+  response: ServerResponse,
+  userId: string,
+): Promise<void> {
+  if (request.method !== "POST") {
+    return sendJson(response, { error: "Method not allowed" }, 405);
+  }
+  response.setHeader("Cache-Control", "private, no-store");
+  response.setHeader("Referrer-Policy", "no-referrer");
+  const body = await readJson(request, GOOGLE_MAPS_LIST_IMPORT_MAX_BODY_BYTES);
+  const result = await executeGoogleMapsListImport(body, {
+    consumeQuota: () => googleMapsListImportRateLimiter.consume(userId),
   });
   if (result.statusCode === 429) {
     response.setHeader("Retry-After", String(result.retryAfterSeconds));

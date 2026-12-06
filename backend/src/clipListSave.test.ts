@@ -227,7 +227,7 @@ test("same-name venues within 120m are account duplicates", () => {
 });
 
 test("SL2 fills remaining quota in list order and counts overflow", () => {
-  assert.equal(FREE_LIST_SAVE_LIMIT, 500);
+  assert.equal(FREE_LIST_SAVE_LIMIT, 100);
   const plan = planClipListSave({
     items: [
       cafe("1", "One"),
@@ -236,7 +236,7 @@ test("SL2 fills remaining quota in list order and counts overflow", () => {
       cafe("4", "Four"),
     ],
     existingIdentities: [],
-    savedPlaceCount: 498,
+    savedPlaceCount: 98,
     limit: FREE_LIST_SAVE_LIMIT,
   });
 
@@ -260,7 +260,7 @@ test("one-place Clip save uses the same planner as a list", () => {
   const atCap = planClipListSave({
     items: [cafe("new", "Blue Bottle")],
     existingIdentities: [],
-    savedPlaceCount: 500,
+    savedPlaceCount: 100,
   });
   assert.deepEqual(atCap.toInsert, []);
   assert.equal(atCap.newlySaved, 0);
@@ -279,7 +279,7 @@ test("one-place Clip save uses the same planner as a list", () => {
   assert.deepEqual(new SavedPlaceLimitError().body, {
     error: "saved_place_limit",
     code: "over_free_limit",
-    limit: 500,
+    limit: 100,
   });
 });
 
@@ -287,7 +287,7 @@ test("SL2 #293 section B: a full account saves none and reports remaining 0", ()
   const plan = planClipListSave({
     items: [cafe("1", "One"), cafe("2", "Two")],
     existingIdentities: [],
-    savedPlaceCount: 500,
+    savedPlaceCount: 100,
   });
 
   assert.deepEqual(plan.toInsert, []);
@@ -302,7 +302,7 @@ test("SL3 response exposes the three real counts", () => {
     items: [owned, cafe("new", "Blue Bottle"), cafe("overflow", "Tsukiji")],
     existingIdentities: clipListPlaceIdentities(owned),
     existingPlaces: [owned],
-    savedPlaceCount: 499,
+    savedPlaceCount: 99,
   });
   const body = clipListSaveResponse(plan);
 
@@ -310,7 +310,7 @@ test("SL3 response exposes the three real counts", () => {
   assert.equal(body.already_saved, 1);
   assert.equal(body.over_cap, 1);
   assert.equal(body.remaining, 0);
-  assert.equal(body.limit, 500);
+  assert.equal(body.limit, 100);
   assert.deepEqual(body.saved, []);
   assert.equal(body.already[0]?.id, "11111111-1111-1111-1111-111111111111");
   assert.equal(body.already[0]?.name, "Onibus Coffee");

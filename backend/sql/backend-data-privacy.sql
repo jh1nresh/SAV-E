@@ -54,6 +54,7 @@ declare
         'collection_places',
         'collections',
         'credit_ledger',
+        'daily_ai_quota_usage',
         'evidence_items',
         'extraction_cache_epochs',
         'follows',

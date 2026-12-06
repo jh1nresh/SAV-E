@@ -3,7 +3,7 @@ import { entitlementTier, isEntitlementSchemaUnavailable } from "./entitlementPe
 import { isInsideMainlandChinaCoords } from "./placePhotoProxy.js";
 import { gcj02ToWgs84 } from "./publicDiscovery.js";
 
-export const freeSavedPlaceLimit = 500;
+export const freeSavedPlaceLimit = 100;
 
 export type SavedPlaceLimitDecision = "allowed" | "over_free_limit";
 
@@ -13,8 +13,8 @@ export type SavedPlaceLimitBody = {
   limit: number;
 };
 
-/// Free: 500 confirmed places. Pro is unlimited. Existing accounts already
-/// over 500 keep every row; only a *new* insert is gated. Dedup / same-id
+/// Free: 100 confirmed places. Pro is unlimited. Existing accounts already
+/// over 100 keep every row; only a *new* insert is gated. Dedup / same-id
 /// retries are not new inserts.
 export function decideSavedPlaceInsert(input: {
   tier: "free" | "pro";
