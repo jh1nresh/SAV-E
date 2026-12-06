@@ -57,6 +57,8 @@ struct LivePlanningMapRoot: View {
     @State private var unifiedChatCityContext: LiveCityFilter = .all
     @State private var isUnifiedAIChatExpanded = false
     @State private var unifiedAITask: Task<Void, Never>? = nil
+    @State private var dockRecentlySavedCelebration = false
+    @State private var dockCelebrationTask: Task<Void, Never>? = nil
     @FocusState private var unifiedSearchFocused: Bool
     @Namespace private var tabIndicatorNS
     @State private var moseyShowCheckInSheet = false
@@ -400,6 +402,18 @@ struct LivePlanningMapRoot: View {
                 dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .simultaneousGesture(pageSwipe)
                     .padding(.horizontal, 16).padding(.vertical, 6)
+            }
+        }
+        .onChange(of: mapVM.places.count) { oldCount, newCount in
+            guard newCount > oldCount else { return }
+            dockCelebrationTask?.cancel()
+            dockRecentlySavedCelebration = true
+            dockCelebrationTask = Task {
+                try? await Task.sleep(for: .milliseconds(2400))
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    dockRecentlySavedCelebration = false
+                }
             }
         }
         .onChange(of: bottomDockMode) { _, mode in
@@ -2105,15 +2119,30 @@ struct LivePlanningMapRoot: View {
         }
     }
 
+    private var dockAvatarMood: SavvyCompanionMood {
+        if unifiedAIState.isThinking { return .thinking }
+        if unifiedAIState.isFailed { return .confused }
+        if dockRecentlySavedCelebration { return .happy }
+        if bottomDockMode == .primary {
+            if unifiedAIState.isAnswered { return .happy }
+            if !unifiedSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .searching
+            }
+            return .listening
+        }
+        return .idle
+    }
+
     private var dock: some View {
         let cfg = activeDockConfiguration
         return LiveExpandableBottomDock(
             mode: $bottomDockMode,
             collapsedTabIcon: cfg.collapsedTabIcon,
-            primaryIcon: "magnifyingglass",
-            primaryBadgeSymbol: "sparkle",
-            primaryLabel: copy("Search & Savvy AI", "搜尋與 Savvy AI"),
-            primaryExpandedTitle: copy("Search & Savvy AI", "搜尋與 Savvy AI"),
+            primaryIcon: "",
+            primaryAvatarMood: dockAvatarMood,
+            primaryBadgeSymbol: nil,
+            primaryLabel: copy("Savvy Trip Planner", "Savvy 行程規劃夥伴"),
+            primaryExpandedTitle: copy("Search & Trip Planner", "搜尋與行程規劃"),
             primaryExpandedSubtitle: nil,
             primaryHasIndicator: false,
             primaryID: "live.ai.open",
@@ -3151,14 +3180,24 @@ struct LiveUnifiedSearchAIConversationSheet: View {
             return copy("Trip & place chat · \(cityName)", "多輪行程討論 · \(cityName)")
         }
         if turns.count > 1 {
-            return copy("Multi-turn chat · \(turns.count) msgs", "多輪對話 · \(turns.count) 則")
+            return copy("Trip planner · \(turns.count) msgs", "行程規劃討論 · \(turns.count) 則")
         }
-        return copy("Multi-turn trip & place chat", "多輪行程與收藏對話")
+        return copy("Trip planner & saved spots", "行程規劃與收藏夥伴")
     }
 
     private var showsRefinementChips: Bool {
         guard !aiState.isThinking, let last = turns.last else { return false }
         return last.role == .assistant && !last.isError
+    }
+
+    private var headerAvatarMood: SavvyCompanionMood {
+        if aiState.isThinking { return .thinking }
+        if aiState.isFailed { return .confused }
+        if let last = turns.last {
+            if last.isDailyAILimitReached || last.isError { return .confused }
+            if last.role == .assistant { return .happy }
+        }
+        return .listening
     }
 
     var body: some View {
@@ -3173,11 +3212,14 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                     .padding(.top, 8)
                     .accessibilityHidden(true)
 
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     SavvyMiniCompanionEyes(
-                        size: 28,
-                        mood: aiState.isThinking ? .thinking : .happy
+                        size: 40,
+                        mood: headerAvatarMood,
+                        interactive: true
                     )
+                    .accessibilityLabel(copy("Savvy trip planner companion", "Savvy 行程規劃夥伴"))
+                    .accessibilityIdentifier("live.searchAI.headerAvatar")
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Savvy AI")
                             .font(.subheadline.weight(.bold))

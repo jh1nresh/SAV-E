@@ -1938,12 +1938,108 @@ struct MoseyLiquidGlassSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// Grokbot-style expressive mood for `SavvyMiniCompanionEyes`.
-enum SavvyCompanionMood: String, Equatable, Hashable {
+/// Clean, notch-free Diagonal Asymmetric Savvy Squircle echoing `brand-g4d`'s signature corner rhythm
+/// (and doubling as a sleek map/compass badge for Savvy's Trip Planner companion):
+/// - Top-Left & Bottom-Right: big sweeping continuous curves (`radius = 0.44 * side`)
+/// - Top-Right & Bottom-Left: crisp tight continuous curves (`radius = 0.13 * side`)
+/// Zero side notches so `#FAF9F4` procedural eyes sit cleanly centered with generous padding at `26pt` and `40pt`.
+nonisolated struct SavvyLogoAvatarBodyShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        guard rect.width > 0, rect.height > 0 else { return Path() }
+
+        let side = min(rect.width, rect.height)
+        let square = CGRect(
+            x: rect.midX - side * 0.5,
+            y: rect.midY - side * 0.5,
+            width: side,
+            height: side
+        )
+        let sweepingRadius = side * 0.44
+        let tightRadius = side * 0.13
+        return UnevenRoundedRectangle(
+            cornerRadii: RectangleCornerRadii(
+                topLeading: sweepingRadius,
+                bottomLeading: tightRadius,
+                bottomTrailing: sweepingRadius,
+                topTrailing: tightRadius
+            ),
+            style: .continuous
+        ).path(in: square)
+    }
+}
+
+/// All 9 Bible Strong Avatar Lab (`avatars.bible-strong.app`) procedural expressions.
+nonisolated enum SavvyAvatarFace: String, CaseIterable, Equatable, Hashable, Sendable {
+    case neutral
+    case happy
+    case surprised
+    case sad
+    case sleepy
+    case squinted
+    case calm
+    case inspecting
+    case confused
+
+    var supportsBlinking: Bool {
+        switch self {
+        case .happy, .sleepy, .squinted:
+            return false
+        case .neutral, .surprised, .sad, .calm, .inspecting, .confused:
+            return true
+        }
+    }
+}
+
+/// Interactive tap impulses for the Savvy Companion Avatar (e.g., chat header tap).
+nonisolated enum SavvyAvatarImpulse: String, CaseIterable, Equatable, Hashable, Sendable {
+    case bounce
+    case nod
+    case spin
+    case surprised
+
+    var duration: Double {
+        switch self {
+        case .bounce: return 0.62
+        case .nod: return 0.56
+        case .spin: return 0.72
+        case .surprised: return 0.68
+        }
+    }
+}
+
+/// Expressive animated states for `SavvyMiniCompanionEyes` inspired by Bible Strong Avatar Lab.
+nonisolated enum SavvyCompanionMood: String, CaseIterable, Equatable, Hashable, Sendable {
     case idle
+    case listening
+    case searching
     case typing
     case thinking
     case happy
+    case celebrate
+    case confused
+    case failed
+    case sleeping
+
+    var defaultFace: SavvyAvatarFace {
+        switch self {
+        case .idle, .typing:
+            return .neutral
+        case .listening:
+            return .calm
+        case .searching:
+            return .inspecting
+        case .thinking:
+            return .squinted
+        case .happy, .celebrate:
+            return .happy
+        case .confused:
+            return .confused
+        case .failed:
+            return .sad
+        case .sleeping:
+            return .sleepy
+        }
+    }
 }
 
 /// Pure, unit-testable Grokbot / Pixar saccade pose model for `SavvyMiniCompanionEyes`.
@@ -1976,7 +2072,7 @@ nonisolated struct SavvyCompanionPose: Equatable, Sendable {
         return 1.0 + closedAmount * 0.12
     }
 
-    /// Subtle spherical spacing tightening as eyes turn toward the edge of the circular head.
+    /// Subtle spherical spacing tightening as eyes turn toward the edge of the head.
     var spacingScale: CGFloat {
         1.0 - min(1.0, abs(gazeX)) * 0.10
     }
@@ -1993,12 +2089,24 @@ nonisolated struct SavvyCompanionPose: Equatable, Sendable {
         switch mood {
         case .idle:
             return SavvyCompanionPose(gazeX: 0, gazeY: 0, eyeHeightScale: 1.0, headTiltDegrees: 0)
+        case .listening:
+            return SavvyCompanionPose(gazeX: 0.36, gazeY: -0.04, eyeHeightScale: 1.0, headTiltDegrees: 3.5)
+        case .searching:
+            return SavvyCompanionPose(gazeX: 0.28, gazeY: -0.10, eyeHeightScale: 0.92, headTiltDegrees: 2.0)
         case .typing:
             return SavvyCompanionPose(gazeX: 0.78, gazeY: -0.08, eyeHeightScale: 1.06, headTiltDegrees: 2.0)
         case .thinking:
             return forReadingStep(0)
         case .happy:
             return SavvyCompanionPose(gazeX: 0, gazeY: -0.08, eyeHeightScale: 1.0, headTiltDegrees: 0, isHappyArcs: true)
+        case .celebrate:
+            return SavvyCompanionPose(gazeX: 0, gazeY: -0.12, eyeHeightScale: 1.0, headTiltDegrees: 6.0, headScale: 1.06, isHappyArcs: true)
+        case .confused:
+            return SavvyCompanionPose(gazeX: -0.22, gazeY: -0.05, eyeHeightScale: 0.92, headTiltDegrees: -7.5)
+        case .failed:
+            return SavvyCompanionPose(gazeX: 0, gazeY: 0.18, eyeHeightScale: 0.85, headTiltDegrees: -5.0)
+        case .sleeping:
+            return SavvyCompanionPose(gazeX: 0, gazeY: 0.10, eyeHeightScale: 0.45, headTiltDegrees: -4.0)
         }
     }
 
@@ -2034,227 +2142,690 @@ nonisolated struct SavvyCompanionPose: Equatable, Sendable {
     }
 }
 
+/// Pure, 120Hz-ready procedural animation frame for `SavvyMiniCompanionEyes`.
+/// Drives 3D spherical eye projection, squash-and-stretch body transforms, Bible-Strong `radar` rings,
+/// Bible-Strong 3-dot spinner morph, `Done_A` hop, `Blocked_B` horizontal shake, and tap impulses.
+nonisolated struct SavvyAvatarFrame: Equatable, Sendable {
+    var face: SavvyAvatarFace
+    var gazeX: CGFloat
+    var gazeY: CGFloat
+    var blinkAmount: CGFloat
+    var rotationZDegrees: Double
+    var rotationYDegrees: Double
+    var rotationXDegrees: Double
+    var scaleX: CGFloat
+    var scaleY: CGFloat
+    var offsetXFraction: CGFloat
+    var offsetYFraction: CGFloat
+    var radarPhase: Double?
+    var dotsMorph: CGFloat
+    var dotsTime: Double
+
+    /// Combined horizontal spherical projection combining direct gaze + 3D yaw turn (`rotationYDegrees`).
+    var projectedGazeX: CGFloat {
+        max(-1.0, min(1.0, gazeX + CGFloat(sin(rotationYDegrees * .pi / 180.0)) * 0.85))
+    }
+
+    /// Combined vertical spherical projection combining direct gaze + 3D pitch turn (`rotationXDegrees`).
+    var projectedGazeY: CGFloat {
+        max(-1.0, min(1.0, gazeY + CGFloat(sin(rotationXDegrees * .pi / 180.0)) * 0.75))
+    }
+
+    /// 3D spherical foreshortening on left/right eyes.
+    var leftEyeScaleX: CGFloat {
+        let gx = projectedGazeX
+        return gx >= 0 ? (1.0 - gx * 0.28) : (1.0 + (-gx) * 0.14)
+    }
+
+    var rightEyeScaleX: CGFloat {
+        let gx = projectedGazeX
+        return gx >= 0 ? (1.0 + gx * 0.14) : (1.0 - (-gx) * 0.28)
+    }
+
+    var spacingScale: CGFloat {
+        1.0 - min(1.0, abs(projectedGazeX)) * 0.12
+    }
+}
+
+nonisolated enum SavvyAvatarAnimationEngine {
+    /// Deterministic natural blink pulse in `[0...1]` with occasional double-blink cadence.
+    private static func blinkPulse(elapsed t: Double, period: Double = 3.8) -> CGFloat {
+        let local = t.truncatingRemainder(dividingBy: period)
+        func pulse(center: Double, halfWidth: Double = 0.085) -> CGFloat {
+            let d = abs(local - center)
+            guard d < halfWidth else { return 0 }
+            let u = 1.0 - d / halfWidth
+            return CGFloat(sin(u * .pi * 0.5))
+        }
+        let primary = pulse(center: period - 0.35)
+        let cycleIndex = Int(floor(t / period))
+        let secondary: CGFloat = (cycleIndex % 3 == 2) ? pulse(center: period - 0.14, halfWidth: 0.07) : 0
+        return max(primary, secondary)
+    }
+
+    static func evaluate(
+        mood: SavvyCompanionMood,
+        elapsed rawElapsed: Double,
+        typingPulse: Int = 0,
+        typingPulseAge: Double = 1.0,
+        impulse: SavvyAvatarImpulse? = nil,
+        impulseElapsed: Double = 1.0,
+        faceOverride: SavvyAvatarFace? = nil,
+        reduceMotion: Bool = false
+    ) -> SavvyAvatarFrame {
+        let t = max(0, rawElapsed)
+
+        if reduceMotion {
+            let staticPose = SavvyCompanionPose.staticPose(for: mood)
+            return SavvyAvatarFrame(
+                face: faceOverride ?? mood.defaultFace,
+                gazeX: staticPose.gazeX,
+                gazeY: staticPose.gazeY,
+                blinkAmount: 0,
+                rotationZDegrees: 0,
+                rotationYDegrees: 0,
+                rotationXDegrees: 0,
+                scaleX: 1.0,
+                scaleY: 1.0,
+                offsetXFraction: 0,
+                offsetYFraction: 0,
+                radarPhase: mood == .searching ? 0.35 : nil,
+                dotsMorph: mood == .thinking ? 1.0 : 0.0,
+                dotsTime: 0.35
+            )
+        }
+
+        var face: SavvyAvatarFace = mood.defaultFace
+        var gazeX: CGFloat = 0
+        var gazeY: CGFloat = 0
+        var blink: CGFloat = 0
+        var rotZ: Double = 0
+        var rotY: Double = 0
+        var rotX: Double = 0
+        var scaleX: CGFloat = 1.0
+        var scaleY: CGFloat = 1.0
+        var offX: CGFloat = 0
+        var offY: CGFloat = 0
+        var radarPhase: Double? = nil
+        var dotsMorph: CGFloat = 0
+
+        switch mood {
+        case .idle:
+            // Shuffles Bible Strong Idle_A / Idle_B / Idle_D across a 12.6s choreography loop:
+            // gentle head tilt ±8.7°, subtle breathing zoom 1.0 -> 1.06, lively saccades, natural blinks.
+            let loop = t.truncatingRemainder(dividingBy: 12.6)
+            let breath = (sin(t * 1.65) + 1.0) * 0.5
+            let zoom = 1.0 + CGFloat(breath) * 0.055
+            scaleX = zoom
+            scaleY = zoom
+            blink = blinkPulse(elapsed: t, period: 3.9)
+
+            if loop < 4.2 {
+                // Idle_A: calm gentle sway + curious right glance
+                let phase = loop / 4.2
+                rotZ = sin(phase * .pi * 2.0) * 6.5
+                rotY = sin(phase * .pi * 2.0) * 14.0
+                gazeX = (phase > 0.35 && phase < 0.72) ? 0.48 : 0.0
+                gazeY = (phase > 0.35 && phase < 0.72) ? -0.06 : 0.0
+            } else if loop < 8.4 {
+                // Idle_B: playful head tilt (±8.7°) + left-right saccade scan
+                let phase = (loop - 4.2) / 4.2
+                rotZ = sin(phase * .pi * 2.0) * 8.7
+                rotY = -sin(phase * .pi * 2.0) * 16.0
+                gazeX = (phase < 0.45) ? -0.52 : (phase < 0.80 ? 0.36 : 0.0)
+                gazeY = -0.08
+            } else {
+                // Idle_D: inquisitive subtle lift + upbeat micro-nod
+                let phase = (loop - 8.4) / 4.2
+                rotZ = sin(phase * .pi) * 5.2
+                rotX = -sin(phase * .pi * 2.0) * 8.0
+                offY = -CGFloat(sin(phase * .pi)) * 0.035
+                gazeX = CGFloat(sin(phase * .pi * 2.0)) * 0.25
+                gazeY = -0.14 * CGFloat(sin(phase * .pi))
+            }
+
+        case .listening:
+            // Calm wide circular eyes + attentive gentle lean toward input field
+            face = .calm
+            let breath = sin(t * 2.4)
+            gazeX = 0.42 + CGFloat(sin(t * 1.1)) * 0.08
+            gazeY = -0.04 + CGFloat(breath) * 0.03
+            rotZ = 4.2 + breath * 1.8
+            rotY = 12.0 + sin(t * 1.1) * 4.0
+            offX = 0.045
+            scaleX = 1.0 + CGFloat(breath) * 0.025
+            scaleY = 1.0 - CGFloat(breath) * 0.015
+            blink = blinkPulse(elapsed: t, period: 4.6)
+
+        case .searching:
+            // Inspecting focused eyes + Bible-Strong radar spinner (concentric stroked rings)
+            // + subtle micro squash-and-stretch on keystroke (`typingPulseAge`)
+            face = .inspecting
+            let scan = sin(t * 3.1)
+            let scanY = cos(t * 2.2)
+            gazeX = CGFloat(scan) * 0.54
+            gazeY = CGFloat(scanY) * 0.22 - 0.06
+            rotZ = scan * 5.2
+            rotY = scan * 15.0
+            let pulse = (sin(t * 4.0) + 1.0) * 0.5
+            let typingDecay = max(0.0, 1.0 - min(1.0, typingPulseAge / 0.20))
+            let typingKick = sin(typingDecay * .pi) * 0.055
+            scaleX = 0.99 + CGFloat(pulse) * 0.04 + CGFloat(typingKick)
+            scaleY = 0.99 + CGFloat(pulse) * 0.04 - CGFloat(typingKick * 0.8)
+            radarPhase = (t * 0.62).truncatingRemainder(dividingBy: 1.0)
+            blink = blinkPulse(elapsed: t, period: 5.2)
+
+        case .typing:
+            // Dynamic word-tracking saccades + crisp micro squash/stretch per keystroke
+            face = .neutral
+            let scanPose = SavvyCompanionPose.typingScanPose(pulse: typingPulse)
+            gazeX = scanPose.gazeX
+            gazeY = scanPose.gazeY
+            rotZ = scanPose.headTiltDegrees
+            rotY = Double(scanPose.gazeX) * 16.0
+            let decay = max(0.0, 1.0 - min(1.0, typingPulseAge / 0.22))
+            let kick = sin(decay * .pi) * 0.075
+            scaleX = 1.0 + CGFloat(kick)
+            scaleY = 1.0 - CGFloat(kick * 0.85)
+            offY = CGFloat(kick * 0.25)
+            blink = blinkPulse(elapsed: t, period: 4.4)
+
+        case .thinking:
+            // Bible-Strong `dots` spinner morph: smoothly morphs Savvy silhouette into 3 pulsing dots!
+            face = .squinted
+            let morphIn = min(1.0, t / 0.24)
+            dotsMorph = CGFloat(morphIn * morphIn * (3.0 - 2.0 * morphIn))
+            rotZ = sin(t * 2.4) * 3.0
+
+        case .happy:
+            // Bible-Strong `Done_A` squash-and-stretch hop (`scaleY ~1.08`, upward bounce, joyful crescent eyes)
+            face = .happy
+            let cycle = t.truncatingRemainder(dividingBy: 2.2)
+            if cycle < 0.72 {
+                let u = cycle / 0.72
+                if u < 0.22 {
+                    // Anticipation squash
+                    let s = sin((u / 0.22) * .pi)
+                    scaleX = 1.0 + CGFloat(s) * 0.08
+                    scaleY = 1.0 - CGFloat(s) * 0.07
+                    offY = CGFloat(s) * 0.04
+                } else if u < 0.72 {
+                    // Air hop stretch (`scaleY ~1.08`)
+                    let air = (u - 0.22) / 0.50
+                    let arc = sin(air * .pi)
+                    scaleY = 1.0 + CGFloat(arc) * 0.085
+                    scaleX = 1.0 - CGFloat(arc) * 0.06
+                    offY = -CGFloat(arc) * 0.14
+                    rotZ = sin(air * .pi * 2.0) * 6.5
+                } else {
+                    // Soft landing squash
+                    let land = (u - 0.72) / 0.28
+                    let s = sin(land * .pi)
+                    scaleX = 1.0 + CGFloat(s) * 0.055
+                    scaleY = 1.0 - CGFloat(s) * 0.045
+                    offY = CGFloat(s) * 0.025
+                }
+            } else {
+                // Joyful resting glow sway
+                let rest = (cycle - 0.72) / 1.48
+                rotZ = sin(rest * .pi * 2.0) * 3.8
+                let glow = (sin(rest * .pi * 2.0) + 1.0) * 0.5
+                scaleX = 1.0 + CGFloat(glow) * 0.025
+                scaleY = 1.0 + CGFloat(glow) * 0.025
+            }
+            gazeY = -0.06
+
+        case .celebrate:
+            // Extra celebratory bounce + spin/tilt impulse + joyful crescent eyes
+            face = .happy
+            let cycle = t.truncatingRemainder(dividingBy: 1.8)
+            let hop = abs(sin(cycle * .pi / 0.65))
+            let decay = exp(-cycle * 1.15)
+            scaleY = 1.0 + CGFloat(hop * decay) * 0.11
+            scaleX = 1.0 - CGFloat(hop * decay) * 0.075
+            offY = -CGFloat(hop * decay) * 0.18
+            rotZ = sin(cycle * .pi * 3.0) * 12.5 * decay
+            rotY = sin(cycle * .pi * 2.0) * 22.0 * decay
+            gazeY = -0.10
+
+        case .confused, .failed:
+            // Bible-Strong `Blocked_B` damped horizontal shake that smoothly recovers
+            face = (mood == .failed) ? .sad : .confused
+            let cycle = t.truncatingRemainder(dividingBy: 2.8)
+            if cycle < 0.78 {
+                let u = cycle / 0.78
+                let damping = exp(-u * 3.6)
+                let wave = sin(u * .pi * 5.0)
+                offX = CGFloat(wave * damping) * 0.14
+                rotZ = wave * damping * 11.0
+                rotY = wave * damping * 18.0
+                scaleX = 1.0 + CGFloat(abs(wave) * damping) * 0.04
+                scaleY = 1.0 - CGFloat(abs(wave) * damping) * 0.03
+            } else {
+                // Recovery curiosity tilt
+                let rest = (cycle - 0.78) / 2.02
+                rotZ = -6.5 + sin(rest * .pi * 2.0) * 2.5
+                gazeX = (mood == .confused) ? -0.20 : 0.0
+                gazeY = (mood == .failed) ? 0.16 : -0.04
+            }
+            blink = blinkPulse(elapsed: t, period: 4.1)
+
+        case .sleeping:
+            // Soft closed-lid curves + slow gentle breathing
+            face = .sleepy
+            let breath = (sin(t * 1.15) + 1.0) * 0.5
+            scaleX = 0.985 + CGFloat(breath) * 0.045
+            scaleY = 0.975 + CGFloat(breath) * 0.055
+            rotZ = -4.5 + sin(t * 0.65) * 2.2
+            offY = CGFloat(1.0 - breath) * 0.03
+            gazeY = 0.10
+        }
+
+        // Layer interactive tap impulse on top (chat header tap!)
+        if let impulse, impulseElapsed >= 0, impulseElapsed < impulse.duration {
+            let u = impulseElapsed / impulse.duration
+            let env = sin(u * .pi)
+            switch impulse {
+            case .bounce:
+                scaleY *= (1.0 + CGFloat(env) * 0.14)
+                scaleX *= (1.0 - CGFloat(env) * 0.09)
+                offY -= CGFloat(env) * 0.18
+                face = .happy
+                dotsMorph = 0
+            case .nod:
+                rotX += sin(u * .pi * 4.0) * 22.0 * (1.0 - u * 0.4)
+                offY += CGFloat(sin(u * .pi * 4.0)) * 0.07 * CGFloat(1.0 - u * 0.4)
+                gazeY += CGFloat(sin(u * .pi * 4.0)) * 0.22
+                dotsMorph = 0
+            case .spin:
+                rotZ += u * 360.0
+                scaleX *= (1.0 + CGFloat(env) * 0.06)
+                scaleY *= (1.0 + CGFloat(env) * 0.06)
+                face = .happy
+                dotsMorph = 0
+            case .surprised:
+                face = .surprised
+                scaleX *= (1.0 + CGFloat(env) * 0.10)
+                scaleY *= (1.0 + CGFloat(env) * 0.12)
+                offY -= CGFloat(env) * 0.10
+                blink = 0
+                dotsMorph = 0
+            }
+        }
+
+        if let faceOverride {
+            face = faceOverride
+        }
+        if !face.supportsBlinking {
+            blink = 0
+        }
+
+        return SavvyAvatarFrame(
+            face: face,
+            gazeX: gazeX,
+            gazeY: gazeY,
+            blinkAmount: blink,
+            rotationZDegrees: rotZ,
+            rotationYDegrees: rotY,
+            rotationXDegrees: rotX,
+            scaleX: scaleX,
+            scaleY: scaleY,
+            offsetXFraction: offX,
+            offsetYFraction: offY,
+            radarPhase: radarPhase,
+            dotsMorph: dotsMorph,
+            dotsTime: t
+        )
+    }
+}
+
 nonisolated private struct HappyCompanionEyeArc: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
         p.addQuadCurve(
             to: CGPoint(x: rect.maxX, y: rect.maxY),
-            control: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.15)
+            control: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.25)
         )
         return p
     }
 }
 
-/// Lively Grokbot / Pixar minimal companion (`90% Edits / 10% Minimal Companion`):
-/// Pure `#111111` spherical head with 120Hz spring-driven saccade & reading choreography (ZERO sine waves!):
-/// - `.idle`: calm gaze holds -> smooth lid blinks -> snappy glance toward search input -> occasional double-blink
-/// - `.typing`: smooth left-to-right eye scan across typed text (NO jarring head bounce!)
-/// - `.thinking`: expressive saccade-and-hold reading choreography (up-right squint -> up-left -> curious blink -> down-right -> up-center)
-/// - `.happy`: crisp one-shot spring pop (`1.0 -> 1.09 -> 1.0`) into warm `^ ^` curved happy eyes
-/// Honors `accessibilityReduceMotion` strictly with static expressive poses and zero timers.
+nonisolated private struct SleepyCompanionEyeArc: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY),
+            control: CGPoint(x: rect.midX, y: rect.maxY + rect.height * 0.25)
+        )
+        return p
+    }
+}
+
+/// Living 120Hz procedural Savvy Companion Avatar shaped like the `brand-g4d` Savvy logo
+/// (`#1E1D1B` matte sculptural silhouette + clipped `#FAF9F4` procedural eyes),
+/// inspired by Bible Strong Avatar Lab (`avatars.bible-strong.app`).
+///
+/// Supports all 9 expressions (`SavvyAvatarFace`), all animated moods (`SavvyCompanionMood`),
+/// expanding `radar` rings (`.searching`), smooth 3-dot spinner morph (`.thinking`),
+/// `Done_A` squash-and-stretch hop (`.happy`/`.celebrate`), `Blocked_B` shake (`.confused`/`.failed`),
+/// interactive tap impulses (`bounce`, `nod`, `spin`, `surprised`), and strict `accessibilityReduceMotion`.
 @MainActor
 struct SavvyMiniCompanionEyes: View {
     var size: CGFloat = 24
     var mood: SavvyCompanionMood = .idle
     var typingPulse: Int = 0
+    var faceOverride: SavvyAvatarFace? = nil
+    var interactive: Bool = false
+    var frozenPhase: Double? = nil
+    var showsRadarOverlay: Bool = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pose: SavvyCompanionPose
+    @State private var moodOriginDate: Date = Date()
+    @State private var lastTypingPulseDate: Date = .distantPast
+    @State private var activeImpulse: SavvyAvatarImpulse? = nil
+    @State private var impulseStartDate: Date = .distantPast
+    @State private var impulseCounter: Int = 0
 
-    init(size: CGFloat = 24, mood: SavvyCompanionMood = .idle, typingPulse: Int = 0) {
+    private static let bodyFill = Color(hex: "1E1D1B")
+    private static let eyeFill = Color(hex: "FAF9F4")
+
+    init(
+        size: CGFloat = 24,
+        mood: SavvyCompanionMood = .idle,
+        typingPulse: Int = 0,
+        faceOverride: SavvyAvatarFace? = nil,
+        interactive: Bool = false,
+        frozenPhase: Double? = nil,
+        showsRadarOverlay: Bool = true
+    ) {
         self.size = size
         self.mood = mood
         self.typingPulse = typingPulse
-        self._pose = State(initialValue: SavvyCompanionPose.staticPose(for: mood))
+        self.faceOverride = faceOverride
+        self.interactive = interactive
+        self.frozenPhase = frozenPhase
+        self.showsRadarOverlay = showsRadarOverlay
     }
 
     init(size: CGFloat = 24, lookingRight: Bool, isThinking: Bool = false) {
         let resolvedMood: SavvyCompanionMood = isThinking ? .thinking : (lookingRight ? .typing : .idle)
-        self.size = size
-        self.mood = resolvedMood
-        self.typingPulse = 0
-        self._pose = State(initialValue: SavvyCompanionPose.staticPose(for: resolvedMood))
+        self.init(size: size, mood: resolvedMood, typingPulse: 0)
     }
 
-    private var choreographyTaskID: String {
-        "\(mood.rawValue)-\(reduceMotion)"
+    private var isPaused: Bool {
+        reduceMotion || frozenPhase != nil
+    }
+
+    private var timelineBody: some View {
+        TimelineView(.animation(paused: isPaused)) { timeline in
+            let now = timeline.date
+            let elapsed = frozenPhase ?? max(0, now.timeIntervalSince(moodOriginDate))
+            let typingAge = frozenPhase != nil ? 1.0 : max(0, now.timeIntervalSince(lastTypingPulseDate))
+            let impAge = frozenPhase != nil ? 10.0 : max(0, now.timeIntervalSince(impulseStartDate))
+            let frame = SavvyAvatarAnimationEngine.evaluate(
+                mood: mood,
+                elapsed: elapsed,
+                typingPulse: typingPulse,
+                typingPulseAge: typingAge,
+                impulse: activeImpulse,
+                impulseElapsed: impAge,
+                faceOverride: faceOverride,
+                reduceMotion: reduceMotion && frozenPhase == nil
+            )
+            avatarContent(frame: frame)
+        }
+        .frame(width: size, height: size)
+    }
+
+    private func triggerInteractiveImpulse() {
+        SaveHaptics.tap()
+        let all = SavvyAvatarImpulse.allCases
+        activeImpulse = all[impulseCounter % all.count]
+        impulseCounter += 1
+        impulseStartDate = Date()
     }
 
     var body: some View {
-        let displayPose = reduceMotion ? SavvyCompanionPose.staticPose(for: mood) : pose
-        let eyeWidth = max(2.8, size * 0.145)
-        let baseEyeHeight = max(6.0, size * 0.34)
-        let spacing = max(3.2, size * 0.17) * displayPose.spacingScale
-        let offsetX = displayPose.gazeX * (size * 0.21)
-        let offsetY = displayPose.gazeY * (size * 0.17) + displayPose.eyeVerticalOffset * (size * 0.03)
-
-        ZStack {
-            Circle()
-                .fill(EditsPalette.ink)
-
-            if displayPose.isHappyArcs {
-                HStack(spacing: max(3.0, size * 0.15)) {
-                    HappyCompanionEyeArc()
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.9, size * 0.092), lineCap: .round))
-                        .frame(width: max(5.2, size * 0.24), height: max(3.4, size * 0.15))
-                    HappyCompanionEyeArc()
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.9, size * 0.092), lineCap: .round))
-                        .frame(width: max(5.2, size * 0.24), height: max(3.4, size * 0.15))
+        Group {
+            if interactive {
+                Button {
+                    triggerInteractiveImpulse()
+                } label: {
+                    timelineBody
+                        .contentShape(Rectangle())
                 }
-                .offset(x: offsetX, y: offsetY)
+                .buttonStyle(.plain)
             } else {
-                HStack(spacing: spacing) {
-                    Capsule()
-                        .fill(Color.white)
-                        .frame(width: eyeWidth, height: baseEyeHeight)
-                        .scaleEffect(
-                            x: displayPose.leftEyeScaleX * displayPose.pupilSquish,
-                            y: displayPose.eyeHeightScale,
-                            anchor: .center
+                timelineBody
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: mood) { _, _ in
+            moodOriginDate = Date()
+        }
+        .onChange(of: typingPulse) { _, _ in
+            lastTypingPulseDate = Date()
+        }
+    }
+
+    @ViewBuilder
+    private func avatarContent(frame: SavvyAvatarFrame) -> some View {
+        ZStack {
+            // Bible-Strong `radar` spinner rings expanding around the silhouette in `.searching`
+            if showsRadarOverlay, let phase = frame.radarPhase {
+                radarRings(phase: phase)
+                    .allowsHitTesting(false)
+            }
+
+            // Sculptural brand-g4d Savvy-logo body + clipped procedural `#FAF9F4` eyes
+            if frame.dotsMorph < 0.99 {
+                let bodyOpacity = Double(1.0 - frame.dotsMorph)
+                let morphScale = 1.0 - frame.dotsMorph * 0.30
+                ZStack {
+                    SavvyLogoAvatarBodyShape()
+                        .fill(Self.bodyFill)
+                        .overlay(
+                            SavvyLogoAvatarBodyShape()
+                                .stroke(Self.eyeFill.opacity(0.08), lineWidth: max(0.5, size * 0.018))
                         )
+
+                    proceduralEyes(frame: frame)
+                }
+                .frame(width: size, height: size)
+                .clipShape(SavvyLogoAvatarBodyShape())
+                .scaleEffect(
+                    x: frame.scaleX * morphScale,
+                    y: frame.scaleY * morphScale,
+                    anchor: .center
+                )
+                .rotationEffect(.degrees(frame.rotationZDegrees))
+                .offset(
+                    x: frame.offsetXFraction * size,
+                    y: frame.offsetYFraction * size
+                )
+                .opacity(bodyOpacity)
+            }
+
+            // Bible-Strong `dots` spinner morph (`.thinking`): 3 matte `#1E1D1B` pulsing/oscillating dots
+            if frame.dotsMorph > 0.01 {
+                thinkingDotsMorph(morph: frame.dotsMorph, time: frame.dotsTime)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func radarRings(phase: Double) -> some View {
+        ZStack {
+            ForEach(0..<2, id: \.self) { index in
+                let p = (phase + Double(index) * 0.5).truncatingRemainder(dividingBy: 1.0)
+                let scale = 1.04 + CGFloat(p) * 0.56
+                let opacity = (1.0 - p) * (1.0 - p) * 0.58
+                Circle()
+                    .stroke(Self.bodyFill.opacity(opacity), lineWidth: max(1.4, size * 0.052))
+                    .frame(width: size, height: size)
+                    .scaleEffect(scale)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func thinkingDotsMorph(morph: CGFloat, time: Double) -> some View {
+        let dotDiameter = max(4.2, size * 0.22)
+        let dotSpacing = max(2.4, size * 0.11) * morph
+        HStack(spacing: dotSpacing) {
+            ForEach(0..<3, id: \.self) { index in
+                let wave = sin(time * 5.6 - Double(index) * 0.95)
+                let lift = CGFloat(wave) * size * 0.11 * morph
+                let pulseScale = (0.86 + CGFloat((wave + 1.0) * 0.5) * 0.28) * (0.65 + 0.35 * morph)
+                Circle()
+                    .fill(Self.bodyFill)
+                    .frame(width: dotDiameter, height: dotDiameter)
+                    .scaleEffect(pulseScale)
+                    .offset(y: -lift)
+            }
+        }
+        .opacity(Double(morph))
+    }
+
+    @ViewBuilder
+    private func proceduralEyes(frame: SavvyAvatarFrame) -> some View {
+        let baseEyeW = max(2.6, size * 0.135)
+        let baseEyeH = max(5.2, size * 0.285)
+        let baseSpacing = max(2.8, size * 0.155) * frame.spacingScale
+        let offsetX = frame.projectedGazeX * (size * 0.17)
+        let offsetY = frame.projectedGazeY * (size * 0.13)
+        let lidOpen = max(0.11, 1.0 - frame.blinkAmount * 0.89)
+        let blinkSquish = 1.0 + frame.blinkAmount * 0.14
+        let strokeW = max(1.8, size * 0.085)
+
+        Group {
+            switch frame.face {
+            case .neutral:
+                HStack(spacing: baseSpacing) {
                     Capsule()
-                        .fill(Color.white)
-                        .frame(width: eyeWidth, height: baseEyeHeight)
-                        .scaleEffect(
-                            x: displayPose.rightEyeScaleX * displayPose.pupilSquish,
-                            y: displayPose.eyeHeightScale,
-                            anchor: .center
-                        )
+                        .fill(Self.eyeFill)
+                        .frame(width: baseEyeW, height: baseEyeH)
+                        .scaleEffect(x: frame.leftEyeScaleX * blinkSquish, y: lidOpen)
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: baseEyeW, height: baseEyeH)
+                        .scaleEffect(x: frame.rightEyeScaleX * blinkSquish, y: lidOpen)
                 }
-                .offset(x: offsetX, y: offsetY)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .scaleEffect(reduceMotion ? 1.0 : displayPose.headScale)
-        .rotationEffect(.degrees(reduceMotion ? 0 : displayPose.headTiltDegrees))
-        .onChange(of: typingPulse) { _, newPulse in
-            guard !reduceMotion, mood == .typing else { return }
-            withAnimation(.spring(response: 0.20, dampingFraction: 0.82)) {
-                pose = SavvyCompanionPose.typingScanPose(pulse: newPulse)
-            }
-        }
-        .task(id: choreographyTaskID) {
-            await runChoreography()
-        }
-        .accessibilityHidden(true)
-    }
 
-    @MainActor
-    private func sleepMs(_ milliseconds: Int) async -> Bool {
-        do {
-            try await Task.sleep(for: .milliseconds(milliseconds))
-            return !Task.isCancelled
-        } catch {
-            return false
-        }
-    }
-
-    @MainActor
-    private func performBlink(returningTo target: SavvyCompanionPose, closeMs: Int = 65, openMs: Int = 85) async -> Bool {
-        withAnimation(.easeIn(duration: Double(closeMs) / 1000.0)) {
-            pose = target.blinking()
-        }
-        guard await sleepMs(closeMs) else { return false }
-        withAnimation(.easeOut(duration: Double(openMs) / 1000.0)) {
-            pose = target
-        }
-        return await sleepMs(openMs)
-    }
-
-    @MainActor
-    private func runChoreography() async {
-        guard !reduceMotion else {
-            pose = SavvyCompanionPose.staticPose(for: mood)
-            return
-        }
-
-        switch mood {
-        case .idle:
-            let center = SavvyCompanionPose.staticPose(for: .idle)
-            let rightGlance = SavvyCompanionPose(gazeX: 0.65, gazeY: 0.05, eyeHeightScale: 1.0, headTiltDegrees: 2.5)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                pose = center
-            }
-            while !Task.isCancelled {
-                guard await sleepMs(1900) else { return }
-                guard await performBlink(returningTo: center, closeMs: 65, openMs: 85) else { return }
-                guard await sleepMs(1100) else { return }
-
-                // Snappy saccade glancing right toward search input, then hold still
-                withAnimation(.spring(response: 0.18, dampingFraction: 0.78)) {
-                    pose = rightGlance
+            case .happy:
+                let arcW = max(4.8, size * 0.225)
+                let arcH = max(3.0, size * 0.135)
+                HStack(spacing: max(2.6, size * 0.13) * frame.spacingScale) {
+                    HappyCompanionEyeArc()
+                        .stroke(Self.eyeFill, style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
+                        .frame(width: arcW * frame.leftEyeScaleX, height: arcH)
+                    HappyCompanionEyeArc()
+                        .stroke(Self.eyeFill, style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
+                        .frame(width: arcW * frame.rightEyeScaleX, height: arcH)
                 }
-                guard await sleepMs(850) else { return }
 
-                // Dart back to center and hold calmly
-                withAnimation(.spring(response: 0.18, dampingFraction: 0.78)) {
-                    pose = center
+            case .surprised:
+                HStack(spacing: baseSpacing * 1.06) {
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: baseEyeW * 1.16, height: baseEyeH * 1.24)
+                        .scaleEffect(x: frame.leftEyeScaleX * blinkSquish, y: lidOpen)
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: baseEyeW * 1.16, height: baseEyeH * 1.24)
+                        .scaleEffect(x: frame.rightEyeScaleX * blinkSquish, y: lidOpen)
                 }
-                guard await sleepMs(2200) else { return }
 
-                // Playful double-blink
-                guard await performBlink(returningTo: center, closeMs: 65, openMs: 85) else { return }
-                guard await sleepMs(95) else { return }
-                guard await performBlink(returningTo: center, closeMs: 60, openMs: 80) else { return }
-            }
+            case .sad:
+                let pillW = baseEyeW * 1.62
+                let pillH = max(2.2, baseEyeH * 0.38)
+                HStack(spacing: baseSpacing * 0.92) {
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: pillW, height: pillH)
+                        .scaleEffect(x: frame.leftEyeScaleX * blinkSquish, y: lidOpen)
+                        .rotationEffect(.degrees(-24))
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: pillW, height: pillH)
+                        .scaleEffect(x: frame.rightEyeScaleX * blinkSquish, y: lidOpen)
+                        .rotationEffect(.degrees(24))
+                }
+                .offset(y: size * 0.03)
 
-        case .typing:
-            let initial = SavvyCompanionPose.typingScanPose(pulse: typingPulse)
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) {
-                pose = initial
-            }
-            while !Task.isCancelled {
-                guard await sleepMs(3400) else { return }
-                let current = pose
-                guard await performBlink(returningTo: current, closeMs: 60, openMs: 80) else { return }
-            }
+            case .sleepy:
+                let arcW = max(4.8, size * 0.22)
+                let arcH = max(2.8, size * 0.12)
+                HStack(spacing: max(2.8, size * 0.14) * frame.spacingScale) {
+                    SleepyCompanionEyeArc()
+                        .stroke(Self.eyeFill, style: StrokeStyle(lineWidth: strokeW * 0.92, lineCap: .round))
+                        .frame(width: arcW * frame.leftEyeScaleX, height: arcH)
+                    SleepyCompanionEyeArc()
+                        .stroke(Self.eyeFill, style: StrokeStyle(lineWidth: strokeW * 0.92, lineCap: .round))
+                        .frame(width: arcW * frame.rightEyeScaleX, height: arcH)
+                }
 
-        case .thinking:
-            let saccadeSpring = Animation.spring(response: 0.19, dampingFraction: 0.74)
-            while !Task.isCancelled {
-                // 1. Up-right curious reading squint -> HOLD 580ms
-                let step0 = SavvyCompanionPose.forReadingStep(0)
-                withAnimation(saccadeSpring) { pose = step0 }
-                guard await sleepMs(580) else { return }
+            case .squinted:
+                let dashW = max(4.6, size * 0.21)
+                let dashH = max(2.0, size * 0.088)
+                HStack(spacing: max(2.6, size * 0.13) * frame.spacingScale) {
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: dashW * frame.leftEyeScaleX, height: dashH)
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: dashW * frame.rightEyeScaleX, height: dashH)
+                }
 
-                // 2. Snappy dart up-left -> HOLD 520ms
-                let step1 = SavvyCompanionPose.forReadingStep(1)
-                withAnimation(saccadeSpring) { pose = step1 }
-                guard await sleepMs(520) else { return }
+            case .calm:
+                let dotD = max(3.6, size * 0.175)
+                HStack(spacing: baseSpacing * 1.15) {
+                    Circle()
+                        .fill(Self.eyeFill)
+                        .frame(width: dotD, height: dotD)
+                        .scaleEffect(x: frame.leftEyeScaleX * blinkSquish, y: lidOpen)
+                    Circle()
+                        .fill(Self.eyeFill)
+                        .frame(width: dotD, height: dotD)
+                        .scaleEffect(x: frame.rightEyeScaleX * blinkSquish, y: lidOpen)
+                }
 
-                // 3. Quick curious blink
-                guard await performBlink(returningTo: step1, closeMs: 60, openMs: 80) else { return }
+            case .inspecting:
+                let dotD = max(2.8, size * 0.125)
+                HStack(spacing: max(2.4, size * 0.12) * frame.spacingScale) {
+                    Circle()
+                        .fill(Self.eyeFill)
+                        .frame(width: dotD, height: dotD)
+                        .scaleEffect(x: frame.leftEyeScaleX * blinkSquish, y: lidOpen)
+                    Circle()
+                        .fill(Self.eyeFill)
+                        .frame(width: dotD, height: dotD)
+                        .scaleEffect(x: frame.rightEyeScaleX * blinkSquish, y: lidOpen)
+                }
 
-                // 4. Down-right scan -> HOLD 480ms
-                let step2 = SavvyCompanionPose.forReadingStep(2)
-                withAnimation(saccadeSpring) { pose = step2 }
-                guard await sleepMs(480) else { return }
-
-                // 5. Up-center wide-eyed "hmm, got it!" -> HOLD 420ms
-                let step3 = SavvyCompanionPose.forReadingStep(3)
-                withAnimation(saccadeSpring) { pose = step3 }
-                guard await sleepMs(420) else { return }
-            }
-
-        case .happy:
-            let popPose = SavvyCompanionPose(
-                gazeX: 0,
-                gazeY: -0.08,
-                eyeHeightScale: 1.0,
-                headTiltDegrees: 0,
-                headScale: 1.09,
-                isHappyArcs: true
-            )
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.62)) {
-                pose = popPose
-            }
-            guard await sleepMs(160) else { return }
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.72)) {
-                pose = SavvyCompanionPose.staticPose(for: .happy)
+            case .confused:
+                HStack(spacing: baseSpacing * 0.98) {
+                    // Left eye: curious raised taller capsule
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: baseEyeW * 1.05, height: baseEyeH * 1.06)
+                        .scaleEffect(x: frame.leftEyeScaleX * blinkSquish, y: lidOpen)
+                        .rotationEffect(.degrees(7))
+                        .offset(y: -size * 0.025)
+                    // Right eye: pinched/tilted skeptical dash
+                    Capsule()
+                        .fill(Self.eyeFill)
+                        .frame(width: baseEyeW * 1.38, height: max(2.2, size * 0.105))
+                        .scaleEffect(x: frame.rightEyeScaleX, y: 1.0)
+                        .rotationEffect(.degrees(-14))
+                        .offset(y: size * 0.03)
+                }
             }
         }
+        .offset(x: offsetX, y: offsetY)
     }
 }
 
@@ -3696,6 +4267,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
     @Binding var mode: LiveDockExpandMode
     let collapsedTabIcon: String
     let primaryIcon: String
+    var primaryAvatarMood: SavvyCompanionMood? = nil
     var primaryBadgeSymbol: String? = nil
     let primaryLabel: String
     let primaryExpandedTitle: String
@@ -3725,6 +4297,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
         mode: Binding<LiveDockExpandMode>,
         collapsedTabIcon: String,
         primaryIcon: String,
+        primaryAvatarMood: SavvyCompanionMood? = nil,
         primaryBadgeSymbol: String? = nil,
         primaryLabel: String,
         primaryExpandedTitle: String,
@@ -3749,6 +4322,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
         self._mode = mode
         self.collapsedTabIcon = collapsedTabIcon
         self.primaryIcon = primaryIcon
+        self.primaryAvatarMood = primaryAvatarMood
         self.primaryBadgeSymbol = primaryBadgeSymbol
         self.primaryLabel = primaryLabel
         self.primaryExpandedTitle = primaryExpandedTitle
@@ -3775,6 +4349,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
         mode: Binding<LiveDockExpandMode>,
         collapsedTabIcon: String,
         primaryIcon: String,
+        primaryAvatarMood: SavvyCompanionMood? = nil,
         primaryBadgeSymbol: String? = nil,
         primaryLabel: String,
         primaryExpandedTitle: String,
@@ -3795,6 +4370,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
         self._mode = mode
         self.collapsedTabIcon = collapsedTabIcon
         self.primaryIcon = primaryIcon
+        self.primaryAvatarMood = primaryAvatarMood
         self.primaryBadgeSymbol = primaryBadgeSymbol
         self.primaryLabel = primaryLabel
         self.primaryExpandedTitle = primaryExpandedTitle
@@ -3912,16 +4488,25 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                         }
                     } label: {
                         ZStack(alignment: .topTrailing) {
-                            Image(systemName: primaryIcon)
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(EditsPalette.ink)
+                            if let primaryAvatarMood {
+                                SavvyMiniCompanionEyes(
+                                    size: 26,
+                                    mood: primaryAvatarMood
+                                )
                                 .frame(width: circleWidth, height: 52)
-                            if let primaryBadgeSymbol {
-                                Image(systemName: primaryBadgeSymbol)
-                                    .font(.system(size: 8.5, weight: .black))
+                            } else {
+                                Image(systemName: primaryIcon)
+                                    .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(EditsPalette.ink)
-                                    .offset(x: -10, y: 11)
-                            } else if primaryHasIndicator {
+                                    .frame(width: circleWidth, height: 52)
+                                if let primaryBadgeSymbol {
+                                    Image(systemName: primaryBadgeSymbol)
+                                        .font(.system(size: 8.5, weight: .black))
+                                        .foregroundStyle(EditsPalette.ink)
+                                        .offset(x: -10, y: 11)
+                                }
+                            }
+                            if primaryHasIndicator {
                                 Circle()
                                     .fill(EditsPalette.ink)
                                     .frame(width: 6, height: 6)
