@@ -284,6 +284,7 @@ private enum SaveTheme {
     static let hairline = Color(hex: "E5E5EA")
     static let ink = Color(hex: "111111")
     static let muted = Color(hex: "6E6E73")
+    static let accentDot = Color(hex: "FF4D6D")
     static let brandFill = Color(hex: "FADCE8")
     static let brandInk = Color(hex: "4946C7")
 }
@@ -339,14 +340,20 @@ private struct ShareScrapbookBackground: View {
 
 private struct ShareBrandWordmarkPill: View {
     var body: some View {
-        Text("Savvy")
-            .font(.system(size: 13, weight: .bold))
-            .tracking(-0.2)
-            .foregroundStyle(SaveTheme.brandInk)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(SaveTheme.brandFill, in: Capsule())
-            .accessibilityLabel("Savvy")
+        HStack(spacing: 5) {
+            Circle()
+                .fill(SaveTheme.accentDot)
+                .frame(width: 6, height: 6)
+            Text("Savvy")
+                .font(.system(size: 13, weight: .bold))
+                .tracking(-0.2)
+                .foregroundStyle(SaveTheme.ink)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .background(SaveTheme.surface, in: Capsule())
+        .overlay(Capsule().stroke(SaveTheme.hairline, lineWidth: 0.5))
+        .accessibilityLabel("Savvy")
     }
 }
 
@@ -859,7 +866,7 @@ struct ShareExtensionView: View {
     @State private var sharedScreenshotThumbnail: UIImage?
     @State private var screenshotPromptPlan: ShareScreenshotPromptPlan?
     @State private var planPlaceExtrasByIndex: [Int: SharePlanPlaceExtras] = [:]
-    @State private var selectedCandidateIndices: Set<Int> = []
+    @State private var selectedCandidateIndices: Set<Int>? = nil
     @State private var isEditingPlan = false
     @State private var editableCandidateNames: [Int: String] = [:]
     @State private var editableCandidateCategories: [Int: String] = [:]
@@ -1026,7 +1033,7 @@ struct ShareExtensionView: View {
             sharedScreenshotThumbnail = nil
             screenshotPromptPlan = nil
             planPlaceExtrasByIndex = [:]
-            selectedCandidateIndices = []
+            selectedCandidateIndices = nil
             isEditingPlan = false
             editableCandidateNames = [:]
             editableCandidateCategories = [:]
@@ -2055,19 +2062,17 @@ struct ShareExtensionView: View {
 
     private func resolvedSelectedCandidateIndices(for candidates: [PendingReviewCandidate]) -> Set<Int> {
         let validIndices = Set(0..<candidates.count)
-        let filtered = selectedCandidateIndices.intersection(validIndices)
-        return selectedCandidateIndices.isEmpty ? validIndices : filtered
+        return (selectedCandidateIndices ?? validIndices).intersection(validIndices)
     }
 
     private func toggleCandidateSelection(_ index: Int, totalCount: Int) {
-        if selectedCandidateIndices.isEmpty {
-            selectedCandidateIndices = Set(0..<totalCount)
-        }
-        if selectedCandidateIndices.contains(index) {
-            selectedCandidateIndices.remove(index)
+        var current = selectedCandidateIndices ?? Set(0..<totalCount)
+        if current.contains(index) {
+            current.remove(index)
         } else {
-            selectedCandidateIndices.insert(index)
+            current.insert(index)
         }
+        selectedCandidateIndices = current
     }
 
     private func candidatePlanSubtitle(_ candidate: PendingReviewCandidate, extras: SharePlanPlaceExtras?) -> String {
