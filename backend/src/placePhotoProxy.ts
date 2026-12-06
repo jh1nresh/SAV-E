@@ -1098,6 +1098,16 @@ function stripParentheticalSuffix(raw: string): string {
     .trim();
 }
 
+function extractParentheticalQualifiers(raw: string): string[] {
+  const normalized = raw.normalize("NFKC").replace(/臺/g, "台");
+  const out: string[] = [];
+  for (const match of normalized.matchAll(/\(([^)]+)\)/g)) {
+    const compact = normalizePlaceNameCompact(match[1] ?? "");
+    if (compact.length > 0) out.push(compact);
+  }
+  return out;
+}
+
 function containsCjk(value: string): boolean {
   return /[\u3400-\u9fff\uf900-\ufaff]/u.test(value);
 }
@@ -1160,8 +1170,15 @@ export function classifyCandidateNameMatch(
   const reqBaseRaw = stripParentheticalSuffix(requestName);
   const candBase = normalizePlaceNameCompact(candBaseRaw);
   const reqBase = normalizePlaceNameCompact(reqBaseRaw);
+  const candQualifiers = extractParentheticalQualifiers(candidateName);
+  const reqQualifiers = extractParentheticalQualifiers(requestName);
+  const hasConflictingBranchQualifier =
+    candQualifiers.length > 0
+    && reqQualifiers.length > 0
+    && !candQualifiers.some((cq) => reqQualifiers.some((rq) => cq.includes(rq) || rq.includes(cq)));
+
   if (candBase.length >= 2 && candBase === reqBase && hasDistinctiveContent(reqBase, reqBaseRaw)) {
-    return "strong";
+    return hasConflictingBranchQualifier ? "weak" : "strong";
   }
 
   const shorterIsCand = candBase.length <= reqBase.length;
@@ -1174,7 +1191,7 @@ export function classifyCandidateNameMatch(
     && longer.includes(shorter)
     && hasDistinctiveContent(shorter, shorterRaw)
   ) {
-    return "strong";
+    return hasConflictingBranchQualifier ? "weak" : "strong";
   }
 
   const reqTokens = new Set(extractMeaningfulLatinTokens(requestName));

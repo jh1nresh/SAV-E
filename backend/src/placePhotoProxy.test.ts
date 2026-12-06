@@ -2033,6 +2033,10 @@ test("Apple Maps native POI: deduplicates address prefix, sends pageSize=10 + di
   assert.equal(classifyCandidateNameMatch("Random Rooftop Bar", "Bar"), "none");
   assert.equal(classifyCandidateNameMatch("Starbucks Cafe", "Cafe"), "none");
   assert.equal(classifyCandidateNameMatch("藍瓶咖啡", "咖啡"), "none");
+  assert.equal(classifyCandidateNameMatch("Starbucks (West Branch)", "Starbucks (East Branch)"), "weak");
+  assert.equal(classifyCandidateNameMatch("鼎泰豐 (板橋店)", "鼎泰豐 (信義店)"), "weak");
+  assert.equal(classifyCandidateNameMatch("Starbucks (Xinyi)", "Starbucks"), "strong");
+  assert.equal(classifyCandidateNameMatch("Starbucks (Xinyi Branch)", "Starbucks (Xinyi)"), "strong");
 
   // 1. Apple Maps POI with duplicated name prefix in MKPlacemark.title -> clean pass 1, DISTANCE-ranked pass 2.
   const seenV1: Array<{ body: Record<string, unknown>; fieldMask: string | null }> = [];
