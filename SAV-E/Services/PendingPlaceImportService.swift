@@ -1541,6 +1541,10 @@ extension Place {
         let coordinateSystem: PlaceCoordinateSystem = refinedMatch != nil || candidate.hasReliableCoordinates
             ? .wgs84
             : (providerLocation?.coordinateSystem ?? .wgs84)
+        let resolvedStatus: PlaceStatus = candidate.evidence.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare("Intent: visited") == .orderedSame
+        } ? .visited : .wantToGo
         var place = Place(
             id: UUID(),
             name: displayName,
@@ -1550,7 +1554,7 @@ extension Place {
             googlePlaceId: refinedMatch?.id ?? candidate.googlePlaceId,
             category: PlaceCategory.from(googleTypes: refinedMatch?.types ?? []) ?? candidate.category ??
                 PlaceCategory.inferred(from: "\(candidate.name) \(candidate.address)"),
-            status: .wantToGo,
+            status: resolvedStatus,
             rating: nil,
             note: hasSource ? linkNote : classified.note,
             sourceUrl: sourceURL,

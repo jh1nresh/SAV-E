@@ -5149,6 +5149,41 @@ final class HistoricalBugPropertyTests: XCTestCase {
         legacyPending.visitStatus = nil
         XCTAssertEqual(Place.from(legacyPending).status, .wantToGo)
 
+        // 8. PlaceReviewCandidate preserves "Intent: visited" when confirmed into a Map Stamp
+        let visitedReviewCandidate = PlaceReviewCandidate(
+            id: UUID(),
+            captureId: nil,
+            name: "詹記麻辣火鍋 敦南店",
+            address: "台北市大安區和平東路三段60號",
+            city: "台北",
+            latitude: 25.0241,
+            longitude: 121.5535,
+            evidence: ["Input: shared screenshot (Gemini Vision)", "Intent: visited"],
+            confidence: 0.9,
+            missingInfo: [],
+            status: "review",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            category: .food
+        )
+        XCTAssertEqual(Place.from(visitedReviewCandidate).status, .visited)
+
+        let wantToGoReviewCandidate = PlaceReviewCandidate(
+            id: UUID(),
+            captureId: nil,
+            name: "Simple Kaffa 興波咖啡",
+            address: "台北市中正區忠孝東路二段27號",
+            city: "台北",
+            latitude: 25.0439,
+            longitude: 121.5296,
+            evidence: ["Input: shared screenshot (Gemini Vision)", "Intent: want_to_go"],
+            confidence: 0.9,
+            missingInfo: [],
+            status: "review",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            category: .cafe
+        )
+        XCTAssertEqual(Place.from(wantToGoReviewCandidate).status, .wantToGo)
+
         let intentSource = try String(
             contentsOf: rootDir.appendingPathComponent("SAV-E/Intents/SavePlaceFromURLIntent.swift"),
             encoding: .utf8
