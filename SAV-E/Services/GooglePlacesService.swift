@@ -491,8 +491,9 @@ final class AppleMapsPlaceSearchService: AppleMapsPlaceSearchServiceProtocol {
             try await MKLocalSearch(request: request).start()
         }
         let matches = response.mapItems.prefix(20).compactMap { item -> PlaceProviderMatch? in
-            let name = (item.name ?? item.placemark.name ?? "")
+            let rawName = (item.name ?? item.placemark.name ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = SavePlaceScriptNormalizer.normalizePlaceName(rawName)
             let coordinate = item.placemark.coordinate
             guard !name.isEmpty,
                   coordinate.latitude.isFinite,
@@ -507,7 +508,7 @@ final class AppleMapsPlaceSearchService: AppleMapsPlaceSearchServiceProtocol {
                 fromMapKitLatitude: coordinate.latitude,
                 longitude: coordinate.longitude
             )
-            let address = Self.address(from: item.placemark)
+            let address = SavePlaceScriptNormalizer.normalizePlaceAddress(Self.address(from: item.placemark))
             let id = "apple-\(name.lowercased())-\(coordinate.latitude)-\(coordinate.longitude)"
             return PlaceProviderMatch(
                 provider: .appleMaps,

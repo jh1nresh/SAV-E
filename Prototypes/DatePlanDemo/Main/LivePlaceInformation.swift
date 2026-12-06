@@ -115,7 +115,8 @@ final class LivePlaceInformationModel: ObservableObject {
     }
 
     private static func normalized(_ name: String) -> String {
-        name.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        SavePlaceScriptNormalizer.convertSimplifiedToTraditional(name)
+            .folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }
