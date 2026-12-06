@@ -794,7 +794,7 @@ export function sanitizeAssistantModelOutput(
   const raw = parsed as Record<string, unknown>;
   if (typeof raw.answer !== "string") return null;
   const answer = clampChars(raw.answer, ASSISTANT_ANSWER_MAX_CHARS);
-  if (!answer) return null;
+  if (!answer || looksLikeJsonEnvelope(answer)) return null;
 
   const placeById = new Map(request.places.map((place) => [place.id, place]));
 
@@ -974,7 +974,139 @@ export function buildGeminiAssistantPayload(
   return payload;
 }
 
-function parseGeminiCandidateResponse(
+const JSON_ENVELOPE_KEY_PATTERN = /"(?:answer|matchedPlaceIds|taxiCard)"\s*:/;
+const FENCED_JSON_BLOCK_PATTERN = /```(?:json)?\s*([\s\S]*?)```/i;
+
+export function looksLikeJsonEnvelope(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (JSON_ENVELOPE_KEY_PATTERN.test(trimmed)) return true;
+  if (/^```(?:json)?\b/i.test(trimmed) && trimmed.includes("{")) return true;
+  return false;
+}
+
+function escapeLiteralControlCharsInJsonStrings(raw: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (!inString) {
+      out += ch;
+      if (ch === "\"") {
+        inString = true;
+      }
+      continue;
+    }
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === "\"") {
+      out += ch;
+      inString = false;
+      continue;
+    }
+    if (ch === "\n") {
+      out += "\\n";
+    } else if (ch === "\r") {
+      out += "\\r";
+    } else if (ch === "\t") {
+      out += "\\t";
+    } else if (ch.charCodeAt(0) < 0x20) {
+      // Drop other raw ASCII control characters inside string literals.
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function tryParseJsonObjectWithRepair(candidate: string): Record<string, unknown> | null {
+  const trimmed = candidate.trim();
+  if (!trimmed) return null;
+  const attempts = [trimmed, escapeLiteralControlCharsInJsonStrings(trimmed)];
+  for (const attempt of attempts) {
+    try {
+      const parsed = JSON.parse(attempt);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Try next candidate/repair strategy.
+    }
+  }
+  return null;
+}
+
+function unescapeJsonFragment(fragment: string): string {
+  return fragment.replace(
+    /\\(u[0-9a-fA-F]{4}|["\\/bfnrt])/g,
+    (_match, code: string) => {
+      switch (code) {
+        case "\"": return "\"";
+        case "\\": return "\\";
+        case "/": return "/";
+        case "b": return "\b";
+        case "f": return "\f";
+        case "n": return "\n";
+        case "r": return "\r";
+        case "t": return "\t";
+        default:
+          if (code.startsWith("u")) {
+            return String.fromCharCode(parseInt(code.slice(1), 16));
+          }
+          return code;
+      }
+    },
+  );
+}
+
+function extractFallbackFieldsFromBrokenJsonEnvelope(
+  raw: string,
+): { answer: string; matchedPlaceIds: string[]; taxiCard: null } | null {
+  const answerMatch = raw.match(/"answer"\s*:\s*"/);
+  if (!answerMatch || answerMatch.index === undefined) return null;
+  const valueStart = answerMatch.index + answerMatch[0].length;
+  const rest = raw.slice(valueStart);
+
+  // Locate the boundary before the next JSON envelope field or closing brace,
+  // even when Gemini emitted unescaped quotes or truncated before the final brace.
+  const fieldBoundary = rest.search(/"\s*,\s*"(?:matchedPlaceIds|taxiCard)"\s*:/);
+  let rawAnswerSlice: string;
+  if (fieldBoundary >= 0) {
+    rawAnswerSlice = rest.slice(0, fieldBoundary);
+  } else {
+    const endBraceBoundary = rest.search(/"\s*}\s*(?:```)?\s*$/);
+    rawAnswerSlice = endBraceBoundary >= 0
+      ? rest.slice(0, endBraceBoundary)
+      : rest.replace(/["}\s`]+$/, "");
+  }
+
+  const answer = unescapeJsonFragment(rawAnswerSlice).trim();
+  if (!answer || looksLikeJsonEnvelope(answer)) return null;
+
+  const matchedPlaceIds: string[] = [];
+  const idsMatch = raw.match(/"matchedPlaceIds"\s*:\s*\[([\s\S]*?)(?:\]|$)/);
+  if (idsMatch?.[1]) {
+    const idTokenPattern = /"([^"\\\r\n]{1,128})"/g;
+    let token: RegExpExecArray | null;
+    while ((token = idTokenPattern.exec(idsMatch[1])) !== null) {
+      const id = token[1]!.trim();
+      if (id) matchedPlaceIds.push(id);
+    }
+  }
+
+  return { answer, matchedPlaceIds, taxiCard: null };
+}
+
+export function parseGeminiCandidateResponse(
   rawBody: string,
   groundingEnabled: boolean,
 ): { parsed: unknown; groundingPlaces: AssistantGroundingPlace[] } {
@@ -992,33 +1124,50 @@ function parseGeminiCandidateResponse(
     .join("")
     .trim();
   if (!text) return { parsed: null, groundingPlaces };
-  const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
 
-  try {
-    return { parsed: JSON.parse(cleaned), groundingPlaces };
-  } catch {
-    if (!groundingEnabled) {
-      throw new Error("Invalid Gemini JSON payload");
-    }
-    const firstBrace = cleaned.indexOf("{");
-    const lastBrace = cleaned.lastIndexOf("}");
-    if (firstBrace >= 0 && lastBrace > firstBrace) {
-      try {
-        return {
-          parsed: JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)),
-          groundingPlaces,
-        };
-      } catch {
-        // Fall through to grounded plain-text wrapper below.
-      }
-    }
-    // When Google Maps grounding returns clean natural-language prose instead of JSON,
-    // preserve the grounded answer and Maps chunks rather than discarding them.
-    return {
-      parsed: { answer: cleaned, matchedPlaceIds: [], taxiCard: null },
-      groundingPlaces,
-    };
+  // 1. Collect JSON candidates: stripped outer fences, any embedded ```json``` block, and { ... } slice.
+  const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  const candidates: string[] = [cleaned];
+  const fencedMatch = text.match(FENCED_JSON_BLOCK_PATTERN);
+  if (fencedMatch?.[1]) {
+    candidates.push(fencedMatch[1].trim());
   }
+  for (const source of [fencedMatch?.[1] ?? "", cleaned]) {
+    const firstBrace = source.indexOf("{");
+    const lastBrace = source.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      candidates.push(source.slice(firstBrace, lastBrace + 1));
+    }
+  }
+
+  for (const candidate of candidates) {
+    const parsedObj = tryParseJsonObjectWithRepair(candidate);
+    if (parsedObj) {
+      return { parsed: parsedObj, groundingPlaces };
+    }
+  }
+
+  // 2. If the output looks like a broken/truncated JSON envelope, attempt clean field extraction.
+  // HARD INVARIANT: NEVER return raw JSON envelope text ("matchedPlaceIds", "taxiCard", {"answer":) in answer.
+  const envelopeSource = fencedMatch?.[1]?.trim() || cleaned;
+  if (looksLikeJsonEnvelope(text) || looksLikeJsonEnvelope(cleaned)) {
+    const extracted = extractFallbackFieldsFromBrokenJsonEnvelope(envelopeSource);
+    if (extracted) {
+      return { parsed: extracted, groundingPlaces };
+    }
+    throw new Error("Invalid Gemini JSON envelope");
+  }
+
+  if (!groundingEnabled) {
+    throw new Error("Invalid Gemini JSON payload");
+  }
+
+  // 3. Only when Google Maps grounding returns genuinely clean natural-language prose
+  // (never a JSON envelope), preserve the grounded answer and Maps chunks.
+  return {
+    parsed: { answer: cleaned, matchedPlaceIds: [], taxiCard: null },
+    groundingPlaces,
+  };
 }
 
 async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
