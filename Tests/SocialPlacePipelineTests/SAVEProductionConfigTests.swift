@@ -305,9 +305,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(workflow.contains("pending founder approval"))
         XCTAssertTrue(rail.contains("attach(app, name: \"ink-main-signed-in\")"))
         XCTAssertTrue(rail.contains("The signed-in main screen is the ink notebook."))
-        let inkTests = try source(at: "Tests/SocialPlacePipelineTests/SaveInkNotebookTests.swift")
-        XCTAssertTrue(inkTests.contains("ink.friends.empty"))
-        XCTAssertTrue(inkTests.contains("ink-14-friends-empty.png"))
         let selector = try source(at: "scripts/select-ios-tests.py")
         XCTAssertTrue(
             selector.contains("testFreeCapE4Screenshots"),

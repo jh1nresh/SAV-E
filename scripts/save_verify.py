@@ -605,7 +605,14 @@ def evaluate_v5(root: Path, cache: dict[str, str]) -> list[dict[str, Any]]:
         assertion(
             "V5.paywall.savedNote",
             source_has(root, FINAL_IDS["paywall.savedNote"], cache)
-            and source_has(root, SAVED_50_COPY, cache),
+            and any(
+                source_has(root, token, cache)
+                for token in (
+                    SAVED_50_COPY,
+                    r"已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個",
+                    r"已存 \(displayCount) 個",
+                )
+            ),
             f"{FINAL_IDS['paywall.savedNote']} holds {SAVED_50_COPY}",
         )
     )

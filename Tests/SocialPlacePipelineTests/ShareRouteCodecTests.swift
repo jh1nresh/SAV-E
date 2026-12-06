@@ -738,12 +738,6 @@ final class ShareRouteCodecTests: XCTestCase {
         XCTAssertEqual(shanghai.coordinate.longitude, 121.4601)
 
         let expectedWGS = ChinaCoordinateTransform.gcj02ToWGS84(latitude: 31.2016, longitude: 121.4601)
-        let inkRow = SaveInkPlaceCatalog.row(place: shanghai, ink: nil)
-        XCTAssertEqual(try XCTUnwrap(inkRow.shopLatitude), expectedWGS.latitude, accuracy: 1e-7)
-        XCTAssertEqual(try XCTUnwrap(inkRow.shopLongitude), expectedWGS.longitude, accuracy: 1e-7)
-        let inkAppleMaps = try XCTUnwrap(SaveInkAppleMaps.mapKitCoordinate(of: inkRow))
-        XCTAssertEqual(inkAppleMaps.latitude, 31.2016, accuracy: 1e-6)
-        XCTAssertEqual(inkAppleMaps.longitude, 121.4601, accuracy: 1e-6)
 
         // MapCandidateSearchService normalizes Mainland MKMapItem GCJ-02 into WGS-84 without double-shift.
         let mapSearch = MapCandidateSearchService()
