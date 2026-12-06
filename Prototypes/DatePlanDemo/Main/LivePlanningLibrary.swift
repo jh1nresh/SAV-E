@@ -1341,7 +1341,7 @@ struct LivePlanningLibraryView: View {
         }
         return HStack(spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                Image(systemName: "slider.horizontal.3")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(EditsPalette.ink)
                 Text(parts.joined(separator: " · "))

@@ -84,7 +84,7 @@ struct SaveMapSearchContent: View {
                                 }
                             }
                         } label: {
-                            Label(localized("Filters", "篩選"), systemImage: "line.3.horizontal.decrease")
+                            Label(localized("Filters", "篩選"), systemImage: "slider.horizontal.3")
                                 .font(SaveAtlasType.body(14))
                                 .frame(minHeight: 44)
                         }

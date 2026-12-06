@@ -2236,7 +2236,7 @@ struct LivePlanningMapRoot: View {
         case .trips, .mosey, .passport:
             return DockConfiguration(
                 collapsedTabIcon: "suitcase.fill",
-                secondaryIcon: "line.3.horizontal",
+                secondaryIcon: "slider.horizontal.3",
                 secondaryLabel: copy("Journey menu", "旅程選單"),
                 secondaryExpandedTitle: copy("Journey menu", "旅程選單"),
                 secondaryHasIndicator: pendingReviewCount > 0 || moseyActiveBadge != nil,
