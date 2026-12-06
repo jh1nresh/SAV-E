@@ -398,7 +398,7 @@ struct LivePlanningMapRoot: View {
         .preferredColorScheme(.light)
         .environment(\.colorScheme, .light)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if destination != .passport {
+            if destination != .passport && bottomDockMode != .primary {
                 dock.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .simultaneousGesture(pageSwipe)
                     .padding(.horizontal, 16).padding(.vertical, 6)
@@ -418,7 +418,13 @@ struct LivePlanningMapRoot: View {
         }
         .onChange(of: bottomDockMode) { _, mode in
             if mode == .primary {
-                if !isUnifiedAIChatExpanded && !unifiedAIState.isThinking {
+                if LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat(
+                    existingTurnCount: unifiedChatTurns.count,
+                    isThinking: unifiedAIState.isThinking
+                ) {
+                    isUnifiedAIChatExpanded = true
+                    unifiedSearchFocused = false
+                } else if !isUnifiedAIChatExpanded {
                     unifiedSearchFocused = true
                 }
             } else {
@@ -1901,6 +1907,12 @@ struct LivePlanningMapRoot: View {
                             onNewChat: {
                                 resetUnifiedAIConversation()
                             },
+                            onSwitchToSearch: {
+                                withAnimation(moseyGlassAnimation) {
+                                    isUnifiedAIChatExpanded = false
+                                }
+                                unifiedSearchFocused = true
+                            },
                             onDismissKeyboard: {
                                 unifiedSearchFocused = false
                                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -1921,6 +1933,15 @@ struct LivePlanningMapRoot: View {
                             },
                             onDismiss: {
                                 dismissUnifiedSearchAndKeyboard()
+                            },
+                            composerQuery: $unifiedSearchQuery,
+                            composerFocusBinding: $unifiedSearchFocused,
+                            onComposerClear: {
+                                unifiedSearchQuery = ""
+                                cancelUnifiedAI()
+                            },
+                            onComposerAskSavvy: {
+                                triggerUnifiedSavvyAI(for: unifiedSearchQuery)
                             }
                         )
                     } else {
@@ -1968,6 +1989,18 @@ struct LivePlanningMapRoot: View {
                             },
                             onDismiss: {
                                 dismissUnifiedSearchAndKeyboard()
+                            },
+                            composerQuery: $unifiedSearchQuery,
+                            composerFocusBinding: $unifiedSearchFocused,
+                            onComposerClear: {
+                                unifiedSearchQuery = ""
+                                cancelUnifiedAI()
+                                if unifiedChatTurns.isEmpty {
+                                    unifiedAIState = .idle
+                                }
+                            },
+                            onComposerAskSavvy: {
+                                triggerUnifiedSavvyAI(for: unifiedSearchQuery)
                             }
                         )
                     }
@@ -2054,10 +2087,10 @@ struct LivePlanningMapRoot: View {
                     )
                 }
             }
-            .id("\(destination.key)-\(bottomDockMode.rawValue)-\(showsLargeChat ? "chat" : "compact")")
+            .id("\(destination.key)-\(bottomDockMode.rawValue)")
             .padding(.top, showsLargeChat ? 12 : 0)
-            .padding(.horizontal, showsLargeChat ? 12 : 16)
-            .padding(.bottom, showsLargeChat ? 8 : 10)
+            .padding(.horizontal, showsLargeChat ? 12 : 14)
+            .padding(.bottom, bottomDockMode == .primary ? 10 : 10)
             .frame(maxWidth: .infinity, maxHeight: showsLargeChat ? .infinity : nil, alignment: .bottom)
             .transition(LiveUpwardGlassSheet<EmptyView>.upwardTransition(reduceMotion: reduceMotion))
         }
@@ -3157,11 +3190,16 @@ struct LiveUnifiedSearchAIConversationSheet: View {
     let onSendFollowUp: (String) -> Void
     let onStopAI: () -> Void
     let onNewChat: () -> Void
+    var onSwitchToSearch: (() -> Void)? = nil
     var onDismissKeyboard: (() -> Void)? = nil
     var onUpgradeToPro: ((Int) -> Void)? = nil
     let onOpenPlace: (Place) -> Void
     let onCaptureURL: (String) -> Void
     var onDismiss: (() -> Void)? = nil
+    var composerQuery: Binding<String>? = nil
+    var composerFocusBinding: FocusState<Bool>.Binding? = nil
+    var onComposerClear: (() -> Void)? = nil
+    var onComposerAskSavvy: (() -> Void)? = nil
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -3232,61 +3270,90 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                     }
                     Spacer(minLength: 4)
 
-                    if isKeyboardFocused, let onDismissKeyboard {
-                        Button {
-                            SaveHaptics.tap()
-                            onDismissKeyboard()
-                        } label: {
-                            Image(systemName: "keyboard.chevron.compact.down")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(EditsPalette.ink)
-                                .frame(width: 30, height: 30)
-                                .background(EditsPalette.card, in: Circle())
-                                .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(copy("Hide keyboard", "收起鍵盤"))
-                        .accessibilityIdentifier("live.searchAI.dismissKeyboard")
-                    }
-
-                    if !turns.isEmpty {
-                        Button {
-                            SaveHaptics.tap()
-                            onNewChat()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "square.and.pencil")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text(copy("New chat", "新對話"))
-                                    .font(.caption.weight(.bold))
-                                    .lineLimit(1)
+                    HStack(spacing: 6) {
+                        if isKeyboardFocused, let onDismissKeyboard {
+                            Button {
+                                SaveHaptics.tap()
+                                onDismissKeyboard()
+                            } label: {
+                                Image(systemName: "keyboard.chevron.compact.down")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .frame(width: 30, height: 30)
+                                    .background(EditsPalette.card, in: Circle())
+                                    .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
                             }
-                            .foregroundStyle(EditsPalette.ink)
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .background(EditsPalette.card, in: Capsule())
-                            .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(copy("Hide keyboard", "收起鍵盤"))
+                            .accessibilityIdentifier("live.searchAI.dismissKeyboard")
                         }
-                        .buttonStyle(.plain)
-                        .savvyPressFeedback()
-                        .accessibilityIdentifier("live.searchAI.newChat")
-                    }
 
-                    if let onDismiss {
-                        Button {
-                            SaveHaptics.tap()
-                            onDismiss()
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 12, weight: .bold))
+                        if let onSwitchToSearch {
+                            Button {
+                                SaveHaptics.tap()
+                                onSwitchToSearch()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                    Text(copy("Search", "搜尋"))
+                                        .font(.caption.weight(.bold))
+                                        .lineLimit(1)
+                                }
                                 .foregroundStyle(EditsPalette.ink)
-                                .frame(width: 30, height: 30)
-                                .background(EditsPalette.card, in: Circle())
-                                .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                .padding(.horizontal, 9)
+                                .frame(height: 30)
+                                .background(EditsPalette.card, in: Capsule())
+                                .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                .contentShape(Capsule())
+                            }
+                            .fixedSize()
+                            .savvyPressFeedback()
+                            .accessibilityLabel(copy("Search saved places", "搜尋收藏"))
+                            .accessibilityIdentifier("live.searchAI.switchToSearch")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(copy("Collapse chat", "收合對話"))
-                        .accessibilityIdentifier("live.searchAI.collapse")
+
+                        if !turns.isEmpty {
+                            Button {
+                                SaveHaptics.tap()
+                                onNewChat()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "square.and.pencil")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                    Text(copy("New", "新對話"))
+                                        .font(.caption.weight(.bold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(EditsPalette.ink)
+                                .padding(.horizontal, 9)
+                                .frame(height: 30)
+                                .background(EditsPalette.card, in: Capsule())
+                                .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                .contentShape(Capsule())
+                            }
+                            .fixedSize()
+                            .savvyPressFeedback()
+                            .accessibilityIdentifier("live.searchAI.newChat")
+                        }
+
+                        if let onDismiss {
+                            Button {
+                                SaveHaptics.tap()
+                                onDismiss()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .frame(width: 30, height: 30)
+                                    .background(EditsPalette.card, in: Circle())
+                                    .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(copy("Close chat", "關閉對話"))
+                            .accessibilityIdentifier("live.searchAI.collapse")
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -3382,6 +3449,23 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("live.searchAI.refinementChips")
+            }
+
+            if let composerQuery {
+                Rectangle()
+                    .fill(Color(hex: "E6E5E2"))
+                    .frame(height: 1)
+
+                LiveUnifiedBottomSearchBar(
+                    query: composerQuery,
+                    aiState: aiState,
+                    focusBinding: composerFocusBinding,
+                    isEmbeddedInUnifiedSheet: true,
+                    onClear: onComposerClear ?? {},
+                    onAskSavvy: onComposerAskSavvy ?? { onSendFollowUp(composerQuery.wrappedValue) },
+                    onStopAI: onStopAI,
+                    onDismiss: onDismiss
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3483,7 +3567,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                 .accessibilityIdentifier("live.searchAI.dailyLimitBanner")
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(turn.text)
+                    Text(LiveAssistantMarkdownRenderer.attributedText(from: turn.text))
                         .font(.subheadline)
                         .foregroundStyle(turn.isError ? EditsPalette.muted : EditsPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
