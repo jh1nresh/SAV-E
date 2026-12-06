@@ -2714,6 +2714,7 @@ struct SavvyMiniCompanionEyes: View {
                 Circle()
                     .fill(Self.bodyFill)
                     .frame(width: dotDiameter, height: dotDiameter)
+                    .shadow(color: Self.eyeFill.opacity(0.75), radius: 2.5, y: 0)
                     .scaleEffect(pulseScale)
                     .offset(y: -lift)
             }
@@ -4462,6 +4463,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
             let leftWidth = isExpanded ? circleWidth : standardWideWidth
             let primaryWidth = isPrimary ? (hideSecondaryNow ? fullWideWidth : standardWideWidth) : circleWidth
             let secondaryWidth = hideSecondaryNow ? 0 : (isSecondary ? standardWideWidth : circleWidth)
+            let isStandaloneAvatarButton = (primaryAvatarMood != nil) && !isPrimary
 
             HStack(spacing: 0) {
                 // Segment 0: Persistent tab strip <-> collapsed active-tab circle (zero if/else remount)
@@ -4521,9 +4523,10 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                         ZStack(alignment: .topTrailing) {
                             if let primaryAvatarMood {
                                 SavvyMiniCompanionEyes(
-                                    size: 26,
+                                    size: circleWidth,
                                     mood: primaryAvatarMood
                                 )
+                                .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                                 .frame(width: circleWidth, height: 52)
                             } else {
                                 Image(systemName: primaryIcon)
@@ -4539,15 +4542,15 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                             }
                             if primaryHasIndicator {
                                 Circle()
-                                    .fill(EditsPalette.ink)
+                                    .fill(primaryAvatarMood != nil ? Color(hex: "FAF9F4") : EditsPalette.ink)
                                     .frame(width: 6, height: 6)
-                                    .offset(x: -11, y: 12)
+                                    .offset(x: -8, y: 8)
                             }
                         }
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .savvyPressFeedback()
+                    .savvyPressFeedback(prominent: primaryAvatarMood != nil)
                     .accessibilityLabel(primaryLabel)
                     .accessibilityIdentifier(primaryID)
                     .modifier(DockMorphBlur(isVisible: !isPrimary, reduceMotion: reduceMotion))
@@ -4592,9 +4595,9 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                     .modifier(DockMorphBlur(isVisible: isPrimary, reduceMotion: reduceMotion))
                 }
                 .frame(width: primaryWidth, height: 52)
-                .clipShape(Capsule())
-                .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
-                .modifier(DockMorphID(id: "dock.primary", namespace: dockMorphNS))
+                .modifier(ConditionalCapsuleClip(enabled: !isStandaloneAvatarButton))
+                .modifier(MoseyLiquidGlassSurface(shape: Capsule(), enabled: !isStandaloneAvatarButton))
+                .modifier(DockMorphID(id: "dock.primary", namespace: dockMorphNS, enabled: !isStandaloneAvatarButton))
 
                 Spacer().frame(width: hideSecondaryNow ? 0 : gap)
 
@@ -4685,12 +4688,25 @@ private struct DockMorphBlur: ViewModifier {
     }
 }
 
+private struct ConditionalCapsuleClip: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.clipShape(Capsule())
+        } else {
+            content
+        }
+    }
+}
+
 private struct DockMorphID: ViewModifier {
     let id: String
     let namespace: Namespace.ID
+    var enabled: Bool = true
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if enabled, #available(iOS 26.0, *) {
             content.glassEffectID(id, in: namespace)
         } else {
             content
