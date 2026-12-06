@@ -24,8 +24,9 @@ const MAINLAND_CHINA_POLYGON: readonly LatLonPoint[] = [
   [39.8, 124.2],
   [38.8, 121.85],
   // East & South Coast (Shandong -> Pearl River Delta -> Guangxi; spans Bohai Bay
-  // and near-shore East China Sea west of 122.5° while staying west of KR/JP/Okinawa)
-  [37.45, 122.7],
+  // and near-shore East China Sea west of 122.8° while staying west of KR/JP/Okinawa)
+  [37.55, 122.8],
+  [36.75, 122.65],
   [36.0, 121.5],
   [35.0, 121.6],
   [32.0, 122.4],
