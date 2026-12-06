@@ -41,8 +41,8 @@ const SHORT_LINK_HOSTS = new Set([
   "goo.gl",
 ]);
 
-// Official Google Maps regional ccTLD allowlist (strictly anchored, no wildcard subdomains).
-const GOOGLE_MAPS_REGIONAL_HOST_RE = /^(?:(?:www|maps)\.)?google\.(?:com|co\.(?:jp|uk|kr|in|id|th|nz|za|il)|com\.(?:tw|hk|sg|au|my|ph|vn|br|mx|ar|tr|ua)|[a-z]{2})$/;
+// Official Google Maps regional ccTLD allowlist (strictly anchored, explicit ccTLDs only — no wildcard [a-z]{2}).
+const GOOGLE_MAPS_REGIONAL_HOST_RE = /^(?:(?:www|maps)\.)?google\.(?:com|co\.(?:jp|uk|kr|in|id|th|nz|za|il)|com\.(?:tw|hk|sg|au|my|ph|vn|br|mx|ar|tr|ua)|ca|de|fr|it|es|nl|be|ch|at|se|no|dk|fi|pl|pt|ie|cz|gr|hu|ro|sk|bg|hr|si|lt|lv|ee|is|lu|cl|pe|cn)$/;
 
 function isTrustedListPageHost(host: string): boolean {
   return GOOGLE_MAPS_REGIONAL_HOST_RE.test(host);

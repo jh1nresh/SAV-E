@@ -1452,6 +1452,9 @@ test("P3-03: googleMapsListImport accepts regional ccTLDs, blocks SSRF lookalike
     "https://evil.google.com/maps/placelists/list/AbCdEfGhIj12345",
     "https://maps.google.com.tw.attacker.org/maps/placelists/list/AbCdEfGhIj12345",
     "https://google.local/maps/placelists/list/AbCdEfGhIj12345",
+    "https://google.zz/maps/placelists/list/AbCdEfGhIj12345",
+    "https://google.io/maps/placelists/list/AbCdEfGhIj12345",
+    "https://google.ai/maps/placelists/list/AbCdEfGhIj12345",
     "https://169.254.169.254/latest/meta-data",
     "https://127.0.0.1/maps/placelists/list/AbCdEfGhIj12345",
   ];
@@ -1732,6 +1735,7 @@ test("P3-06: all backend China territory classifiers agree 100% across 300+ Shen
     { label: "Chengdu", lat: 30.5728, lon: 104.0668, expected: true },
     { label: "Kunming", lat: 25.0389, lon: 102.7183, expected: true },
     { label: "Sanya Hainan", lat: 18.2528, lon: 109.512, expected: true },
+    { label: "Xuwen Leizhou Peninsula", lat: 20.326, lon: 110.175, expected: true },
     { label: "Dalian", lat: 38.9, lon: 121.6, expected: true },
     { label: "Dandong", lat: 40.0005, lon: 124.3544, expected: true },
     { label: "Harbin", lat: 45.8038, lon: 126.535, expected: true },

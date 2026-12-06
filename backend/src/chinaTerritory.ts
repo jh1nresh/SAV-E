@@ -41,6 +41,8 @@ const MAINLAND_CHINA_POLYGON: readonly LatLonPoint[] = [
   [22.1, 113.5],
   [21.4, 111.0],
   [20.2, 110.5],
+  [20.2, 109.9],
+  [21.1, 109.7],
   [21.45, 108.05],
   // Southwest Border (Vietnam / Laos / Myanmar / Bhutan / Nepal / India)
   [21.55, 108.0],
