@@ -2713,8 +2713,8 @@ final class SAVEScreenshotRailTests: SAVEUITestCase {
         )
         tapReachable(pro)
         XCTAssertTrue(
-            app.descendants(matching: .any)["paywall.root"].waitForExistence(timeout: stepTimeout),
-            "T3 Paywall shot must show paywall.root, not Passport settings."
+            app.descendants(matching: .any)["savvyPaywall.root"].waitForExistence(timeout: stepTimeout),
+            "T3 Paywall shot must show savvyPaywall.root, not Passport settings."
         )
         attach(app, name: "t3-paywall-\(suffix)")
         terminate(app)

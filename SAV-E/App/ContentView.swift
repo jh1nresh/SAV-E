@@ -513,7 +513,8 @@ struct ContentView: View {
             mapVM.acknowledgeSavedPlaceLimitPaywall()
             handleExclusiveChromeDismiss()
         }) {
-            SaveProPaywallView(trigger: .savedPlaceLimit)
+            SavvyPaywallView(trigger: .savedPlaceLimit(currentCount: mapVM.places.count))
+                .environment(\.appLanguageSettings, languageSettings)
         }
         .onChange(of: drawerVM.mapAction) { _, action in
             if let action { mapVM.apply(action) }

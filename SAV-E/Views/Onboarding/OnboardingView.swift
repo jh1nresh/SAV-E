@@ -252,6 +252,7 @@ struct OnboardingView: View {
     @State private var showsLanguage = false
     @State private var showsInput = false
     @State private var showsRejection = false
+    @State private var showsOneLineIntro: Bool
     @State private var clueText = ""
 
     private let isReplay: Bool
@@ -277,6 +278,30 @@ struct OnboardingView: View {
         let initialStep: OnboardingStep = .clue
 #endif
         _step = State(initialValue: initialStep)
+        _showsOneLineIntro = State(
+            initialValue: Self.shouldShowOneLineIntro(
+                isReplay: isReplay,
+                initialStep: initialStep,
+                reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                arguments: ProcessInfo.processInfo.arguments
+            )
+        )
+    }
+
+    static func shouldShowOneLineIntro(
+        isReplay: Bool,
+        initialStep: OnboardingStep,
+        reduceMotion: Bool,
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> Bool {
+        _ = isReplay
+        guard !reduceMotion, initialStep == .clue else { return false }
+        if arguments.contains("--uitest-skip-opening") { return false }
+        if arguments.contains(where: { $0.hasPrefix("--uitest-") })
+            && !arguments.contains("--uitest-show-onboarding-intro") {
+            return false
+        }
+        return true
     }
 
     var body: some View {
@@ -335,6 +360,46 @@ struct OnboardingView: View {
                     )
             }
             .foregroundStyle(SaveBrandUI.ink)
+            .overlay {
+                if showsOneLineIntro && !reduceMotion {
+                    ZStack(alignment: .bottomTrailing) {
+                        SavvyOneLineOpeningView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        Text(languageSettings.localized(english: "Tap to skip", traditionalChinese: "輕點略過"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color(hex: "6E6E73"))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color(hex: "F2F2F5"), in: Capsule())
+                            .padding(.trailing, 20)
+                            .padding(.bottom, max(20, proxy.safeAreaInsets.bottom + 8))
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            showsOneLineIntro = false
+                        }
+                    }
+                    .transition(.opacity)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(languageSettings.localized(english: "Skip intro animation", traditionalChinese: "略過開場動畫"))
+                    .accessibilityIdentifier("onboarding.oneLineIntro")
+                }
+            }
+            .task(id: showsOneLineIntro) {
+                guard showsOneLineIntro else { return }
+                if reduceMotion {
+                    showsOneLineIntro = false
+                    return
+                }
+                let holdMillis = Int((SavvyOneLineOpeningView.drawDuration + 0.35) * 1000)
+                try? await Task.sleep(for: .milliseconds(holdMillis))
+                guard !Task.isCancelled, showsOneLineIntro else { return }
+                withAnimation(.easeOut(duration: 0.42)) {
+                    showsOneLineIntro = false
+                }
+            }
         }
         .task(id: "\(language.rawValue)-\(reduceMotion)") {
             wordSwapIndex = 0

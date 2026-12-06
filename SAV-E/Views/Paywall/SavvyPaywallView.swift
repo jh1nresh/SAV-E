@@ -45,7 +45,7 @@ struct SavvyPaywallView: View {
             let heroHeight = min(max(fullHeight * 0.34, 248), 316)
 
             ZStack(alignment: .topTrailing) {
-                SaveBrandUI.canvas
+                Color.white
                     .ignoresSafeArea()
 
                 ScrollView {
@@ -97,8 +97,9 @@ struct SavvyPaywallView: View {
             }
             .frame(width: viewportWidth, height: proxy.size.height)
         }
-        .foregroundStyle(SaveBrandUI.ink)
-        .presentationBackground(SaveBrandUI.canvas)
+        .foregroundStyle(Color(hex: "111111"))
+        .presentationBackground(Color.white)
+        .preferredColorScheme(.light)
         .interactiveDismissDisabled(viewModel.isDismissDisabled)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("savvyPaywall.root")
@@ -137,7 +138,7 @@ struct SavvyPaywallView: View {
 
             Text(viewModel.headline(language: languageSettings.language))
                 .font(.system(.title, design: .rounded, weight: .black))
-                .foregroundStyle(SaveBrandUI.ink)
+                .foregroundStyle(Color(hex: "111111"))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("savvyPaywall.headline")
@@ -145,7 +146,7 @@ struct SavvyPaywallView: View {
             Text(viewModel.subtitle(language: languageSettings.language))
                 .font(.system(.subheadline, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(SaveBrandUI.muted)
+                .foregroundStyle(Color(hex: "6E6E73"))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("savvyPaywall.subtitle")
         }
@@ -305,17 +306,13 @@ struct SavvyPaywallView: View {
     }
 
     private var primaryCTAButton: some View {
-        let arrowCircleFill = colorScheme == .dark
-            ? SaveBrandUI.actionInk.opacity(0.14)
-            : Color.white.opacity(0.18)
-
-        return Button(action: handlePurchase) {
+        Button(action: handlePurchase) {
             HStack(spacing: SaveSpace.sm) {
                 Spacer(minLength: 0)
 
                 if viewModel.isPurchasing {
                     ProgressView()
-                        .tint(SaveBrandUI.actionInk)
+                        .tint(Color.white)
                     Text(languageSettings.localized(
                         english: "Confirming…",
                         traditionalChinese: "確認中…"
@@ -334,18 +331,18 @@ struct SavvyPaywallView: View {
                     Image(systemName: "arrow.right")
                         .font(.system(size: 13, weight: .black))
                         .frame(width: 26, height: 26)
-                        .background(Circle().fill(arrowCircleFill))
+                        .background(Circle().fill(Color.white.opacity(0.18)))
                         .accessibilityHidden(true)
                 }
             }
-            .foregroundStyle(SaveBrandUI.actionInk)
+            .foregroundStyle(Color.white)
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(SaveBrandUI.action, in: Capsule())
+            .background(Color(hex: "111111"), in: Capsule())
             .shadow(
-                color: SaveBrandUI.action.opacity(colorScheme == .dark ? 0.30 : 0.24),
-                radius: 14,
-                y: 6
+                color: Color.black.opacity(0.16),
+                radius: 12,
+                y: 5
             )
             .contentShape(Capsule())
         }
@@ -368,9 +365,9 @@ struct SavvyPaywallView: View {
                     .font(.system(.headline, design: .rounded, weight: .bold))
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(SaveBrandUI.actionInk)
+            .foregroundStyle(Color.white)
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(SaveBrandUI.action, in: Capsule())
+            .background(Color(hex: "111111"), in: Capsule())
             .contentShape(Capsule())
         }
         .savvyPressFeedback(prominent: true)

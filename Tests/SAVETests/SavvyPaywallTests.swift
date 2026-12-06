@@ -579,13 +579,14 @@ final class SavvyPaywallTests: XCTestCase {
         )
         let combined = [viewSource, componentsSource, modelsSource].joined(separator: "\n")
 
-        // Must use current SaveBrandUI system
-        XCTAssertTrue(viewSource.contains("SaveBrandUI.canvas"))
-        XCTAssertTrue(viewSource.contains("SaveBrandUI.action"))
-        XCTAssertTrue(componentsSource.contains("SaveBrandUI.surface"))
-        XCTAssertTrue(componentsSource.contains("SaveBrandUI.brand"))
+        // Must use Pure Edits Monochrome Light tokens (#FFFFFF canvas, #111111 ink/CTA, #FF4D6D rose-coral accent)
+        XCTAssertTrue(viewSource.contains("Color.white"))
+        XCTAssertTrue(viewSource.contains("Color(hex: \"111111\")"))
+        XCTAssertTrue(viewSource.contains(".preferredColorScheme(.light)"))
+        XCTAssertTrue(componentsSource.contains("Color(hex: \"FF4D6D\")"))
+        XCTAssertTrue(componentsSource.contains("Color(hex: \"F2F2F5\")"))
 
-        // Must never reference retired Ink Notebook / Atlas / Doodle tokens or force light mode
+        // Must never reference retired Ink Notebook / Atlas / Doodle tokens
         for forbidden in [
             "SaveInkPalette",
             "SaveInkType",
@@ -594,12 +595,11 @@ final class SavvyPaywallTests: XCTestCase {
             "SaveInkSeed",
             "SaveAtlasPalette",
             "SaveAtlasType",
-            "SaveDoodle",
-            ".preferredColorScheme(.light)"
+            "SaveDoodle"
         ] {
             XCTAssertFalse(
                 combined.contains(forbidden),
-                "Paywall source must not reference retired or forced-light token: \(forbidden)"
+                "Paywall source must not reference retired token: \(forbidden)"
             )
         }
 

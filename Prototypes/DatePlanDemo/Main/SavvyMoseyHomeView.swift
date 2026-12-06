@@ -761,6 +761,7 @@ struct SavvyMoseyHomeView: View {
         }
         .background(EditsPalette.canvas)
         .foregroundStyle(EditsPalette.ink)
+        .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.mosey")
         .sheet(isPresented: showCheckInSheetBinding) {
@@ -2593,7 +2594,6 @@ struct LiveTopRightSettingsEar: View {
     let onOpenAccount: () -> Void
     let onOpenPaywall: () -> Void
     let onOpenReviewInbox: () -> Void
-    var onOpenThemeSwitcher: () -> Void = {}
     var onBeforeExpand: () -> Void = {}
 
     @Environment(\.appLanguageSettings) private var language
@@ -2689,19 +2689,11 @@ struct LiveTopRightSettingsEar: View {
                     }
 
                     earRow(
-                        title: copy("Theme", "外觀主題"),
-                        id: "live.settingsEar.theme",
-                        staggerIndex: pendingReviewCount > 0 ? 4 : 3
-                    ) {
-                        collapseAndRun(onOpenThemeSwitcher)
-                    }
-
-                    earRow(
                         title: language.language == .traditionalChinese
                             ? "語言：繁體中文"
                             : "Language: EN",
                         id: "live.settingsEar.language",
-                        staggerIndex: pendingReviewCount > 0 ? 5 : 4
+                        staggerIndex: pendingReviewCount > 0 ? 4 : 3
                     ) {
                         SaveHaptics.tap()
                         language.language = language.language == .traditionalChinese
@@ -2712,7 +2704,7 @@ struct LiveTopRightSettingsEar: View {
                     earRow(
                         title: copy("Account & Sign Out", "帳號與登出"),
                         id: "live.settingsEar.account",
-                        staggerIndex: pendingReviewCount > 0 ? 6 : 5
+                        staggerIndex: pendingReviewCount > 0 ? 5 : 4
                     ) {
                         collapseAndRun(onOpenAccount)
                     }
@@ -3694,273 +3686,6 @@ struct LiveMoseyPaperDollStreakView: View {
         }
         .frame(width: 98, height: 184)
         .accessibilityIdentifier("live.mosey.streak.day.\(day.id)")
-    }
-}
-
-// MARK: - Build 234: `@AdityaSur11` Concentric Rounded-Rectangle Theme Switcher
-
-/// Pure geometry helper computing concentric rounded-rectangle ripple bounds from a clicked preview card.
-nonisolated enum LiveThemeRippleGeometry {
-    static let cardCornerRadius: CGFloat = 26
-    static let expandedCornerRadius: CGFloat = 56
-
-    static func frameAndRadius(
-        from cardRect: CGRect,
-        containerSize: CGSize,
-        progress rawProgress: CGFloat
-    ) -> (rect: CGRect, cornerRadius: CGFloat) {
-        let t = min(max(rawProgress, 0), 1)
-        let maxDim = max(containerSize.width, containerSize.height)
-        let targetSide = maxDim * 2.25
-        let w = cardRect.width + (targetSide - cardRect.width) * t
-        let h = cardRect.height + (targetSide - cardRect.height) * t
-        let rect = CGRect(
-            x: cardRect.midX - w / 2,
-            y: cardRect.midY - h / 2,
-            width: w,
-            height: h
-        )
-        let radius = cardCornerRadius + (expandedCornerRadius - cardCornerRadius) * t
-        return (rect, radius)
-    }
-}
-
-private struct ThemePreviewCardFrameKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
-/// Full-screen `@AdityaSur11` Concentric Rounded-Rectangle Theme Switcher:
-/// Displays two side-by-side miniature Savvy UI preview cards (`深色模式` | `淺色模式`); tapping a card
-/// expands a concentric rounded rectangle straight from the clicked card's exact bounds behind both cards
-/// (`0.55s easeOut`), sweeping across the entire screen to switch the app between Light and Dark!
-@MainActor
-struct LiveThemeSwitcherOverlay: View {
-    @Binding var isPresented: Bool
-    @Binding var appearanceModeRaw: String
-    var debugRippleProgress: CGFloat? = nil
-    var debugRippleTargetDark: Bool? = nil
-
-    @Environment(\.appLanguageSettings) private var language
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var cardFrames: [String: CGRect] = [:]
-    @State private var rippleOriginRect: CGRect? = nil
-    @State private var rippleTargetDark: Bool = false
-    @State private var rippleProgress: CGFloat = 0
-    @State private var isTransitioning = false
-
-    private static let darkCanvas = Color(hex: "171718")
-    private static let lightCanvas = Color.white
-
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
-    }
-
-    private var isDark: Bool {
-        appearanceModeRaw == "dark"
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let currentCanvas = isDark ? Self.darkCanvas : Self.lightCanvas
-            let activeProgress = debugRippleProgress ?? (isTransitioning ? rippleProgress : 0)
-            let activeTargetDark = debugRippleTargetDark ?? (isTransitioning ? rippleTargetDark : isDark)
-            let headerDark = (isTransitioning || debugRippleProgress != nil) ? (activeProgress > 0.28 ? activeTargetDark : isDark) : isDark
-            let labelDark = (isTransitioning || debugRippleProgress != nil) ? (activeProgress > 0.04 ? activeTargetDark : isDark) : isDark
-            let headerInk = headerDark ? Color(hex: "F5F5F7") : Color(hex: "111111")
-            let activeInk = labelDark ? Color(hex: "F5F5F7") : Color(hex: "111111")
-            let mutedInk = headerDark ? Color(hex: "98989D") : Color(hex: "6E6E73")
-
-            ZStack {
-                currentCanvas.ignoresSafeArea()
-
-                // Concentric rounded-rectangle ripple layer expanding BEHIND both preview cards
-                if let activeRipple = resolvedRipple(containerSize: geo.size) {
-                    let rippleColor = activeRipple.targetDark ? Self.darkCanvas : Self.lightCanvas
-                    RoundedRectangle(cornerRadius: activeRipple.cornerRadius, style: .continuous)
-                        .fill(rippleColor)
-                        .frame(width: activeRipple.rect.width, height: activeRipple.rect.height)
-                        .position(x: activeRipple.rect.midX, y: activeRipple.rect.midY)
-                        .allowsHitTesting(false)
-                }
-
-                VStack(spacing: 0) {
-                    // Header bar with top-right crisp `✕` dismiss
-                    HStack {
-                        Text(copy("Appearance", "外觀主題"))
-                            .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(headerInk)
-                        Spacer(minLength: 0)
-                        Button {
-                            SaveHaptics.tap()
-                            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.30, dampingFraction: 0.84)) {
-                                isPresented = false
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(headerInk)
-                                .frame(width: 36, height: 36)
-                                .background(
-                                    (headerDark ? Color(hex: "242426") : Color(hex: "F2F2F5")),
-                                    in: Circle()
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(copy("Close appearance switcher", "關閉外觀主題"))
-                        .accessibilityIdentifier("live.themeSwitcher.close")
-                    }
-                    .padding(.horizontal, 22)
-                    .padding(.top, 64)
-
-                    Spacer(minLength: 24)
-
-                    // Side-by-side miniature Savvy UI preview cards (`深色模式` left | `淺色模式` right)
-                    HStack(alignment: .top, spacing: 18) {
-                        previewCard(mode: "dark", title: copy("Dark", "深色模式"), labelInk: activeInk)
-                        previewCard(mode: "light", title: copy("Light", "淺色模式"), labelInk: activeInk)
-                    }
-                    .padding(.horizontal, 22)
-
-                    Spacer(minLength: 20)
-
-                    Text(copy("Tap a card to sweep the whole app", "點擊卡片切換全 App 淺色與深色主題"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(mutedInk)
-                        .padding(.bottom, 42)
-                }
-            }
-            .coordinateSpace(name: "savvy.theme.switcher")
-            .onPreferenceChange(ThemePreviewCardFrameKey.self) { frames in
-                cardFrames = frames
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.themeSwitcher")
-    }
-
-    private func resolvedRipple(containerSize: CGSize) -> (rect: CGRect, cornerRadius: CGFloat, targetDark: Bool)? {
-        if let debugProgress = debugRippleProgress {
-            let targetDark = debugRippleTargetDark ?? true
-            let fallbackRect = CGRect(
-                x: targetDark ? 32 : containerSize.width - 188,
-                y: containerSize.height * 0.34,
-                width: 156,
-                height: 260
-            )
-            let origin = cardFrames[targetDark ? "dark" : "light"] ?? fallbackRect
-            let geom = LiveThemeRippleGeometry.frameAndRadius(from: origin, containerSize: containerSize, progress: debugProgress)
-            return (geom.rect, geom.cornerRadius, targetDark)
-        }
-        guard let origin = rippleOriginRect, isTransitioning else { return nil }
-        let geom = LiveThemeRippleGeometry.frameAndRadius(from: origin, containerSize: containerSize, progress: rippleProgress)
-        return (geom.rect, geom.cornerRadius, rippleTargetDark)
-    }
-
-    private func previewCard(mode: String, title: String, labelInk: Color) -> some View {
-        let cardIsDark = mode == "dark"
-        let isSelected = (debugRippleTargetDark.map { $0 == cardIsDark }) ?? (appearanceModeRaw == mode)
-        let bg = cardIsDark ? Color(hex: "171718") : Color.white
-        let tile = cardIsDark ? Color(hex: "242426") : Color(hex: "F2F2F5")
-        let bar = cardIsDark ? Color(hex: "323236") : Color(hex: "E4E4E8")
-        let border = isSelected
-            ? (cardIsDark ? Color.white.opacity(0.85) : Color(hex: "111111"))
-            : (cardIsDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
-
-        return Button {
-            selectTheme(mode)
-        } label: {
-            VStack(spacing: 12) {
-                // Miniature Savvy UI Wireframe
-                VStack(spacing: 9) {
-                    // Mini Dynamic Island
-                    Capsule()
-                        .fill(Color.black)
-                        .frame(width: 44, height: 11)
-                        .padding(.top, 8)
-
-                    // Mini 2×2 Saved Photo Card Grid
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                        ForEach(0..<4, id: \.self) { idx in
-                            VStack(alignment: .leading, spacing: 4) {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(idx % 2 == 0 ? tile : bar)
-                                    .frame(height: 54)
-                                Capsule()
-                                    .fill(bar)
-                                    .frame(width: idx % 2 == 0 ? 44 : 34, height: 5)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-
-                    Spacer(minLength: 4)
-
-                    // Mini Floating Liquid Glass Bottom Dock
-                    HStack(spacing: 5) {
-                        Capsule().fill(tile).frame(height: 18)
-                        Circle().fill(tile).frame(width: 18, height: 18)
-                        Circle().fill(tile).frame(width: 18, height: 18)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 10)
-                }
-                .frame(width: 156, height: 260)
-                .background(bg, in: RoundedRectangle(cornerRadius: LiveThemeRippleGeometry.cardCornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LiveThemeRippleGeometry.cardCornerRadius, style: .continuous)
-                        .stroke(border, lineWidth: isSelected ? 2.5 : 1)
-                )
-                .shadow(color: .black.opacity(isSelected ? 0.18 : 0.08), radius: isSelected ? 16 : 8, y: 6)
-                .background(
-                    GeometryReader { cardGeo in
-                        Color.clear.preference(
-                            key: ThemePreviewCardFrameKey.self,
-                            value: [mode: cardGeo.frame(in: .named("savvy.theme.switcher"))]
-                        )
-                    }
-                )
-
-                // `@AdityaSur11` detail: only the active card displays its crisp label underneath
-                Text(title)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(labelInk)
-                    .opacity(isSelected ? 1 : 0)
-                    .frame(height: 20)
-            }
-        }
-        .buttonStyle(.plain)
-        .savvyPressFeedback()
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("live.themeSwitcher.\(mode)")
-    }
-
-    private func selectTheme(_ targetMode: String) {
-        guard targetMode != appearanceModeRaw, !isTransitioning else { return }
-        SaveHaptics.tap()
-        if reduceMotion {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                appearanceModeRaw = targetMode
-            }
-            return
-        }
-        rippleOriginRect = cardFrames[targetMode]
-        rippleTargetDark = (targetMode == "dark")
-        rippleProgress = 0
-        isTransitioning = true
-        withAnimation(.easeOut(duration: 0.55)) {
-            rippleProgress = 1.0
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(540))
-            appearanceModeRaw = targetMode
-            isTransitioning = false
-            rippleOriginRect = nil
-            rippleProgress = 0
-        }
     }
 }
 

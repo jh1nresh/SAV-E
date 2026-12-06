@@ -5,23 +5,37 @@ import WebKit
 #endif
 
 extension View {
+    /// Clean, subtle native monochrome press scale (zero purple Sakuga particle bursts or flash).
     @ViewBuilder func savvyPressFeedback(prominent: Bool = false, plain: Bool = true) -> some View {
 #if SAVVY_MAIN_APP
-        buttonStyle(SakugaActionStyle(prominent: prominent))
+        buttonStyle(SavvyMonochromePressStyle(prominent: prominent))
 #else
         if plain { buttonStyle(.plain) } else { self }
 #endif
     }
+
+    /// Pure no-op — removes purple Sakuga typing puffs while preserving call-site compatibility.
     @ViewBuilder func savvyInputFeedback() -> some View {
-#if SAVVY_MAIN_APP
-        overlay { SakugaInputBridge().allowsHitTesting(false).accessibilityHidden(true) }
-#else
         self
-#endif
     }
 }
 
 #if SAVVY_MAIN_APP
+private struct SavvyMonochromePressStyle: ButtonStyle {
+    let prominent: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressedScale: CGFloat = prominent ? 0.965 : 0.975
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78),
+                value: configuration.isPressed
+            )
+    }
+}
 // Adapter to the native port in SakugaNativeDrawing.swift (upstream MIT).
 // Only successful native Button activation fires impact. Drag-out/cancel just
 // releases the spring; there is no replacement gesture or inferred save success.

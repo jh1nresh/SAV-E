@@ -31,12 +31,12 @@
           },
           "localizations" : [
             {
-              "description" : "Save unlimited places. Free plan includes 50.",
+              "description" : "Save unlimited places. Free plan includes 500.",
               "displayName" : "Savvy Pro",
               "locale" : "en_US"
             },
             {
-              "description" : "無限收藏地點。免費版可收藏 50 個。",
+              "description" : "無限收藏地點。免費版可收藏 500 個。",
               "displayName" : "Savvy Pro",
               "locale" : "zh_Hant"
             }
@@ -57,12 +57,12 @@
           "introductoryOffer" : null,
           "localizations" : [
             {
-              "description" : "Save unlimited places. Free plan includes 50.",
+              "description" : "Save unlimited places. Free plan includes 500.",
               "displayName" : "Savvy Pro",
               "locale" : "en_US"
             },
             {
-              "description" : "無限收藏地點。免費版可收藏 50 個。",
+              "description" : "無限收藏地點。免費版可收藏 500 個。",
               "displayName" : "Savvy Pro",
               "locale" : "zh_Hant"
             }
