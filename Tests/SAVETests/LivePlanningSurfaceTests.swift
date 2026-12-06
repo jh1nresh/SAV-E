@@ -1006,31 +1006,51 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(SavvyAvatarFace.inspecting.supportsBlinking)
         XCTAssertTrue(SavvyAvatarFace.confused.supportsBlinking)
 
-        // 2. SavvyLogoAvatarBodyShape is a Notch-Free Diagonal Asymmetric Savvy Squircle (1:1 aspect,
-        //    sweeping Top-Left & Bottom-Right curves, crisp tight Top-Right & Bottom-Left corners, ZERO side notches)
+        // 2. SavvyLogoAvatarBodyShape is a Pure Circle (1:1 aspect, all 4 cardinal edges solid,
+        //    all 4 square corners strictly outside the circle — zero notches or uneven corners)
         let shape = SavvyLogoAvatarBodyShape()
         let path = shape.path(in: CGRect(x: 0, y: 0, width: 100, height: 100))
         XCTAssertFalse(path.isEmpty)
         let bounds = path.boundingRect
         let aspect = bounds.width / bounds.height
-        XCTAssertEqual(aspect, 1.0, accuracy: 0.02, "Diagonal Savvy squircle must stay balanced 1:1")
-        // Center face & both left/right mid-edges must be completely solid (ZERO stair-step notches)
-        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 50)), "Center eye zone must be solid inside Savvy squircle")
-        XCTAssertTrue(path.contains(CGPoint(x: 6, y: 50)), "Left edge must be smooth with zero side notch")
-        XCTAssertTrue(path.contains(CGPoint(x: 94, y: 50)), "Right edge must be smooth with zero side notch")
-        // Tight diagonal corners (Top-Right & Bottom-Left, r=0.13) stay filled near corners
-        XCTAssertTrue(path.contains(CGPoint(x: 91, y: 9)), "Top-Right tight continuous corner must be filled")
-        XCTAssertTrue(path.contains(CGPoint(x: 9, y: 91)), "Bottom-Left tight continuous corner must be filled")
-        // Sweeping diagonal corners (Top-Left & Bottom-Right, r=0.44) curve deeply inward
-        XCTAssertFalse(path.contains(CGPoint(x: 9, y: 9)), "Top-Left sweeping continuous curve must carve smoothly")
-        XCTAssertFalse(path.contains(CGPoint(x: 91, y: 91)), "Bottom-Right sweeping continuous curve must carve smoothly")
+        XCTAssertEqual(aspect, 1.0, accuracy: 0.02, "Circular Savvy avatar must stay balanced 1:1")
+        // Center face & all 4 cardinal points must be inside the pure circle
+        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 50)), "Center eye zone must be solid inside circle")
+        XCTAssertTrue(path.contains(CGPoint(x: 6, y: 50)), "Left cardinal edge must be inside circle")
+        XCTAssertTrue(path.contains(CGPoint(x: 94, y: 50)), "Right cardinal edge must be inside circle")
+        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 6)), "Top cardinal edge must be inside circle")
+        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 94)), "Bottom cardinal edge must be inside circle")
+        // All 4 outer square corners (distance 56.6 > radius 50) must be outside the pure circle
+        XCTAssertFalse(path.contains(CGPoint(x: 10, y: 10)), "Top-Left corner must be outside pure circle")
+        XCTAssertFalse(path.contains(CGPoint(x: 90, y: 10)), "Top-Right corner must be outside pure circle")
+        XCTAssertFalse(path.contains(CGPoint(x: 10, y: 90)), "Bottom-Left corner must be outside pure circle")
+        XCTAssertFalse(path.contains(CGPoint(x: 90, y: 90)), "Bottom-Right corner must be outside pure circle")
 
-        // 3. All animated SavvyCompanionMood states evaluate cleanly across 120Hz engine
-        let idleFrame = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 5.25)
-        XCTAssertEqual(idleFrame.face, .neutral)
-        XCTAssertLessThanOrEqual(abs(idleFrame.rotationZDegrees), 9.0)
-        XCTAssertGreaterThanOrEqual(idleFrame.scaleX, 0.99)
-        XCTAssertLessThanOrEqual(idleFrame.scaleX, 1.07)
+        // 3. All animated SavvyCompanionMood states obey Build 245 calm/unhurried pacing invariants
+        XCTAssertGreaterThanOrEqual(SavvyAvatarAnimationEngine.idleBreathPeriod, 5.5)
+        XCTAssertGreaterThanOrEqual(SavvyAvatarAnimationEngine.idleSwayPeriod, 8.0)
+        XCTAssertGreaterThanOrEqual(SavvyAvatarAnimationEngine.idleBlinkPeriod, 4.5)
+        XCTAssertGreaterThanOrEqual(SavvyAvatarAnimationEngine.searchingRadarPeriod, 2.4)
+        XCTAssertGreaterThanOrEqual(SavvyAvatarAnimationEngine.thinkingWavePeriod, 1.6)
+        XCTAssertGreaterThanOrEqual(SavvyAvatarAnimationEngine.happyHopDuration, 1.2)
+        XCTAssertGreaterThanOrEqual(SavvyAvatarAnimationEngine.confusedShakeDuration, 1.0)
+
+        // Sample idle across a full 20s window at 50ms resolution: calm max tilt <= 3.5°, subtle breath ±1.5%,
+        // tiny float <= 0.02, and ZERO abrupt gaze snaps between adjacent 50ms frames!
+        var previousIdleGazeX: CGFloat? = nil
+        for step in 0...400 {
+            let t = Double(step) * 0.05
+            let frame = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: t)
+            XCTAssertEqual(frame.face, .neutral)
+            XCTAssertLessThanOrEqual(abs(frame.rotationZDegrees), 3.55, "Idle tilt must stay calm (<= ±3.5°)")
+            XCTAssertGreaterThanOrEqual(frame.scaleX, 0.985, "Idle breath must stay subtle (±1.2%)")
+            XCTAssertLessThanOrEqual(frame.scaleX, 1.015, "Idle breath must stay subtle (±1.2%)")
+            XCTAssertLessThanOrEqual(abs(frame.offsetYFraction), 0.02, "Idle float must stay gentle (<= 0.45pt at 26pt)")
+            if let prev = previousIdleGazeX {
+                XCTAssertLessThan(abs(frame.gazeX - prev), 0.06, "Idle gaze must glide smoothly with zero abrupt snaps")
+            }
+            previousIdleGazeX = frame.gazeX
+        }
 
         let listeningFrame = SavvyAvatarAnimationEngine.evaluate(mood: .listening, elapsed: 0.8)
         XCTAssertEqual(listeningFrame.face, .calm)
@@ -1041,54 +1061,56 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertEqual(searchingFrame.face, .inspecting)
         XCTAssertNotNil(searchingFrame.radarPhase, "Searching mood must emit Bible-Strong expanding radar ring phase")
 
-        let typingFrame = SavvyAvatarAnimationEngine.evaluate(mood: .typing, elapsed: 1.0, typingPulse: 3, typingPulseAge: 0.08)
+        let typingFrame = SavvyAvatarAnimationEngine.evaluate(mood: .typing, elapsed: 1.0, typingPulse: 3, typingPulseAge: 0.14)
         XCTAssertEqual(typingFrame.face, .neutral)
-        XCTAssertGreaterThan(typingFrame.scaleX, 1.02, "Recent keystroke triggers crisp micro squash/stretch")
+        XCTAssertGreaterThan(typingFrame.scaleX, 1.015, "Recent keystroke triggers soft micro cushion")
         XCTAssertGreaterThan(typingFrame.rightEyeScaleX, typingFrame.leftEyeScaleX, "3D spherical projection foreshortens far eye")
 
         let thinkingStart = SavvyAvatarAnimationEngine.evaluate(mood: .thinking, elapsed: 0.0)
-        let thinkingSettled = SavvyAvatarAnimationEngine.evaluate(mood: .thinking, elapsed: 0.5)
+        let thinkingSettled = SavvyAvatarAnimationEngine.evaluate(mood: .thinking, elapsed: 0.65)
         XCTAssertEqual(thinkingStart.dotsMorph, 0.0, accuracy: 0.001)
-        XCTAssertEqual(thinkingSettled.dotsMorph, 1.0, accuracy: 0.001, "Thinking mood must morph into 3 pulsing dots")
+        XCTAssertEqual(thinkingSettled.dotsMorph, 1.0, accuracy: 0.001, "Thinking mood must morph smoothly into 3 pulsing dots")
 
-        let happyHop = SavvyAvatarAnimationEngine.evaluate(mood: .happy, elapsed: 0.34)
+        let happyHop = SavvyAvatarAnimationEngine.evaluate(mood: .happy, elapsed: 0.61)
         XCTAssertEqual(happyHop.face, .happy)
         XCTAssertEqual(happyHop.blinkAmount, 0, accuracy: 0.0001)
-        XCTAssertGreaterThan(happyHop.scaleY, 1.05, "Done_A hop stretches vertically (~1.08)")
+        XCTAssertGreaterThan(happyHop.scaleY, 1.05, "Done_A hop stretches vertically")
         XCTAssertLessThan(happyHop.offsetYFraction, -0.05, "Done_A hop lifts avatar upward")
+        let happyRest = SavvyAvatarAnimationEngine.evaluate(mood: .happy, elapsed: 2.0)
+        XCTAssertEqual(happyRest.offsetYFraction, 0, accuracy: 0.001, "Done_A settles calmly after single ~1.3s hop")
 
-        let celebrateHop = SavvyAvatarAnimationEngine.evaluate(mood: .celebrate, elapsed: 0.32)
+        let celebrateHop = SavvyAvatarAnimationEngine.evaluate(mood: .celebrate, elapsed: 0.52)
         XCTAssertEqual(celebrateHop.face, .happy)
         XCTAssertGreaterThan(celebrateHop.scaleY, 1.04)
 
-        let confusedShake = SavvyAvatarAnimationEngine.evaluate(mood: .confused, elapsed: 0.08)
+        let confusedShake = SavvyAvatarAnimationEngine.evaluate(mood: .confused, elapsed: 0.16)
         XCTAssertEqual(confusedShake.face, .confused)
-        XCTAssertGreaterThan(abs(confusedShake.offsetXFraction), 0.03, "Blocked_B applies horizontal shake")
+        XCTAssertGreaterThan(abs(confusedShake.offsetXFraction), 0.03, "Blocked_B applies gentle horizontal shake")
         XCTAssertGreaterThan(abs(confusedShake.rotationZDegrees), 2.0)
 
-        let failedShake = SavvyAvatarAnimationEngine.evaluate(mood: .failed, elapsed: 0.08)
+        let failedShake = SavvyAvatarAnimationEngine.evaluate(mood: .failed, elapsed: 0.16)
         XCTAssertEqual(failedShake.face, .sad)
         XCTAssertGreaterThan(abs(failedShake.offsetXFraction), 0.03)
 
-        let sleepingFrame = SavvyAvatarAnimationEngine.evaluate(mood: .sleeping, elapsed: 1.4)
+        let sleepingFrame = SavvyAvatarAnimationEngine.evaluate(mood: .sleeping, elapsed: 1.6)
         XCTAssertEqual(sleepingFrame.face, .sleepy)
         XCTAssertEqual(sleepingFrame.blinkAmount, 0, accuracy: 0.0001)
 
-        // 4. All 4 interactive tap impulses work cleanly
-        let spinFrame = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .spin, impulseElapsed: 0.36)
+        // 4. All 4 interactive tap impulses work cleanly with silky 0.72s–0.85s pacing
+        let spinFrame = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .spin, impulseElapsed: 0.425)
         XCTAssertGreaterThan(spinFrame.rotationZDegrees, 150)
         XCTAssertEqual(spinFrame.face, .happy)
 
-        let surprisedImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .surprised, impulseElapsed: 0.34)
+        let surprisedImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .surprised, impulseElapsed: 0.39)
         XCTAssertEqual(surprisedImpulse.face, .surprised)
-        XCTAssertGreaterThan(surprisedImpulse.scaleY, 1.08)
+        XCTAssertGreaterThan(surprisedImpulse.scaleY, 1.06)
 
-        let nodImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .nod, impulseElapsed: 0.07)
-        XCTAssertGreaterThan(abs(nodImpulse.rotationXDegrees), 10)
+        let nodImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .nod, impulseElapsed: 0.12)
+        XCTAssertGreaterThan(abs(nodImpulse.rotationXDegrees), 8)
 
-        let bounceImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .bounce, impulseElapsed: 0.31)
+        let bounceImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .bounce, impulseElapsed: 0.38)
         XCTAssertEqual(bounceImpulse.face, .happy)
-        XCTAssertLessThan(bounceImpulse.offsetYFraction, -0.10)
+        XCTAssertLessThan(bounceImpulse.offsetYFraction, -0.08)
 
         // 5. Reduce Motion keeps static zero-motion transforms while preserving faces
         let reducedHappy = SavvyAvatarAnimationEngine.evaluate(mood: .happy, elapsed: 0.34, reduceMotion: true)
@@ -1138,8 +1160,8 @@ final class LivePlanningSurfaceTests: XCTestCase {
     }
 
     @MainActor
-    func testCaptureBuild244SavvyLogoAvatarStatesVisualProof() async throws {
-        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD244_SCREENSHOT"] == "1" else { return }
+    func testCaptureBuild245CircleCalmAvatarStatesVisualProof() async throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD245_SCREENSHOT"] == "1" else { return }
 #if targetEnvironment(simulator)
         let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
@@ -1149,7 +1171,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
                 .first { $0.activationState == .foregroundActive }
                 ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         )
-        let suiteName = "live-planning-build244.\(UUID().uuidString)"
+        let suiteName = "live-planning-build245.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let lang = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
@@ -1158,15 +1180,15 @@ final class LivePlanningSurfaceTests: XCTestCase {
             // Header
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Build 244 · Savvy Trip Planner Companion")
+                    Text("Build 245 · Pure Circle Calm Savvy Companion")
                         .font(.system(size: 26, weight: .bold))
                         .foregroundStyle(Color(hex: "111111"))
-                    Text("Notch-Free Diagonal Savvy Squircle × Bible Strong Avatar Lab · 120Hz SwiftUI · Zero Magnifying Glass")
+                    Text("Pure Matte Circle × Unhurried ~2× Slower 120Hz Pacing · Bible Strong Expressions · Zero Magnifying Glass")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Color(hex: "6E6E73"))
                 }
                 Spacer()
-                Text("100% Pure Light")
+                Text("Calm 120Hz")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Color(hex: "111111"))
                     .padding(.horizontal, 12)
@@ -1262,7 +1284,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
 
             // MIDDLE: All 9 Bible-Strong Expressions on the brand-g4d Savvy-Logo body
             VStack(alignment: .leading, spacing: 10) {
-                Text("2 · ALL 9 BIBLE-STRONG EXPRESSIONS ON THE NOTCH-FREE DIAGONAL SAVVY SQUIRCLE")
+                Text("2 · ALL 9 BIBLE-STRONG EXPRESSIONS ON THE PURE MATTE CIRCLE BODY")
                     .font(.system(size: 11, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(Color(hex: "6E6E73"))
@@ -1316,27 +1338,27 @@ final class LivePlanningSurfaceTests: XCTestCase {
                 HStack(spacing: 12) {
                     animatedStateCard(
                         title: "searching",
-                        subtitle: "inspecting + radar rings",
+                        subtitle: "calm 2.6s radar rings",
                         mood: .searching,
-                        frozenPhase: 0.22
+                        frozenPhase: 0.56
                     )
                     animatedStateCard(
                         title: "thinking",
-                        subtitle: "Bible-Strong 3-dot morph",
+                        subtitle: "calm 1.75s 3-dot wave",
                         mood: .thinking,
-                        frozenPhase: 0.65
+                        frozenPhase: 0.85
                     )
                     animatedStateCard(
                         title: "happy / celebrate",
-                        subtitle: "Done_A stretch hop",
+                        subtitle: "gentle 1.3s Done_A hop",
                         mood: .happy,
-                        frozenPhase: 0.34
+                        frozenPhase: 0.61
                     )
                     animatedStateCard(
                         title: "confused / failed",
-                        subtitle: "Blocked_B shake",
+                        subtitle: "gentle 1.1s Blocked_B",
                         mood: .confused,
-                        frozenPhase: 0.08
+                        frozenPhase: 0.16
                     )
                 }
             }
@@ -1377,7 +1399,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
         }
         let png = try XCTUnwrap(image.pngData())
-        let dest = outDir.appendingPathComponent("56-build244-savvy-logo-avatar-states.png")
+        let dest = outDir.appendingPathComponent("57-build245-circle-calm-avatar-states.png")
         try png.write(to: dest, options: .atomic)
         XCTAssertTrue(FileManager.default.fileExists(atPath: dest.path))
 #endif

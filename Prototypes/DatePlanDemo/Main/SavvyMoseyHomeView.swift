@@ -1938,11 +1938,8 @@ struct MoseyLiquidGlassSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// Clean, notch-free Diagonal Asymmetric Savvy Squircle echoing `brand-g4d`'s signature corner rhythm
-/// (and doubling as a sleek map/compass badge for Savvy's Trip Planner companion):
-/// - Top-Left & Bottom-Right: big sweeping continuous curves (`radius = 0.44 * side`)
-/// - Top-Right & Bottom-Left: crisp tight continuous curves (`radius = 0.13 * side`)
-/// Zero side notches so `#FAF9F4` procedural eyes sit cleanly centered with generous padding at `26pt` and `40pt`.
+/// Pure circular matte silhouette for the Savvy Trip Planner Companion Avatar
+/// (clean, timeless `Circle()` matching Bible Strong Avatar Lab at `26pt` dock & `40pt` header).
 nonisolated struct SavvyLogoAvatarBodyShape: Shape {
     func path(in rect: CGRect) -> Path {
         guard rect.width > 0, rect.height > 0 else { return Path() }
@@ -1954,17 +1951,7 @@ nonisolated struct SavvyLogoAvatarBodyShape: Shape {
             width: side,
             height: side
         )
-        let sweepingRadius = side * 0.44
-        let tightRadius = side * 0.13
-        return UnevenRoundedRectangle(
-            cornerRadii: RectangleCornerRadii(
-                topLeading: sweepingRadius,
-                bottomLeading: tightRadius,
-                bottomTrailing: sweepingRadius,
-                topTrailing: tightRadius
-            ),
-            style: .continuous
-        ).path(in: square)
+        return Circle().path(in: square)
     }
 }
 
@@ -1999,10 +1986,10 @@ nonisolated enum SavvyAvatarImpulse: String, CaseIterable, Equatable, Hashable, 
 
     var duration: Double {
         switch self {
-        case .bounce: return 0.62
-        case .nod: return 0.56
-        case .spin: return 0.72
-        case .surprised: return 0.68
+        case .bounce: return 0.76
+        case .nod: return 0.72
+        case .spin: return 0.85
+        case .surprised: return 0.78
         }
     }
 }
@@ -2188,19 +2175,69 @@ nonisolated struct SavvyAvatarFrame: Equatable, Sendable {
 }
 
 nonisolated enum SavvyAvatarAnimationEngine {
-    /// Deterministic natural blink pulse in `[0...1]` with occasional double-blink cadence.
-    private static func blinkPulse(elapsed t: Double, period: Double = 3.8) -> CGFloat {
+    static let idleBreathPeriod: Double = 6.0
+    static let idleSwayPeriod: Double = 9.0
+    static let idleBlinkPeriod: Double = 5.6
+    static let searchingRadarPeriod: Double = 2.6
+    static let thinkingWavePeriod: Double = 1.75
+    static let happyHopDuration: Double = 1.30
+    static let confusedShakeDuration: Double = 1.10
+
+    private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        let u = max(0.0, min(1.0, (x - edge0) / max(0.0001, edge1 - edge0)))
+        return u * u * (3.0 - 2.0 * u)
+    }
+
+    /// Relaxed natural blink pulse in `[0...1]` (~0.18s soft close/open, 4.5s–6.5s interval).
+    private static func blinkPulse(elapsed t: Double, period: Double = 5.6) -> CGFloat {
         let local = t.truncatingRemainder(dividingBy: period)
-        func pulse(center: Double, halfWidth: Double = 0.085) -> CGFloat {
+        func pulse(center: Double, halfWidth: Double = 0.09) -> CGFloat {
             let d = abs(local - center)
             guard d < halfWidth else { return 0 }
             let u = 1.0 - d / halfWidth
             return CGFloat(sin(u * .pi * 0.5))
         }
-        let primary = pulse(center: period - 0.35)
+        let primary = pulse(center: period - 0.42)
         let cycleIndex = Int(floor(t / period))
-        let secondary: CGFloat = (cycleIndex % 3 == 2) ? pulse(center: period - 0.14, halfWidth: 0.07) : 0
+        let secondary: CGFloat = (cycleIndex % 4 == 3) ? pulse(center: period - 0.16, halfWidth: 0.08) : 0
         return max(primary, secondary)
+    }
+
+    /// Calm idle gaze choreography: 3.8s–4.5s steady holds separated by silky 0.65s easeInOut glides.
+    private static func calmIdleGaze(elapsed t: Double) -> (x: CGFloat, y: CGFloat) {
+        let loop = t.truncatingRemainder(dividingBy: 19.4)
+        let gx: Double
+        let gy: Double
+        if loop < 4.50 {
+            gx = 0.0
+            gy = 0.0
+        } else if loop < 5.15 {
+            let u = smoothstep(4.50, 5.15, loop)
+            gx = 0.34 * u
+            gy = -0.04 * u
+        } else if loop < 9.15 {
+            gx = 0.34
+            gy = -0.04
+        } else if loop < 9.80 {
+            let u = smoothstep(9.15, 9.80, loop)
+            gx = 0.34 * (1.0 - u)
+            gy = -0.04 * (1.0 - u)
+        } else if loop < 14.30 {
+            gx = 0.0
+            gy = 0.0
+        } else if loop < 14.95 {
+            let u = smoothstep(14.30, 14.95, loop)
+            gx = -0.34 * u
+            gy = -0.04 * u
+        } else if loop < 18.75 {
+            gx = -0.34
+            gy = -0.04
+        } else {
+            let u = smoothstep(18.75, 19.40, loop)
+            gx = -0.34 * (1.0 - u)
+            gy = -0.04 * (1.0 - u)
+        }
+        return (CGFloat(gx), CGFloat(gy))
     }
 
     static func evaluate(
@@ -2229,7 +2266,7 @@ nonisolated enum SavvyAvatarAnimationEngine {
                 scaleY: 1.0,
                 offsetXFraction: 0,
                 offsetYFraction: 0,
-                radarPhase: mood == .searching ? 0.35 : nil,
+                radarPhase: mood == .searching ? 0.28 : nil,
                 dotsMorph: mood == .thinking ? 1.0 : 0.0,
                 dotsTime: 0.35
             )
@@ -2251,203 +2288,196 @@ nonisolated enum SavvyAvatarAnimationEngine {
 
         switch mood {
         case .idle:
-            // Shuffles Bible Strong Idle_A / Idle_B / Idle_D across a 12.6s choreography loop:
-            // gentle head tilt ±8.7°, subtle breathing zoom 1.0 -> 1.06, lively saccades, natural blinks.
-            let loop = t.truncatingRemainder(dividingBy: 12.6)
-            let breath = (sin(t * 1.65) + 1.0) * 0.5
-            let zoom = 1.0 + CGFloat(breath) * 0.055
+            // Meditative, unhurried 120Hz idle pacing:
+            // - 6.0s breathing cycle (±1.2% scale, ±0.014 float ≈ ±0.36pt at 26pt)
+            // - 9.0s gentle drift sway (max ±3.2° tilt)
+            // - 3.8s–4.5s calm gaze holds with smooth 0.65s easeInOut glides
+            // - 5.6s relaxed natural blink interval (~0.18s soft lid)
+            let breathWave = sin(t * (2.0 * .pi / Self.idleBreathPeriod))
+            let zoom = 1.0 + CGFloat(breathWave) * 0.012
             scaleX = zoom
             scaleY = zoom
-            blink = blinkPulse(elapsed: t, period: 3.9)
+            offY = CGFloat(-breathWave) * 0.014
 
-            if loop < 4.2 {
-                // Idle_A: calm gentle sway + curious right glance
-                let phase = loop / 4.2
-                rotZ = sin(phase * .pi * 2.0) * 6.5
-                rotY = sin(phase * .pi * 2.0) * 14.0
-                gazeX = (phase > 0.35 && phase < 0.72) ? 0.48 : 0.0
-                gazeY = (phase > 0.35 && phase < 0.72) ? -0.06 : 0.0
-            } else if loop < 8.4 {
-                // Idle_B: playful head tilt (±8.7°) + left-right saccade scan
-                let phase = (loop - 4.2) / 4.2
-                rotZ = sin(phase * .pi * 2.0) * 8.7
-                rotY = -sin(phase * .pi * 2.0) * 16.0
-                gazeX = (phase < 0.45) ? -0.52 : (phase < 0.80 ? 0.36 : 0.0)
-                gazeY = -0.08
-            } else {
-                // Idle_D: inquisitive subtle lift + upbeat micro-nod
-                let phase = (loop - 8.4) / 4.2
-                rotZ = sin(phase * .pi) * 5.2
-                rotX = -sin(phase * .pi * 2.0) * 8.0
-                offY = -CGFloat(sin(phase * .pi)) * 0.035
-                gazeX = CGFloat(sin(phase * .pi * 2.0)) * 0.25
-                gazeY = -0.14 * CGFloat(sin(phase * .pi))
-            }
+            let swayWave = sin(t * (2.0 * .pi / Self.idleSwayPeriod))
+            rotZ = swayWave * 3.2
+            rotY = swayWave * 5.5
+
+            let idleGaze = Self.calmIdleGaze(elapsed: t)
+            gazeX = idleGaze.x
+            gazeY = idleGaze.y
+            blink = blinkPulse(elapsed: t, period: Self.idleBlinkPeriod)
 
         case .listening:
-            // Calm wide circular eyes + attentive gentle lean toward input field
+            // Calm wide circular eyes + gentle unhurried lean toward input field
             face = .calm
-            let breath = sin(t * 2.4)
-            gazeX = 0.42 + CGFloat(sin(t * 1.1)) * 0.08
-            gazeY = -0.04 + CGFloat(breath) * 0.03
-            rotZ = 4.2 + breath * 1.8
-            rotY = 12.0 + sin(t * 1.1) * 4.0
-            offX = 0.045
-            scaleX = 1.0 + CGFloat(breath) * 0.025
-            scaleY = 1.0 - CGFloat(breath) * 0.015
-            blink = blinkPulse(elapsed: t, period: 4.6)
+            let breath = sin(t * (2.0 * .pi / 5.8))
+            gazeX = 0.36 + CGFloat(sin(t * (2.0 * .pi / 8.5))) * 0.05
+            gazeY = -0.03 + CGFloat(breath) * 0.02
+            rotZ = 2.4 + breath * 1.0
+            rotY = 8.0 + sin(t * (2.0 * .pi / 8.5)) * 2.5
+            offX = 0.028
+            scaleX = 1.0 + CGFloat(breath) * 0.012
+            scaleY = 1.0 - CGFloat(breath) * 0.008
+            blink = blinkPulse(elapsed: t, period: 5.4)
 
         case .searching:
-            // Inspecting focused eyes + Bible-Strong radar spinner (concentric stroked rings)
-            // + subtle micro squash-and-stretch on keystroke (`typingPulseAge`)
+            // Inspecting focused eyes + calm Bible-Strong radar spinner (~2.6s expand cycle)
             face = .inspecting
-            let scan = sin(t * 3.1)
-            let scanY = cos(t * 2.2)
-            gazeX = CGFloat(scan) * 0.54
-            gazeY = CGFloat(scanY) * 0.22 - 0.06
-            rotZ = scan * 5.2
-            rotY = scan * 15.0
-            let pulse = (sin(t * 4.0) + 1.0) * 0.5
-            let typingDecay = max(0.0, 1.0 - min(1.0, typingPulseAge / 0.20))
-            let typingKick = sin(typingDecay * .pi) * 0.055
-            scaleX = 0.99 + CGFloat(pulse) * 0.04 + CGFloat(typingKick)
-            scaleY = 0.99 + CGFloat(pulse) * 0.04 - CGFloat(typingKick * 0.8)
-            radarPhase = (t * 0.62).truncatingRemainder(dividingBy: 1.0)
-            blink = blinkPulse(elapsed: t, period: 5.2)
+            let scan = sin(t * 1.15)
+            let scanY = cos(t * 0.85)
+            gazeX = CGFloat(scan) * 0.42
+            gazeY = CGFloat(scanY) * 0.14 - 0.04
+            rotZ = scan * 2.8
+            rotY = scan * 8.5
+            let breath = (sin(t * (2.0 * .pi / 4.2)) + 1.0) * 0.5
+            let typingDecay = max(0.0, 1.0 - min(1.0, typingPulseAge / 0.34))
+            let typingKick = sin(typingDecay * .pi) * 0.035
+            scaleX = 0.992 + CGFloat(breath) * 0.02 + CGFloat(typingKick)
+            scaleY = 0.992 + CGFloat(breath) * 0.02 - CGFloat(typingKick * 0.8)
+            radarPhase = (t / Self.searchingRadarPeriod).truncatingRemainder(dividingBy: 1.0)
+            blink = blinkPulse(elapsed: t, period: 5.8)
 
         case .typing:
-            // Dynamic word-tracking saccades + crisp micro squash/stretch per keystroke
+            // Unhurried word-tracking eye scan + soft micro cushion per keystroke
             face = .neutral
             let scanPose = SavvyCompanionPose.typingScanPose(pulse: typingPulse)
             gazeX = scanPose.gazeX
             gazeY = scanPose.gazeY
             rotZ = scanPose.headTiltDegrees
-            rotY = Double(scanPose.gazeX) * 16.0
-            let decay = max(0.0, 1.0 - min(1.0, typingPulseAge / 0.22))
-            let kick = sin(decay * .pi) * 0.075
+            rotY = Double(scanPose.gazeX) * 10.0
+            let decay = max(0.0, 1.0 - min(1.0, typingPulseAge / 0.36))
+            let kick = sin(decay * .pi) * 0.045
             scaleX = 1.0 + CGFloat(kick)
             scaleY = 1.0 - CGFloat(kick * 0.85)
-            offY = CGFloat(kick * 0.25)
-            blink = blinkPulse(elapsed: t, period: 4.4)
+            offY = CGFloat(kick * 0.18)
+            blink = blinkPulse(elapsed: t, period: 5.4)
 
         case .thinking:
-            // Bible-Strong `dots` spinner morph: smoothly morphs Savvy silhouette into 3 pulsing dots!
+            // Smooth 0.42s Bible-Strong `dots` spinner morph into 3 serene oscillating dots (~1.75s wave)
             face = .squinted
-            let morphIn = min(1.0, t / 0.24)
+            let morphIn = min(1.0, t / 0.42)
             dotsMorph = CGFloat(morphIn * morphIn * (3.0 - 2.0 * morphIn))
-            rotZ = sin(t * 2.4) * 3.0
+            rotZ = sin(t * 1.1) * 2.0
 
         case .happy:
-            // Bible-Strong `Done_A` squash-and-stretch hop (`scaleY ~1.08`, upward bounce, joyful crescent eyes)
+            // Gentle single `Done_A` hop & settle over 1.30s, followed by serene warm resting glow
             face = .happy
-            let cycle = t.truncatingRemainder(dividingBy: 2.2)
-            if cycle < 0.72 {
-                let u = cycle / 0.72
+            let cycle = t.truncatingRemainder(dividingBy: 4.6)
+            if cycle < Self.happyHopDuration {
+                let u = cycle / Self.happyHopDuration
                 if u < 0.22 {
-                    // Anticipation squash
+                    // Soft anticipation cushion
                     let s = sin((u / 0.22) * .pi)
-                    scaleX = 1.0 + CGFloat(s) * 0.08
-                    scaleY = 1.0 - CGFloat(s) * 0.07
-                    offY = CGFloat(s) * 0.04
+                    scaleX = 1.0 + CGFloat(s) * 0.055
+                    scaleY = 1.0 - CGFloat(s) * 0.048
+                    offY = CGFloat(s) * 0.025
                 } else if u < 0.72 {
-                    // Air hop stretch (`scaleY ~1.08`)
+                    // Graceful upward hop stretch (`scaleY ~1.075`)
                     let air = (u - 0.22) / 0.50
                     let arc = sin(air * .pi)
-                    scaleY = 1.0 + CGFloat(arc) * 0.085
-                    scaleX = 1.0 - CGFloat(arc) * 0.06
-                    offY = -CGFloat(arc) * 0.14
-                    rotZ = sin(air * .pi * 2.0) * 6.5
+                    scaleY = 1.0 + CGFloat(arc) * 0.075
+                    scaleX = 1.0 - CGFloat(arc) * 0.05
+                    offY = -CGFloat(arc) * 0.115
+                    rotZ = sin(air * .pi * 2.0) * 4.2
                 } else {
-                    // Soft landing squash
+                    // Gentle landing cushion
                     let land = (u - 0.72) / 0.28
                     let s = sin(land * .pi)
-                    scaleX = 1.0 + CGFloat(s) * 0.055
-                    scaleY = 1.0 - CGFloat(s) * 0.045
-                    offY = CGFloat(s) * 0.025
+                    scaleX = 1.0 + CGFloat(s) * 0.04
+                    scaleY = 1.0 - CGFloat(s) * 0.032
+                    offY = CGFloat(s) * 0.018
                 }
             } else {
-                // Joyful resting glow sway
-                let rest = (cycle - 0.72) / 1.48
-                rotZ = sin(rest * .pi * 2.0) * 3.8
+                // Calm resting joy glow sway
+                let rest = (cycle - Self.happyHopDuration) / (4.6 - Self.happyHopDuration)
+                rotZ = sin(rest * .pi * 2.0) * 2.2
                 let glow = (sin(rest * .pi * 2.0) + 1.0) * 0.5
-                scaleX = 1.0 + CGFloat(glow) * 0.025
-                scaleY = 1.0 + CGFloat(glow) * 0.025
+                scaleX = 1.0 + CGFloat(glow) * 0.014
+                scaleY = 1.0 + CGFloat(glow) * 0.014
             }
-            gazeY = -0.06
+            gazeY = -0.05
 
         case .celebrate:
-            // Extra celebratory bounce + spin/tilt impulse + joyful crescent eyes
+            // Unhurried celebratory hop & settle with joyful crescent eyes
             face = .happy
-            let cycle = t.truncatingRemainder(dividingBy: 1.8)
-            let hop = abs(sin(cycle * .pi / 0.65))
-            let decay = exp(-cycle * 1.15)
-            scaleY = 1.0 + CGFloat(hop * decay) * 0.11
-            scaleX = 1.0 - CGFloat(hop * decay) * 0.075
-            offY = -CGFloat(hop * decay) * 0.18
-            rotZ = sin(cycle * .pi * 3.0) * 12.5 * decay
-            rotY = sin(cycle * .pi * 2.0) * 22.0 * decay
-            gazeY = -0.10
+            let cycle = t.truncatingRemainder(dividingBy: 4.0)
+            if cycle < 1.55 {
+                let u = cycle / 1.55
+                let hop = abs(sin(u * .pi * 1.5))
+                let decay = exp(-u * 1.8)
+                scaleY = 1.0 + CGFloat(hop * decay) * 0.095
+                scaleX = 1.0 - CGFloat(hop * decay) * 0.06
+                offY = -CGFloat(hop * decay) * 0.14
+                rotZ = sin(u * .pi * 2.0) * 8.0 * decay
+                rotY = sin(u * .pi * 2.0) * 14.0 * decay
+            } else {
+                let rest = (cycle - 1.55) / 2.45
+                rotZ = sin(rest * .pi * 2.0) * 2.4
+            }
+            gazeY = -0.08
 
         case .confused, .failed:
-            // Bible-Strong `Blocked_B` damped horizontal shake that smoothly recovers
+            // Gentle `Blocked_B` damped horizontal shake over 1.10s, then calm recovery tilt
             face = (mood == .failed) ? .sad : .confused
-            let cycle = t.truncatingRemainder(dividingBy: 2.8)
-            if cycle < 0.78 {
-                let u = cycle / 0.78
-                let damping = exp(-u * 3.6)
-                let wave = sin(u * .pi * 5.0)
-                offX = CGFloat(wave * damping) * 0.14
-                rotZ = wave * damping * 11.0
-                rotY = wave * damping * 18.0
-                scaleX = 1.0 + CGFloat(abs(wave) * damping) * 0.04
-                scaleY = 1.0 - CGFloat(abs(wave) * damping) * 0.03
+            let cycle = t.truncatingRemainder(dividingBy: 4.6)
+            if cycle < Self.confusedShakeDuration {
+                let u = cycle / Self.confusedShakeDuration
+                let damping = exp(-u * 3.0)
+                let wave = sin(u * .pi * 3.5)
+                offX = CGFloat(wave * damping) * 0.095
+                rotZ = wave * damping * 7.2
+                rotY = wave * damping * 11.0
+                scaleX = 1.0 + CGFloat(abs(wave) * damping) * 0.025
+                scaleY = 1.0 - CGFloat(abs(wave) * damping) * 0.02
             } else {
-                // Recovery curiosity tilt
-                let rest = (cycle - 0.78) / 2.02
-                rotZ = -6.5 + sin(rest * .pi * 2.0) * 2.5
-                gazeX = (mood == .confused) ? -0.20 : 0.0
-                gazeY = (mood == .failed) ? 0.16 : -0.04
+                // Serene recovery curiosity tilt
+                let rest = (cycle - Self.confusedShakeDuration) / (4.6 - Self.confusedShakeDuration)
+                rotZ = -4.2 + sin(rest * .pi * 2.0) * 1.5
+                gazeX = (mood == .confused) ? -0.18 : 0.0
+                gazeY = (mood == .failed) ? 0.14 : -0.03
             }
-            blink = blinkPulse(elapsed: t, period: 4.1)
+            blink = blinkPulse(elapsed: t, period: 5.2)
 
         case .sleeping:
-            // Soft closed-lid curves + slow gentle breathing
+            // Soft closed-lid curves + slow 6.4s meditative breathing
             face = .sleepy
-            let breath = (sin(t * 1.15) + 1.0) * 0.5
-            scaleX = 0.985 + CGFloat(breath) * 0.045
-            scaleY = 0.975 + CGFloat(breath) * 0.055
-            rotZ = -4.5 + sin(t * 0.65) * 2.2
-            offY = CGFloat(1.0 - breath) * 0.03
-            gazeY = 0.10
+            let breath = (sin(t * (2.0 * .pi / 6.4)) + 1.0) * 0.5
+            scaleX = 0.986 + CGFloat(breath) * 0.028
+            scaleY = 0.982 + CGFloat(breath) * 0.034
+            rotZ = -3.0 + sin(t * (2.0 * .pi / 10.0)) * 1.5
+            offY = CGFloat(1.0 - breath) * 0.018
+            gazeY = 0.08
         }
 
-        // Layer interactive tap impulse on top (chat header tap!)
+        // Layer silky interactive tap impulse on top (AI Trip Planner header tap!)
         if let impulse, impulseElapsed >= 0, impulseElapsed < impulse.duration {
             let u = impulseElapsed / impulse.duration
             let env = sin(u * .pi)
             switch impulse {
             case .bounce:
-                scaleY *= (1.0 + CGFloat(env) * 0.14)
-                scaleX *= (1.0 - CGFloat(env) * 0.09)
-                offY -= CGFloat(env) * 0.18
+                scaleY *= (1.0 + CGFloat(env) * 0.11)
+                scaleX *= (1.0 - CGFloat(env) * 0.07)
+                offY -= CGFloat(env) * 0.14
                 face = .happy
                 dotsMorph = 0
             case .nod:
-                rotX += sin(u * .pi * 4.0) * 22.0 * (1.0 - u * 0.4)
-                offY += CGFloat(sin(u * .pi * 4.0)) * 0.07 * CGFloat(1.0 - u * 0.4)
-                gazeY += CGFloat(sin(u * .pi * 4.0)) * 0.22
+                rotX += sin(u * .pi * 3.0) * 16.0 * (1.0 - u * 0.45)
+                offY += CGFloat(sin(u * .pi * 3.0)) * 0.05 * CGFloat(1.0 - u * 0.45)
+                gazeY += CGFloat(sin(u * .pi * 3.0)) * 0.16
                 dotsMorph = 0
             case .spin:
-                rotZ += u * 360.0
-                scaleX *= (1.0 + CGFloat(env) * 0.06)
-                scaleY *= (1.0 + CGFloat(env) * 0.06)
+                let easedSpin = smoothstep(0.0, 1.0, u)
+                rotZ += easedSpin * 360.0
+                scaleX *= (1.0 + CGFloat(env) * 0.045)
+                scaleY *= (1.0 + CGFloat(env) * 0.045)
                 face = .happy
                 dotsMorph = 0
             case .surprised:
                 face = .surprised
-                scaleX *= (1.0 + CGFloat(env) * 0.10)
-                scaleY *= (1.0 + CGFloat(env) * 0.12)
-                offY -= CGFloat(env) * 0.10
+                scaleX *= (1.0 + CGFloat(env) * 0.08)
+                scaleY *= (1.0 + CGFloat(env) * 0.10)
+                offY -= CGFloat(env) * 0.08
                 blink = 0
                 dotsMorph = 0
             }
@@ -2675,11 +2705,12 @@ struct SavvyMiniCompanionEyes: View {
     private func thinkingDotsMorph(morph: CGFloat, time: Double) -> some View {
         let dotDiameter = max(4.2, size * 0.22)
         let dotSpacing = max(2.4, size * 0.11) * morph
+        let angularVelocity = (2.0 * .pi) / SavvyAvatarAnimationEngine.thinkingWavePeriod
         HStack(spacing: dotSpacing) {
             ForEach(0..<3, id: \.self) { index in
-                let wave = sin(time * 5.6 - Double(index) * 0.95)
-                let lift = CGFloat(wave) * size * 0.11 * morph
-                let pulseScale = (0.86 + CGFloat((wave + 1.0) * 0.5) * 0.28) * (0.65 + 0.35 * morph)
+                let wave = sin(time * angularVelocity - Double(index) * 0.90)
+                let lift = CGFloat(wave) * size * 0.085 * morph
+                let pulseScale = (0.88 + CGFloat((wave + 1.0) * 0.5) * 0.22) * (0.65 + 0.35 * morph)
                 Circle()
                     .fill(Self.bodyFill)
                     .frame(width: dotDiameter, height: dotDiameter)
