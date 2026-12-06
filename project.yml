@@ -21,7 +21,7 @@ settings:
 packages:
   Privy:
     url: https://github.com/privy-io/privy-ios
-    minorVersion: 2.10.1
+    minorVersion: 2.19.1
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation
     from: 0.9.19

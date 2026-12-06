@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/privy-io/privy-ios",
       "state" : {
-        "revision" : "ce585694e28a6981d86916580f762b7f4cf9ead8",
-        "version" : "2.10.1"
+        "revision" : "3b4f8b2c16977310222ff6a4cf3f1c44ff5c61a9",
+        "version" : "2.19.1"
       }
     },
     {
