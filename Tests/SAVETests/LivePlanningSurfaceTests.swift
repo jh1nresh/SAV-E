@@ -990,6 +990,422 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(mapRootSource.contains("SavvyPaywallView(trigger: paywallTrigger)"))
     }
 
+    // MARK: - Build 244: Bible-Strong × brand-g4d Savvy Logo Companion Avatar
+
+    func testBuild244SavvyLogoAvatarAllExpressionsMoodsAndDockReplacesMagnifyingGlass() throws {
+        // 1. All 9 Bible-Strong expressions exist with accurate blink policies
+        let expectedFaces: [SavvyAvatarFace] = [
+            .neutral, .happy, .surprised, .sad, .sleepy, .squinted, .calm, .inspecting, .confused
+        ]
+        XCTAssertEqual(SavvyAvatarFace.allCases, expectedFaces)
+        XCTAssertFalse(SavvyAvatarFace.happy.supportsBlinking)
+        XCTAssertFalse(SavvyAvatarFace.sleepy.supportsBlinking)
+        XCTAssertFalse(SavvyAvatarFace.squinted.supportsBlinking)
+        XCTAssertTrue(SavvyAvatarFace.neutral.supportsBlinking)
+        XCTAssertTrue(SavvyAvatarFace.calm.supportsBlinking)
+        XCTAssertTrue(SavvyAvatarFace.inspecting.supportsBlinking)
+        XCTAssertTrue(SavvyAvatarFace.confused.supportsBlinking)
+
+        // 2. SavvyLogoAvatarBodyShape faithfully matches brand-g4d S-silhouette (NOT a plain circle or square!)
+        let shape = SavvyLogoAvatarBodyShape()
+        let path = shape.path(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+        XCTAssertFalse(path.isEmpty)
+        let bounds = path.boundingRect
+        let aspect = bounds.width / bounds.height
+        XCTAssertEqual(aspect, 557.5 / 585.0, accuracy: 0.03, "Body silhouette must preserve brand-g4d S proportions")
+        // Center face must be solid for clipped eyes
+        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 50)), "Center eye zone must be solid inside Savvy logo body")
+        // Upper-right & lower-left tabs exist
+        XCTAssertTrue(path.contains(CGPoint(x: 90, y: 12)), "Upper-right brand-g4d stepped tab must be filled")
+        XCTAssertTrue(path.contains(CGPoint(x: 10, y: 88)), "Lower-left brand-g4d stepped tab must be filled")
+        // Architectural side notches carve out the right waist & left waist (proving it's NOT a solid circle/rect)
+        XCTAssertFalse(path.contains(CGPoint(x: 94, y: 33)), "Upper-right brand-g4d architectural notch must be carved out")
+        XCTAssertFalse(path.contains(CGPoint(x: 6, y: 67)), "Lower-left brand-g4d architectural notch must be carved out")
+
+        // 3. All animated SavvyCompanionMood states evaluate cleanly across 120Hz engine
+        let idleFrame = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 5.25)
+        XCTAssertEqual(idleFrame.face, .neutral)
+        XCTAssertLessThanOrEqual(abs(idleFrame.rotationZDegrees), 9.0)
+        XCTAssertGreaterThanOrEqual(idleFrame.scaleX, 0.99)
+        XCTAssertLessThanOrEqual(idleFrame.scaleX, 1.07)
+
+        let listeningFrame = SavvyAvatarAnimationEngine.evaluate(mood: .listening, elapsed: 0.8)
+        XCTAssertEqual(listeningFrame.face, .calm)
+        XCTAssertGreaterThan(listeningFrame.projectedGazeX, 0.25)
+        XCTAssertGreaterThan(listeningFrame.offsetXFraction, 0)
+
+        let searchingFrame = SavvyAvatarAnimationEngine.evaluate(mood: .searching, elapsed: 0.65)
+        XCTAssertEqual(searchingFrame.face, .inspecting)
+        XCTAssertNotNil(searchingFrame.radarPhase, "Searching mood must emit Bible-Strong expanding radar ring phase")
+
+        let typingFrame = SavvyAvatarAnimationEngine.evaluate(mood: .typing, elapsed: 1.0, typingPulse: 3, typingPulseAge: 0.08)
+        XCTAssertEqual(typingFrame.face, .neutral)
+        XCTAssertGreaterThan(typingFrame.scaleX, 1.02, "Recent keystroke triggers crisp micro squash/stretch")
+        XCTAssertGreaterThan(typingFrame.rightEyeScaleX, typingFrame.leftEyeScaleX, "3D spherical projection foreshortens far eye")
+
+        let thinkingStart = SavvyAvatarAnimationEngine.evaluate(mood: .thinking, elapsed: 0.0)
+        let thinkingSettled = SavvyAvatarAnimationEngine.evaluate(mood: .thinking, elapsed: 0.5)
+        XCTAssertEqual(thinkingStart.dotsMorph, 0.0, accuracy: 0.001)
+        XCTAssertEqual(thinkingSettled.dotsMorph, 1.0, accuracy: 0.001, "Thinking mood must morph into 3 pulsing dots")
+
+        let happyHop = SavvyAvatarAnimationEngine.evaluate(mood: .happy, elapsed: 0.34)
+        XCTAssertEqual(happyHop.face, .happy)
+        XCTAssertEqual(happyHop.blinkAmount, 0, accuracy: 0.0001)
+        XCTAssertGreaterThan(happyHop.scaleY, 1.05, "Done_A hop stretches vertically (~1.08)")
+        XCTAssertLessThan(happyHop.offsetYFraction, -0.05, "Done_A hop lifts avatar upward")
+
+        let celebrateHop = SavvyAvatarAnimationEngine.evaluate(mood: .celebrate, elapsed: 0.32)
+        XCTAssertEqual(celebrateHop.face, .happy)
+        XCTAssertGreaterThan(celebrateHop.scaleY, 1.04)
+
+        let confusedShake = SavvyAvatarAnimationEngine.evaluate(mood: .confused, elapsed: 0.08)
+        XCTAssertEqual(confusedShake.face, .confused)
+        XCTAssertGreaterThan(abs(confusedShake.offsetXFraction), 0.03, "Blocked_B applies horizontal shake")
+        XCTAssertGreaterThan(abs(confusedShake.rotationZDegrees), 2.0)
+
+        let failedShake = SavvyAvatarAnimationEngine.evaluate(mood: .failed, elapsed: 0.08)
+        XCTAssertEqual(failedShake.face, .sad)
+        XCTAssertGreaterThan(abs(failedShake.offsetXFraction), 0.03)
+
+        let sleepingFrame = SavvyAvatarAnimationEngine.evaluate(mood: .sleeping, elapsed: 1.4)
+        XCTAssertEqual(sleepingFrame.face, .sleepy)
+        XCTAssertEqual(sleepingFrame.blinkAmount, 0, accuracy: 0.0001)
+
+        // 4. All 4 interactive tap impulses work cleanly
+        let spinFrame = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .spin, impulseElapsed: 0.36)
+        XCTAssertGreaterThan(spinFrame.rotationZDegrees, 150)
+        XCTAssertEqual(spinFrame.face, .happy)
+
+        let surprisedImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .surprised, impulseElapsed: 0.34)
+        XCTAssertEqual(surprisedImpulse.face, .surprised)
+        XCTAssertGreaterThan(surprisedImpulse.scaleY, 1.08)
+
+        let nodImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .nod, impulseElapsed: 0.07)
+        XCTAssertGreaterThan(abs(nodImpulse.rotationXDegrees), 10)
+
+        let bounceImpulse = SavvyAvatarAnimationEngine.evaluate(mood: .idle, elapsed: 1.0, impulse: .bounce, impulseElapsed: 0.31)
+        XCTAssertEqual(bounceImpulse.face, .happy)
+        XCTAssertLessThan(bounceImpulse.offsetYFraction, -0.10)
+
+        // 5. Reduce Motion keeps static zero-motion transforms while preserving faces
+        let reducedHappy = SavvyAvatarAnimationEngine.evaluate(mood: .happy, elapsed: 0.34, reduceMotion: true)
+        XCTAssertEqual(reducedHappy.face, .happy)
+        XCTAssertEqual(reducedHappy.rotationZDegrees, 0, accuracy: 0.0001)
+        XCTAssertEqual(reducedHappy.offsetYFraction, 0, accuracy: 0.0001)
+        XCTAssertEqual(reducedHappy.scaleY, 1.0, accuracy: 0.0001)
+
+        // 6. Source contracts: bottom dock replaces magnifyingglass with SavvyMiniCompanionEyes
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(mapRootSource.contains("primaryIcon: \"magnifyingglass\""), "Bottom dock Search+AI button must NOT render magnifyingglass")
+        XCTAssertTrue(mapRootSource.contains("primaryAvatarMood: dockAvatarMood"))
+        XCTAssertTrue(mapRootSource.contains("primaryID: \"live.ai.open\""))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.headerAvatar"))
+        XCTAssertTrue(mapRootSource.contains("interactive: true"))
+
+        let moseySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/SavvyMoseyHomeView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(moseySource.contains("if let primaryAvatarMood"))
+        XCTAssertTrue(moseySource.contains("SavvyLogoAvatarBodyShape"))
+        XCTAssertTrue(moseySource.contains("TimelineView(.animation(paused: isPaused))"))
+
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(librarySource.contains("if aiState.isFailed { return .confused }"))
+        XCTAssertTrue(librarySource.contains("return .searching"))
+        XCTAssertTrue(librarySource.contains("return .listening"))
+    }
+
+    @MainActor
+    func testCaptureBuild244SavvyLogoAvatarStatesVisualProof() async throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD244_SCREENSHOT"] == "1" else { return }
+#if targetEnvironment(simulator)
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let suiteName = "live-planning-build244.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let lang = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+
+        let proofView = VStack(alignment: .leading, spacing: 22) {
+            // Header
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Build 244 · Savvy Logo Companion Avatar")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(Color(hex: "111111"))
+                    Text("brand-g4d S-silhouette × Bible Strong Avatar Lab · 120Hz Procedural SwiftUI · Zero Magnifying Glass")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(hex: "6E6E73"))
+                }
+                Spacer()
+                Text("100% Pure Light")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color(hex: "111111"))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: "F2F2F5"), in: Capsule())
+                    .overlay(Capsule().stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+            }
+
+            // TOP: Real Bottom Liquid Glass Dock (NO magnifying glass!) + Chat Header Preview
+            VStack(alignment: .leading, spacing: 10) {
+                Text("1 · BOTTOM LIQUID GLASS DOCK (SAVVY AVATAR REPLACES MAGNIFYING GLASS) & INTERACTIVE CHAT HEADER")
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color(hex: "6E6E73"))
+
+                HStack(spacing: 16) {
+                    // Real LiveExpandableBottomDock preview inside an iPhone-width frame
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Bottom Dock · Idle (26pt Avatar in Glass Pill)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(hex: "6E6E73"))
+                        LiveExpandableBottomDock(
+                            mode: .constant(.collapsed),
+                            collapsedTabIcon: "map.fill",
+                            primaryIcon: "",
+                            primaryAvatarMood: .idle,
+                            primaryBadgeSymbol: nil,
+                            primaryLabel: "搜尋與 Savvy AI",
+                            primaryExpandedTitle: "搜尋與 Savvy AI",
+                            primaryID: "live.ai.open",
+                            primaryExpandedID: "live.searchAI.bar",
+                            secondaryIcon: "slider.horizontal.3",
+                            secondaryLabel: "地圖工具與篩選",
+                            secondaryExpandedTitle: "地圖工具",
+                            secondaryID: "live.map.dock.filter",
+                            secondaryExpandedID: "live.map.dock.filter.expanded",
+                            dockID: "live.map.dock",
+                            collapsedTabs: {
+                                HStack(spacing: 0) {
+                                    ForEach(["收藏", "地圖", "旅程"], id: \.self) { label in
+                                        Text(label)
+                                            .font(.system(size: 13, weight: label == "地圖" ? .bold : .medium))
+                                            .foregroundStyle(label == "地圖" ? Color.white : Color(hex: "111111"))
+                                            .frame(maxWidth: .infinity, minHeight: 38)
+                                            .background(label == "地圖" ? Color(hex: "111111") : Color.clear, in: Capsule())
+                                    }
+                                }
+                                .padding(4)
+                            }
+                        )
+                        .frame(width: 361)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+
+                    // Interactive Chat Header Preview (40pt Avatar)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("AI Chat Header (40pt · Tap for Impulses)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(hex: "6E6E73"))
+                        HStack(spacing: 12) {
+                            SavvyMiniCompanionEyes(size: 44, mood: .happy, interactive: true, frozenPhase: 0.34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Savvy AI")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(Color(hex: "111111"))
+                                Text("多輪行程討論 · 台北 · 4 則")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color(hex: "6E6E73"))
+                            }
+                            Spacer()
+                            Text("新對話")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Color(hex: "111111"))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Color(hex: "F2F2F5"), in: Capsule())
+                                .overlay(Capsule().stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+                }
+            }
+
+            // MIDDLE: All 9 Bible-Strong Expressions on the brand-g4d Savvy-Logo body
+            VStack(alignment: .leading, spacing: 10) {
+                Text("2 · ALL 9 BIBLE-STRONG EXPRESSIONS ON THE BRAND-G4D SAVVY LOGO BODY")
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color(hex: "6E6E73"))
+
+                let faces: [(SavvyAvatarFace, String, String)] = [
+                    (.neutral, "neutral", "Capsules + blinks"),
+                    (.happy, "happy", "Upward crescents"),
+                    (.surprised, "surprised", "Tall wide capsules"),
+                    (.sad, "sad", "Inward drooping"),
+                    (.sleepy, "sleepy", "Closed-lid curves"),
+                    (.squinted, "squinted", "Horizontal dashes"),
+                    (.calm, "calm", "Wide circular dots"),
+                    (.inspecting, "inspecting", "Focused tight dots"),
+                    (.confused, "confused", "Asymmetrical tilt")
+                ]
+
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                    ForEach(faces, id: \.0.rawValue) { face, title, subtitle in
+                        HStack(spacing: 14) {
+                            SavvyMiniCompanionEyes(
+                                size: 56,
+                                mood: .idle,
+                                faceOverride: face,
+                                frozenPhase: 0.0
+                            )
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(title)
+                                    .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color(hex: "111111"))
+                                Text(subtitle)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color(hex: "6E6E73"))
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+                    }
+                }
+            }
+
+            // BOTTOM: Key Animated States
+            VStack(alignment: .leading, spacing: 10) {
+                Text("3 · KEY PROCEDURAL ANIMATED STATES (RADAR · 3-DOT MORPH · DONE_A HOP · BLOCKED_B SHAKE)")
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color(hex: "6E6E73"))
+
+                HStack(spacing: 12) {
+                    animatedStateCard(
+                        title: "searching",
+                        subtitle: "inspecting + radar rings",
+                        mood: .searching,
+                        frozenPhase: 0.22
+                    )
+                    animatedStateCard(
+                        title: "thinking",
+                        subtitle: "Bible-Strong 3-dot morph",
+                        mood: .thinking,
+                        frozenPhase: 0.65
+                    )
+                    animatedStateCard(
+                        title: "happy / celebrate",
+                        subtitle: "Done_A stretch hop",
+                        mood: .happy,
+                        frozenPhase: 0.34
+                    )
+                    animatedStateCard(
+                        title: "confused / failed",
+                        subtitle: "Blocked_B shake",
+                        mood: .confused,
+                        frozenPhase: 0.08
+                    )
+                }
+            }
+        }
+        .padding(28)
+        .frame(width: 960, height: 840, alignment: .topLeading)
+        .background(Color(hex: "FFFFFF"))
+        .preferredColorScheme(.light)
+        .environment(\.colorScheme, .light)
+        .environment(\.appLanguageSettings, lang)
+
+        let size = CGSize(width: 960, height: 840)
+        let host = UIHostingController(rootView: proofView)
+        host.overrideUserInterfaceStyle = .light
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.overrideUserInterfaceStyle = .light
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = .white
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 250_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: size))
+            _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let png = try XCTUnwrap(image.pngData())
+        let dest = outDir.appendingPathComponent("56-build244-savvy-logo-avatar-states.png")
+        try png.write(to: dest, options: .atomic)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dest.path))
+#endif
+    }
+
+    @MainActor
+    private func animatedStateCard(
+        title: String,
+        subtitle: String,
+        mood: SavvyCompanionMood,
+        frozenPhase: Double
+    ) -> some View {
+        VStack(spacing: 12) {
+            ZStack {
+                SavvyMiniCompanionEyes(
+                    size: 56,
+                    mood: mood,
+                    frozenPhase: frozenPhase
+                )
+            }
+            .frame(width: 96, height: 86)
+
+            VStack(spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(hex: "111111"))
+                Text(subtitle)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color(hex: "6E6E73"))
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+    }
+
     func testMapHeatZoneEngineScoringDistrictsPerformanceAndPropertyInvariants() throws {
         // 1. District extraction across Taipei, Shanghai, Beijing, English, and non-administrative exclusions.
         XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "106台灣台北市大安區永康街1號"), "大安區")

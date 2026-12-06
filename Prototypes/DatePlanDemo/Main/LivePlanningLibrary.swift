@@ -5603,6 +5603,11 @@ enum LiveUnifiedSearchAIState: Equatable {
         if case .answered = self { return true }
         return false
     }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
 }
 
 /// Interactive Camille Duprat style bottom search bar embedded directly inside Segment 1 of `LiveExpandableBottomDock`:
@@ -5625,9 +5630,10 @@ struct LiveUnifiedBottomSearchBar: View {
 
     private var companionMood: SavvyCompanionMood {
         if aiState.isThinking { return .thinking }
+        if aiState.isFailed { return .confused }
         if aiState.isAnswered { return .happy }
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .typing }
-        return .idle
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .searching }
+        return .listening
     }
 
     var body: some View {
@@ -5856,7 +5862,7 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
         let recent = Array(places.sorted { $0.createdAt > $1.createdAt }.prefix(3))
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                SavvyMiniCompanionEyes(size: 24, mood: .idle)
+                SavvyMiniCompanionEyes(size: 28, mood: .listening)
                 Text(copy("Search your map or ask Savvy", "搜尋你的收藏，或直接問 Savvy"))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(EditsPalette.ink)
@@ -6228,10 +6234,8 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
 
     private func failedContent(query activeQuery: String, message: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "wifi.slash")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(EditsPalette.ink)
+            HStack(spacing: 10) {
+                SavvyMiniCompanionEyes(size: 28, mood: .confused)
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(EditsPalette.muted)
