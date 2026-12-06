@@ -2881,6 +2881,38 @@ struct SaveAssistantPlaceInput: Codable, Equatable, Sendable {
     let category: String?
     let status: String
     let note: String?
+    let latitude: Double?
+    let longitude: Double?
+    let openingHours: String?
+
+    init(
+        id: String,
+        name: String,
+        address: String?,
+        city: String?,
+        category: String?,
+        status: String,
+        note: String?,
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        openingHours: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.address = address
+        self.city = city
+        self.category = category
+        self.status = status
+        self.note = note
+        self.latitude = latitude
+        self.longitude = longitude
+        self.openingHours = openingHours
+    }
+}
+
+struct SaveAssistantHistoryTurn: Codable, Equatable, Sendable {
+    let role: String
+    let text: String
 }
 
 struct SaveAssistantQueryRequest: Codable, Equatable, Sendable {
@@ -2889,19 +2921,22 @@ struct SaveAssistantQueryRequest: Codable, Equatable, Sendable {
     let city: String?
     let places: [SaveAssistantPlaceInput]
     let supportsGroundingSources: Bool?
+    let history: [SaveAssistantHistoryTurn]?
 
     init(
         query: String,
         locale: String,
         city: String?,
         places: [SaveAssistantPlaceInput],
-        supportsGroundingSources: Bool? = nil
+        supportsGroundingSources: Bool? = nil,
+        history: [SaveAssistantHistoryTurn]? = nil
     ) {
         self.query = query
         self.locale = locale
         self.city = city
         self.places = places
         self.supportsGroundingSources = supportsGroundingSources
+        self.history = history
     }
 }
 
