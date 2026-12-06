@@ -19,6 +19,50 @@ RETIRED_LEGACY_VIEWS = (
 )
 
 
+def _strip_swift_preview_blocks(text: str) -> str:
+    """Remove top-level `#Preview ... { ... }` blocks while preserving all shipping Swift code."""
+    out = []
+    i = 0
+    n = len(text)
+    preview_re = re.compile(r"(?m)^[ \t]*#Preview\b")
+    while i < n:
+        match = preview_re.search(text, i)
+        if not match:
+            out.append(text[i:])
+            break
+        out.append(text[i : match.start()])
+        brace_idx = text.find("{", match.end())
+        if brace_idx == -1:
+            out.append(text[match.start() :])
+            break
+        depth = 0
+        j = brace_idx
+        in_str = False
+        escaped = False
+        while j < n:
+            ch = text[j]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+            j += 1
+        i = j
+    return "".join(out)
+
+
 class AgentContractLintTests(unittest.TestCase):
     def test_no_hardcoded_pro_price_in_production_swift(self):
         scan_roots = [
@@ -96,18 +140,138 @@ class AgentContractLintTests(unittest.TestCase):
         self.assertIn("Iansui-ClipTitles.ttf", clip_section)
 
     def test_ink_notebook_does_not_instantiate_retired_legacy_views(self):
-        ink_dir = ROOT / "SAV-E/Views/InkNotebook"
+        scan_roots = [
+            ROOT / "SAV-E/Views/InkNotebook",
+            ROOT / "Prototypes/DatePlanDemo/Main",
+            ROOT / "SAV-E/Views/Profile",
+            ROOT / "SAV-E/App/SaveApp.swift",
+            ROOT / "SAV-EClip",
+            ROOT / "SAV-EShareExtension",
+        ]
         violations = []
         pattern = re.compile(r"\b(" + "|".join(RETIRED_LEGACY_VIEWS) + r")\b")
-        for path in ink_dir.rglob("*.swift"):
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            hits = sorted(set(pattern.findall(text)))
-            if hits:
-                violations.append(f"{path.relative_to(ROOT).as_posix()}: {hits}")
+        for item in scan_roots:
+            if not item.exists():
+                continue
+            files = [item] if item.is_file() else list(item.rglob("*.swift"))
+            for path in files:
+                if "Legacy" in path.parts:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                hits = sorted(set(pattern.findall(text)))
+                if hits:
+                    violations.append(f"{path.relative_to(ROOT).as_posix()}: {hits}")
         self.assertEqual(
             violations,
             [],
-            f"InkNotebook references retired legacy views: {violations}",
+            f"Shipping surfaces reference retired legacy views: {violations}",
+        )
+
+    def test_no_legacy_doodle_paywall_in_user_surfaces(self):
+        scan_roots = [
+            ROOT / "SAV-E/Views/Profile",
+            ROOT / "Prototypes/DatePlanDemo/Main",
+            ROOT / "SAV-E/App/SaveApp.swift",
+        ]
+        violations = []
+        pattern = re.compile(r"\bSaveProPaywallView\b")
+        for item in scan_roots:
+            if not item.exists():
+                continue
+            files = [item] if item.is_file() else list(item.rglob("*.swift"))
+            for path in files:
+                # SaveProPaywallView.swift defines the UI-test-only paywall harness
+                # exercised by ContentView.swift's #if DEBUG --uitest-show-paywall rail.
+                if path.name == "SaveProPaywallView.swift" or "Legacy" in path.parts:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                if pattern.search(text):
+                    violations.append(path.relative_to(ROOT).as_posix())
+        self.assertEqual(
+            violations,
+            [],
+            f"Legacy SaveProPaywallView must not be used in user-facing surfaces: {violations}",
+        )
+
+    def test_no_legacy_cream_coral_tokens_in_edits_surfaces(self):
+        scan_roots = [
+            ROOT / "Prototypes/DatePlanDemo/Main",
+            ROOT / "SAV-E/Views/Profile",
+            ROOT / "SAV-E/Views/Paywall",
+            ROOT / "SAV-EClip",
+            ROOT / "SAV-EShareExtension",
+        ]
+        token_re = re.compile(r"(?:\bColor)?\.save(?:Cream|Coral|Honey|Paper)\b")
+        violations = []
+        for base in scan_roots:
+            if not base.exists():
+                continue
+            for path in base.rglob("*.swift"):
+                if "Legacy" in path.parts:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                hits = sorted(set(token_re.findall(text)))
+                if hits:
+                    violations.append(f"{path.relative_to(ROOT).as_posix()}: {hits}")
+
+        content_view = ROOT / "SAV-E/App/ContentView.swift"
+        if content_view.exists():
+            cv_text = content_view.read_text(encoding="utf-8", errors="ignore")
+            fsr_match = re.search(
+                r"struct FriendShareReceiptView\b[\s\S]*?(?=\n(?:struct|enum|extension|private struct|fileprivate struct|// MARK:)|\Z)",
+                cv_text,
+            )
+            self.assertIsNotNone(fsr_match, "FriendShareReceiptView must exist in SAV-E/App/ContentView.swift")
+            fsr_hits = sorted(set(token_re.findall(fsr_match.group(0))))
+            if fsr_hits:
+                violations.append(f"SAV-E/App/ContentView.swift (FriendShareReceiptView): {fsr_hits}")
+
+        self.assertEqual(
+            violations,
+            [],
+            f"Legacy cream/coral/honey/paper tokens found in Edits surfaces: {violations}",
+        )
+
+    def test_no_purple_brand_tint_in_launch_share_or_paywall(self):
+        targets = [
+            ROOT / "SAV-E/App/SaveApp.swift",
+            ROOT / "SAV-EShareExtension/ShareViewController.swift",
+            ROOT / "SAV-E/Views/Paywall/SavvyPaywallComponents.swift",
+        ]
+        violations = []
+        pattern = re.compile(r"\bSaveBrandUI\.brand\b")
+        for path in targets:
+            self.assertTrue(path.exists(), f"Expected target missing: {path.relative_to(ROOT).as_posix()}")
+            if pattern.search(path.read_text(encoding="utf-8", errors="ignore")):
+                violations.append(path.relative_to(ROOT).as_posix())
+        self.assertEqual(
+            violations,
+            [],
+            f"Legacy purple SaveBrandUI.brand found in monochrome launch/share/paywall surfaces: {violations}",
+        )
+
+    def test_no_dark_color_scheme_lock_in_shipping_views(self):
+        scan_roots = [
+            ROOT / "SAV-E",
+            ROOT / "SAV-EClip",
+            ROOT / "SAV-EShareExtension",
+            ROOT / "Prototypes/DatePlanDemo/Main",
+        ]
+        dark_re = re.compile(r"\.preferredColorScheme\(\s*\.dark\s*\)")
+        violations = []
+        for base in scan_roots:
+            if not base.exists():
+                continue
+            for path in base.rglob("*.swift"):
+                if "Legacy" in path.parts or "Tests" in path.parts:
+                    continue
+                stripped = _strip_swift_preview_blocks(path.read_text(encoding="utf-8", errors="ignore"))
+                if dark_re.search(stripped):
+                    violations.append(path.relative_to(ROOT).as_posix())
+        self.assertEqual(
+            violations,
+            [],
+            f"Shipping Swift views must not lock .preferredColorScheme(.dark): {violations}",
         )
 
     def test_no_wrong_stack_react_native_skills(self):
@@ -129,7 +293,7 @@ class AgentContractLintTests(unittest.TestCase):
 
     def test_agents_docs_have_no_personal_paths_or_broken_file_links(self):
         personal_path_re = re.compile(r"(?:~/|/Users/)")
-        file_ref_re = re.compile(r"`((?:SAV-E|backend|scripts|Tests|DESIGN|src)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
+        file_ref_re = re.compile(r"`((?:SAV-E|SAV-EClip|SAV-EShareExtension|Prototypes|backend|scripts|Tests|DESIGN|src)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
         violations = []
         for path in sorted(ROOT.rglob("AGENTS.md")):
             if any(x in path.parts for x in (".git", "node_modules", ".build")):
