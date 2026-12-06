@@ -57,7 +57,6 @@ targets:
         optional: true
       - path: SAV-EShared
       - path: Prototypes/DatePlanDemo/Sources
-      - path: Prototypes/DatePlanDemo/Core
       - path: Prototypes/DatePlanDemo/Main
         excludes:
           - ReviewedOriginalLinks.json

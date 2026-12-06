@@ -643,10 +643,6 @@ struct DeterministicTripPlanner {
         place.category == .attraction || place.category == .shopping
     }
 
-    private func hasSpecificPlanningConstraint(_ message: String) -> Bool {
-        !tokens(from: normalize(message)).isEmpty
-    }
-
     private func relevanceScore(for place: Place, intent: TripPlanningIntent) -> Int {
         let normalized = normalize(intent.rawMessage)
         let searchable = normalize("\(place.name) \(place.address) \(place.category.rawValue) \(place.category.displayName)")

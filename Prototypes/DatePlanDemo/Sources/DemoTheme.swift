@@ -1,5 +1,27 @@
 import SwiftUI
 
+enum DemoDestination: String, CaseIterable {
+    case trips = "旅程", mosey = "漫步", saved = "收藏", map = "地圖", passport = "Passport"
+    var symbol: String {
+        switch self {
+        case .trips: "suitcase.fill"
+        case .mosey: "figure.walk"
+        case .saved: "tray.fill"
+        case .map: "globe.asia.australia.fill"
+        case .passport: "book.closed.fill"
+        }
+    }
+    var key: String {
+        switch self {
+        case .trips: "trips"
+        case .mosey: "mosey"
+        case .saved: "saved"
+        case .map: "map"
+        case .passport: "passport"
+        }
+    }
+}
+
 enum DateTheme {
 #if SAVVY_MAIN_APP
     static let ink = SaveBrandUI.ink
@@ -28,21 +50,6 @@ enum DateTheme {
 #endif
 }
 
-struct DemoAvatar: View {
-    let person: DemoParticipant
-    var size: CGFloat = 34
-    var body: some View {
-        Text(person == .you ? "你" : "安")
-            .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
-            .foregroundStyle(DateTheme.ink)
-            .frame(width: size, height: size)
-            .background(person == .you ? Color(red: 0.77, green: 0.87, blue: 0.98)
-                        : Color(red: 0.99, green: 0.79, blue: 0.65), in: Circle())
-            .overlay(Circle().stroke(.white, lineWidth: 2))
-            .accessibilityLabel(person == .you ? "你" : "小安，示範參加者")
-    }
-}
-
 struct DemoPrimaryButton: View {
     let title: String
     var enabled = true
@@ -63,27 +70,6 @@ struct DemoPrimaryButton: View {
     }
 }
 
-struct DemoPlaceIcon: View {
-    let place: DemoPlace
-    var size: CGFloat = 52
-    var body: some View {
-        Text(place.emoji).font(.system(size: size * 0.57))
-            .frame(width: size, height: size)
-            .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: size * 0.30))
-            .accessibilityHidden(true)
-    }
-}
-
-struct DemoPill: View {
-    let text: String
-    var tint: Color = DateTheme.muted
-    var body: some View {
-        Text(text).font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(tint).padding(.horizontal, 9).padding(.vertical, 5)
-            .background(tint.opacity(0.08), in: Capsule())
-    }
-}
-
 extension View {
     func demoCard() -> some View {
         padding(18).background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 24))
@@ -91,4 +77,3 @@ extension View {
             .shadow(color: .black.opacity(0.075), radius: 18, x: 0, y: 6)
     }
 }
-

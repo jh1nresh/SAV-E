@@ -7,17 +7,6 @@ import ImageIO
 import Vision
 #endif
 
-enum SocialLinkReviewCandidateError: LocalizedError {
-    case noUsableCandidates
-
-    var errorDescription: String? {
-        switch self {
-        case .noUsableCandidates:
-            return "Savvy could not find reviewable place evidence in this link. Add a caption, screenshot, or map link."
-        }
-    }
-}
-
 struct PublicSourceSearchResult: Hashable {
     var title: String
     var url: String

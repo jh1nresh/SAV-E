@@ -272,22 +272,3 @@ struct SavePlanAroundDraft: Identifiable, Hashable {
         self.createdAt = createdAt
     }
 }
-
-struct SavePlanBlockedState: Hashable {
-    var title: String
-    var message: String
-    var missingInfo: [String]
-    var allowedActions: [SaveSearchPrimaryAction]
-}
-
-enum SavePlanAroundResult: Identifiable, Hashable {
-    case draft(SavePlanAroundDraft)
-    case blocked(SavePlanBlockedState)
-
-    var id: String {
-        switch self {
-        case .draft(let draft): return "draft-\(draft.id.uuidString)"
-        case .blocked(let state): return "blocked-\(state.title)-\(state.missingInfo.joined(separator: "-"))"
-        }
-    }
-}

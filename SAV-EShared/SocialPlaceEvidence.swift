@@ -7,16 +7,6 @@ enum SocialPlaceEvidenceTier: String, Codable {
     case sourceOnly
 }
 
-struct SocialPlaceAnalysis {
-    var candidateName: String?
-    var address: String?
-    var category: String
-    var confidence: Double
-    var tier: SocialPlaceEvidenceTier
-    var evidence: [String]
-    var missingInfo: [String]
-}
-
 struct SocialCaptionVenueExtraction: Equatable {
     var name: String
     var area: String?

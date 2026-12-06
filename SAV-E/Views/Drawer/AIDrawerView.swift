@@ -3861,21 +3861,6 @@ private struct ReviewCandidateDetailCard: View {
         return languageSettings.localized(english: "Source clue", traditionalChinese: "來源線索")
     }
 
-    private var presentationTrustLine: String {
-        if !candidate.hasSavableLocation, let failure = candidate.sourceFailureReason {
-            return languageSettings.localized(english: failure.englishMessage, traditionalChinese: failure.traditionalChineseMessage)
-        }
-        return candidate.hasSavableLocation
-            ? languageSettings.localized(
-                english: "Savvy found a likely place. Review the evidence before stamping it to your map.",
-                traditionalChinese: "Savvy 找到可能的地點。存成地圖章前，請先確認證據。"
-            )
-            : languageSettings.localized(
-                english: "Your source is kept. Add the post caption, an address, or a screenshot to identify the place.",
-                traditionalChinese: "來源已保留。請補上貼文文字、地址或截圖，協助辨識地點。"
-            )
-    }
-
     private func performPrimaryAction() {
         if primaryAction.confirmsMapStamp {
             onSave(nameOverride)
@@ -4626,27 +4611,6 @@ private extension PlaceCategory {
         case .attraction: return "star"
         case .stay: return "bed.double"
         case .shopping: return "bag"
-        }
-    }
-}
-
-private struct StampChip: View {
-    var text: String
-    var color: Color
-
-    var body: some View {
-        // M1: stamp chips never show raw hex, debug IDs, or pipeline tokens.
-        if let text = SaveSoftPixelAccentsLock.visibleStampText(text) {
-            Text(text.uppercased())
-                .font(.caption2.weight(.bold))
-                .foregroundColor(.saveInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(color.opacity(0.24))
-                .overlay(Capsule().stroke(SaveAtlasPalette.line, lineWidth: 1))
-                .clipShape(Capsule())
         }
     }
 }
