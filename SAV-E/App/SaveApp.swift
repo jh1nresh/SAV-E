@@ -93,7 +93,6 @@ struct SaveApp: App {
     @StateObject private var languageSettings: AppLanguageSettings
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @AppStorage("savvy.appearanceMode") private var appearanceModeRaw = "light"
     @AppStorage("savvy.deferredBrowseActive") private var isDeferredBrowseActive = false
     @AppStorage("savvy.pendingPostOnboardingPaywall") private var pendingPostOnboardingPaywall = false
     @AppStorage("savvy.hasPresentedPostOnboardingPaywall") private var hasPresentedPostOnboardingPaywall = false
@@ -235,7 +234,7 @@ struct SaveApp: App {
         }
         .environment(\.appLanguageSettings, languageSettings)
         .environment(\.locale, languageSettings.locale)
-        .preferredColorScheme(appearanceModeRaw == "dark" ? .dark : .light)
+        .preferredColorScheme(.light)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { languageSettings.refreshSystemLanguage() }
         }
@@ -365,7 +364,7 @@ struct SaveApp: App {
                 .environment(\.appLanguageSettings, languageSettings)
             }
         } else if shouldShowOpeningAnimation {
-            AuthLoadingView(showsOpeningAnimation: true)
+            AuthLoadingView(showsOpeningAnimation: isForcedOpeningUITest)
                 .task {
                     await completeMinimumOpeningAnimation()
                 }
@@ -416,13 +415,22 @@ struct SaveApp: App {
 #endif
     }
 
+    private var isForcedOpeningUITest: Bool {
+#if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("--uitest-freeze-opening") || args.contains("--uitest-hold-opening")
+#else
+        return false
+#endif
+    }
+
     private var shouldShowOpeningAnimation: Bool {
-        !minimumOpeningAnimationCompleted || authService.authState == .unknown
+        authService.authState == .unknown || (isForcedOpeningUITest && !minimumOpeningAnimationCompleted)
     }
 
     @MainActor
     private func completeMinimumOpeningAnimation() async {
-        guard !minimumOpeningAnimationCompleted else { return }
+        guard isForcedOpeningUITest, !minimumOpeningAnimationCompleted else { return }
         if previewOpeningStartedAt == nil { previewOpeningStartedAt = CACurrentMediaTime() }
 #if DEBUG
         // Screenshot evidence must not race the normal eight-second test hold.
@@ -1330,7 +1338,7 @@ struct AuthLoadingView: View {
             } else {
                 ScrollView {
                     VStack(spacing: 8) {
-                        SaveInkEntryBrand(usesBrandTint: true)
+                        SaveInkEntryBrand()
                             .padding(.horizontal, 16)
                         ProgressView()
                             .tint(AuthEditsPalette.ink)
@@ -1388,9 +1396,9 @@ private struct SaveInkEntryBrand: View {
 
     var body: some View {
         Image("SavvyWordmark")
-            .renderingMode(usesBrandTint ? .template : .original)
+            .renderingMode(.template)
             .resizable()
-            .foregroundStyle(SaveBrandUI.brand)
+            .foregroundStyle(AuthEditsPalette.ink)
             .scaledToFit()
             .frame(width: 164)
             .accessibilityLabel("Savvy")

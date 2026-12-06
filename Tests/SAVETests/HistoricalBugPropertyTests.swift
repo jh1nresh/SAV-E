@@ -4775,9 +4775,9 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertNotEqual(thinkingPose, happyPose)
     }
 
-    // MARK: - Build 234 PR A: One-Line Loading + Paper-Doll Accordion Streak + Concentric Theme Switcher
+    // MARK: - Build 234/236: One-Line Loading + Paper-Doll Accordion Streak + Pure Light / StoreKit Retry
 
-    func testBuild234OneLinePathPaperDollStreakAndThemeRippleGeometry() throws {
+    func testBuild234OneLinePathPaperDollStreakAndBuild236LightLaunchPaywall() async throws {
         // 1. One-Line Walking-Girl Loading Path generates valid non-empty single-stroke path
         //    and sequential smoothstep progress unfolds cleanly from 0 -> 1 over drawDuration (not jumping to 1 at t=0)
         let inkPath = SavvyOneLineInkPath().path(in: CGRect(x: 0, y: 0, width: 393, height: 844))
@@ -4841,18 +4841,44 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertLessThan(foldOdd, -10)
         XCTAssertEqual(foldEven, -foldOdd, accuracy: 0.001)
 
-        // 3. Concentric Rounded-Rectangle Theme Ripple Geometry
-        let cardRect = CGRect(x: 32, y: 280, width: 156, height: 260)
-        let screen = CGSize(width: 393, height: 844)
-        let start = LiveThemeRippleGeometry.frameAndRadius(from: cardRect, containerSize: screen, progress: 0.0)
-        let mid = LiveThemeRippleGeometry.frameAndRadius(from: cardRect, containerSize: screen, progress: 0.5)
-        let end = LiveThemeRippleGeometry.frameAndRadius(from: cardRect, containerSize: screen, progress: 1.0)
-        XCTAssertEqual(start.rect, cardRect)
-        XCTAssertEqual(start.cornerRadius, LiveThemeRippleGeometry.cardCornerRadius, accuracy: 0.01)
-        XCTAssertGreaterThan(mid.rect.width, start.rect.width)
-        XCTAssertGreaterThan(end.rect.width, screen.width * 2.0)
-        XCTAssertGreaterThan(end.cornerRadius, mid.cornerRadius)
-        XCTAssertTrue(end.rect.contains(CGRect(origin: .zero, size: screen)))
+        // 3. Build 236: StoreKit single retry on cold-start empty-array race
+        var attempts = 0
+        let retried: [String] = try await SaveStoreKitService.fetchProductsWithSingleRetry(delayNanoseconds: 1_000_000) {
+            attempts += 1
+            return attempts == 1 ? [] : ["savvy.pro.annual", "savvy.pro.monthly"]
+        }
+        XCTAssertEqual(attempts, 2, "Must retry exactly once when first StoreKit product fetch returns empty")
+        XCTAssertEqual(retried, ["savvy.pro.annual", "savvy.pro.monthly"])
+
+        var immediateAttempts = 0
+        let immediate: [String] = try await SaveStoreKitService.fetchProductsWithSingleRetry(delayNanoseconds: 1_000_000) {
+            immediateAttempts += 1
+            return ["savvy.pro.annual"]
+        }
+        XCTAssertEqual(immediateAttempts, 1, "Must NOT retry when first StoreKit product fetch succeeds")
+        XCTAssertEqual(immediate, ["savvy.pro.annual"])
+
+        // 4. Build 236 source contracts: pure Light launch (zero purple SaveBrandUI.brand tint in SaveInkEntryBrand),
+        //    privateNoteCard removed from LivePlaceDetail, and SAVEPro.storekit updated to 500 places
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let saveAppSource = try String(contentsOf: rootDir.appendingPathComponent("SAV-E/App/SaveApp.swift"), encoding: .utf8)
+        let brandStart = try XCTUnwrap(saveAppSource.range(of: "private struct SaveInkEntryBrand: View"))
+        let brandSlice = String(saveAppSource[brandStart.lowerBound..<saveAppSource.index(brandStart.lowerBound, offsetBy: min(420, saveAppSource.distance(from: brandStart.lowerBound, to: saveAppSource.endIndex)))])
+        XCTAssertTrue(brandSlice.contains("AuthEditsPalette.ink"))
+        XCTAssertFalse(brandSlice.contains("SaveBrandUI.brand"))
+
+        let placeDetailSource = try String(contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlaceDetail.swift"), encoding: .utf8)
+        XCTAssertFalse(placeDetailSource.contains("privateNoteCard"))
+        XCTAssertFalse(placeDetailSource.contains("私密筆記"))
+
+        let storekitSource = try String(contentsOf: rootDir.appendingPathComponent("SAV-E/Resources/SAVEPro.storekit"), encoding: .utf8)
+        XCTAssertTrue(storekitSource.contains("Free plan includes 500."))
+        XCTAssertTrue(storekitSource.contains("免費版可收藏 500 個。"))
+        XCTAssertFalse(storekitSource.contains("includes 50."))
+        XCTAssertFalse(storekitSource.contains("50 個。"))
     }
 
     func testCaptureBuild234OneLineStreakAndThemeVisualProof() throws {
@@ -4914,15 +4940,10 @@ final class HistoricalBugPropertyTests: XCTestCase {
             .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Color.black.opacity(0.14), lineWidth: 1))
 
-            LiveThemeSwitcherOverlay(
-                isPresented: .constant(true),
-                appearanceModeRaw: .constant("light"),
-                debugRippleProgress: 0.14,
-                debugRippleTargetDark: true
-            )
-            .frame(width: 393, height: 844)
-            .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Color.black.opacity(0.14), lineWidth: 1))
+            SavvyPaywallView(trigger: .passport)
+                .frame(width: 393, height: 844)
+                .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Color.black.opacity(0.14), lineWidth: 1))
         }
         .padding(20)
         .background(Color(hex: "EFEFF4"))

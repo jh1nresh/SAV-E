@@ -143,13 +143,31 @@ final class SaveStoreKitService {
 
     // MARK: - Products
 
+    /// Fetches StoreKit products with a single 350ms retry when the first call returns empty
+    /// (prevents the iOS StoreKit 2 cold-start empty-array race without hiding real failures).
+    static func fetchProductsWithSingleRetry<T>(
+        delayNanoseconds: UInt64 = 350_000_000,
+        fetch: () async throws -> [T]
+    ) async throws -> [T] {
+        let first = try await fetch()
+        if !first.isEmpty {
+            return first
+        }
+        if delayNanoseconds > 0 {
+            try await Task.sleep(nanoseconds: delayNanoseconds)
+        }
+        return try await fetch()
+    }
+
     func loadProducts() async {
         guard !isLoadingProducts else { return }
         isLoadingProducts = true
         defer { isLoadingProducts = false }
 
         do {
-            let loaded = try await Product.products(for: SAVEProAccessPolicy.ProductID.all)
+            let loaded = try await Self.fetchProductsWithSingleRetry {
+                try await Product.products(for: SAVEProAccessPolicy.ProductID.all)
+            }
             // Keep the annual offer first; it is the primary hypothesis.
             products = loaded.sorted { lhs, rhs in
                 lhs.id == SAVEProAccessPolicy.ProductID.annual && rhs.id != SAVEProAccessPolicy.ProductID.annual

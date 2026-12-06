@@ -30,14 +30,6 @@ struct LivePlaceDetail: View {
     @State private var nativeCardPresented = false
     @State private var taxiCardPresented = false
     @State private var currentStatus: PlaceStatus
-    @State private var draftNote: String
-    @State private var lastPersistedNote: String
-    @State private var legacyNoteMetadata: String?
-    @State private var isSavingNote = false
-    @State private var noteSavedNotice = false
-    @State private var noteSaveError: String?
-    @State private var noteSaveTask: Task<Void, Never>?
-    @FocusState private var isNoteFocused: Bool
     @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
     @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
     @State private var isHydratingCover = false
@@ -71,10 +63,6 @@ struct LivePlaceDetail: View {
         self.onChangeVisitStatus = onChangeVisitStatus
         self.onSaveNote = onSaveNote
         _currentStatus = State(initialValue: pin.place.status)
-        let splitNote = LivePlaceNotePersistence.split(rawNote: pin.place.note)
-        _draftNote = State(initialValue: splitNote.personalNote)
-        _lastPersistedNote = State(initialValue: LivePlaceNotePersistence.normalize(splitNote.personalNote) ?? "")
-        _legacyNoteMetadata = State(initialValue: splitNote.legacyMetadata)
         _resolvedShareURL = State(initialValue: LivePlaceShortLinkCache.shared.cachedURL(for: pin.place.id))
     }
 
@@ -86,16 +74,7 @@ struct LivePlaceDetail: View {
                 _ = await (infoTask, shareTask)
             }
             .onChange(of: pin.id) { _, _ in
-                noteSaveTask?.cancel()
-                noteSaveTask = nil
                 currentStatus = pin.place.status
-                let splitNote = LivePlaceNotePersistence.split(rawNote: pin.place.note)
-                draftNote = splitNote.personalNote
-                lastPersistedNote = LivePlaceNotePersistence.normalize(splitNote.personalNote) ?? ""
-                legacyNoteMetadata = splitNote.legacyMetadata
-                isSavingNote = false
-                noteSavedNotice = false
-                noteSaveError = nil
                 resolvedShareURL = LivePlaceShortLinkCache.shared.cachedURL(for: pin.place.id)
             }
             .onChange(of: pin.place.status) { _, nextStatus in
@@ -106,23 +85,7 @@ struct LivePlaceDetail: View {
                     currentStatus = pin.place.status
                 }
             }
-            .onChange(of: pin.place.note) { _, nextNote in
-                let splitNote = LivePlaceNotePersistence.split(rawNote: nextNote)
-                let incomingNormalized = LivePlaceNotePersistence.normalize(splitNote.personalNote) ?? ""
-                let currentNormalized = LivePlaceNotePersistence.normalize(draftNote) ?? ""
-                if !isNoteFocused && !isSavingNote && currentNormalized == lastPersistedNote {
-                    draftNote = splitNote.personalNote
-                }
-                lastPersistedNote = incomingNormalized
-                legacyNoteMetadata = splitNote.legacyMetadata
-            }
-            .onChange(of: isNoteFocused) { wasFocused, isFocused in
-                if wasFocused && !isFocused {
-                    persistNoteIfChanged()
-                }
-            }
             .onDisappear {
-                persistNoteIfChanged()
                 information.cancel()
                 websitePhoto.cancel()
             }
@@ -252,92 +215,9 @@ struct LivePlaceDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("live.place.saveError")
             }
-            privateNoteCard
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.place.visitStatus")
-    }
-
-    private var privateNoteCard: some View {
-        let normalizedDraft = LivePlaceNotePersistence.normalize(draftNote) ?? ""
-        let isDirty = normalizedDraft != lastPersistedNote
-        let canEditNote = onSaveNote != nil
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(EditsPalette.muted)
-                Text(copy("Private note", "私密筆記"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(EditsPalette.muted)
-                Spacer(minLength: 8)
-                if isSavingNote {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel(copy("Saving note…", "儲存筆記中…"))
-                } else if canEditNote && isDirty {
-                    Button {
-                        isNoteFocused = false
-                        persistNoteIfChanged()
-                    } label: {
-                        Text(copy("Save", "儲存"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(EditsPalette.ink, in: Capsule())
-                            .frame(minHeight: 32)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSaving || isSavingNote)
-                    .accessibilityIdentifier("live.place.privateNote.save")
-                } else if noteSavedNotice {
-                    Label(copy("Saved", "已儲存"), systemImage: "checkmark")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(EditsPalette.muted)
-                        .accessibilityIdentifier("live.place.privateNote.saved")
-                }
-            }
-            if canEditNote {
-                TextField(
-                    copy("Add a private note (must-order, cash only…)", "記一句私密筆記（必點、只收現金…）"),
-                    text: $draftNote,
-                    axis: .vertical
-                )
-                .font(.subheadline)
-                .foregroundStyle(EditsPalette.ink)
-                .lineLimit(2...6)
-                .focused($isNoteFocused)
-                .submitLabel(.done)
-                .onSubmit {
-                    isNoteFocused = false
-                    persistNoteIfChanged()
-                }
-                .accessibilityIdentifier("live.place.privateNote")
-            } else if !normalizedDraft.isEmpty {
-                Text(verbatim: draftNote)
-                    .font(.subheadline)
-                    .foregroundStyle(EditsPalette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("live.place.privateNote")
-            } else {
-                Text(copy("No private note yet", "尚未填寫私密筆記"))
-                    .font(.subheadline)
-                    .foregroundStyle(EditsPalette.muted)
-                    .accessibilityIdentifier("live.place.privateNote")
-            }
-            if let noteSaveError, !noteSaveError.isEmpty {
-                Label(noteSaveError, systemImage: "exclamationmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(EditsPalette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("live.place.privateNote.error")
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
     }
 
     private func fromSocialCard(_ summary: LivePlaceSocialSummary) -> some View {
@@ -440,83 +320,11 @@ struct LivePlaceDetail: View {
     }
 
     private func handleVisitStatusToggle(_ status: PlaceStatus) {
-        guard !isSaving, !isSavingNote, currentStatus != status, let onChangeVisitStatus else { return }
-        isNoteFocused = false
-        let normalizedDraft = LivePlaceNotePersistence.normalize(draftNote) ?? ""
-        if normalizedDraft != lastPersistedNote, let onSaveNote {
-            // Flush any unsaved inline note through the owning view model BEFORE toggling
-            // status so the status update never overwrites the note edit.
-            let targetPinID = pin.id
-            let recombinedNote = LivePlaceNotePersistence.recombine(
-                personalNote: draftNote,
-                preservingLegacyMetadata: legacyNoteMetadata
-            )
-            isSavingNote = true
-            noteSavedNotice = false
-            noteSaveError = nil
-            noteSaveTask = Task { @MainActor in
-                defer {
-                    if pin.id == targetPinID { isSavingNote = false }
-                }
-                do {
-                    try await onSaveNote(recombinedNote)
-                    guard pin.id == targetPinID else { return }
-                    lastPersistedNote = normalizedDraft
-                    flashNoteSavedNotice()
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        currentStatus = status
-                    }
-                    onChangeVisitStatus(status)
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard pin.id == targetPinID else { return }
-                    noteSaveError = error.localizedDescription
-                }
-            }
-            return
-        }
+        guard !isSaving, currentStatus != status, let onChangeVisitStatus else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
             currentStatus = status
         }
         onChangeVisitStatus(status)
-    }
-
-    private func persistNoteIfChanged() {
-        guard pin.origin == .saved, let onSaveNote, !isSavingNote else { return }
-        let normalized = LivePlaceNotePersistence.normalize(draftNote)
-        let normalizedValue = normalized ?? ""
-        guard normalizedValue != lastPersistedNote else { return }
-        let targetPinID = pin.id
-        let recombinedNote = LivePlaceNotePersistence.recombine(
-            personalNote: normalized,
-            preservingLegacyMetadata: legacyNoteMetadata
-        )
-        isSavingNote = true
-        noteSavedNotice = false
-        noteSaveError = nil
-        noteSaveTask = Task { @MainActor in
-            defer {
-                if pin.id == targetPinID { isSavingNote = false }
-            }
-            do {
-                try await onSaveNote(recombinedNote)
-                guard pin.id == targetPinID else { return }
-                lastPersistedNote = normalizedValue
-                flashNoteSavedNotice()
-            } catch is CancellationError {
-                return
-            } catch {
-                guard pin.id == targetPinID else { return }
-                noteSaveError = error.localizedDescription
-            }
-        }
-    }
-
-    private func flashNoteSavedNotice() {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-            noteSavedNotice = true
-        }
     }
 
     private var infoCard: some View {
@@ -783,7 +591,7 @@ struct LivePlaceDetail: View {
                 .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                 .background(selected ? EditsPalette.ink : EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain).disabled(isSaving || isSavingNote || onChangeVisitStatus == nil)
+        .buttonStyle(.plain).disabled(isSaving || onChangeVisitStatus == nil)
         .savvyPressFeedback()
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("live.place.visit.\(status.rawValue)")
@@ -1164,7 +972,7 @@ enum LivePlaceNotePersistence {
 
     /// Splits legacy machine-imported metadata lines (`Source URL:`, `Venue name:`, `Highlight:`,
     /// standalone `Highlight` headers, and `: ...` continuation lines) away from the user's real
-    /// personal note so the inline `私密筆記` editor stays clean while preserving legacy lines.
+    /// personal note so downstream views stay clean while preserving legacy lines.
     static func split(rawNote: String?) -> (personalNote: String, legacyMetadata: String?) {
         guard let rawNote, !rawNote.isEmpty else { return ("", nil) }
         let unified = rawNote

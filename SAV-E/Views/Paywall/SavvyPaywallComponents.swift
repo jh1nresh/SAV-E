@@ -4,23 +4,24 @@ import UIKit
 // MARK: - Editorial v2 Palette
 
 enum SavvyPaywallEditorialColors {
-    /// Warm coral accent matching Savvy's Sakura Editorial identity (adaptive Light + Dark).
-    static let coral = Color(light: "F26B7E", dark: "FF7B8E")
+    /// Savvy Rose-Coral subtle badge accent on Pure Edits Monochrome Light canvas (`#FFFFFF`).
+    static let coral = Color(hex: "FF4D6D")
+    static let canvas = Color.white
+    static let card = Color(hex: "F2F2F5")
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "6E6E73")
+    static let hairline = Color(hex: "E5E5EA")
 
     static func consensusForeground(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.72, green: 0.96, blue: 0.80)
-            : Color(red: 0.09, green: 0.44, blue: 0.27)
+        Color(red: 0.09, green: 0.44, blue: 0.27)
     }
 
     static func consensusBackground(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.10, green: 0.28, blue: 0.20)
-            : Color(red: 0.87, green: 0.96, blue: 0.91)
+        Color(red: 0.87, green: 0.96, blue: 0.91)
     }
 
     static func tileBorder(_ scheme: ColorScheme) -> Color {
-        SaveBrandUI.ink.opacity(scheme == .dark ? 0.14 : 0.08)
+        hairline
     }
 }
 
@@ -134,14 +135,14 @@ struct SavvyPaywallEditorialHero: View {
                     }
                     .padding(.bottom, 34)
 
-                    // Tall multi-stop feathered gradient dissolving smoothly into canvas
+                    // Tall multi-stop feathered gradient dissolving smoothly into crisp white canvas
                     LinearGradient(
                         stops: [
-                            .init(color: SaveBrandUI.canvas.opacity(0.0), location: 0.0),
-                            .init(color: SaveBrandUI.canvas.opacity(0.0), location: 0.44),
-                            .init(color: SaveBrandUI.canvas.opacity(0.42), location: 0.68),
-                            .init(color: SaveBrandUI.canvas.opacity(0.88), location: 0.87),
-                            .init(color: SaveBrandUI.canvas, location: 1.0)
+                            .init(color: SavvyPaywallEditorialColors.canvas.opacity(0.0), location: 0.0),
+                            .init(color: SavvyPaywallEditorialColors.canvas.opacity(0.0), location: 0.44),
+                            .init(color: SavvyPaywallEditorialColors.canvas.opacity(0.42), location: 0.68),
+                            .init(color: SavvyPaywallEditorialColors.canvas.opacity(0.88), location: 0.87),
+                            .init(color: SavvyPaywallEditorialColors.canvas, location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -322,7 +323,7 @@ struct SavvyPaywallPlanTile: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let selectedStroke = SavvyPaywallEditorialColors.coral
+        let selectedStroke = SavvyPaywallEditorialColors.ink
 
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 6) {
@@ -423,22 +424,22 @@ struct SavvyPaywallPlanTile: View {
             .background(
                 shape.fill(
                     isSelected
-                        ? SaveBrandUI.surface
-                        : SaveBrandUI.surface.opacity(colorScheme == .dark ? 0.58 : 0.68)
+                        ? SavvyPaywallEditorialColors.canvas
+                        : SavvyPaywallEditorialColors.card
                 )
             )
             .overlay(
                 shape.stroke(
-                    isSelected ? selectedStroke : SavvyPaywallEditorialColors.tileBorder(colorScheme),
+                    isSelected ? selectedStroke : SavvyPaywallEditorialColors.hairline,
                     lineWidth: isSelected ? 2 : 1
                 )
             )
             .shadow(
                 color: isSelected
-                    ? selectedStroke.opacity(colorScheme == .dark ? 0.22 : 0.16)
-                    : Color.black.opacity(colorScheme == .dark ? 0.18 : 0.04),
-                radius: isSelected ? 12 : 6,
-                y: isSelected ? 4 : 2
+                    ? Color.black.opacity(0.08)
+                    : Color.clear,
+                radius: isSelected ? 10 : 0,
+                y: isSelected ? 4 : 0
             )
             .contentShape(Rectangle())
         }
@@ -453,13 +454,13 @@ struct SavvyPaywallPlanTile: View {
         ZStack {
             if isSelected {
                 Circle()
-                    .fill(SavvyPaywallEditorialColors.coral)
+                    .fill(SavvyPaywallEditorialColors.ink)
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .black))
                     .foregroundStyle(Color.white)
             } else {
                 Circle()
-                    .stroke(SaveBrandUI.muted.opacity(0.42), lineWidth: 1.6)
+                    .stroke(SavvyPaywallEditorialColors.muted.opacity(0.42), lineWidth: 1.6)
             }
         }
         .frame(width: 20, height: 20)
@@ -680,9 +681,9 @@ struct SavvyPaywallPurchasedSection: View {
             Button(action: onDone) {
                 Text(languageSettings.localized(english: "Done", traditionalChinese: "完成"))
                     .font(.system(.headline, design: .rounded, weight: .bold))
-                    .foregroundStyle(SaveBrandUI.actionInk)
+                    .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(SaveBrandUI.brand, in: Capsule())
+                    .background(SavvyPaywallEditorialColors.ink, in: Capsule())
                     .contentShape(Capsule())
             }
             .savvyPressFeedback(prominent: true)

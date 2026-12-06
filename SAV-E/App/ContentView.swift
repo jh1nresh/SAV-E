@@ -513,7 +513,8 @@ struct ContentView: View {
             mapVM.acknowledgeSavedPlaceLimitPaywall()
             handleExclusiveChromeDismiss()
         }) {
-            SaveProPaywallView(trigger: .savedPlaceLimit)
+            SavvyPaywallView(trigger: .savedPlaceLimit(currentCount: mapVM.places.count))
+                .environment(\.appLanguageSettings, languageSettings)
         }
         .onChange(of: drawerVM.mapAction) { _, action in
             if let action { mapVM.apply(action) }
@@ -603,10 +604,10 @@ struct ContentView: View {
             ProcessInfo.processInfo.arguments.contains("--uitest-show-paywall")
                 || ProcessInfo.processInfo.arguments.contains("--uitest-show-paywall-cap")
         )) {
-            SaveProPaywallView(
+            SavvyPaywallView(
                 trigger: ProcessInfo.processInfo.arguments.contains("--uitest-show-paywall-cap")
-                    ? .savedPlacesCap
-                    : .settings
+                    ? .savedPlaceLimit(currentCount: SAVEProAccessPolicy.freeSavedPlaceLimit)
+                    : .passport
             )
                 .environment(\.appLanguageSettings, languageSettings)
         }

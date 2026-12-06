@@ -4,18 +4,12 @@ import UIKit
 
 #if SAVVY_MAIN_APP
 private enum ProfileEditsPalette {
-    private static func dynamic(light: UIColor, dark: UIColor) -> Color {
-        Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark ? dark : light
-        })
-    }
-
-    static let canvas = dynamic(light: UIColor(Color.white), dark: UIColor(Color(hex: "171718")))
-    static let card = dynamic(light: UIColor(Color(hex: "F2F2F5")), dark: UIColor(Color(hex: "242426")))
-    static let surface = dynamic(light: UIColor(Color.white), dark: UIColor(Color(hex: "2C2C2E")))
-    static let ink = dynamic(light: UIColor(Color(hex: "111111")), dark: UIColor(Color(hex: "F5F5F7")))
-    static let muted = dynamic(light: UIColor(Color(hex: "6E6E73")), dark: UIColor(Color(hex: "98989D")))
-    static let hairline = dynamic(light: UIColor.black.withAlphaComponent(0.08), dark: UIColor.white.withAlphaComponent(0.10))
+    static let canvas = Color.white
+    static let card = Color(hex: "F2F2F5")
+    static let surface = Color.white
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "6E6E73")
+    static let hairline = Color(hex: "E5E5EA")
     static let destructive = Color(hex: "FF4D6D")
 }
 
@@ -44,7 +38,7 @@ struct SavvySignOutConfirmationOverlay: View {
     }
 
     private var cardBackground: Color {
-        colorScheme == .dark ? Color(hex: "242426") : Color.white
+        Color.white
     }
 
     var body: some View {
@@ -296,7 +290,6 @@ struct ProfileView: View {
     @State private var showProPaywall = false
     @State private var showSignOutConfirmation = false
     @State private var showDeleteAccountConfirmation = false
-    @AppStorage("savvy.appearanceMode") private var appearanceModeRaw = "light"
     @State private var draftDisplayName = ""
     @State private var draftAvatarData: Data?
     @State private var localSavedPlaces: [Place] = []
@@ -459,6 +452,7 @@ struct ProfileView: View {
         }
         .background(ProfileEditsPalette.canvas.ignoresSafeArea())
         .foregroundStyle(ProfileEditsPalette.ink).tint(ProfileEditsPalette.ink)
+        .preferredColorScheme(.light)
         .navigationTitle(languageSettings.localized(english: "Profile", traditionalChinese: "個人檔案"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -670,8 +664,6 @@ struct ProfileView: View {
                     traditionalChinese: "偏好與帳號"
                 )
             )
-            compactAppearanceThemeRow
-            Divider().overlay(ProfileEditsPalette.hairline)
             compactButton(
                 icon: "globe",
                 title: languageSettings.localized(english: "Language", traditionalChinese: "語言設定"),
@@ -712,111 +704,6 @@ struct ProfileView: View {
         .compactProfileCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.controlPocket")
-    }
-
-    private var compactAppearanceThemeRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Image(systemName: appearanceModeRaw == "dark" ? "moon.fill" : "sun.max.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(ProfileEditsPalette.ink)
-                    .frame(width: 36, height: 36)
-                    .background(ProfileEditsPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(languageSettings.localized(english: "Appearance", traditionalChinese: "外觀主題"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(ProfileEditsPalette.ink)
-                    Text(
-                        appearanceModeRaw == "dark"
-                            ? languageSettings.localized(english: "Dark", traditionalChinese: "深色模式")
-                            : languageSettings.localized(english: "Light", traditionalChinese: "淺色模式")
-                    )
-                    .font(.caption)
-                    .foregroundStyle(ProfileEditsPalette.muted)
-                }
-                Spacer(minLength: 8)
-            }
-
-            HStack(spacing: 10) {
-                compactThemePreviewTile(
-                    mode: "dark",
-                    title: languageSettings.localized(english: "Dark", traditionalChinese: "深色"),
-                    canvas: Color(hex: "171718"),
-                    card: Color(hex: "242426"),
-                    bar: Color(hex: "F5F5F7")
-                )
-                compactThemePreviewTile(
-                    mode: "light",
-                    title: languageSettings.localized(english: "Light", traditionalChinese: "淺色"),
-                    canvas: Color.white,
-                    card: Color(hex: "F2F2F5"),
-                    bar: Color(hex: "111111")
-                )
-            }
-        }
-        .padding(.vertical, 6)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("profile.theme.picker")
-    }
-
-    private func compactThemePreviewTile(
-        mode: String,
-        title: String,
-        canvas: Color,
-        card: Color,
-        bar: Color
-    ) -> some View {
-        let isSelected = (mode == "dark") ? (appearanceModeRaw == "dark") : (appearanceModeRaw != "dark")
-        return Button {
-            SaveHaptics.select()
-            appearanceModeRaw = mode
-        } label: {
-            VStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 4) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(bar.opacity(0.82))
-                        .frame(width: 28, height: 4)
-                    HStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(card)
-                            .frame(height: 18)
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(card)
-                            .frame(height: 18)
-                    }
-                    Capsule()
-                        .fill(bar.opacity(0.16))
-                        .frame(height: 6)
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity)
-                .background(canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(
-                            isSelected ? ProfileEditsPalette.ink : ProfileEditsPalette.hairline,
-                            lineWidth: isSelected ? 1.75 : 0.75
-                        )
-                )
-
-                HStack(spacing: 4) {
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(ProfileEditsPalette.ink)
-                    }
-                    Text(title)
-                        .font(.caption.weight(isSelected ? .bold : .medium))
-                        .foregroundStyle(isSelected ? ProfileEditsPalette.ink : ProfileEditsPalette.muted)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .savvyPressFeedback(prominent: isSelected)
-        .accessibilityIdentifier("profile.theme.\(mode)")
     }
 
     private var offlineVaultCachedPlaces: [Place] {
@@ -1414,7 +1301,8 @@ struct ProfileView: View {
             LegacyLanguageSettingsSheet()
         }
         .fullScreenCover(isPresented: $showProPaywall) {
-            SaveProPaywallView(trigger: .passport)
+            SavvyPaywallView(trigger: .passport)
+                .environment(\.appLanguageSettings, languageSettings)
         }
         .confirmationDialog(
             languageSettings.localized(
