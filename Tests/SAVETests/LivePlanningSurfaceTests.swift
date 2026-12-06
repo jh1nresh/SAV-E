@@ -1759,6 +1759,21 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(librarySource.contains("live.searchAI.close"))
         XCTAssertTrue(librarySource.contains("LiveAssistantMarkdownRenderer.attributedText(from: answer)"))
 
+        // Build 249: All 3 tabs (saved, map, trips) unify filter/tools icon to `slider.horizontal.3`
+        let dockConfigStart = try XCTUnwrap(mapRootSource.range(of: "private var activeDockConfiguration: DockConfiguration"))
+        let dockConfigEnd = try XCTUnwrap(mapRootSource.range(of: "private var dockAvatarMood: SavvyCompanionMood", range: dockConfigStart.upperBound..<mapRootSource.endIndex))
+        let dockConfigSlice = String(mapRootSource[dockConfigStart.lowerBound..<dockConfigEnd.lowerBound])
+        XCTAssertFalse(dockConfigSlice.contains("line.3.horizontal"), "All 3 dock tabs must use unified slider.horizontal.3 instead of line.3.horizontal")
+        let sliderMatches = dockConfigSlice.components(separatedBy: "secondaryIcon: \"slider.horizontal.3\"").count - 1
+        XCTAssertEqual(sliderMatches, 3, "Saved, Map, and Trips dock configurations must all set secondaryIcon to slider.horizontal.3")
+        XCTAssertFalse(librarySource.contains("line.3.horizontal.decrease.circle.fill"), "Saved active filter summary bar must use unified slider.horizontal.3")
+        let searchContentSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Views/Drawer/SaveMapSearchContent.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(searchContentSource.contains("line.3.horizontal.decrease"), "Map search Filters button must use unified slider.horizontal.3")
+        XCTAssertTrue(searchContentSource.contains("systemImage: \"slider.horizontal.3\""))
+
         // Verify LiveUnifiedSearchAIUpwardSheet has zero competing simultaneousGesture on body so resumeChat never drops taps
         let upwardStart = try XCTUnwrap(librarySource.range(of: "struct LiveUnifiedSearchAIUpwardSheet: View"))
         let upwardEnd = librarySource.range(of: "private var emptyPromptsContent: some View")?.lowerBound ?? librarySource.endIndex
