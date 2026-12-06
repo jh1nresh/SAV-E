@@ -2504,6 +2504,206 @@ final class LivePlanningSurfaceTests: XCTestCase {
     }
 
     @MainActor
+    func testINVF2ModalSheetAndSettingsEarStateMachineInvariants() throws {
+        // 1. Exhaustive mapCanSelect gate: true only when mounted, active, on map, and zero modals presented
+        XCTAssertTrue(
+            LivePlanningModalStateGate.canSelectMapPin(
+                isMounted: true,
+                scenePhaseActive: true,
+                isMapDestination: true,
+                searchPresented: false,
+                teamPresented: false,
+                reviewInboxPresented: false,
+                assistantPresented: false,
+                hasSelectedPlace: false,
+                unifiedAISheetPresented: false,
+                proPaywallPresented: false
+            )
+        )
+        XCTAssertFalse(
+            LivePlanningModalStateGate.canSelectMapPin(
+                isMounted: true,
+                scenePhaseActive: true,
+                isMapDestination: true,
+                searchPresented: false,
+                teamPresented: false,
+                reviewInboxPresented: false,
+                assistantPresented: false,
+                hasSelectedPlace: false,
+                unifiedAISheetPresented: true,
+                proPaywallPresented: false
+            ),
+            "INV-F2: Map pin selection must be blocked while full-screen Savvy AI sheet is presented"
+        )
+        XCTAssertFalse(
+            LivePlanningModalStateGate.canSelectMapPin(
+                isMounted: true,
+                scenePhaseActive: true,
+                isMapDestination: true,
+                searchPresented: false,
+                teamPresented: false,
+                reviewInboxPresented: false,
+                assistantPresented: false,
+                hasSelectedPlace: false,
+                unifiedAISheetPresented: false,
+                proPaywallPresented: true
+            ),
+            "INV-F2: Map pin selection must be blocked while Pro Paywall fullScreenCover is presented"
+        )
+        XCTAssertFalse(
+            LivePlanningModalStateGate.canSelectMapPin(
+                isMounted: true,
+                scenePhaseActive: true,
+                isMapDestination: true,
+                searchPresented: false,
+                teamPresented: false,
+                reviewInboxPresented: false,
+                assistantPresented: false,
+                hasSelectedPlace: true,
+                unifiedAISheetPresented: false,
+                proPaywallPresented: false
+            )
+        )
+
+        // 2. bottomOverlayBlocked + non-self-dismissing AI sheet guard
+        XCTAssertFalse(
+            LivePlanningModalStateGate.isBottomOverlayBlocked(
+                assistantPresented: false,
+                moseyShowCheckInSheet: false,
+                hasSelectedPlace: false,
+                reviewInboxPresented: false,
+                teamPresented: false,
+                hasTripsLaunchPlan: false,
+                unifiedAISheetPresented: false,
+                proPaywallPresented: false
+            )
+        )
+        XCTAssertTrue(
+            LivePlanningModalStateGate.isBottomOverlayBlocked(
+                assistantPresented: false,
+                moseyShowCheckInSheet: false,
+                hasSelectedPlace: false,
+                reviewInboxPresented: false,
+                teamPresented: false,
+                hasTripsLaunchPlan: false,
+                unifiedAISheetPresented: true,
+                proPaywallPresented: false
+            ),
+            "INV-F2: bottomOverlayBlocked must include isUnifiedAISheetPresented"
+        )
+        XCTAssertTrue(
+            LivePlanningModalStateGate.isBottomOverlayBlocked(
+                assistantPresented: false,
+                moseyShowCheckInSheet: false,
+                hasSelectedPlace: false,
+                reviewInboxPresented: false,
+                teamPresented: false,
+                hasTripsLaunchPlan: false,
+                unifiedAISheetPresented: false,
+                proPaywallPresented: true
+            ),
+            "INV-F2: bottomOverlayBlocked must include showProPaywall"
+        )
+        XCTAssertFalse(
+            LivePlanningModalStateGate.shouldDismissUnifiedAISheetOnBottomOverlayBlock(
+                bottomOverlayBlocked: true,
+                unifiedAISheetPresented: true
+            ),
+            "Opening the native AI sheet must collapse only the dock overlay, never self-dismiss the AI sheet"
+        )
+        XCTAssertTrue(
+            LivePlanningModalStateGate.shouldDismissUnifiedAISheetOnBottomOverlayBlock(
+                bottomOverlayBlocked: true,
+                unifiedAISheetPresented: false
+            ),
+            "Other blocking modals (e.g. Pro Paywall / Place Detail) must dismiss underlying bottom search & keyboard"
+        )
+
+        // 3. Sibling .sheet vs .fullScreenCover(showProPaywall) conflict avoidance
+        XCTAssertFalse(
+            LivePlanningModalStateGate.hasActiveSiblingSheet(
+                hasSelectedPlace: false,
+                searchPresented: false,
+                teamPresented: false,
+                reviewInboxPresented: false,
+                unifiedAISheetPresented: false,
+                assistantPresented: false,
+                hasTripsLaunchPlan: false
+            )
+        )
+        XCTAssertEqual(
+            LivePlanningModalStateGate.paywallPresentationAction(hasActiveSiblingSheet: false),
+            .presentImmediately
+        )
+        for index in 0..<7 {
+            let hasSibling = LivePlanningModalStateGate.hasActiveSiblingSheet(
+                hasSelectedPlace: index == 0,
+                searchPresented: index == 1,
+                teamPresented: index == 2,
+                reviewInboxPresented: index == 3,
+                unifiedAISheetPresented: index == 4,
+                assistantPresented: index == 5,
+                hasTripsLaunchPlan: index == 6
+            )
+            XCTAssertTrue(hasSibling, "Sibling sheet flag #\(index) must be detected before presenting fullScreenCover paywall")
+            XCTAssertEqual(
+                LivePlanningModalStateGate.paywallPresentationAction(hasActiveSiblingSheet: hasSibling),
+                .dismissSiblingSheetsThenPresent,
+                "INV-F2: Presenting Pro Paywall while sibling sheet #\(index) is open must dismiss sibling first"
+            )
+        }
+
+        // 4. Source wiring verification in LivePlanningMapRoot.swift
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+
+        // (a) onPrimaryTap collapses settingsEarExpanded before presenting AI sheet
+        let primaryTapStart = try XCTUnwrap(mapRootSource.range(of: "onPrimaryTap: {"))
+        let primaryTapEnd = try XCTUnwrap(mapRootSource.range(of: "onBeforeToggle: {", range: primaryTapStart.upperBound..<mapRootSource.endIndex))
+        let primaryTapSlice = String(mapRootSource[primaryTapStart.lowerBound..<primaryTapEnd.lowerBound])
+        XCTAssertTrue(
+            primaryTapSlice.contains("settingsEarExpanded = false"),
+            "INV-F2: onPrimaryTap must collapse settingsEarExpanded so canvas is never frozen after AI sheet dismissal"
+        )
+
+        // (b) mapCanSelect and bottomOverlayBlocked wire both isUnifiedAISheetPresented and showProPaywall
+        let mapCanSelectStart = try XCTUnwrap(mapRootSource.range(of: "private var mapCanSelect: Bool"))
+        let mapCanSelectEnd = try XCTUnwrap(mapRootSource.range(of: "private var hasActiveSiblingSheet: Bool", range: mapCanSelectStart.upperBound..<mapRootSource.endIndex))
+        let mapCanSelectSlice = String(mapRootSource[mapCanSelectStart.lowerBound..<mapCanSelectEnd.lowerBound])
+        XCTAssertTrue(mapCanSelectSlice.contains("unifiedAISheetPresented: isUnifiedAISheetPresented"))
+        XCTAssertTrue(mapCanSelectSlice.contains("proPaywallPresented: showProPaywall"))
+
+        let blockedStart = try XCTUnwrap(mapRootSource.range(of: "private var bottomOverlayBlocked: Bool"))
+        let blockedEnd = try XCTUnwrap(mapRootSource.range(of: "private func handleSavedPasteLinkTap()", range: blockedStart.upperBound..<mapRootSource.endIndex))
+        let blockedSlice = String(mapRootSource[blockedStart.lowerBound..<blockedEnd.lowerBound])
+        XCTAssertTrue(blockedSlice.contains("unifiedAISheetPresented: isUnifiedAISheetPresented"))
+        XCTAssertTrue(blockedSlice.contains("proPaywallPresented: showProPaywall"))
+
+        // (c) suspendPlanning cancels unified AI task and clears pending paywall / settings ear
+        let suspendStart = try XCTUnwrap(mapRootSource.range(of: "private func suspendPlanning()"))
+        let suspendEnd = try XCTUnwrap(mapRootSource.range(of: "private func performOutingAction(", range: suspendStart.upperBound..<mapRootSource.endIndex))
+        let suspendSlice = String(mapRootSource[suspendStart.lowerBound..<suspendEnd.lowerBound])
+        XCTAssertTrue(suspendSlice.contains("cancelUnifiedAI()"), "INV-F2: suspendPlanning must cancel active AI task on background")
+        XCTAssertTrue(suspendSlice.contains("settingsEarExpanded = false"))
+        XCTAssertTrue(suspendSlice.contains("pendingProPaywallTrigger = nil"))
+
+        // (d) All paywall opens route through presentProPaywall(trigger:) — only 2 internal assignments to `showProPaywall = true`
+        let directPaywallAssignments = mapRootSource.components(separatedBy: "showProPaywall = true").count - 1
+        XCTAssertEqual(
+            directPaywallAssignments,
+            2,
+            "All paywall triggers must route through presentProPaywall(trigger:) / flushPendingProPaywallIfReady()"
+        )
+        XCTAssertTrue(mapRootSource.contains("onDismiss: finishSiblingSheetDismissal"))
+    }
+
+    @MainActor
     func testCaptureBuild250AIChatHistoryVisualProof() async throws {
         guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD250_SCREENSHOT"] == "1" else { return }
 #if targetEnvironment(simulator)

@@ -120,6 +120,7 @@ struct LivePlanningMapRoot: View {
     @State private var teamPresented = false
     @State private var showProPaywall = false
     @State private var paywallTrigger: SavvyPaywallTrigger = .passport
+    @State private var pendingProPaywallTrigger: SavvyPaywallTrigger? = nil
     @State private var newListTitle = ""
     @State private var joinCode = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -388,8 +389,7 @@ struct LivePlanningMapRoot: View {
                                 expandedWidth: LiveTopRightSettingsEar.resolvedExpandedWidth(for: geometry.size.width),
                                 onOpenAccount: { onOpenAccount() },
                                 onOpenPaywall: {
-                                    paywallTrigger = .passport
-                                    showProPaywall = true
+                                    presentProPaywall(trigger: .passport)
                                 },
                                 onOpenReviewInbox: { reviewInboxPresented = true },
                                 onBeforeExpand: {
@@ -575,7 +575,7 @@ struct LivePlanningMapRoot: View {
                 .modifier(LivePlaceSheetMaterial())
         }
         .onChange(of: selected?.id) { _, _ in saveError = nil }
-        .sheet(isPresented: $teamPresented) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
+        .sheet(isPresented: $teamPresented, onDismiss: finishSiblingSheetDismissal) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
         .fullScreenCover(isPresented: $showProPaywall) {
             SavvyPaywallView(trigger: paywallTrigger)
                 .environment(\.appLanguageSettings, language)
@@ -701,6 +701,7 @@ struct LivePlanningMapRoot: View {
         pendingUnifiedCaptureURL = nil
         pendingUnifiedCityPlanner = nil
         pendingUnifiedPaywallLimit = nil
+        pendingProPaywallTrigger = nil
         moseySelectedBadgeID = nil
         moseySegment = .timeline
         tripsLaunchPlan = nil
@@ -715,6 +716,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private func finishAssistantDismissal() {
+        if flushPendingProPaywallIfReady() { return }
         if pendingOpenCaptureFromAssistant {
             let link = pendingCaptureLinkFromAssistant
             pendingOpenCaptureFromAssistant = false
@@ -751,6 +753,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private func finishReviewInboxDismissal() {
+        if flushPendingProPaywallIfReady() { return }
         if pendingOpenCaptureFromInbox {
             pendingOpenCaptureFromInbox = false
             pendingReviewCandidateID = nil
@@ -807,6 +810,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private func finishSearchSelection() {
+        if flushPendingProPaywallIfReady() { return }
         guard let pin = pendingSearchSelection else { return }
         pendingSearchSelection = nil
         guard sessionIsCurrent else { return }
@@ -917,17 +921,85 @@ struct LivePlanningMapRoot: View {
     }
 
     private var mapCanSelect: Bool {
-        isMounted && scenePhase == .active && destination == .map
-            && !searchPresented && !teamPresented && !reviewInboxPresented && !assistantPresented && selected == nil
+        LivePlanningModalStateGate.canSelectMapPin(
+            isMounted: isMounted,
+            scenePhaseActive: scenePhase == .active,
+            isMapDestination: destination == .map,
+            searchPresented: searchPresented,
+            teamPresented: teamPresented,
+            reviewInboxPresented: reviewInboxPresented,
+            assistantPresented: assistantPresented,
+            hasSelectedPlace: selected != nil,
+            unifiedAISheetPresented: isUnifiedAISheetPresented,
+            proPaywallPresented: showProPaywall
+        )
+    }
+
+    private var hasActiveSiblingSheet: Bool {
+        LivePlanningModalStateGate.hasActiveSiblingSheet(
+            hasSelectedPlace: selected != nil,
+            searchPresented: searchPresented,
+            teamPresented: teamPresented,
+            reviewInboxPresented: reviewInboxPresented,
+            unifiedAISheetPresented: isUnifiedAISheetPresented,
+            assistantPresented: assistantPresented,
+            hasTripsLaunchPlan: tripsLaunchPlan != nil
+        )
+    }
+
+    private func presentProPaywall(trigger: SavvyPaywallTrigger) {
+        if settingsEarExpanded {
+            withAnimation(LiveTopRightSettingsEar.transitionAnimation(expanding: false, reduceMotion: reduceMotion)) {
+                settingsEarExpanded = false
+            }
+        }
+        if bottomDockMode != .collapsed {
+            withAnimation(moseyGlassAnimation) {
+                bottomDockMode.dismiss()
+            }
+        }
+        switch LivePlanningModalStateGate.paywallPresentationAction(hasActiveSiblingSheet: hasActiveSiblingSheet) {
+        case .presentImmediately:
+            pendingProPaywallTrigger = nil
+            paywallTrigger = trigger
+            showProPaywall = true
+        case .dismissSiblingSheetsThenPresent:
+            pendingProPaywallTrigger = trigger
+            selected = nil
+            searchPresented = false
+            teamPresented = false
+            reviewInboxPresented = false
+            isUnifiedAISheetPresented = false
+            assistantPresented = false
+            tripsLaunchPlan = nil
+        }
+    }
+
+    private func finishSiblingSheetDismissal() {
+        _ = flushPendingProPaywallIfReady()
+    }
+
+    @discardableResult
+    private func flushPendingProPaywallIfReady() -> Bool {
+        guard let trigger = pendingProPaywallTrigger else { return false }
+        guard !hasActiveSiblingSheet else { return true }
+        pendingProPaywallTrigger = nil
+        guard sessionIsCurrent, scenePhase == .active else { return true }
+        paywallTrigger = trigger
+        showProPaywall = true
+        return true
     }
 
     private func suspendPlanning() {
         lifecycleRevision &+= 1
         guideAccess.invalidate()
         planOperation?.cancel(); plan.suspendForNavigation(); outing.suspendForNavigation()
+        cancelUnifiedAI()
         discovery.clear()
+        settingsEarExpanded = false
         selected = nil; pendingSavedDetail = nil
         pendingGuideDestination = nil; guideListToOpen = nil
+        pendingProPaywallTrigger = nil
         reviewInboxPresented = false; pendingReviewCandidateID = nil; pendingOpenCaptureFromInbox = false
         assistantPresented = false; pendingAssistantPlaceID = nil; pendingOpenCaptureFromAssistant = false
     }
@@ -1521,7 +1593,7 @@ struct LivePlanningMapRoot: View {
             isSearchVisible: $tripsSearchVisible,
             searchQuery: $tripsQuery
         )
-        .sheet(item: $tripsLaunchPlan) { launch in
+        .sheet(item: $tripsLaunchPlan, onDismiss: finishSiblingSheetDismissal) { launch in
             LiveCityDayPlannerSheet(
                 city: launch.city,
                 places: mapVM.places,
@@ -1550,7 +1622,7 @@ struct LivePlanningMapRoot: View {
             },
             onCapture: onCapture,
             sharedQuery: $savedQuery,
-            isActive: destination == .saved && !reviewInboxPresented && !assistantPresented && !teamPresented && selected == nil,
+            isActive: destination == .saved && !reviewInboxPresented && !assistantPresented && !teamPresented && selected == nil && !isUnifiedAISheetPresented && !showProPaywall,
             isSearchBarVisible: savedSearchVisible,
             onDismissSearch: { savedSearchVisible = false },
             category: savedCategory,
@@ -1563,7 +1635,7 @@ struct LivePlanningMapRoot: View {
             onImportStarterPack: importStarterPack,
             isImportingStarterPack: isImportingStarterPack
         )
-        .sheet(item: $tripsLaunchPlan) { launch in
+        .sheet(item: $tripsLaunchPlan, onDismiss: finishSiblingSheetDismissal) { launch in
             LiveCityDayPlannerSheet(
                 city: launch.city,
                 places: mapVM.places,
@@ -1623,8 +1695,7 @@ struct LivePlanningMapRoot: View {
             onOpenLibrary: { navigate(to: .saved) },
             onOpenAccount: onOpenAccount,
             onOpenPro: {
-                paywallTrigger = .passport
-                showProPaywall = true
+                presentProPaywall(trigger: .passport)
             }
         )
     }
@@ -1789,7 +1860,16 @@ struct LivePlanningMapRoot: View {
     }
 
     private var bottomOverlayBlocked: Bool {
-        assistantPresented || moseyShowCheckInSheet || selected != nil || reviewInboxPresented || teamPresented || tripsLaunchPlan != nil
+        LivePlanningModalStateGate.isBottomOverlayBlocked(
+            assistantPresented: assistantPresented,
+            moseyShowCheckInSheet: moseyShowCheckInSheet,
+            hasSelectedPlace: selected != nil,
+            reviewInboxPresented: reviewInboxPresented,
+            teamPresented: teamPresented,
+            hasTripsLaunchPlan: tripsLaunchPlan != nil,
+            unifiedAISheetPresented: isUnifiedAISheetPresented,
+            proPaywallPresented: showProPaywall
+        )
     }
 
     private func handleSavedPasteLinkTap() {
@@ -1823,10 +1903,13 @@ struct LivePlanningMapRoot: View {
         cancelUnifiedAI()
         isShowingChatHistoryList = false
 
+        if flushPendingProPaywallIfReady() {
+            pendingUnifiedPaywallLimit = nil
+            return
+        }
         if let limit = pendingUnifiedPaywallLimit {
             pendingUnifiedPaywallLimit = nil
-            paywallTrigger = .dailyAILimitReached(limit: limit)
-            showProPaywall = true
+            presentProPaywall(trigger: .dailyAILimitReached(limit: limit))
             return
         }
         if let place = pendingUnifiedPlace {
@@ -2136,8 +2219,7 @@ struct LivePlanningMapRoot: View {
                             },
                             onUpgradeToPro: { limit in
                                 dismissUnifiedSearchAndKeyboard()
-                                paywallTrigger = .dailyAILimitReached(limit: limit)
-                                showProPaywall = true
+                                presentProPaywall(trigger: .dailyAILimitReached(limit: limit))
                             },
                             onOpenPlace: { place in
                                 dismissUnifiedSearchAndKeyboard()
@@ -2327,8 +2409,16 @@ struct LivePlanningMapRoot: View {
             .transition(LiveUpwardGlassSheet<EmptyView>.upwardTransition(reduceMotion: reduceMotion))
         }
         .onChange(of: bottomOverlayBlocked) { _, blocked in
-            if blocked {
+            guard blocked else { return }
+            if LivePlanningModalStateGate.shouldDismissUnifiedAISheetOnBottomOverlayBlock(
+                bottomOverlayBlocked: blocked,
+                unifiedAISheetPresented: isUnifiedAISheetPresented
+            ) {
                 dismissUnifiedSearchAndKeyboard()
+            } else if bottomDockMode != .collapsed {
+                withAnimation(moseyGlassAnimation) {
+                    bottomDockMode.dismiss()
+                }
             }
         }
     }
@@ -2422,6 +2512,11 @@ struct LivePlanningMapRoot: View {
             hidesSecondaryWhenPrimaryExpanded: true,
             usesLightPrimaryExpandedSurface: true,
             onPrimaryTap: {
+                if settingsEarExpanded {
+                    withAnimation(LiveTopRightSettingsEar.transitionAnimation(expanding: false, reduceMotion: reduceMotion)) {
+                        settingsEarExpanded = false
+                    }
+                }
                 if bottomDockMode != .collapsed {
                     withAnimation(moseyGlassAnimation) {
                         bottomDockMode.dismiss()
@@ -2691,6 +2786,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private func finishPlaceDismissal() {
+        if flushPendingProPaywallIfReady() { return }
         if let target = pendingGuideDestination {
             pendingGuideDestination = nil
             guard sessionIsCurrent, scenePhase == .active else { return }
@@ -3269,6 +3365,89 @@ struct LiveFloatingGlassGroup<Content: View>: View {
 }
 
 // MARK: - Build 236 Multi-Turn Conversational Search + Savvy AI Thread
+
+/// Pure, deterministic modal/sheet/selection state-machine gate for `LivePlanningMapRoot` (`INV-F2`).
+/// Ensures map selection, bottom overlays, and `.fullScreenCover` Pro Paywall never collide with
+/// sibling `.sheet` presentations or leave the canvas locked by an expanded Settings Ear.
+enum LivePlanningModalStateGate {
+    enum PaywallPresentationAction: Equatable {
+        case presentImmediately
+        case dismissSiblingSheetsThenPresent
+    }
+
+    static func canSelectMapPin(
+        isMounted: Bool,
+        scenePhaseActive: Bool,
+        isMapDestination: Bool,
+        searchPresented: Bool,
+        teamPresented: Bool,
+        reviewInboxPresented: Bool,
+        assistantPresented: Bool,
+        hasSelectedPlace: Bool,
+        unifiedAISheetPresented: Bool,
+        proPaywallPresented: Bool
+    ) -> Bool {
+        isMounted
+            && scenePhaseActive
+            && isMapDestination
+            && !searchPresented
+            && !teamPresented
+            && !reviewInboxPresented
+            && !assistantPresented
+            && !hasSelectedPlace
+            && !unifiedAISheetPresented
+            && !proPaywallPresented
+    }
+
+    static func isBottomOverlayBlocked(
+        assistantPresented: Bool,
+        moseyShowCheckInSheet: Bool,
+        hasSelectedPlace: Bool,
+        reviewInboxPresented: Bool,
+        teamPresented: Bool,
+        hasTripsLaunchPlan: Bool,
+        unifiedAISheetPresented: Bool,
+        proPaywallPresented: Bool
+    ) -> Bool {
+        assistantPresented
+            || moseyShowCheckInSheet
+            || hasSelectedPlace
+            || reviewInboxPresented
+            || teamPresented
+            || hasTripsLaunchPlan
+            || unifiedAISheetPresented
+            || proPaywallPresented
+    }
+
+    static func shouldDismissUnifiedAISheetOnBottomOverlayBlock(
+        bottomOverlayBlocked: Bool,
+        unifiedAISheetPresented: Bool
+    ) -> Bool {
+        bottomOverlayBlocked && !unifiedAISheetPresented
+    }
+
+    static func hasActiveSiblingSheet(
+        hasSelectedPlace: Bool,
+        searchPresented: Bool,
+        teamPresented: Bool,
+        reviewInboxPresented: Bool,
+        unifiedAISheetPresented: Bool,
+        assistantPresented: Bool,
+        hasTripsLaunchPlan: Bool
+    ) -> Bool {
+        hasSelectedPlace
+            || searchPresented
+            || teamPresented
+            || reviewInboxPresented
+            || unifiedAISheetPresented
+            || assistantPresented
+            || hasTripsLaunchPlan
+    }
+
+    static func paywallPresentationAction(hasActiveSiblingSheet: Bool) -> PaywallPresentationAction {
+        hasActiveSiblingSheet ? .dismissSiblingSheetsThenPresent : .presentImmediately
+    }
+}
 
 /// One message turn in the unified Bottom Search + Savvy AI multi-turn conversation thread.
 struct LiveUnifiedSearchChatTurn: Identifiable, Equatable {
