@@ -3480,7 +3480,6 @@ final class HistoricalBugPropertyTests: XCTestCase {
                         pendingReviewCount: 3,
                         onSelectMosey: {},
                         onSelectTrips: {},
-                        onLaunchAIPlan: {},
                         onQuickCheckInToday: {},
                         onOpenCityPassport: {},
                         onAddOrManageTrips: {}

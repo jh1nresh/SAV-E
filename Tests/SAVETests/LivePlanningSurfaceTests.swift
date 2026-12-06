@@ -2078,6 +2078,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             source: .gemini
         )
         let preloadedCache = LiveCityDayPlannerAI.Cache(resultsByDayCount: [2: aiResult])
+        XCTAssertEqual(preloadedCache.result(for: 2)?.answer, aiResult.answer)
 
         try await recordComponent("trips-gemini-ai-planner", fullBleed: true) {
             LiveCityDayPlannerSheet(
@@ -2085,8 +2086,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
                 places: taipeiPlaces,
                 onOpenPlace: { _ in XCTFail("Render must not open place") },
                 onClose: { XCTFail("Render must not close") },
-                initialSelectedDays: 2,
-                initialAICache: preloadedCache
+                initialSelectedDays: 2
             )
         }
     }
@@ -2911,9 +2911,11 @@ final class LivePlanningSurfaceTests: XCTestCase {
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
             encoding: .utf8
         )
-        XCTAssertTrue(librarySource.contains("live.planner.ai.discuss"))
         XCTAssertTrue(librarySource.contains("依地理動線排列"))
         XCTAssertFalse(librarySource.contains("private func aiResultCard("), "Static one-shot AI text wall must be removed from LiveCityDayPlannerSheet")
+        XCTAssertFalse(librarySource.contains("live.planner.ai.discuss"), "Standalone AI trip discussion button must not appear inside LiveCityDayPlannerSheet")
+        XCTAssertFalse(librarySource.contains("Gemini AI 排行程"), "Standalone Gemini AI Day Plan row must not appear in LiveJourneyMenuListSheet")
+        XCTAssertFalse(librarySource.contains("live.journey.menu.aiPlan"), "Standalone AI Day Plan menu ID must not appear in LiveJourneyMenuListSheet")
 
         let contentSource = try String(
             contentsOf: rootDir.appendingPathComponent("SAV-E/App/ContentView.swift"),
@@ -3062,7 +3064,66 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertEqual(sanitized.groundingPlaces.count, 1)
         XCTAssertEqual(sanitized.groundingPlaces.first?.title, "Simple Kaffa")
 
-        // 4. Source contracts for Trips -> Unified Search+AI handoff & session reset hygiene
+        // 3b. Defense-in-depth JSON-envelope unwrap (never leaks raw "matchedPlaceIds" / "taxiCard" into chat bubbles)
+        let fencedJSONWithLiteralNewline = """
+        ```json
+        {
+          "answer": "Day 1（中正區）
+        • 10:30 興波咖啡 Simple Kaffa
+        • 13:00 華山1914文創園區散步",
+          "matchedPlaceIds": ["\(taipeiCafe.id.uuidString)"],
+          "taxiCard": null
+        }
+        ```
+        """
+        let leakedResp = SaveAssistantQueryResponse(
+            answer: fencedJSONWithLiteralNewline,
+            matchedPlaceIds: [taipeiCafe.id.uuidString],
+            detectedUrl: nil,
+            taxiCard: nil,
+            mode: "gemini",
+            model: "gemini-2.5-flash",
+            groundingPlaces: nil
+        )
+        let unwrappedReply = LiveUnifiedSearchConversation.sanitizeResponse(
+            leakedResp,
+            query: "台北行程",
+            places: [taipeiCafe, taipeiWalk],
+            language: .traditionalChinese
+        )
+        XCTAssertTrue(unwrappedReply.answer.contains("興波咖啡 Simple Kaffa"))
+        XCTAssertFalse(unwrappedReply.answer.contains("matchedPlaceIds"))
+        XCTAssertFalse(unwrappedReply.answer.contains("taxiCard"))
+        XCTAssertFalse(unwrappedReply.answer.contains("```"))
+
+        // Truncated JSON envelope still extracts clean prose and never leaks JSON keys
+        let truncatedEnvelope = """
+        {"answer": "建議下午先去華山逛展，傍晚再吃晚餐。", "matchedPlaceIds": ["\(taipeiWalk.id.uuidString)"
+        """
+        let unwrappedTruncated = LiveGroundedAssistantClient.unwrapJSONEnvelopeAnswerIfNeeded(truncatedEnvelope)
+        XCTAssertEqual(unwrappedTruncated, "建議下午先去華山逛展，傍晚再吃晚餐。")
+
+        // Plain human prose passes through untouched
+        XCTAssertEqual(
+            LiveGroundedAssistantClient.unwrapJSONEnvelopeAnswerIfNeeded("興波咖啡早上 10 點開門，建議避開週末排隊。"),
+            "興波咖啡早上 10 點開門，建議避開週末排隊。"
+        )
+
+        // 4. Unified Search + Savvy AI trip prompt chip expands to realistic anti-all-eating prompt
+        let tripChipReq = try XCTUnwrap(
+            LiveUnifiedSearchConversation.buildAssistantRequest(
+                query: "台北 2 天順路行程",
+                places: [taipeiCafe, taipeiWalk],
+                language: .traditionalChinese,
+                activeCity: .all,
+                turns: []
+            )
+        )
+        XCTAssertEqual(tripChipReq.city, "Taipei")
+        XCTAssertTrue(tripChipReq.query.contains("3–4 站"))
+        XCTAssertTrue(tripChipReq.query.contains("最多 2 頓正餐"))
+
+        // 5. Source contracts: ALL AI search & trip planning lives purely inside unified Bottom Search + Savvy AI
         let rootDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -3071,16 +3132,35 @@ final class LivePlanningSurfaceTests: XCTestCase {
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
             encoding: .utf8
         )
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
         XCTAssertTrue(mapRootSource.contains("struct LiveUnifiedSearchAIConversationSheet: View"))
         XCTAssertTrue(mapRootSource.contains("live.searchAI.newChat"))
         XCTAssertTrue(mapRootSource.contains("live.searchAI.refinementChips"))
         XCTAssertTrue(mapRootSource.contains("live.searchAI.taxiCard"))
-        XCTAssertTrue(mapRootSource.contains("onDiscussWithAI: { prompt in"))
-        XCTAssertTrue(mapRootSource.contains("startUnifiedAIDiscussion(prompt: prompt"))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.collapse"))
+        XCTAssertTrue(mapRootSource.contains("isUnifiedAIChatExpanded"))
+        XCTAssertTrue(mapRootSource.contains("scrollDismissesKeyboard(.interactively)"))
+        XCTAssertTrue(mapRootSource.contains("ScrollView(.vertical, showsIndicators: true)"))
         XCTAssertTrue(mapRootSource.contains("unifiedChatTurns = []"))
         XCTAssertTrue(mapRootSource.contains("unifiedChatCityContext = .all"))
-        let discussOccurrences = mapRootSource.components(separatedBy: "onDiscussWithAI:").count - 1
-        XCTAssertGreaterThanOrEqual(discussOccurrences, 3, "LiveTripsHomeView and both LiveCityDayPlannerSheet sheets must wire onDiscussWithAI")
+        XCTAssertFalse(mapRootSource.contains("onLaunchAIPlan"), "Standalone AI launch closure must be removed from LivePlanningMapRoot")
+        XCTAssertFalse(mapRootSource.contains("onDiscussWithAI"), "Standalone Trips AI handoff closure must be removed from LivePlanningMapRoot")
+        if let convStart = mapRootSource.range(of: "struct LiveUnifiedSearchAIConversationSheet: View") {
+            let convSlice = String(mapRootSource[convStart.lowerBound...])
+            XCTAssertFalse(convSlice.contains(".simultaneousGesture("), "Conversation ScrollView must not have a competing simultaneousGesture")
+        }
+        XCTAssertTrue(librarySource.contains("live.searchAI.resumeChat"))
+        XCTAssertTrue(librarySource.contains("unwrapJSONEnvelopeAnswerIfNeeded"))
+        XCTAssertFalse(librarySource.contains("Gemini AI 排行程"), "Standalone Gemini AI Day Plan button must be removed")
+        XCTAssertFalse(librarySource.contains("Gemini AI Day Plan"), "Standalone Gemini AI Day Plan button must be removed")
+        XCTAssertFalse(librarySource.contains("live.planner.ai.discuss"), "Standalone LiveCityDayPlannerSheet AI button must be removed")
+        XCTAssertFalse(librarySource.contains("onLaunchAIPlan"), "Dead onLaunchAIPlan parameter must be removed from LiveJourneyMenuListSheet")
+        XCTAssertFalse(librarySource.contains("onDiscussWithAI"), "Dead onDiscussWithAI parameter must be removed from LiveCityDayPlannerSheet & LiveTripsHomeView")
+        XCTAssertTrue(librarySource.contains("\"台北 2 天順路行程\""))
+        XCTAssertTrue(librarySource.contains("\"上海一日散步行程\""))
     }
 
     func testBuild236UnifiedSearchAIChatVisualProof() async throws {
@@ -3216,7 +3296,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             }
         }
 
-        let panel1 = phoneFrame(title: "1. Multi-Turn Trip Chat + Chips + Light Pill") {
+        let panel1 = phoneFrame(title: "1. Large Full-Height Scrollable AI Chat + Top Ear Clearance") {
             ZStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("旅程")
@@ -3227,13 +3307,35 @@ final class LivePlanningSurfaceTests: XCTestCase {
                         .foregroundStyle(EditsPalette.muted)
                     Spacer()
                 }
-                .padding(.top, 56)
+                .padding(.top, 64)
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-                Color.black.opacity(0.10)
+                // Top status clock + top-right Ampersand black corner ear to verify zero collision
+                VStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
+                        LiveAmpersandStatusClock(
+                            isShiftedLeft: false,
+                            topSafeAreaInset: 54,
+                            fixedDate: Date(timeIntervalSince1970: 1_733_800_000)
+                        )
+                        Spacer(minLength: 0)
+                        LiveTopRightSettingsEar(
+                            isExpanded: .constant(false),
+                            pendingReviewCount: 0,
+                            topSafeAreaInset: 54,
+                            expandedWidth: 272,
+                            onOpenAccount: {},
+                            onOpenPaywall: {},
+                            onOpenReviewInbox: {}
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
 
-                VStack(spacing: 10) {
+                Color.black.opacity(0.14)
+
+                VStack(spacing: 8) {
                     LiveUnifiedSearchAIConversationSheet(
                         turns: multiTurns,
                         places: samplePlaces,
@@ -3245,13 +3347,17 @@ final class LivePlanningSurfaceTests: XCTestCase {
                             detectedURL: nil
                         ),
                         activeCity: .taipei,
+                        isKeyboardFocused: false,
                         onSendFollowUp: { _ in },
                         onStopAI: {},
                         onNewChat: {},
+                        onDismissKeyboard: {},
                         onOpenPlace: { _ in },
-                        onCaptureURL: { _ in }
+                        onCaptureURL: { _ in },
+                        onDismiss: {}
                     )
-                    .padding(.horizontal, 16)
+                    .padding(.top, 66)
+                    .padding(.horizontal, 12)
 
                     // Real white Liquid Glass expanded bottom search+AI pill with black Grokbot avatar
                     LiveUnifiedBottomSearchBar(
@@ -3277,7 +3383,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             }
         }
 
-        let panel2 = phoneFrame(title: "2. Follow-Up Thinking State + Stop Control") {
+        let panel2 = phoneFrame(title: "2. Compact Search + Resume AI Chat Pill + Trip Chips") {
             ZStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("旅程")
@@ -3288,29 +3394,55 @@ final class LivePlanningSurfaceTests: XCTestCase {
                         .foregroundStyle(EditsPalette.muted)
                     Spacer()
                 }
-                .padding(.top, 56)
+                .padding(.top, 64)
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                VStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
+                        LiveAmpersandStatusClock(
+                            isShiftedLeft: false,
+                            topSafeAreaInset: 54,
+                            fixedDate: Date(timeIntervalSince1970: 1_733_800_000)
+                        )
+                        Spacer(minLength: 0)
+                        LiveTopRightSettingsEar(
+                            isExpanded: .constant(false),
+                            pendingReviewCount: 0,
+                            topSafeAreaInset: 54,
+                            expandedWidth: 272,
+                            onOpenAccount: {},
+                            onOpenPaywall: {},
+                            onOpenReviewInbox: {}
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
 
                 Color.black.opacity(0.10)
 
                 VStack(spacing: 10) {
-                    LiveUnifiedSearchAIConversationSheet(
-                        turns: thinkingTurns,
+                    LiveUnifiedSearchAIUpwardSheet(
+                        query: "",
                         places: samplePlaces,
-                        aiState: .thinking(query: "多加散步/逛街", phase: 1),
-                        activeCity: .taipei,
-                        onSendFollowUp: { _ in },
+                        aiState: .idle,
+                        prefersTripPrompts: true,
+                        resumableChatTurnCount: multiTurns.count,
+                        onResumeChat: {},
+                        onSelectPrompt: { _ in },
+                        onAskSavvy: { _ in },
                         onStopAI: {},
-                        onNewChat: {},
+                        onResetToSearch: {},
                         onOpenPlace: { _ in },
-                        onCaptureURL: { _ in }
+                        onOpenCityPlanner: { _ in },
+                        onCaptureURL: { _ in },
+                        onDismiss: {}
                     )
                     .padding(.horizontal, 16)
 
                     LiveUnifiedBottomSearchBar(
-                        query: .constant("幫我再加一家大安區書店"),
-                        aiState: .thinking(query: "多加散步/逛街", phase: 1),
+                        query: .constant(""),
+                        aiState: .idle,
                         onClear: {},
                         onAskSavvy: {},
                         onStopAI: {},
@@ -3374,9 +3506,9 @@ final class LivePlanningSurfaceTests: XCTestCase {
             .appendingPathComponent("live-planning-ui-proof", isDirectory: true)
             .appendingPathComponent("build236-unified-chat-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let outURL = directory.appendingPathComponent("52-build236-unified-search-ai-chat.png")
+        let outURL = directory.appendingPathComponent("54-build237-large-scrollable-ai-chat.png")
         try png.write(to: outURL, options: .atomic)
-        print("LIVE_BUILD236_UNIFIED_CHAT_PROOF \(outURL.path)")
+        print("LIVE_BUILD237_LARGE_CHAT_PROOF \(outURL.path)")
 #else
         throw XCTSkip("Component render proof runs only in the simulator test host")
 #endif
@@ -3479,14 +3611,13 @@ final class LivePlanningSurfaceTests: XCTestCase {
             )
         }
 
-        let panel2 = phoneFrame(title: "2. 台北 順路行程 · 統一 Savvy AI 對話入口") {
+        let panel2 = phoneFrame(title: "2. 台北 順路行程 · 純地理動線清單") {
             LiveCityDayPlannerSheet(
                 city: .taipei,
                 places: taipeiPlaces,
                 onOpenPlace: { _ in },
                 onClose: {},
-                initialSelectedDays: 2,
-                onDiscussWithAI: { _ in }
+                initialSelectedDays: 2
             )
         }
 

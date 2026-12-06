@@ -55,6 +55,7 @@ struct LivePlanningMapRoot: View {
     @State private var unifiedAIState: LiveUnifiedSearchAIState = .idle
     @State private var unifiedChatTurns: [LiveUnifiedSearchChatTurn] = []
     @State private var unifiedChatCityContext: LiveCityFilter = .all
+    @State private var isUnifiedAIChatExpanded = false
     @State private var unifiedAITask: Task<Void, Never>? = nil
     @FocusState private var unifiedSearchFocused: Bool
     @Namespace private var tabIndicatorNS
@@ -399,13 +400,14 @@ struct LivePlanningMapRoot: View {
         }
         .onChange(of: bottomDockMode) { _, mode in
             if mode == .primary {
-                if !unifiedAIState.isThinking {
+                if !isUnifiedAIChatExpanded && !unifiedAIState.isThinking {
                     unifiedSearchFocused = true
                 }
             } else {
                 unifiedSearchFocused = false
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 cancelUnifiedAI()
+                isUnifiedAIChatExpanded = false
             }
         }
         .onAppear {
@@ -591,6 +593,7 @@ struct LivePlanningMapRoot: View {
         unifiedAIState = .idle
         unifiedChatTurns = []
         unifiedChatCityContext = .all
+        isUnifiedAIChatExpanded = false
         moseySelectedBadgeID = nil
         moseySegment = .timeline
         tripsLaunchPlan = nil
@@ -1387,10 +1390,7 @@ struct LivePlanningMapRoot: View {
             onImportStarterPack: importStarterPack,
             isImportingStarterPack: isImportingStarterPack,
             isSearchVisible: $tripsSearchVisible,
-            searchQuery: $tripsQuery,
-            onDiscussWithAI: { prompt in
-                startUnifiedAIDiscussion(prompt: prompt)
-            }
+            searchQuery: $tripsQuery
         )
         .sheet(item: $tripsLaunchPlan) { launch in
             LiveCityDayPlannerSheet(
@@ -1404,11 +1404,7 @@ struct LivePlanningMapRoot: View {
                 onClose: { tripsLaunchPlan = nil },
                 onCaptureURL: onCaptureLink,
                 initialSelectedDays: launch.dayCount,
-                initialPacing: launch.pacing,
-                autoTriggerAI: launch.autoTriggerAI,
-                onDiscussWithAI: { prompt in
-                    startUnifiedAIDiscussion(prompt: prompt, city: launch.city)
-                }
+                initialPacing: launch.pacing
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -1450,11 +1446,7 @@ struct LivePlanningMapRoot: View {
                 onClose: { tripsLaunchPlan = nil },
                 onCaptureURL: onCaptureLink,
                 initialSelectedDays: launch.dayCount,
-                initialPacing: launch.pacing,
-                autoTriggerAI: launch.autoTriggerAI,
-                onDiscussWithAI: { prompt in
-                    startUnifiedAIDiscussion(prompt: prompt, city: launch.city)
-                }
+                initialPacing: launch.pacing
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -1684,6 +1676,7 @@ struct LivePlanningMapRoot: View {
         unifiedSearchFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         cancelUnifiedAI()
+        isUnifiedAIChatExpanded = false
         if bottomDockMode != .collapsed {
             withAnimation(moseyGlassAnimation) {
                 bottomDockMode.dismiss()
@@ -1706,22 +1699,9 @@ struct LivePlanningMapRoot: View {
             unifiedChatCityContext = .all
             unifiedAIState = .idle
             unifiedSearchQuery = ""
+            isUnifiedAIChatExpanded = false
         }
         unifiedSearchFocused = true
-    }
-
-    private func startUnifiedAIDiscussion(prompt: String, city: LiveCityFilter? = nil) {
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        tripsLaunchPlan = nil
-        settingsEarExpanded = false
-        unifiedSearchFocused = false
-        triggerUnifiedSavvyAI(for: trimmed, resetConversation: true, cityContext: city)
-        if bottomDockMode != .primary {
-            withAnimation(moseyGlassAnimation) {
-                bottomDockMode = .primary
-            }
-        }
     }
 
     private func triggerUnifiedSavvyAI(
@@ -1754,6 +1734,7 @@ struct LivePlanningMapRoot: View {
             unifiedChatCityContext = effectiveCity
             unifiedChatTurns = priorTurns + [userTurn]
             unifiedSearchQuery = ""
+            isUnifiedAIChatExpanded = true
             unifiedAIState = .thinking(query: trimmed, phase: 0)
         }
 
@@ -1823,9 +1804,14 @@ struct LivePlanningMapRoot: View {
         }
     }
 
+    private var isShowingLargeUnifiedAIChat: Bool {
+        bottomDockMode == .primary && (isUnifiedAIChatExpanded || unifiedAIState.isThinking)
+    }
+
     private var unifiedBottomGlassOverlay: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.10)
+        let showsLargeChat = isShowingLargeUnifiedAIChat
+        return ZStack(alignment: .bottom) {
+            Color.black.opacity(showsLargeChat ? 0.14 : 0.10)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -1838,12 +1824,13 @@ struct LivePlanningMapRoot: View {
 
             Group {
                 if bottomDockMode == .primary {
-                    if !unifiedChatTurns.isEmpty || unifiedAIState != .idle {
+                    if showsLargeChat {
                         LiveUnifiedSearchAIConversationSheet(
                             turns: unifiedChatTurns,
                             places: mapVM.places,
                             aiState: unifiedAIState,
                             activeCity: unifiedChatCityContext,
+                            isKeyboardFocused: unifiedSearchFocused,
                             onSendFollowUp: { followUp in
                                 triggerUnifiedSavvyAI(for: followUp)
                             },
@@ -1852,6 +1839,10 @@ struct LivePlanningMapRoot: View {
                             },
                             onNewChat: {
                                 resetUnifiedAIConversation()
+                            },
+                            onDismissKeyboard: {
+                                unifiedSearchFocused = false
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                             },
                             onOpenPlace: { place in
                                 dismissUnifiedSearchAndKeyboard()
@@ -1870,8 +1861,16 @@ struct LivePlanningMapRoot: View {
                         LiveUnifiedSearchAIUpwardSheet(
                             query: unifiedSearchQuery,
                             places: mapVM.places,
-                            aiState: unifiedAIState,
+                            aiState: .idle,
                             prefersTripPrompts: destination == .trips || destination == .mosey,
+                            resumableChatTurnCount: unifiedChatTurns.count,
+                            onResumeChat: {
+                                unifiedSearchFocused = false
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                withAnimation(moseyGlassAnimation) {
+                                    isUnifiedAIChatExpanded = true
+                                }
+                            },
                             onSelectPrompt: { prompt in
                                 triggerUnifiedSavvyAI(for: prompt)
                             },
@@ -1894,8 +1893,7 @@ struct LivePlanningMapRoot: View {
                                 tripsLaunchPlan = LiveTripDayPlanLaunch(
                                     city: city,
                                     dayCount: tripsAIDays,
-                                    pacing: tripsAIPacing,
-                                    autoTriggerAI: false
+                                    pacing: tripsAIPacing
                                 )
                             },
                             onCaptureURL: { url in
@@ -1967,21 +1965,6 @@ struct LivePlanningMapRoot: View {
                                 bottomDockMode.dismiss()
                             }
                         },
-                        onLaunchAIPlan: {
-                            let topCity = tripsAICity ?? LiveTripCitySummary.build(from: mapVM.places).first?.city
-                            if let topCity {
-                                let prompt = LiveCityDayPlannerAI.buildPrompt(
-                                    city: topCity,
-                                    dayCount: tripsAIDays,
-                                    language: language.language,
-                                    pacing: tripsAIPacing
-                                )
-                                startUnifiedAIDiscussion(prompt: prompt, city: topCity)
-                            } else {
-                                withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
-                                onCapture()
-                            }
-                        },
                         onQuickCheckInToday: {
                             withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
                             journeySubmode = .mosey
@@ -2005,9 +1988,11 @@ struct LivePlanningMapRoot: View {
                     )
                 }
             }
-            .id("\(destination.key)-\(bottomDockMode.rawValue)")
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+            .id("\(destination.key)-\(bottomDockMode.rawValue)-\(showsLargeChat ? "chat" : "compact")")
+            .padding(.top, showsLargeChat ? 12 : 0)
+            .padding(.horizontal, showsLargeChat ? 12 : 16)
+            .padding(.bottom, showsLargeChat ? 8 : 10)
+            .frame(maxWidth: .infinity, maxHeight: showsLargeChat ? .infinity : nil, alignment: .bottom)
             .transition(LiveUpwardGlassSheet<EmptyView>.upwardTransition(reduceMotion: reduceMotion))
         }
         .onChange(of: bottomOverlayBlocked) { _, blocked in
@@ -3017,6 +3002,25 @@ enum LiveUnifiedSearchConversation {
         }
     }
 
+    /// Expands concise trip-planning quick prompt chips (e.g. `"台北 2 天順路行程"`, `"上海一日散步行程"`)
+    /// into the realistic anti-all-eating human-paced itinerary prompt while keeping the user's chat bubble crisp.
+    static func resolvedPromptQuery(
+        for rawQuery: String,
+        city: LiveCityFilter,
+        language: AppLanguage
+    ) -> String {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard city != .all else { return trimmed }
+        switch trimmed {
+        case "台北 2 天順路行程", "Taipei 2-day route plan":
+            return LiveCityDayPlannerAI.buildPrompt(city: .taipei, dayCount: 2, language: language)
+        case "上海一日散步行程", "Shanghai 1-day walking route":
+            return LiveCityDayPlannerAI.buildPrompt(city: .shanghai, dayCount: 1, language: language)
+        default:
+            return trimmed
+        }
+    }
+
     static func buildAssistantRequest(
         query: String,
         places: [Place],
@@ -3026,8 +3030,9 @@ enum LiveUnifiedSearchConversation {
     ) -> SaveAssistantQueryRequest? {
         let resolvedCity = inferCity(query: query, activeCity: activeCity, turns: turns)
         let history = historyPayload(from: turns)
+        let effectiveQuery = resolvedPromptQuery(for: query, city: resolvedCity, language: language)
         return LiveGroundedAssistantClient.buildRequest(
-            query: query,
+            query: effectiveQuery,
             places: places,
             language: language,
             activeCity: resolvedCity,
@@ -3051,16 +3056,21 @@ enum LiveUnifiedSearchConversation {
     }
 }
 
-/// Pure Edits Monochrome Light scrollable multi-turn conversation sheet anchored above the bottom search+AI pill.
+/// Pure Edits Monochrome Light large full-height scrollable multi-turn conversation sheet
+/// expanding from below the top safe area down to the bottom input pill + refinement chip bar.
+/// Uses ONE clean vertical `ScrollView` with `.scrollDismissesKeyboard(.interactively)` and
+/// ZERO competing drag gestures on the scroll container so multi-turn history scrolls smoothly.
 @MainActor
 struct LiveUnifiedSearchAIConversationSheet: View {
     let turns: [LiveUnifiedSearchChatTurn]
     let places: [Place]
     let aiState: LiveUnifiedSearchAIState
     var activeCity: LiveCityFilter = .all
+    var isKeyboardFocused: Bool = false
     let onSendFollowUp: (String) -> Void
     let onStopAI: () -> Void
     let onNewChat: () -> Void
+    var onDismissKeyboard: (() -> Void)? = nil
     let onOpenPlace: (Place) -> Void
     let onCaptureURL: (String) -> Void
     var onDismiss: (() -> Void)? = nil
@@ -3076,7 +3086,13 @@ struct LiveUnifiedSearchAIConversationSheet: View {
     private var headerSubtitle: String {
         if activeCity != .all {
             let cityName = activeCity.displayName(language: language.language)
+            if turns.count > 1 {
+                return copy("Trip chat · \(cityName) · \(turns.count) msgs", "多輪行程討論 · \(cityName) · \(turns.count) 則")
+            }
             return copy("Trip & place chat · \(cityName)", "多輪行程討論 · \(cityName)")
+        }
+        if turns.count > 1 {
+            return copy("Multi-turn chat · \(turns.count) msgs", "多輪對話 · \(turns.count) 則")
         }
         return copy("Multi-turn trip & place chat", "多輪行程與收藏對話")
     }
@@ -3089,18 +3105,18 @@ struct LiveUnifiedSearchAIConversationSheet: View {
     var body: some View {
         let placesByID = Dictionary(uniqueKeysWithValues: places.map { ($0.id, $0) })
 
-        LiveUpwardGlassSheet(identifier: "live.searchAI.sheet") {
-            VStack(spacing: 10) {
+        VStack(spacing: 0) {
+            // Fixed top header bar (drag-to-dismiss lives ONLY here — never competes with vertical scroll)
+            VStack(spacing: 8) {
                 Capsule()
                     .fill(EditsPalette.hairline)
                     .frame(width: 36, height: 4)
-                    .padding(.top, -2)
+                    .padding(.top, 8)
                     .accessibilityHidden(true)
 
-                // Compact header with Grokbot avatar + "新對話" / "New chat" pill
                 HStack(spacing: 8) {
                     SavvyMiniCompanionEyes(
-                        size: 26,
+                        size: 28,
                         mood: aiState.isThinking ? .thinking : .happy
                     )
                     VStack(alignment: .leading, spacing: 1) {
@@ -3109,10 +3125,29 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                             .foregroundStyle(EditsPalette.ink)
                         Text(headerSubtitle)
                             .font(.caption2.weight(.medium))
+                            .monospacedDigit()
                             .foregroundStyle(EditsPalette.muted)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
+
+                    if isKeyboardFocused, let onDismissKeyboard {
+                        Button {
+                            SaveHaptics.tap()
+                            onDismissKeyboard()
+                        } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 30, height: 30)
+                                .background(EditsPalette.card, in: Circle())
+                                .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(copy("Hide keyboard", "收起鍵盤"))
+                        .accessibilityIdentifier("live.searchAI.dismissKeyboard")
+                    }
+
                     if !turns.isEmpty {
                         Button {
                             SaveHaptics.tap()
@@ -3126,7 +3161,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                                     .lineLimit(1)
                             }
                             .foregroundStyle(EditsPalette.ink)
-                            .padding(.horizontal, 11)
+                            .padding(.horizontal, 10)
                             .frame(height: 30)
                             .background(EditsPalette.card, in: Capsule())
                             .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
@@ -3135,84 +3170,132 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                         .savvyPressFeedback()
                         .accessibilityIdentifier("live.searchAI.newChat")
                     }
-                }
 
-                // Scrollable multi-turn conversation thread
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ForEach(turns) { turn in
-                                if turn.role == .user {
-                                    userBubble(turn)
-                                } else {
-                                    assistantTurnView(turn, placesByID: placesByID)
-                                }
-                            }
-
-                            if case .thinking(_, let phase) = aiState {
-                                thinkingRow(phase: phase)
-                            }
-
-                            Color.clear
-                                .frame(height: 1)
-                                .id("live.searchAI.bottomAnchor")
+                    if let onDismiss {
+                        Button {
+                            SaveHaptics.tap()
+                            onDismiss()
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 30, height: 30)
+                                .background(EditsPalette.card, in: Circle())
+                                .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
                         }
-                        .padding(.vertical, 2)
-                    }
-                    .frame(maxHeight: 410)
-                    .onChange(of: turns.count) { _, _ in
-                        scrollToBottom(proxy)
-                    }
-                    .onChange(of: aiState.isThinking) { _, _ in
-                        scrollToBottom(proxy)
-                    }
-                    .onAppear {
-                        scrollToBottom(proxy)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(copy("Collapse chat", "收合對話"))
+                        .accessibilityIdentifier("live.searchAI.collapse")
                     }
                 }
-
-                // Quick 1-tap follow-up refinement chips under the latest AI reply
-                if showsRefinementChips {
-                    let chips = LiveUnifiedSearchConversation.refinementChips(language: language.language)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
-                            ForEach(Array(chips.enumerated()), id: \.offset) { idx, chip in
-                                Button {
-                                    SaveHaptics.tap()
-                                    onSendFollowUp(chip)
-                                } label: {
-                                    Text(chip)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(EditsPalette.ink)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 12)
-                                        .frame(height: 34)
-                                        .background(EditsPalette.canvas, in: Capsule())
-                                        .overlay(
-                                            Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .savvyPressFeedback()
-                                .accessibilityIdentifier("live.searchAI.chip.\(idx)")
-                            }
-                        }
-                        .padding(.vertical, 1)
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("live.searchAI.refinementChips")
-                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 28)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 24)
                     .onEnded { value in
-                        if value.translation.height > 48,
-                           abs(value.translation.height) > abs(value.translation.width) * 1.4 {
+                        if value.translation.height > 44,
+                           abs(value.translation.height) > abs(value.translation.width) * 1.3 {
                             onDismiss?()
                         }
                     }
             )
+
+            Divider()
+                .overlay(EditsPalette.hairline)
+
+            // Full-height scrollable conversation history (zero competing gestures)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(turns) { turn in
+                            if turn.role == .user {
+                                userBubble(turn)
+                                    .id(turn.id)
+                            } else {
+                                assistantTurnView(turn, placesByID: placesByID)
+                                    .id(turn.id)
+                            }
+                        }
+
+                        if case .thinking(_, let phase) = aiState {
+                            thinkingRow(phase: phase)
+                                .id("live.searchAI.thinkingRow")
+                        }
+
+                        Color.clear
+                            .frame(height: 6)
+                            .id("live.searchAI.bottomAnchor")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onChange(of: turns.last?.id) { _, _ in
+                    scrollToBottom(proxy)
+                }
+                .onChange(of: aiState.isThinking) { _, isThinking in
+                    if isThinking {
+                        scrollToBottom(proxy)
+                    }
+                }
+                .onAppear {
+                    scrollToBottom(proxy)
+                }
+            }
+
+            // Pinned quick 1-tap follow-up refinement chips bar directly above the bottom input pill
+            if showsRefinementChips {
+                Divider()
+                    .overlay(EditsPalette.hairline)
+
+                let chips = LiveUnifiedSearchConversation.refinementChips(language: language.language)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(Array(chips.enumerated()), id: \.offset) { idx, chip in
+                            Button {
+                                SaveHaptics.tap()
+                                onSendFollowUp(chip)
+                            } label: {
+                                Text(chip)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 34)
+                                    .background(EditsPalette.canvas, in: Capsule())
+                                    .overlay(
+                                        Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
+                            .accessibilityIdentifier("live.searchAI.chip.\(idx)")
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("live.searchAI.refinementChips")
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            EditsPalette.canvas.opacity(0.98),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+        )
+        .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.sheet")
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
