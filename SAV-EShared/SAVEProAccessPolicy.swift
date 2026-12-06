@@ -78,9 +78,10 @@ nonisolated enum SaveProTier: String, Codable, Equatable, Sendable {
     case free
     case pro
 
-    /// Pro does not raise model allowance. Unlimited saved places is the only
-    /// Pro benefit.
-    var allowsUnlimitedAIAssists: Bool { false }
+    /// Pro grants unlimited Savvy AI assists (10/day on Free) and unlimited
+    /// saved places (100 on Free), matching Build 243 monetization and
+    /// `backend/src/aiQuota.ts`.
+    var allowsUnlimitedAIAssists: Bool { self == .pro }
     var allowsUnlimitedSavedPlaces: Bool { self == .pro }
 }
 

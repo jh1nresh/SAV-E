@@ -1365,7 +1365,6 @@ final class MapViewModel: ObservableObject {
     private func localReviewCandidates() -> [PlaceReviewCandidate] {
         do {
             return try saveLocalVaultService.reviewCandidates(
-                limit: 500,
                 belongingTo: authService.currentUserId
             )
         } catch {

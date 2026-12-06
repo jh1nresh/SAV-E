@@ -323,18 +323,18 @@ final class SAVEProductionConfigTests: XCTestCase {
     /// The gate is the only thing allowed to refuse an AI assist, so its truth
     /// table is pinned here.
     func testAIAssistGateFailsOpenAndRespectsEnforcementSwitch() {
-        // Pro uses the same model allowance as free. Unlimited saves is the
-        // only Pro benefit.
+        // Build 243: Pro grants unlimited Savvy AI assists (10/day on Free)
+        // in addition to unlimited saved places.
         XCTAssertEqual(
             SaveAIAssistGate.decide(tier: .pro, usedUnits: 999, limitUnits: 20, warningThresholdUnits: 15),
-            .allowedEnforcementDisabled
+            .allowed
         )
         XCTAssertEqual(
             SaveAIAssistGate.decide(
                 tier: .pro, usedUnits: 20, limitUnits: 20, warningThresholdUnits: 15,
                 enforcementEnabled: true
             ),
-            .refusedAllowanceExhausted
+            .allowed
         )
 
         // Metering unavailable: fail open rather than guess.
@@ -8847,6 +8847,56 @@ final class SAVEAnalysisTransportTests: XCTestCase {
             return (200, "{}")
         }
         try await service.updatePlace(cleared, previous: Place.mock)
+    }
+
+    func testUpdatePlacePersistsCityCoordinatesAndChinaProviderFieldsWhenChanged() async throws {
+        var original = Place.mock
+        original.city = "Shanghai"
+        original.latitude = 31.2304
+        original.longitude = 121.4737
+        original.coordinateSystem = .wgs84
+        original.locationProvider = .appleMaps
+        original.providerPlaceId = "apple-old"
+        original.providerMapUrl = nil
+
+        let service = SupabaseService(apiBaseURL: "https://analysis.test", session: session(), accessTokenProvider: { "test-token" })
+
+        // Unchanged update must omit unchanged coordinates/city/provider fields.
+        AnalysisRequestURLProtocol.handler = { request in
+            let body = try AnalysisRequestURLProtocol.body(request)
+            XCTAssertNil(body["latitude"])
+            XCTAssertNil(body["longitude"])
+            XCTAssertNil(body["city"])
+            XCTAssertNil(body["coordinate_system"])
+            XCTAssertNil(body["location_provider"])
+            XCTAssertNil(body["provider_place_id"])
+            XCTAssertNil(body["provider_map_url"])
+            return (200, "{}")
+        }
+        try await service.updatePlace(original, previous: original)
+
+        // Refined GCJ-02 AMap coordinates + city update must be PATCHed.
+        var refined = original
+        refined.city = "Shenzhen"
+        refined.latitude = 22.5180
+        refined.longitude = 114.0650
+        refined.coordinateSystem = .gcj02
+        refined.locationProvider = .amap
+        refined.providerPlaceId = "B0FFG12345"
+        refined.providerMapUrl = "https://uri.amap.com/marker?position=114.0650,22.5180"
+
+        AnalysisRequestURLProtocol.handler = { request in
+            let body = try AnalysisRequestURLProtocol.body(request)
+            XCTAssertEqual(body["city"] as? String, "Shenzhen")
+            XCTAssertEqual(body["latitude"] as? Double ?? 0, 22.5180, accuracy: 1e-6)
+            XCTAssertEqual(body["longitude"] as? Double ?? 0, 114.0650, accuracy: 1e-6)
+            XCTAssertEqual(body["coordinate_system"] as? String, "GCJ-02")
+            XCTAssertEqual(body["location_provider"] as? String, "amap")
+            XCTAssertEqual(body["provider_place_id"] as? String, "B0FFG12345")
+            XCTAssertEqual(body["provider_map_url"] as? String, "https://uri.amap.com/marker?position=114.0650,22.5180")
+            return (200, "{}")
+        }
+        try await service.updatePlace(refined, previous: original)
     }
 
     func testUpdatePlaceRollbackClearsMergedServerFieldsWithoutWritingEnvelope() async throws {

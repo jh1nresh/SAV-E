@@ -556,10 +556,39 @@ nonisolated enum ChinaCoordinateTransform {
         }
     }
 
+    /// Piecewise northern border of Hong Kong SAR along Deep Bay, Shenzhen River,
+    /// Sha Tau Kok, and Mirs Bay (`(longitude, maxLatitude)` knots, strictly increasing).
+    /// Keeps Shenzhen Futian Shuiwei (`22.5180, 114.0650`), Luohu (`22.5330, 114.1130`),
+    /// Wenjindu (`22.5420, 114.1380`), and Shatoujiao (`22.5550, 114.2250`) inside
+    /// Mainland China while keeping Lok Ma Chau, Lo Wu HK, Ta Kwu Ling, Sha Tau Kok HK,
+    /// and Ping Chau inside Hong Kong.
+    private static let hongKongNorthBorder: [(lon: Double, lat: Double)] = [
+        (113.82, 22.420),
+        (113.94, 22.465),
+        (114.01, 22.495),
+        (114.065, 22.5155),
+        (114.113, 22.5305),
+        (114.138, 22.5365),
+        (114.198, 22.5535),
+        (114.225, 22.5485),
+        (114.30, 22.555),
+        (114.45, 22.555),
+    ]
+
     private static func isInsideHongKong(latitude: Double, longitude: Double) -> Bool {
-        if (22.13...22.455).contains(latitude) && (113.82...114.03).contains(longitude) { return true }
-        if (22.13...22.522).contains(latitude) && (114.03...114.45).contains(longitude) { return true }
-        if (22.522...22.562).contains(latitude) && (114.135...114.45).contains(longitude) { return true }
+        guard (22.13...22.555).contains(latitude),
+              (113.82...114.45).contains(longitude) else {
+            return false
+        }
+        for index in 0..<(hongKongNorthBorder.count - 1) {
+            let left = hongKongNorthBorder[index]
+            let right = hongKongNorthBorder[index + 1]
+            if longitude >= left.lon && longitude <= right.lon {
+                let ratio = (longitude - left.lon) / (right.lon - left.lon)
+                let maxLat = left.lat + ratio * (right.lat - left.lat)
+                return latitude <= maxLat
+            }
+        }
         return false
     }
 

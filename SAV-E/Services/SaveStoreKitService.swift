@@ -319,9 +319,7 @@ final class SaveStoreKitService {
             registeredTier = response.resolvedTier
             // This is only a short-lived offline display fallback. A server
             // verdict must not remain Pro indefinitely after expiry/refund.
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let expiry = response.expiresAt.flatMap { formatter.date(from: $0) }
+            let expiry = Self.parseISO8601Date(response.expiresAt)
             registeredTierValidUntil = min(expiry ?? now(), now().addingTimeInterval(300))
             if transaction.revocationDate == nil, let expiry = transaction.expirationDate, expiry > now() {
                 purchasedProductIDs.insert(transaction.productID)
@@ -350,5 +348,23 @@ final class SaveStoreKitService {
             lastError = message
             return .failed(message)
         }
+    }
+
+    /// Parses RFC3339 / ISO8601 timestamps with or without fractional seconds so
+    /// backend responses such as `"2027-01-01T00:00:00Z"` preserve the 300s
+    /// offline Pro grace window instead of collapsing to `nil`.
+    nonisolated static func parseISO8601Date(_ raw: String?) -> Date? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: trimmed) {
+            return date
+        }
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        return standard.date(from: trimmed)
     }
 }

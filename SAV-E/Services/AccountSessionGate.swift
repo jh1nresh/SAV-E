@@ -172,8 +172,9 @@ final class AccountSessionGate: ObservableObject {
             return
         }
 
-        let normalizedUserId = currentUserId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if sessionOrigin == .interactive, let normalizedUserId, !normalizedUserId.isEmpty {
+        let trimmedUserId = currentUserId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedUserId = (trimmedUserId?.isEmpty == false) ? trimmedUserId : nil
+        if sessionOrigin == .interactive, let normalizedUserId {
             if verifiedOwnerStore.confirmedOwner() != normalizedUserId {
                 verifiedOwnerStore.markUnverifiedInteractiveOwner(normalizedUserId)
             }
@@ -200,7 +201,7 @@ final class AccountSessionGate: ObservableObject {
                 decision,
                 sessionGeneration: sessionGeneration,
                 revision: revision,
-                currentUserId: currentUserId
+                currentUserId: normalizedUserId
             )
         } catch is CancellationError {
             return
@@ -213,7 +214,7 @@ final class AccountSessionGate: ObservableObject {
             } else if canEnterOfflineVault(
                 storedAccountRef: storedAccountRef,
                 sessionOrigin: sessionOrigin,
-                currentUserId: currentUserId,
+                currentUserId: normalizedUserId,
                 error: error
             ) {
                 state = .verified(sessionGeneration: sessionGeneration)
@@ -294,10 +295,9 @@ final class AccountSessionGate: ObservableObject {
                 return
             }
             try referenceStore.save(pendingConfirmation.accountRef)
-            if let userId = pendingConfirmation.userId, !userId.isEmpty {
+            if let userId = pendingConfirmation.userId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !userId.isEmpty {
                 verifiedOwnerStore.saveConfirmedOwner(userId)
-            } else {
-                verifiedOwnerStore.restoreOfflineEligibility()
             }
             self.pendingConfirmation = nil
             state = .verified(sessionGeneration: sessionGeneration)
@@ -327,15 +327,15 @@ final class AccountSessionGate: ObservableObject {
         revision: Int,
         currentUserId: String?
     ) throws {
+        let trimmedUserId = currentUserId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedUserId = (trimmedUserId?.isEmpty == false) ? trimmedUserId : nil
         switch decision {
         case .verified(let accountRef, let shouldStore):
             if shouldStore {
                 try referenceStore.save(accountRef)
             }
-            if let currentUserId, !currentUserId.isEmpty {
-                verifiedOwnerStore.saveConfirmedOwner(currentUserId)
-            } else {
-                verifiedOwnerStore.restoreOfflineEligibility()
+            if let normalizedUserId {
+                verifiedOwnerStore.saveConfirmedOwner(normalizedUserId)
             }
             pendingConfirmation = nil
             state = .verified(sessionGeneration: sessionGeneration)
@@ -345,7 +345,7 @@ final class AccountSessionGate: ObservableObject {
                 sessionGeneration: sessionGeneration,
                 verificationRevision: revision,
                 kind: kind,
-                userId: currentUserId
+                userId: normalizedUserId
             )
             state = .accountNeedsConfirmation(kind)
         case .recovery(let reason):

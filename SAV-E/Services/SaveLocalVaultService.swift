@@ -200,19 +200,19 @@ final class SaveLocalVaultService: Sendable {
         }
     }
 
-    func reviewCandidates(limit: Int = 250) throws -> [PlaceReviewCandidate] {
+    func reviewCandidates(limit: Int? = nil) throws -> [PlaceReviewCandidate] {
         try reviewCandidates(limit: limit, belongingTo: nil, scopedToActiveAccount: false)
     }
 
     func reviewCandidates(
-        limit: Int = 250,
+        limit: Int? = nil,
         belongingTo currentUserId: String?
     ) throws -> [PlaceReviewCandidate] {
         try reviewCandidates(limit: limit, belongingTo: currentUserId, scopedToActiveAccount: true)
     }
 
     private func reviewCandidates(
-        limit: Int,
+        limit: Int?,
         belongingTo currentUserId: String?,
         scopedToActiveAccount: Bool
     ) throws -> [PlaceReviewCandidate] {
@@ -228,7 +228,10 @@ final class SaveLocalVaultService: Sendable {
                             )
                     }
                     .sorted(by: PlaceReviewCandidate.newestFirst)
-                return Array(candidates.prefix(limit))
+                if let limit {
+                    return Array(candidates.prefix(max(0, limit)))
+                }
+                return candidates
             }
         }
     }

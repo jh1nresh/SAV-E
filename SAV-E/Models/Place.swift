@@ -40,6 +40,8 @@ struct Place: Identifiable, Codable, Hashable {
     /// Extra source lines that must survive a remote reload without being
     /// written into the user-facing `note` shown as "Your saved memory".
     var additionalSourceEvidence: [String]? = nil
+    /// Optional server-side city column (`places.city`) preserved across GET/POST/PATCH.
+    var city: String? = nil
 
     var savedIDs: Set<UUID> { Set([id] + (mergedPlaceIDs ?? [])) }
 
@@ -95,6 +97,7 @@ struct Place: Identifiable, Codable, Hashable {
         merged.googleRating = googleRating ?? other.googleRating
         merged.priceRange = priceRange ?? other.priceRange
         merged.openingHours = openingHours ?? other.openingHours
+        merged.city = city ?? other.city
         return merged
     }
 
@@ -139,7 +142,8 @@ struct Place: Identifiable, Codable, Hashable {
             accessNotes: accessNotes,
             sourceHandle: sourceHandle,
             mergedPlaceIDs: aliases.sorted { $0.uuidString < $1.uuidString },
-            additionalSourceEvidence: additionalSourceEvidence
+            additionalSourceEvidence: additionalSourceEvidence,
+            city: city
         )
     }
 
