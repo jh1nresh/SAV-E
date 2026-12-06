@@ -406,16 +406,17 @@ struct ClipStateIllustration: View {
     let badge: String
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack {
             Circle()
                 .fill(ClipEditsPalette.card)
-                .frame(width: ClipJournalLayout.stateCircle, height: ClipJournalLayout.stateCircle)
             Circle()
                 .stroke(ClipEditsPalette.hairline, lineWidth: ClipJournalPalette.strokeWidth)
-                .frame(width: ClipJournalLayout.stateCircle, height: ClipJournalLayout.stateCircle)
             Image(systemName: sticker.systemImage)
                 .font(.system(size: 34, weight: .semibold))
                 .foregroundStyle(ClipEditsPalette.ink)
+        }
+        .frame(width: ClipJournalLayout.stateCircle, height: ClipJournalLayout.stateCircle)
+        .overlay(alignment: .topTrailing) {
             if !badge.isEmpty {
                 ZStack {
                     Circle()
