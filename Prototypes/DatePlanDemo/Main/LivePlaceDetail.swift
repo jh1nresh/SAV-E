@@ -33,6 +33,8 @@ struct LivePlaceDetail: View {
     @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
     @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
     @State private var isHydratingCover = false
+    @State private var failedPhotoItemIDs: Set<String> = []
+    @State private var failedSourceImageURL: URL?
     @State private var galleryWidth: CGFloat = GooglePlacesPhotoSourceMarkMetrics.typicalContainerWidth
     @State private var resolvedShareURL: URL?
 
@@ -76,6 +78,8 @@ struct LivePlaceDetail: View {
             .onChange(of: pin.id) { _, _ in
                 currentStatus = pin.place.status
                 resolvedShareURL = LivePlaceShortLinkCache.shared.cachedURL(for: pin.place.id)
+                failedPhotoItemIDs = []
+                failedSourceImageURL = nil
             }
             .onChange(of: pin.place.status) { _, nextStatus in
                 currentStatus = nextStatus
@@ -107,7 +111,7 @@ struct LivePlaceDetail: View {
         websitePhoto.cancel()
         await information.load(pin: pin, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration)
         guard !Task.isCancelled else { return }
-        if displayedPhoto.url != nil { return }
+        if displayedPhoto.url != nil, failedSourceImageURL == nil { return }
         await websitePhoto.load(website: information.item?.url, ownerSubject: ownerSubject, generation: sessionGeneration)
     }
 
@@ -635,13 +639,14 @@ struct LivePlaceDetail: View {
 
     @ViewBuilder private var businessPhotos: some View {
         let items = galleryItems
-        let hasGooglePhotos = items.contains(where: \.requiresGoogleAttribution)
         let effectiveWidth = galleryWidth > 0 ? galleryWidth : 340
         let canRenderGoogle = GooglePlacesPhotoSourceMarkMetrics.canShowGooglePhoto(
             in: effectiveWidth,
             dynamicType: dynamicTypeSize
         )
-        let visibleItems = canRenderGoogle ? items : items.filter { !$0.requiresGoogleAttribution }
+        let visibleItems = (canRenderGoogle ? items : items.filter { !$0.requiresGoogleAttribution })
+            .filter { !failedPhotoItemIDs.contains($0.id) }
+        let hasGooglePhotos = visibleItems.contains(where: \.requiresGoogleAttribution)
 
         VStack(alignment: .leading, spacing: 6) {
             if hasGooglePhotos && canRenderGoogle && !visibleItems.isEmpty {
@@ -664,12 +669,19 @@ struct LivePlaceDetail: View {
                 if case .bundled(let photo) = first.kind, let source = photo.original {
                     Link(photo.credit, destination: source).font(.caption).foregroundStyle(EditsPalette.muted)
                 }
-            } else if case .savedSource(let url) = displayedPhoto {
+            } else if case .savedSource(let url) = displayedPhoto, failedSourceImageURL != url {
                 VStack(alignment: .leading, spacing: 6) {
                     CachedAsyncImage(url: url) { phase in
-                        if case .success(let image) = phase {
+                        switch phase {
+                        case .success(let image):
                             image.resizable().scaledToFill()
-                        } else {
+                        case .failure:
+                            galleryPlaceholder.onAppear {
+                                if failedSourceImageURL != url {
+                                    failedSourceImageURL = url
+                                }
+                            }
+                        default:
                             galleryPlaceholder
                         }
                     }
@@ -689,12 +701,19 @@ struct LivePlaceDetail: View {
                         .font(.caption).foregroundStyle(EditsPalette.muted)
                         .accessibilityIdentifier("live.place.sourcePhotoLabel")
                 }
-            } else if case .source(.savedSource(let url)) = hydratedCover, pin.origin != .shared {
+            } else if case .source(.savedSource(let url)) = hydratedCover, pin.origin != .shared, failedSourceImageURL != url {
                 VStack(alignment: .leading, spacing: 6) {
                     CachedAsyncImage(url: url) { phase in
-                        if case .success(let image) = phase {
+                        switch phase {
+                        case .success(let image):
                             image.resizable().scaledToFill()
-                        } else {
+                        case .failure:
+                            galleryPlaceholder.onAppear {
+                                if failedSourceImageURL != url {
+                                    failedSourceImageURL = url
+                                }
+                            }
+                        default:
                             galleryPlaceholder
                         }
                     }
@@ -751,6 +770,8 @@ struct LivePlaceDetail: View {
         }
         .readingGooglePhotoContainerWidth($galleryWidth)
         .task(id: pin.place.id) {
+            failedPhotoItemIDs = []
+            failedSourceImageURL = nil
             let initialSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
             hydratedExtraPhotos = LivePlaceDetailGallery.extraPhotoInputs(from: initialSet.urls)
             hydratedCover = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id)
@@ -766,12 +787,34 @@ struct LivePlaceDetail: View {
             }
 
             isHydratingCover = existingCount == 0
-            _ = await LiveSavedPlacePhotoHydrator.shared.resolveIfNeeded(for: pin.place)
+            _ = await LiveSavedPlacePhotoHydrator.shared.resolveIfNeeded(
+                for: pin.place,
+                forceRetryWhenMissingBusinessPhotos: true
+            )
             guard !Task.isCancelled else { return }
             let updatedSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
             hydratedExtraPhotos = LivePlaceDetailGallery.extraPhotoInputs(from: updatedSet.urls)
             hydratedCover = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id)
             isHydratingCover = false
+        }
+        .task(id: failedSourceImageURL) {
+            guard failedSourceImageURL != nil else { return }
+            isHydratingCover = galleryItems.filter { !failedPhotoItemIDs.contains($0.id) }.isEmpty
+            _ = await LiveSavedPlacePhotoHydrator.shared.hydrateFallbackBusinessPhoto(pin.place)
+            guard !Task.isCancelled else { return }
+            let updatedSet = LiveSavedPlacePhotoHydrator.shared.resolvedPhotoSet(for: pin.place)
+            hydratedExtraPhotos = LivePlaceDetailGallery.extraPhotoInputs(from: updatedSet.urls)
+            hydratedCover = LiveSavedPlacePhotoHydrator.shared.cachedCover(for: pin.place.id)
+            isHydratingCover = false
+            if galleryItems.filter({ !failedPhotoItemIDs.contains($0.id) }).isEmpty,
+               websitePhoto.image == nil, !websitePhoto.isLoading,
+               let ownerSubject, let sessionGeneration {
+                await websitePhoto.load(
+                    website: information.item?.url,
+                    ownerSubject: ownerSubject,
+                    generation: sessionGeneration
+                )
+            }
         }
     }
 
@@ -795,10 +838,15 @@ struct LivePlaceDetail: View {
                             LiveAuthenticatedPhotoView(
                                 url: proxied,
                                 fallbackCategory: pin.place.category,
-                                accessibilityLabelText: copy("Place photo", "地點照片")
+                                accessibilityLabelText: copy("Place photo", "地點照片"),
+                                onFailure: {
+                                    failedPhotoItemIDs.insert(item.id)
+                                }
                             )
                         } else {
-                            galleryPlaceholder
+                            galleryPlaceholder.onAppear {
+                                failedPhotoItemIDs.insert(item.id)
+                            }
                         }
                     default:
                         galleryPlaceholder
@@ -808,7 +856,10 @@ struct LivePlaceDetail: View {
                 LiveAuthenticatedPhotoView(
                     url: url,
                     fallbackCategory: pin.place.category,
-                    accessibilityLabelText: copy("Place photo", "地點照片")
+                    accessibilityLabelText: copy("Place photo", "地點照片"),
+                    onFailure: {
+                        failedPhotoItemIDs.insert(item.id)
+                    }
                 )
             }
         }
@@ -1588,7 +1639,7 @@ enum LivePlaceDetailGallery {
 
     static func extraPhotoInputs(
         from urls: [URL],
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL
     ) -> [(url: URL, requiresGoogleAttribution: Bool)] {
         urls.map { url in
             let isGoogle = GooglePlacesPhotoSourceMarkMetrics.isGooglePhotoURL(url)
@@ -1599,7 +1650,7 @@ enum LivePlaceDetailGallery {
 
     static func proxyFallbackURL(
         for item: PhotoItem,
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL
     ) -> URL? {
         guard item.requiresGoogleAttribution, case .remote(let url) = item.kind else { return nil }
         return LiveRailwayPlacePhotoClient.proxyPhotoURL(for: url, apiBaseURL: apiBaseURL)
@@ -1633,7 +1684,7 @@ enum LivePlaceDetailGallery {
         allowsGooglePhotos: Bool? = nil,
         platformAllowsGoogle: Bool = GoogleMapsPlatformAvailability.isAllowed(),
         hasDirectGoogleKey: Bool? = nil,
-        apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"])
+        apiBaseURL: String? = LiveRailwayPlacePhotoClient.defaultAPIBaseURL
     ) -> [PhotoItem] {
         let effectiveAllowsGooglePhotos = allowsGooglePhotos ?? allowsGoogleBusinessPhotos(
             for: place,

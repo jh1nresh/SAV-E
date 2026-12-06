@@ -518,6 +518,55 @@ struct LiveMapPlace: Identifiable {
                             sourceLabel: "已收藏", payload: payload)
     }
 
+    private static let leadingAddressSeparators = CharacterSet(charactersIn: ",，、·•|｜/:：-–—\n\r")
+    private static let streetTypeContinuations: Set<String> = [
+        "street", "st", "avenue", "ave", "road", "rd", "boulevard", "blvd",
+        "lane", "ln", "drive", "dr", "way", "place", "pl", "court", "ct",
+        "terrace", "ter", "plaza", "square", "sq", "highway", "hwy",
+        "parkway", "pkwy", "alley", "aly", "circle", "cir", "loop",
+        "trail", "trl", "sec", "section"
+    ]
+
+    /// Strips a duplicated leading venue `name` from Apple Maps `MKPlacemark.title`
+    /// while preserving street/district/city lines and avoiding false strips when
+    /// the street itself shares a leading word with the venue name.
+    static func cleanedSearchAddress(title: String?, name: String) -> String {
+        let cleanedTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedTitle.isEmpty else { return "" }
+        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedName.isEmpty,
+              let match = cleanedTitle.range(
+                of: cleanedName,
+                options: [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+              ) else {
+            return cleanedTitle
+        }
+        if match.upperBound == cleanedTitle.endIndex {
+            return ""
+        }
+        let after = cleanedTitle[match.upperBound...]
+        let trimmedAfterSpaces = after.drop(while: { $0.isWhitespace && !$0.isNewline })
+        if let first = trimmedAfterSpaces.first,
+           first.unicodeScalars.allSatisfy({ leadingAddressSeparators.contains($0) }) {
+            let stripped = trimmedAfterSpaces
+                .drop(while: { $0.isWhitespace || $0.unicodeScalars.allSatisfy({ leadingAddressSeparators.contains($0) }) })
+            return String(stripped).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let firstChar = after.first, firstChar.isWhitespace else {
+            return cleanedTitle
+        }
+        let remainder = String(trimmedAfterSpaces).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !remainder.isEmpty else { return "" }
+        let firstToken = remainder
+            .split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == "，" || $0 == "." })
+            .first
+            .map { $0.lowercased() } ?? ""
+        if streetTypeContinuations.contains(firstToken) {
+            return cleanedTitle
+        }
+        return remainder
+    }
+
     static func search(_ item: MKMapItem) -> LiveMapPlace? {
         let name = (item.name ?? item.placemark.name ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -530,7 +579,7 @@ struct LiveMapPlace: Identifiable {
             fromMapKitLatitude: coordinate.latitude,
             longitude: coordinate.longitude
         )
-        let address = item.placemark.title ?? ""
+        let address = Self.cleanedSearchAddress(title: item.placemark.title, name: name)
         let providerID: String?
         if #available(iOS 18.0, *) {
             providerID = item.identifier?.rawValue
