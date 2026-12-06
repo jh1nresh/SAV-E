@@ -1350,62 +1350,77 @@ struct AuthLoadingView: View {
 }
 
 /// Minimalist architectural cold-launch view (Pure Edits Monochrome Light):
-/// Pure `#FFFFFF` canvas, optically centered `#111111` `SavvyWordmark` + subtle `#FF4D6D` dot,
-/// and a silent `48×2.5pt` `#E5E5EA` hairline rail with a gliding `#111111` ink bar.
+/// Pure `#FFFFFF` canvas, optically centered monochrome `#111111` `SavvyWordmark` (no dot),
+/// and a fluid 120Hz `64×2.5pt` `#E5E5EA` hairline rail with a smoothly stretching `#111111` ink bar.
 /// Zero spinning wheel, zero visible loading copy, zero artificial delay.
 struct SavvyMinimalLaunchView: View {
-    /// Optional deterministic phase (`-1...1`) used by visual snapshot tests.
+    /// Optional deterministic normalized cycle phase (`0...1`) used by visual snapshot tests.
     var debugRailPhase: CGFloat? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isSweepingRight = false
+    @State private var animationOrigin = Date()
 
-    private static let railWidth: CGFloat = 48
-    private static let barWidth: CGFloat = 18
-    private static let railHeight: CGFloat = 2.5
-    private static let roseDot = Color(red: 1.0, green: 77.0 / 255.0, blue: 109.0 / 255.0)
+    static let railWidth: CGFloat = 64
+    static let railHeight: CGFloat = 2.5
+    static let cycleDuration: TimeInterval = 1.25
 
-    private var barOffsetX: CGFloat {
-        let maxOffset = (Self.railWidth - Self.barWidth) / 2
-        if let debugRailPhase {
-            return min(max(debugRailPhase, -1), 1) * maxOffset
+    /// Smooth cubic ease-in-out fluid indeterminate span `(start, end)` in `0...1`:
+    /// head enters cleanly from `0`, stretches smoothly across the center, and tail contracts
+    /// gracefully out at `1` with zero abrupt ping-pong reversal.
+    nonisolated static func indeterminateSpan(progress: CGFloat, reduceMotion: Bool = false) -> (start: CGFloat, end: CGFloat) {
+        if reduceMotion {
+            return (start: 0.34, end: 0.66)
         }
-        if reduceMotion { return 0 }
-        return isSweepingRight ? maxOffset : -maxOffset
+        let wrapped = progress.truncatingRemainder(dividingBy: 1.0)
+        let p = wrapped < 0 ? wrapped + 1.0 : wrapped
+        func cubicEaseInOut(_ t: CGFloat) -> CGFloat {
+            let c = min(max(t, 0), 1)
+            return c < 0.5
+                ? 4 * c * c * c
+                : 1 - pow(-2 * c + 2, 3) / 2
+        }
+        let end = cubicEaseInOut(p / 0.72)
+        let start = cubicEaseInOut((p - 0.22) / 0.78)
+        return (start: min(start, end), end: end)
     }
 
     var body: some View {
         VStack(spacing: 22) {
-            HStack(alignment: .top, spacing: 5) {
-                SaveInkEntryBrand(usesBrandTint: false)
-                Circle()
-                    .fill(Self.roseDot)
-                    .frame(width: 6, height: 6)
-                    .padding(.top, 5)
-                    .accessibilityHidden(true)
-            }
+            SaveInkEntryBrand(usesBrandTint: false)
 
-            ZStack {
-                Capsule()
-                    .fill(AuthEditsPalette.hairline)
-                    .frame(width: Self.railWidth, height: Self.railHeight)
+            TimelineView(.animation(paused: reduceMotion || debugRailPhase != nil)) { context in
+                let progress: CGFloat = {
+                    if let debugRailPhase {
+                        return min(max(debugRailPhase, 0), 1)
+                    }
+                    let elapsed = max(0, context.date.timeIntervalSince(animationOrigin))
+                    return CGFloat(elapsed / Self.cycleDuration)
+                }()
+                let span = Self.indeterminateSpan(progress: progress, reduceMotion: reduceMotion)
+                let fillWidth = max(0, (span.end - span.start) * Self.railWidth)
 
-                Capsule()
-                    .fill(AuthEditsPalette.ink)
-                    .frame(width: Self.barWidth, height: Self.railHeight)
-                    .offset(x: barOffsetX)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(AuthEditsPalette.hairline)
+                        .frame(width: Self.railWidth, height: Self.railHeight)
+
+                    if fillWidth > 0.2 {
+                        Capsule()
+                            .fill(AuthEditsPalette.ink)
+                            .frame(width: fillWidth, height: Self.railHeight)
+                            .offset(x: span.start * Self.railWidth)
+                    }
+                }
+                .frame(width: Self.railWidth, height: Self.railHeight, alignment: .leading)
+                .clipShape(Capsule())
             }
-            .frame(width: Self.railWidth, height: Self.railHeight)
             .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AuthEditsPalette.canvas)
         .preferredColorScheme(.light)
         .onAppear {
-            guard debugRailPhase == nil, !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
-                isSweepingRight = true
-            }
+            animationOrigin = Date()
         }
     }
 }
