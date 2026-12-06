@@ -34,22 +34,34 @@ esac
 [[ -f "$source_path" ]] || fail "The selected secrets plist is missing or not a regular file."
 plutil -lint "$source_path" >/dev/null 2>&1 || fail "The selected secrets file is not a valid plist."
 
+require_non_placeholder_string() {
+  local plist_path="$1"
+  local key_name="$2"
+
+  local key_type
+  key_type="$(plutil -type "$key_name" "$plist_path" 2>/dev/null || true)"
+  [[ "$key_type" == "string" ]] || fail "Release secrets must contain ${key_name} as a string."
+
+  local key
+  key="$(plutil -extract "$key_name" raw -o - "$plist_path" 2>/dev/null || true)"
+  key="$(printf '%s' "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  local normalized_key
+  normalized_key="$(printf '%s' "$key" | tr '[:upper:]' '[:lower:]')"
+
+  case "$normalized_key" in
+    ""|your_key_here|replace_me|changeme|todo|clxxxxx|*placeholder*|*your*key*here*|*replace*me*|*not*configured*|\<*\>)
+      fail "Release ${key_name} is blank or still a placeholder."
+      ;;
+  esac
+}
+
 if [[ "$CONFIGURATION" == "Release" ]]; then
   [[ -n "${SAVE_EXPECTED_API_URL:-}" ]] || fail "Release requires SAVE_EXPECTED_API_URL from the verified deployment target."
   python3 "$(dirname "$0")/verify-release-api.py" \
     --plist "$source_path" --expected "$SAVE_EXPECTED_API_URL"
-  key_type="$(plutil -type GOOGLE_PLACES_API_KEY "$source_path" 2>/dev/null || true)"
-  [[ "$key_type" == "string" ]] || fail "Release secrets must contain GOOGLE_PLACES_API_KEY as a string."
-
-  key="$(plutil -extract GOOGLE_PLACES_API_KEY raw -o - "$source_path" 2>/dev/null || true)"
-  key="$(printf '%s' "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-  normalized_key="$(printf '%s' "$key" | tr '[:upper:]' '[:lower:]')"
-
-  case "$normalized_key" in
-    ""|your_key_here|replace_me|changeme|todo|*placeholder*|*your*key*here*|*replace*me*|*not*configured*|\<*\>)
-      fail "Release GOOGLE_PLACES_API_KEY is blank or still a placeholder."
-      ;;
-  esac
+  require_non_placeholder_string "$source_path" "GOOGLE_PLACES_API_KEY"
+  require_non_placeholder_string "$source_path" "PRIVY_APP_ID"
+  require_non_placeholder_string "$source_path" "PRIVY_APP_CLIENT_ID"
 fi
 
 destination="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Secrets.plist"

@@ -87,17 +87,38 @@ nonisolated enum SavvyOnboardingStarterStore {
     }
 }
 
+/// Pure routing contract for the `03-oneline.mp4` welcome -> sign-in flow.
+/// Signed-in accounts bypass this entirely; unauthenticated users land on the
+/// One-Line welcome screen first and advance directly to `SignInView` on "Get started".
+nonisolated enum SavvyUnauthenticatedEntryRoute: Equatable, Sendable {
+    case oneLineWelcome
+    case signIn(canGoBackToWelcome: Bool)
+
+    static func resolve(
+        hasCompletedOneLineWelcome: Bool,
+        forceOnboardingForUITests: Bool = false
+    ) -> Self {
+        if forceOnboardingForUITests || !hasCompletedOneLineWelcome {
+            return .oneLineWelcome
+        }
+        return .signIn(canGoBackToWelcome: true)
+    }
+
+    static func shouldShowWelcomeBeforeAuthResolves(
+        hasCompletedOnboarding: Bool,
+        forceOnboardingForUITests: Bool = false
+    ) -> Bool {
+        forceOnboardingForUITests || !hasCompletedOnboarding
+    }
+}
+
 @main
 struct SaveApp: App {
     @StateObject private var authService = PrivyAuthService.shared
     @StateObject private var languageSettings: AppLanguageSettings
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @AppStorage("savvy.deferredBrowseActive") private var isDeferredBrowseActive = false
-    @AppStorage("savvy.pendingPostOnboardingPaywall") private var pendingPostOnboardingPaywall = false
-    @AppStorage("savvy.hasPresentedPostOnboardingPaywall") private var hasPresentedPostOnboardingPaywall = false
-    @State private var showsOnboardingPaywall = false
-    @State private var showsDeferredSignIn = false
+    @AppStorage("savvy.hasCompletedOneLineWelcome") private var hasCompletedOneLineWelcome = false
     @AppStorage(
         "pendingFriendShareURL",
         store: UserDefaults(suiteName: "group.com.wanderly.app")
@@ -176,9 +197,7 @@ struct SaveApp: App {
             // the persistent domain, so the in-app write back to true would never be read.
             if ProcessInfo.processInfo.arguments.contains("--uitest-reset-onboarding") {
                 UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
-                UserDefaults.standard.removeObject(forKey: "savvy.deferredBrowseActive")
-                UserDefaults.standard.removeObject(forKey: "savvy.pendingPostOnboardingPaywall")
-                UserDefaults.standard.removeObject(forKey: "savvy.hasPresentedPostOnboardingPaywall")
+                UserDefaults.standard.removeObject(forKey: "savvy.hasCompletedOneLineWelcome")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClue")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClueOwnerID")
                 SavvyOnboardingStarterStore.clear()
@@ -193,8 +212,7 @@ struct SaveApp: App {
             // screen (and the review-demo flow behind it) is immediately reachable.
             if ProcessInfo.processInfo.arguments.contains("--uitest-complete-onboarding") {
                 UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
-                UserDefaults.standard.set(false, forKey: "savvy.deferredBrowseActive")
-                UserDefaults.standard.set(false, forKey: "savvy.pendingPostOnboardingPaywall")
+                UserDefaults.standard.set(true, forKey: "savvy.hasCompletedOneLineWelcome")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClue")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClueOwnerID")
                 SavvyOnboardingStarterStore.clear()
@@ -327,42 +345,35 @@ struct SaveApp: App {
 
     @ViewBuilder
     private var standardRootContent: some View {
-        if shouldShowOnboarding {
-            OnboardingView(
-                showsProPreviewOption: true,
-                onRequestPaywall: {
-                    showsOnboardingPaywall = true
-                }
-            ) { firstClue in
-                if let firstClue {
-                    storeUnclaimedOnboardingClue(firstClue)
-                }
-                hasCompletedOnboarding = true
-                let isUITestLaunch = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--uitest-") }
-                if !isUITestLaunch {
-                    isDeferredBrowseActive = true
-                    if !hasPresentedPostOnboardingPaywall {
-                        pendingPostOnboardingPaywall = true
-                    }
-                }
+        if case .authenticated = authService.authState {
+            AuthenticatedRootView(
+                sessionGeneration: authService.sessionGeneration,
+                sessionOrigin: authService.sessionOrigin,
+                pendingOnboardingClue: $pendingOnboardingClue,
+                pendingOnboardingClueOwnerID: $pendingOnboardingClueOwnerID,
+                incomingPlaceReceipt: $incomingPlaceReceipt,
+                requiresShareConfirmation: $requiresShareConfirmation,
+                requiresListConfirmation: $requiresListConfirmation,
+                pendingClipListSave: $pendingClipListSave,
+                onVerificationChanged: updateVerifiedAccount
+            )
+            .environmentObject(authService)
+        } else if shouldShowOneLineWelcome {
+            SavvyOneLineOpeningView(
+                showsGetStartedCTA: true,
+                onGetStarted: {
+                    withAnimation(.easeInOut(duration: 0.28)) {
+                        hasCompletedOnboarding = true
+                        hasCompletedOneLineWelcome = true
 #if DEBUG
-                forceOnboardingForUITests = false
+                        forceOnboardingForUITests = false
 #endif
-                minimumOpeningAnimationCompleted = false
-                previewOpeningStartedAt = nil
-            }
-            .fullScreenCover(isPresented: $showsOnboardingPaywall) {
-                SavvyPaywallView(
-                    trigger: .onboardingOffer,
-                    onDismiss: {
-                        showsOnboardingPaywall = false
-                    },
-                    onPurchaseSuccess: {
-                        showsOnboardingPaywall = false
+                        minimumOpeningAnimationCompleted = false
+                        previewOpeningStartedAt = nil
                     }
-                )
-                .environment(\.appLanguageSettings, languageSettings)
-            }
+                }
+            )
+            .transition(.opacity)
         } else if shouldShowOpeningAnimation {
             AuthLoadingView(showsOpeningAnimation: isForcedOpeningUITest)
                 .task {
@@ -373,46 +384,35 @@ struct SaveApp: App {
             case .unknown:
                 AuthLoadingView()
             case .unauthenticated:
-                if isDeferredBrowseActive {
-                    DeferredBrowseRootView(
-                        pendingPostOnboardingPaywall: $pendingPostOnboardingPaywall,
-                        hasPresentedPostOnboardingPaywall: $hasPresentedPostOnboardingPaywall,
-                        showsDeferredSignIn: $showsDeferredSignIn
-                    )
-                    .environmentObject(authService)
-                } else {
-                    SignInView()
-                        .environmentObject(authService)
-                }
-            case .authenticated:
-                AuthenticatedRootView(
-                    sessionGeneration: authService.sessionGeneration,
-                    sessionOrigin: authService.sessionOrigin,
-                    pendingOnboardingClue: $pendingOnboardingClue,
-                    pendingOnboardingClueOwnerID: $pendingOnboardingClueOwnerID,
-                    incomingPlaceReceipt: $incomingPlaceReceipt,
-                    requiresShareConfirmation: $requiresShareConfirmation,
-                    requiresListConfirmation: $requiresListConfirmation,
-                    pendingClipListSave: $pendingClipListSave,
-                    onVerificationChanged: updateVerifiedAccount
-                )
-                    .environmentObject(authService)
-                    .onAppear {
-                        if isDeferredBrowseActive {
-                            isDeferredBrowseActive = false
-                        }
-                        showsDeferredSignIn = false
+                SignInView(onBack: {
+                    withAnimation(.easeInOut(duration: 0.28)) {
+                        hasCompletedOneLineWelcome = false
                     }
+                })
+                .environmentObject(authService)
+                .transition(.opacity)
+            case .authenticated:
+                EmptyView()
             }
         }
     }
 
-    private var shouldShowOnboarding: Bool {
+    private var shouldShowOneLineWelcome: Bool {
 #if DEBUG
-        !hasCompletedOnboarding || forceOnboardingForUITests
+        let forceOnboarding = forceOnboardingForUITests
 #else
-        !hasCompletedOnboarding
+        let forceOnboarding = false
 #endif
+        if authService.authState == .unknown {
+            return SavvyUnauthenticatedEntryRoute.shouldShowWelcomeBeforeAuthResolves(
+                hasCompletedOnboarding: hasCompletedOnboarding,
+                forceOnboardingForUITests: forceOnboarding
+            )
+        }
+        return SavvyUnauthenticatedEntryRoute.resolve(
+            hasCompletedOneLineWelcome: hasCompletedOneLineWelcome,
+            forceOnboardingForUITests: forceOnboarding
+        ) == .oneLineWelcome
     }
 
     private var isForcedOpeningUITest: Bool {
@@ -1500,10 +1500,14 @@ nonisolated struct SavvyOneLineInkPath: Shape {
 @MainActor
 struct SavvyOneLineOpeningView: View {
     var debugProgress: CGFloat? = nil
+    var showsGetStartedCTA: Bool = false
+    var onGetStarted: (() -> Void)? = nil
 
+    @Environment(\.appLanguageSettings) private var languageSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var animationStartDate: Date? = nil
     @State private var animationCompleted = false
+    @State private var showsLanguageSheet = false
 
     static let drawDuration: TimeInterval = 2.9
 
@@ -1536,83 +1540,200 @@ struct SavvyOneLineOpeningView: View {
         return CGFloat(linear * linear * (3.0 - 2.0 * linear))
     }
 
+    /// Softens the continuous perimeter ink stroke once finished in welcome mode (`03-oneline.mp4` 00:04)
+    /// so `SavvyWordmark`, tagline, stickers, and the black "Get started →" pill carry clear hierarchy.
+    nonisolated static func inkLineOpacity(progress: CGFloat, showsGetStartedCTA: Bool) -> Double {
+        guard showsGetStartedCTA else { return 1.0 }
+        guard progress >= 0.94 else { return 1.0 }
+        let t = min(1.0, max(0.0, Double((progress - 0.94) / 0.06)))
+        return 1.0 - (0.82 * t)
+    }
+
+    /// Normalized reveal factor (`0...1`) for the welcome tagline and "Get started →" button.
+    nonisolated static func ctaRevealProgress(progress: CGFloat) -> Double {
+        guard progress >= 0.84 else { return 0.0 }
+        return min(1.0, max(0.0, Double((progress - 0.84) / 0.16)))
+    }
+
+    private var shouldSkipIntroAnimationForUITests: Bool {
+        guard showsGetStartedCTA else { return false }
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--uitest-skip-opening") { return true }
+        return args.contains("--uitest-reset-onboarding") && !args.contains("--uitest-show-onboarding-intro")
+    }
+
     private func resolvedProgress(at date: Date) -> CGFloat {
         if let debugProgress { return min(max(debugProgress, 0), 1) }
-        if reduceMotion || animationCompleted { return 1.0 }
+        if reduceMotion || animationCompleted || shouldSkipIntroAnimationForUITests { return 1.0 }
         guard let start = animationStartDate else { return 0.0 }
         return Self.progress(elapsed: date.timeIntervalSince(start))
     }
 
+    private var getStartedTitle: String {
+        languageSettings.localized(english: "Get started", traditionalChinese: "開始使用")
+    }
+
+    private var taglineText: String {
+        languageSettings.localized(
+            english: "Save the link. Stamp the map.",
+            traditionalChinese: "存下心動的店，走進你的地圖。"
+        )
+    }
+
     var body: some View {
-        let timelinePaused = debugProgress != nil || reduceMotion || animationCompleted
+        let timelinePaused = debugProgress != nil || reduceMotion || animationCompleted || shouldSkipIntroAnimationForUITests
         TimelineView(.animation(paused: timelinePaused)) { timeline in
             let p = resolvedProgress(at: timeline.date)
             let wordReveal = min(1, max(0, (p - 0.72) / 0.28))
+            let ctaReveal = Self.ctaRevealProgress(progress: p)
+            let lineOpacity = Self.inkLineOpacity(progress: p, showsGetStartedCTA: showsGetStartedCTA)
 
-            GeometryReader { geo in
-                let w = geo.size.width
-                let h = geo.size.height
+            VStack(spacing: 0) {
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let h = geo.size.height
 
-                ZStack {
-                    AuthEditsPalette.canvas.ignoresSafeArea()
+                    ZStack {
+                        // Continuous single hand-drawn `#111111` ink line (softens on welcome completion)
+                        SavvyOneLineInkPath()
+                            .trim(from: 0, to: p)
+                            .stroke(
+                                AuthEditsPalette.ink.opacity(lineOpacity),
+                                style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                            )
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.42), value: lineOpacity)
 
-                    // Continuous single hand-drawn `#111111` ink line
-                    SavvyOneLineInkPath()
-                        .trim(from: 0, to: p)
-                        .stroke(
-                            AuthEditsPalette.ink,
-                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-                        )
+                        // Waypoint stickers popping in sequentially as the ink reaches each loop
+                        ForEach(Self.waypoints) { wp in
+                            let visible = p >= wp.threshold
+                            Group {
+                                if let asset = wp.walkerAsset {
+                                    Image(asset)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 58, height: 74)
+                                        .scaleEffect(x: wp.flipped ? -1 : 1, y: 1)
+                                } else if let emoji = wp.emoji {
+                                    Text(emoji)
+                                        .font(.system(size: 22))
+                                        .frame(width: 44, height: 44)
+                                        .background(Color.white, in: Circle())
+                                        .overlay(Circle().stroke(AuthEditsPalette.ink, lineWidth: 1.8))
+                                }
+                            }
+                            .scaleEffect(visible ? 1.0 : 0.84)
+                            .blur(radius: visible || reduceMotion ? 0 : 6)
+                            .opacity(visible ? 1 : 0)
+                            .animation(
+                                reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.74),
+                                value: visible
+                            )
+                            .position(x: w * wp.x, y: h * wp.y)
+                        }
 
-                    // Waypoint stickers popping in sequentially as the ink reaches each loop
-                    ForEach(Self.waypoints) { wp in
-                        let visible = p >= wp.threshold
-                        Group {
-                            if let asset = wp.walkerAsset {
-                                Image(asset)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 58, height: 74)
-                                    .scaleEffect(x: wp.flipped ? -1 : 1, y: 1)
-                            } else if let emoji = wp.emoji {
-                                Text(emoji)
-                                    .font(.system(size: 22))
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.white, in: Circle())
-                                    .overlay(Circle().stroke(AuthEditsPalette.ink, lineWidth: 1.8))
+                        // Centered `SavvyWordmark` left-to-right brush mask reveal (`progress 0.72 -> 1.0`)
+                        VStack(spacing: 10) {
+                            Image("SavvyWordmark")
+                                .renderingMode(.original)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 172)
+                                .mask(alignment: .leading) {
+                                    Rectangle()
+                                        .frame(width: 172 * max(0.001, wordReveal))
+                                }
+                                .scaleEffect(wordReveal > 0.05 ? (0.94 + 0.06 * wordReveal) : 0.94)
+                                .opacity(wordReveal > 0.01 ? 1 : 0)
+                                .accessibilityLabel("Savvy")
+                                .accessibilityAddTraits(.isHeader)
+
+                            if showsGetStartedCTA {
+                                Text(taglineText)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(AuthEditsPalette.muted)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 48)
+                                    .opacity(ctaReveal)
+                                    .offset(y: reduceMotion ? 0 : (1 - ctaReveal) * 6)
                             }
                         }
-                        .scaleEffect(visible ? 1.0 : 0.84)
-                        .blur(radius: visible || reduceMotion ? 0 : 6)
-                        .opacity(visible ? 1 : 0)
-                        .animation(
-                            reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.74),
-                            value: visible
-                        )
-                        .position(x: w * wp.x, y: h * wp.y)
-                    }
-
-                    // Centered `SavvyWordmark` left-to-right brush mask reveal (`progress 0.72 -> 1.0`)
-                    Image("SavvyWordmark")
-                        .renderingMode(.original)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 172)
-                        .mask(alignment: .leading) {
-                            Rectangle()
-                                .frame(width: 172 * max(0.001, wordReveal))
-                        }
-                        .scaleEffect(wordReveal > 0.05 ? (0.94 + 0.06 * wordReveal) : 0.94)
-                        .opacity(wordReveal > 0.01 ? 1 : 0)
                         .position(x: w * 0.50, y: h * 0.49)
-                        .accessibilityLabel("Savvy")
-                        .accessibilityAddTraits(.isHeader)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard showsGetStartedCTA, !animationCompleted else { return }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                            animationCompleted = true
+                        }
+                    }
+                }
+
+                if showsGetStartedCTA {
+                    Button {
+                        SaveHaptics.select()
+                        onGetStarted?()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(getStartedTitle)
+                                .font(.system(size: 16, weight: .bold))
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 14, weight: .bold))
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: 380, minHeight: 56)
+                        .background(AuthEditsPalette.ink, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
+                    .opacity(ctaReveal)
+                    .offset(y: reduceMotion ? 0 : (1 - ctaReveal) * 14)
+                    .allowsHitTesting(ctaReveal > 0.2)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 8)
+                    .padding(.bottom, 16)
+                    .accessibilityLabel(getStartedTitle)
+                    .accessibilityIdentifier("onboarding.primary")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(AuthEditsPalette.canvas.ignoresSafeArea())
+            .overlay(alignment: .topTrailing) {
+                if showsGetStartedCTA {
+                    Button {
+                        SaveHaptics.tap()
+                        showsLanguageSheet = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 13, weight: .semibold))
+                                .accessibilityHidden(true)
+                            Text(languageSettings.language == .english ? "EN" : "繁中")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundStyle(AuthEditsPalette.ink)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 44, minHeight: 36)
+                        .background(AuthEditsPalette.field, in: Capsule())
+                        .overlay(Capsule().stroke(AuthEditsPalette.hairline, lineWidth: 0.75))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
+                    .padding(.trailing, 20)
+                    .padding(.top, 8)
+                    .accessibilityLabel(languageSettings.localized(english: "Choose language", traditionalChinese: "選擇語言"))
+                    .accessibilityIdentifier("onboarding.language")
                 }
             }
         }
+        .preferredColorScheme(.light)
+        .sheet(isPresented: $showsLanguageSheet) {
+            oneLineLanguageSheet
+        }
         .task(id: reduceMotion) {
             guard debugProgress == nil else { return }
-            if reduceMotion {
+            if reduceMotion || shouldSkipIntroAnimationForUITests {
                 animationCompleted = true
                 return
             }
@@ -1623,91 +1744,62 @@ struct SavvyOneLineOpeningView: View {
             animationCompleted = true
         }
     }
-}
 
-// MARK: - Deferred Browse Root (Value Before Login)
-
-@MainActor
-private struct DeferredBrowseRootView: View {
-    @EnvironmentObject private var authService: PrivyAuthService
-    @Environment(\.appLanguageSettings) private var languageSettings
-    @Binding var pendingPostOnboardingPaywall: Bool
-    @Binding var hasPresentedPostOnboardingPaywall: Bool
-    @Binding var showsDeferredSignIn: Bool
-    @State private var showsDayZeroPaywall = false
-
-    private var starterSpotCount: Int {
-        SavvyOnboardingStarterStore.load().count
-    }
-
-    private var syncBannerTitle: String {
-        if starterSpotCount > 0 {
-            return languageSettings.localized(
-                english: "Sign in to sync \(starterSpotCount) saved spots",
-                traditionalChinese: "登入以同步你收藏的 \(starterSpotCount) 家好店"
-            )
-        }
-        return languageSettings.localized(
-            english: "Sign in to sync your saved places",
-            traditionalChinese: "登入以同步你的收藏地圖"
-        )
-    }
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            ContentView(storageScope: .reviewerDemo)
-
-            Button {
-                showsDeferredSignIn = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "person.crop.circle.badge.checkmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(light: "F26B7E", dark: "FF7B8E"))
-                    Text(syncBannerTitle)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(SaveBrandUI.ink)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(SaveBrandUI.muted)
+    private var oneLineLanguageSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(languageSettings.text(.chooseLanguage))
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(AuthEditsPalette.ink)
+                Spacer()
+                Button {
+                    showsLanguageSheet = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AuthEditsPalette.ink)
+                        .frame(width: 36, height: 36)
+                        .background(AuthEditsPalette.field, in: Circle())
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(SaveBrandUI.ink.opacity(0.12), lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
+                .buttonStyle(.plain)
+                .accessibilityLabel(languageSettings.localized(english: "Close", traditionalChinese: "關閉"))
             }
-            .buttonStyle(.plain)
-            .padding(.top, 8)
-            .accessibilityIdentifier("deferredBrowse.signInBanner")
-        }
-        .onAppear {
-            guard pendingPostOnboardingPaywall, !hasPresentedPostOnboardingPaywall else { return }
-            hasPresentedPostOnboardingPaywall = true
-            pendingPostOnboardingPaywall = false
-            showsDayZeroPaywall = true
-        }
-        .fullScreenCover(isPresented: $showsDayZeroPaywall) {
-            SavvyPaywallView(
-                trigger: .onboardingOffer,
-                onDismiss: {
-                    showsDayZeroPaywall = false
-                },
-                onPurchaseSuccess: {
-                    showsDayZeroPaywall = false
+
+            ForEach(AppLanguagePreference.allCases) { choice in
+                let selected = languageSettings.preference == choice
+                Button {
+                    SaveHaptics.select()
+                    languageSettings.preference = choice
+                    showsLanguageSheet = false
+                } label: {
+                    HStack {
+                        Text(choice.displayName(language: languageSettings.language))
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(AuthEditsPalette.ink)
+                        Spacer()
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(selected ? AuthEditsPalette.ink : AuthEditsPalette.muted.opacity(0.45))
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(selected ? AuthEditsPalette.ink : AuthEditsPalette.hairline, lineWidth: selected ? 1.5 : 0.75)
+                    )
                 }
-            )
-            .environment(\.appLanguageSettings, languageSettings)
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("onboarding.language.\(choice.rawValue)")
+            }
+
+            Spacer(minLength: 0)
         }
-        .sheet(isPresented: $showsDeferredSignIn) {
-            SignInView()
-                .environmentObject(authService)
-                .environment(\.appLanguageSettings, languageSettings)
-        }
+        .padding(24)
+        .background(AuthEditsPalette.canvas.ignoresSafeArea())
+        .preferredColorScheme(.light)
+        .presentationDetents([.medium])
     }
 }
 
@@ -1774,6 +1866,8 @@ struct SavvyCutoutPhotoSticker: View {
 }
 
 struct SignInView: View {
+    var onBack: (() -> Void)? = nil
+
     @EnvironmentObject var authService: PrivyAuthService
     @Environment(\.appLanguageSettings) private var languageSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1909,6 +2003,31 @@ struct SignInView: View {
             }
         }
         .background(SavvyCutoutEditorialPalette.paper.ignoresSafeArea())
+        .overlay(alignment: .topLeading) {
+            if let onBack, !collapsesHeroStage {
+                Button {
+                    SaveHaptics.tap()
+                    onBack()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(SavvyCutoutEditorialPalette.ink)
+                        .frame(width: 44, height: 44)
+                        .background(SavvyCutoutEditorialPalette.canvas, in: Circle())
+                        .overlay(
+                            Circle()
+                                .stroke(SavvyCutoutEditorialPalette.hairline, lineWidth: 0.75)
+                        )
+                        .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
+                .padding(.leading, 20)
+                .padding(.top, 8)
+                .accessibilityLabel(languageSettings.localized(english: "Back", traditionalChinese: "返回"))
+                .accessibilityIdentifier("signin.back")
+            }
+        }
         .preferredColorScheme(.light)
         .tint(SavvyCutoutEditorialPalette.ink)
         .onAppear {

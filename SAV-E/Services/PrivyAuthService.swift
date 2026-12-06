@@ -115,8 +115,8 @@ final class PrivyAuthService: ObservableObject {
     }
 
     private init() {
-        let appId = SAVEProductionConfig.configValue(for: ["PRIVY_APP_ID"]) ?? ""
-        let clientId = SAVEProductionConfig.configValue(for: ["PRIVY_APP_CLIENT_ID"]) ?? ""
+        let appId = SAVEProductionConfig.resolvedPrivyAppID()
+        let clientId = SAVEProductionConfig.resolvedPrivyAppClientID()
         self.appId = appId
         self.clientId = clientId
 

@@ -17,6 +17,11 @@ enum SAVEProductionConfig {
         "sav-e-app.vercel.app",
     ]
     static let defaultAPIBaseURL = "https://save-backend-production.up.railway.app"
+    // Public Privy client identifiers (same values shipped in Secrets.plist.template).
+    // Runtime resolution still prefers environment variables and Secrets.plist overrides,
+    // falling back here so a Release build never dead-ends on missing public Privy IDs.
+    nonisolated static let defaultPrivyAppID = "cmnttqw3q038x0cle8vnlki39"
+    nonisolated static let defaultPrivyAppClientID = "client-WY6XpSj5cs9CrZjfDUuBAcS1sWtDG5eF1RTqYs9fqmvFw"
     // Strongest current flash-class model first; transport falls back to the
     // next entry on 404 (model unavailable) or 429 (rate limited).
     static let defaultGeminiModelFallbacks = ["gemini-3.5-flash", "gemini-2.5-flash"]
@@ -56,6 +61,14 @@ enum SAVEProductionConfig {
         return nil
     }
 
+    static func resolvedPrivyAppID(bundle: Bundle = .main) -> String {
+        configValue(for: ["PRIVY_APP_ID"], bundle: bundle) ?? defaultPrivyAppID
+    }
+
+    static func resolvedPrivyAppClientID(bundle: Bundle = .main) -> String {
+        configValue(for: ["PRIVY_APP_CLIENT_ID"], bundle: bundle) ?? defaultPrivyAppClientID
+    }
+
     static func URLConfigValue(for keys: [String], bundle: Bundle = .main) -> String? {
         configValue(for: keys, bundle: bundle).map(removingTrailingSlashes(from:))
     }
@@ -63,16 +76,17 @@ enum SAVEProductionConfig {
     static func keyFromPlist(_ key: String, bundle: Bundle = .main) -> String? {
         guard let url = bundle.url(forResource: "Secrets", withExtension: "plist"),
               let data = try? Data(contentsOf: url),
-              let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String]
+              let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         else { return nil }
-        return dict[key]
+        return dict[key] as? String
     }
 
     static func normalizedConfigValue(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !value.isEmpty,
               value != "YOUR_KEY_HERE",
-              value != "REPLACE_ME"
+              value != "REPLACE_ME",
+              value != "clxxxxx"
         else { return nil }
         return value
     }
