@@ -5880,6 +5880,9 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
     var onComposerClear: (() -> Void)? = nil
     var onComposerAskSavvy: (() -> Void)? = nil
     var isFullScreenSheet: Bool = false
+    var savedThreads: [SavvyAIChatThreadRecord] = []
+    var onOpenHistory: (() -> Void)? = nil
+    var onSelectHistoryThread: ((SavvyAIChatThreadRecord) -> Void)? = nil
 
     @Environment(\.appLanguageSettings) private var language
 
@@ -5906,6 +5909,25 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                         .foregroundStyle(EditsPalette.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
+
+                    if !savedThreads.isEmpty, let onOpenHistory {
+                        Button {
+                            SaveHaptics.tap()
+                            onOpenHistory()
+                        } label: {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(width: 30, height: 30)
+                                .background(EditsPalette.card, in: Circle())
+                                .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
+                        .accessibilityLabel(copy("Chat history (\(savedThreads.count))", "歷史對話紀錄（\(savedThreads.count)）"))
+                        .accessibilityIdentifier("live.searchAI.history")
+                    }
 
                     if let onDismiss {
                         Button {
@@ -6124,6 +6146,39 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                         }
                         .buttonStyle(.plain)
                         .savvyPressFeedback()
+                    }
+                }
+            }
+
+            if !savedThreads.isEmpty, let onSelectHistoryThread {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(copy("Recent chats", "最近對話"))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(EditsPalette.muted)
+                        Spacer(minLength: 4)
+                        if savedThreads.count > 3, let onOpenHistory {
+                            Button {
+                                SaveHaptics.tap()
+                                onOpenHistory()
+                            } label: {
+                                HStack(spacing: 2) {
+                                    Text(copy("View all (\(savedThreads.count))", "查看全部 (\(savedThreads.count))"))
+                                        .font(.caption2.weight(.bold))
+                                        .monospacedDigit()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 9, weight: .bold))
+                                }
+                                .foregroundStyle(EditsPalette.ink)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("live.searchAI.recentThreads.viewAll")
+                        }
+                    }
+
+                    ForEach(Array(savedThreads.prefix(3))) { thread in
+                        recentThreadRow(thread: thread, onSelect: onSelectHistoryThread)
                     }
                 }
             }
@@ -6493,6 +6548,58 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
         }
     }
 
+    private func recentThreadRow(
+        thread: SavvyAIChatThreadRecord,
+        onSelect: @escaping (SavvyAIChatThreadRecord) -> Void
+    ) -> some View {
+        let city = LiveCityFilter(rawValue: thread.cityRawValue) ?? .all
+        let titleText = LiveUnifiedChatHistoryFormatting.displayTitle(for: thread, language: language.language)
+        let metaText = LiveUnifiedChatHistoryFormatting.compactMeta(for: thread, city: city, language: language.language)
+        return Button {
+            SaveHaptics.tap()
+            onSelect(thread)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 28, height: 28)
+                    .background(Color.white, in: Circle())
+                    .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: titleText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                    Text(verbatim: metaText)
+                        .font(.caption2.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Color(hex: "6E6D6A"))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: "6E6D6A"))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .background(Color(hex: "F7F7F5"), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(Color(hex: "E6E5E2"), lineWidth: 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .savvyPressFeedback()
+        .accessibilityIdentifier("live.searchAI.recentThread.\(thread.id.uuidString)")
+    }
+
     private func placeResultRow(place: Place, subtitleOverride: String?) -> some View {
         Button {
             SaveHaptics.tap()
@@ -6528,6 +6635,363 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
         }
         .buttonStyle(.plain)
         .savvyPressFeedback()
+    }
+}
+
+// MARK: - Persistent AI Chat History Formatting & Monochrome List View (Build 250)
+
+enum LiveUnifiedChatHistoryFormatting {
+    static func displayTitle(for thread: SavvyAIChatThreadRecord, language: AppLanguage) -> String {
+        let trimmed = thread.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let derived = SavvyAIChatThreadRecord.derivedTitle(from: thread.turns)
+        if !derived.isEmpty { return derived }
+        return language == .english ? "Untitled chat" : "未命名對話"
+    }
+
+    static func assistantPreview(for thread: SavvyAIChatThreadRecord) -> String? {
+        guard let assistant = thread.turns.last(where: { $0.role == .assistant && !$0.isError }) else {
+            return nil
+        }
+        let cleaned = assistant.text
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? ""
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    static func relativeTimestamp(
+        _ date: Date,
+        relativeTo now: Date = Date(),
+        language: AppLanguage
+    ) -> String {
+        let delta = max(0, now.timeIntervalSince(date))
+        if delta < 60 {
+            return language == .english ? "Just now" : "剛剛"
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: language == .english ? "en_US" : "zh_Hant_TW")
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: now)
+    }
+
+    static func compactMeta(
+        for thread: SavvyAIChatThreadRecord,
+        city: LiveCityFilter,
+        relativeTo now: Date = Date(),
+        language: AppLanguage
+    ) -> String {
+        var parts: [String] = []
+        if city != .all {
+            parts.append(city.displayName(language: language))
+        }
+        let msgCount = thread.turns.count
+        parts.append(language == .english ? "\(msgCount) msgs" : "\(msgCount) 則")
+        parts.append(relativeTimestamp(thread.updatedAt, relativeTo: now, language: language))
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Pure monochrome Edits full-height conversation history list rendered directly inside the
+/// native full-screen Savvy AI `.sheet` (zero nested sheet flash).
+@MainActor
+struct LiveUnifiedChatHistoryView: View {
+    let threads: [SavvyAIChatThreadRecord]
+    let activeThreadID: UUID?
+    let onBack: () -> Void
+    let onNewChat: () -> Void
+    let onSelectThread: (SavvyAIChatThreadRecord) -> Void
+    let onDeleteThread: (SavvyAIChatThreadRecord) -> Void
+    let onDismiss: () -> Void
+    var referenceDate: Date = Date()
+
+    @Environment(\.appLanguageSettings) private var language
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Fixed monochrome top header
+            HStack(spacing: 10) {
+                Button {
+                    SaveHaptics.tap()
+                    onBack()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(copy("Back", "返回"))
+                            .font(.caption.weight(.bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(EditsPalette.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(EditsPalette.card, in: Capsule())
+                    .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                    .contentShape(Capsule())
+                }
+                .fixedSize()
+                .buttonStyle(.plain)
+                .savvyPressFeedback()
+                .accessibilityIdentifier("live.searchAI.history.back")
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(copy("Chat History", "歷史對話紀錄"))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .lineLimit(1)
+                    Text(
+                        copy(
+                            "\(threads.count) saved",
+                            "共 \(threads.count) 則對話"
+                        )
+                    )
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(hex: "6E6D6A"))
+                    .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 6) {
+                    Button {
+                        SaveHaptics.tap()
+                        onNewChat()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "square.and.pencil")
+                                .font(.system(size: 10.5, weight: .bold))
+                            Text(copy("New", "新對話"))
+                                .font(.caption.weight(.bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.horizontal, 9)
+                        .frame(height: 30)
+                        .background(EditsPalette.card, in: Capsule())
+                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                        .contentShape(Capsule())
+                    }
+                    .fixedSize()
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
+                    .accessibilityIdentifier("live.searchAI.history.newChat")
+
+                    Button {
+                        SaveHaptics.tap()
+                        onDismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .frame(width: 30, height: 30)
+                            .background(EditsPalette.card, in: Circle())
+                            .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(copy("Close history", "關閉歷史紀錄"))
+                    .accessibilityIdentifier("live.searchAI.history.close")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+
+            Rectangle()
+                .fill(Color(hex: "E6E5E2"))
+                .frame(height: 1)
+
+            if threads.isEmpty {
+                VStack(spacing: 14) {
+                    Spacer(minLength: 24)
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: 56, height: 56)
+                        .background(Color(hex: "F7F7F5"), in: Circle())
+                        .overlay(Circle().stroke(Color(hex: "E6E5E2"), lineWidth: 0.75))
+                    VStack(spacing: 4) {
+                        Text(copy("No saved chats yet", "還沒有歷史對話紀錄"))
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        Text(copy("Your Savvy AI conversations appear here automatically.", "與 Savvy AI 討論行程後，對話紀錄會自動保存在這裡。"))
+                            .font(.caption)
+                            .foregroundStyle(Color(hex: "6E6D6A"))
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 28)
+
+                    Button {
+                        SaveHaptics.tap()
+                        onNewChat()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.pencil")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(copy("Start a new chat", "開始新對話"))
+                                .font(.subheadline.weight(.bold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 18)
+                        .frame(height: 40)
+                        .background(EditsPalette.ink, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback(prominent: true)
+                    .accessibilityIdentifier("live.searchAI.history.emptyNewChat")
+                    Spacer(minLength: 32)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(threads) { thread in
+                        historyThreadCard(thread)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    SaveHaptics.tap()
+                                    onDeleteThread(thread)
+                                } label: {
+                                    Label(copy("Delete", "刪除"), systemImage: "trash")
+                                }
+                            }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .contentMargins(.top, 8, for: .scrollContent)
+                .contentMargins(.bottom, 16, for: .scrollContent)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(EditsPalette.canvas)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.searchAI.history.view")
+    }
+
+    private func historyThreadCard(_ thread: SavvyAIChatThreadRecord) -> some View {
+        let isActive = thread.id == activeThreadID
+        let city = LiveCityFilter(rawValue: thread.cityRawValue) ?? .all
+        let titleText = LiveUnifiedChatHistoryFormatting.displayTitle(for: thread, language: language.language)
+        let preview = LiveUnifiedChatHistoryFormatting.assistantPreview(for: thread)
+        let relativeTime = LiveUnifiedChatHistoryFormatting.relativeTimestamp(
+            thread.updatedAt,
+            relativeTo: referenceDate,
+            language: language.language
+        )
+
+        return HStack(alignment: .center, spacing: 10) {
+            Button {
+                SaveHaptics.tap()
+                onSelectThread(thread)
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(verbatim: titleText)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(Color(hex: "111111"))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+
+                        if isActive {
+                            Text(copy("Active", "目前"))
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color(hex: "111111"), in: Capsule())
+                                .fixedSize()
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    if let preview {
+                        Text(verbatim: preview)
+                            .font(.caption)
+                            .foregroundStyle(Color(hex: "6E6D6A"))
+                            .lineLimit(1)
+                    }
+
+                    HStack(spacing: 6) {
+                        if city != .all {
+                            Text(verbatim: city.displayName(language: language.language))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "111111"))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(
+                                    isActive ? Color(hex: "F7F7F5") : Color.white,
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().stroke(Color(hex: "E6E5E2"), lineWidth: 0.75)
+                                )
+                        }
+
+                        Text(
+                            copy(
+                                "\(thread.turns.count) msgs",
+                                "\(thread.turns.count) 則訊息"
+                            )
+                        )
+                        .font(.caption2.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Color(hex: "6E6D6A"))
+
+                        Text("·")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color(hex: "6E6D6A"))
+
+                        Text(verbatim: relativeTime)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Color(hex: "6E6D6A"))
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("live.searchAI.history.row.\(thread.id.uuidString)")
+
+            Button {
+                SaveHaptics.tap()
+                onDeleteThread(thread)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(hex: "6E6D6A"))
+                    .frame(width: 32, height: 32)
+                    .background(isActive ? Color(hex: "F7F7F5") : Color.white, in: Circle())
+                    .overlay(Circle().stroke(Color(hex: "E6E5E2"), lineWidth: 0.75))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copy("Delete chat", "刪除對話"))
+            .accessibilityIdentifier("live.searchAI.history.delete.\(thread.id.uuidString)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            isActive ? Color.white : Color(hex: "F7F7F5"),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    isActive ? Color(hex: "111111") : Color(hex: "E6E5E2"),
+                    lineWidth: isActive ? 1.5 : 0.75
+                )
+        )
     }
 }
 
