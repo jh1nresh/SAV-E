@@ -23,12 +23,14 @@ enum LiveJourneySubmode: String, Equatable, CaseIterable {
 @MainActor
 struct LivePlanningMapRoot: View {
     @ObservedObject var mapVM: MapViewModel
+    @ObservedObject private var authService = PrivyAuthService.shared
     let ownerSubject: String
     let sessionGeneration: Int
     let onOpenSaved: (Place) -> Void
     let onOpenAccount: () -> Void
     let onCapture: () -> Void
     let onCaptureLink: ((String) -> Void)?
+    private let usesCustomDependencies: Bool
     private let currentSession: @MainActor () -> Bool
     @StateObject private var outing: LiveOutingModel
     @StateObject private var plan: LiveRoutePlan
@@ -55,6 +57,9 @@ struct LivePlanningMapRoot: View {
     @State private var unifiedAIState: LiveUnifiedSearchAIState = .idle
     @State private var unifiedChatTurns: [LiveUnifiedSearchChatTurn] = []
     @State private var unifiedChatCityContext: LiveCityFilter = .all
+    @State private var savedChatThreads: [SavvyAIChatThreadRecord] = []
+    @State private var activeUnifiedChatThreadID: UUID? = nil
+    @State private var isShowingChatHistoryList = false
     @State private var isUnifiedAIChatExpanded = false
     @State private var isUnifiedAISheetPresented = false
     @State private var pendingUnifiedPlace: Place? = nil
@@ -129,6 +134,7 @@ struct LivePlanningMapRoot: View {
         self.mapVM = mapVM; self.ownerSubject = ownerSubject; self.sessionGeneration = sessionGeneration
         self.onOpenSaved = onOpenSaved; self.onOpenAccount = onOpenAccount
         self.onCapture = onCapture; self.onCaptureLink = onCaptureLink
+        self.usesCustomDependencies = (dependencies != nil)
         _mapSearch = StateObject(wrappedValue: dependencies?.mapSearch ?? LiveMapSearchModel())
         _outing = StateObject(wrappedValue: dependencies?.outing
             ?? LiveOutingModel(ownerSubject: ownerSubject, sessionGeneration: sessionGeneration))
@@ -441,6 +447,7 @@ struct LivePlanningMapRoot: View {
         }
         .onAppear {
             isMounted = true
+            reloadSavedChatThreads()
             let args = ProcessInfo.processInfo.arguments
             if args.contains("--preview-tab-saved") {
                 destination = .saved
@@ -513,6 +520,7 @@ struct LivePlanningMapRoot: View {
         }
         .onChange(of: ownerSubject) { _, _ in resetSessionScopedFilters() }
         .onChange(of: sessionGeneration) { _, _ in resetSessionScopedFilters() }
+        .onChange(of: authService.currentUserId) { _, _ in handleChatHistoryAccountChange() }
         .onDisappear {
             clearMapSearch()
             reviewInboxPresented = false; pendingReviewCandidateID = nil; pendingOpenCaptureFromInbox = false
@@ -621,6 +629,15 @@ struct LivePlanningMapRoot: View {
                 },
                 onDismiss: {
                     dismissUnifiedSearchAndKeyboard()
+                },
+                savedThreads: savedChatThreads,
+                activeThreadID: activeUnifiedChatThreadID,
+                isShowingHistory: $isShowingChatHistoryList,
+                onSelectHistoryThread: { thread in
+                    selectSavedChatThread(thread)
+                },
+                onDeleteHistoryThread: { thread in
+                    deleteSavedChatThread(thread)
                 }
             )
             .preferredColorScheme(.light)
@@ -674,9 +691,12 @@ struct LivePlanningMapRoot: View {
         cancelUnifiedAI()
         unifiedAIState = .idle
         unifiedChatTurns = []
+        activeUnifiedChatThreadID = nil
         unifiedChatCityContext = .all
+        isShowingChatHistoryList = false
         isUnifiedAIChatExpanded = false
         isUnifiedAISheetPresented = false
+        reloadSavedChatThreads()
         pendingUnifiedPlace = nil
         pendingUnifiedCaptureURL = nil
         pendingUnifiedCityPlanner = nil
@@ -1788,6 +1808,7 @@ struct LivePlanningMapRoot: View {
         unifiedSearchFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         cancelUnifiedAI()
+        isShowingChatHistoryList = false
         isUnifiedAISheetPresented = false
         isUnifiedAIChatExpanded = false
         if bottomDockMode != .collapsed {
@@ -1800,6 +1821,7 @@ struct LivePlanningMapRoot: View {
     private func finishUnifiedAISheetDismissal() {
         unifiedSearchFocused = false
         cancelUnifiedAI()
+        isShowingChatHistoryList = false
 
         if let limit = pendingUnifiedPaywallLimit {
             pendingUnifiedPaywallLimit = nil
@@ -1836,13 +1858,102 @@ struct LivePlanningMapRoot: View {
         }
     }
 
+    private var chatHistoryUserId: String? {
+        if let liveUserId = authService.currentUserId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !liveUserId.isEmpty {
+            return liveUserId
+        }
+        if usesCustomDependencies {
+            let trimmedOwner = ownerSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedOwner.isEmpty {
+                return trimmedOwner
+            }
+        }
+        return nil
+    }
+
+    private func reloadSavedChatThreads() {
+        savedChatThreads = SavvyAIChatHistoryStore.shared.loadThreads(for: chatHistoryUserId)
+    }
+
+    private func handleChatHistoryAccountChange() {
+        cancelUnifiedAI()
+        unifiedChatTurns = []
+        activeUnifiedChatThreadID = nil
+        unifiedChatCityContext = .all
+        unifiedAIState = .idle
+        isShowingChatHistoryList = false
+        isUnifiedAIChatExpanded = false
+        reloadSavedChatThreads()
+    }
+
+    private func persistActiveUnifiedChatThread(
+        turns: [LiveUnifiedSearchChatTurn],
+        city: LiveCityFilter
+    ) {
+        guard sessionIsCurrent, !turns.isEmpty else { return }
+        let threadID = activeUnifiedChatThreadID ?? UUID()
+        activeUnifiedChatThreadID = threadID
+        let existingCreatedAt = savedChatThreads.first(where: { $0.id == threadID })?.createdAt
+        let record = LiveUnifiedSearchConversation.makeThreadRecord(
+            id: threadID,
+            existingCreatedAt: existingCreatedAt,
+            turns: turns,
+            city: city
+        )
+        savedChatThreads = SavvyAIChatHistoryStore.shared.upsertThread(
+            record,
+            for: chatHistoryUserId
+        )
+    }
+
+    private func selectSavedChatThread(_ thread: SavvyAIChatThreadRecord) {
+        cancelUnifiedAI()
+        unifiedSearchFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        let restoredTurns = LiveUnifiedSearchConversation.restoreTurns(from: thread, places: mapVM.places)
+        let restoredCity = LiveUnifiedSearchConversation.restoreCity(from: thread)
+        withAnimation(moseyGlassAnimation) {
+            activeUnifiedChatThreadID = thread.id
+            unifiedChatTurns = restoredTurns
+            unifiedChatCityContext = restoredCity
+            unifiedAIState = .idle
+            unifiedSearchQuery = ""
+            isShowingChatHistoryList = false
+            isUnifiedAIChatExpanded = true
+        }
+    }
+
+    private func deleteSavedChatThread(_ thread: SavvyAIChatThreadRecord) {
+        let updated = SavvyAIChatHistoryStore.shared.deleteThread(
+            id: thread.id,
+            for: chatHistoryUserId
+        )
+        let deletedActive = (activeUnifiedChatThreadID == thread.id)
+        if deletedActive {
+            cancelUnifiedAI()
+        }
+        withAnimation(moseyGlassAnimation) {
+            savedChatThreads = updated
+            if deletedActive {
+                activeUnifiedChatThreadID = nil
+                unifiedChatTurns = []
+                unifiedChatCityContext = .all
+                unifiedAIState = .idle
+                isUnifiedAIChatExpanded = false
+            }
+        }
+    }
+
     private func resetUnifiedAIConversation() {
         cancelUnifiedAI()
         withAnimation(moseyGlassAnimation) {
+            activeUnifiedChatThreadID = nil
             unifiedChatTurns = []
             unifiedChatCityContext = .all
             unifiedAIState = .idle
             unifiedSearchQuery = ""
+            isShowingChatHistoryList = false
             isUnifiedAIChatExpanded = false
         }
         unifiedSearchFocused = true
@@ -1859,6 +1970,9 @@ struct LivePlanningMapRoot: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         unifiedAITask?.cancel()
 
+        if resetConversation {
+            activeUnifiedChatThreadID = nil
+        }
         let priorTurns: [LiveUnifiedSearchChatTurn] = resetConversation ? [] : unifiedChatTurns
         let effectiveCity = LiveUnifiedSearchConversation.inferCity(
             query: trimmed,
@@ -1874,13 +1988,18 @@ struct LivePlanningMapRoot: View {
         ) else { return }
 
         let userTurn = LiveUnifiedSearchChatTurn(role: .user, text: trimmed)
+        let updatedUserTurns = priorTurns + [userTurn]
+        let threadID = activeUnifiedChatThreadID ?? UUID()
+        activeUnifiedChatThreadID = threadID
         withAnimation(moseyGlassAnimation) {
             unifiedChatCityContext = effectiveCity
-            unifiedChatTurns = priorTurns + [userTurn]
+            unifiedChatTurns = updatedUserTurns
             unifiedSearchQuery = ""
+            isShowingChatHistoryList = false
             isUnifiedAIChatExpanded = true
             unifiedAIState = .thinking(query: trimmed, phase: 0)
         }
+        persistActiveUnifiedChatThread(turns: updatedUserTurns, city: effectiveCity)
 
         unifiedAITask = Task { @MainActor in
             let phaseTask = Task { @MainActor in
@@ -1900,7 +2019,7 @@ struct LivePlanningMapRoot: View {
 
             do {
                 let response = try await SupabaseService.shared.queryAssistant(request)
-                guard !Task.isCancelled, sessionIsCurrent else { return }
+                guard !Task.isCancelled, sessionIsCurrent, activeUnifiedChatThreadID == threadID else { return }
                 let reply = LiveUnifiedSearchConversation.sanitizeResponse(
                     response,
                     query: trimmed,
@@ -1926,10 +2045,11 @@ struct LivePlanningMapRoot: View {
                         detectedURL: reply.detectedURL
                     )
                 }
+                persistActiveUnifiedChatThread(turns: unifiedChatTurns, city: effectiveCity)
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled, sessionIsCurrent else { return }
+                guard !Task.isCancelled, sessionIsCurrent, activeUnifiedChatThreadID == threadID else { return }
                 if let dailyLimit = SaveAssistantDailyLimitError.from(error) {
                     let limitMessage = copy(
                         "You've reached today's free Savvy AI limit (\(dailyLimit.limit)/day). Upgrade to Savvy Pro for unlimited trip planning.",
@@ -1946,6 +2066,7 @@ struct LivePlanningMapRoot: View {
                         unifiedChatTurns.append(limitTurn)
                         unifiedAIState = .failed(query: trimmed, message: limitMessage)
                     }
+                    persistActiveUnifiedChatThread(turns: unifiedChatTurns, city: effectiveCity)
                     return
                 }
                 let errorMessage = copy(
@@ -1962,6 +2083,7 @@ struct LivePlanningMapRoot: View {
                     unifiedChatTurns.append(errorTurn)
                     unifiedAIState = .failed(query: trimmed, message: errorMessage)
                 }
+                persistActiveUnifiedChatThread(turns: unifiedChatTurns, city: effectiveCity)
             }
         }
     }
@@ -2037,6 +2159,12 @@ struct LivePlanningMapRoot: View {
                             },
                             onComposerAskSavvy: {
                                 triggerUnifiedSavvyAI(for: unifiedSearchQuery)
+                            },
+                            savedHistoryCount: savedChatThreads.count,
+                            onOpenHistory: {
+                                withAnimation(moseyGlassAnimation) {
+                                    isShowingChatHistoryList = true
+                                }
                             }
                         )
                     } else {
@@ -2096,6 +2224,15 @@ struct LivePlanningMapRoot: View {
                             },
                             onComposerAskSavvy: {
                                 triggerUnifiedSavvyAI(for: unifiedSearchQuery)
+                            },
+                            savedThreads: savedChatThreads,
+                            onOpenHistory: {
+                                withAnimation(moseyGlassAnimation) {
+                                    isShowingChatHistoryList = true
+                                }
+                            },
+                            onSelectHistoryThread: { thread in
+                                selectSavedChatThread(thread)
                             }
                         )
                     }
@@ -3177,6 +3314,62 @@ struct LiveUnifiedSearchChatTurn: Identifiable, Equatable {
         self.isDailyAILimitReached = isDailyAILimitReached
         self.dailyAILimit = dailyAILimit
     }
+
+    func toHistoryRecord() -> SavvyAIChatTurnRecord {
+        SavvyAIChatTurnRecord(
+            id: id,
+            role: role == .user ? .user : .assistant,
+            text: text,
+            matchedPlaceIDs: matchedPlaceIDs,
+            groundingPlaces: groundingPlaces.map {
+                SavvyAIChatGroundingPlaceRecord(
+                    title: $0.title,
+                    uri: $0.uri,
+                    placeId: $0.placeId
+                )
+            },
+            taxiCard: taxiCard.map {
+                SavvyAIChatTaxiCardRecord(
+                    placeID: $0.place.id,
+                    localName: $0.localName,
+                    localAddress: $0.localAddress
+                )
+            },
+            detectedURL: detectedURL,
+            isError: isError,
+            retryQuery: retryQuery,
+            isDailyAILimitReached: isDailyAILimitReached,
+            dailyAILimit: dailyAILimit
+        )
+    }
+
+    init(record: SavvyAIChatTurnRecord, placesByID: [UUID: Place]) {
+        self.id = record.id
+        self.role = record.role == .user ? .user : .assistant
+        self.text = record.text
+        self.matchedPlaceIDs = record.matchedPlaceIDs
+        self.groundingPlaces = record.groundingPlaces.map {
+            LiveAssistantGroundingPlace(
+                title: $0.title,
+                uri: $0.uri,
+                placeId: $0.placeId
+            )
+        }
+        if let taxi = record.taxiCard, let place = placesByID[taxi.placeID] {
+            self.taxiCard = LiveGroundedTaxiCard(
+                place: place,
+                localName: taxi.localName,
+                localAddress: taxi.localAddress
+            )
+        } else {
+            self.taxiCard = nil
+        }
+        self.detectedURL = record.detectedURL
+        self.isError = record.isError
+        self.retryQuery = record.retryQuery
+        self.isDailyAILimitReached = record.isDailyAILimitReached
+        self.dailyAILimit = record.dailyAILimit
+    }
 }
 
 /// Pure, testable multi-turn request builder & response sanitizer for the unified Search + Savvy AI drawer.
@@ -3281,6 +3474,36 @@ enum LiveUnifiedSearchConversation {
             fallback: fallback
         )
     }
+
+    static func makeThreadRecord(
+        id: UUID,
+        existingCreatedAt: Date?,
+        turns: [LiveUnifiedSearchChatTurn],
+        city: LiveCityFilter,
+        now: Date = Date()
+    ) -> SavvyAIChatThreadRecord {
+        let turnRecords = turns.map { $0.toHistoryRecord() }
+        return SavvyAIChatThreadRecord(
+            id: id,
+            title: SavvyAIChatThreadRecord.derivedTitle(from: turnRecords),
+            cityRawValue: city.rawValue,
+            createdAt: existingCreatedAt ?? now,
+            updatedAt: now,
+            turns: turnRecords
+        )
+    }
+
+    static func restoreTurns(
+        from thread: SavvyAIChatThreadRecord,
+        places: [Place]
+    ) -> [LiveUnifiedSearchChatTurn] {
+        let placesByID = Dictionary(uniqueKeysWithValues: places.map { ($0.id, $0) })
+        return thread.turns.map { LiveUnifiedSearchChatTurn(record: $0, placesByID: placesByID) }
+    }
+
+    static func restoreCity(from thread: SavvyAIChatThreadRecord) -> LiveCityFilter {
+        LiveCityFilter(rawValue: thread.cityRawValue) ?? .all
+    }
 }
 
 /// Pure Edits Monochrome Light large full-height scrollable multi-turn conversation sheet
@@ -3308,6 +3531,8 @@ struct LiveUnifiedSearchAIConversationSheet: View {
     var onComposerClear: (() -> Void)? = nil
     var onComposerAskSavvy: (() -> Void)? = nil
     var isFullScreenSheet: Bool = false
+    var savedHistoryCount: Int = 0
+    var onOpenHistory: (() -> Void)? = nil
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -3397,6 +3622,25 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(copy("Hide keyboard", "收起鍵盤"))
                             .accessibilityIdentifier("live.searchAI.dismissKeyboard")
+                        }
+
+                        if savedHistoryCount > 0, let onOpenHistory {
+                            Button {
+                                SaveHaptics.tap()
+                                onOpenHistory()
+                            } label: {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundStyle(EditsPalette.ink)
+                                    .frame(width: 30, height: 30)
+                                    .background(EditsPalette.card, in: Circle())
+                                    .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
+                            .accessibilityLabel(copy("Chat history (\(savedHistoryCount))", "歷史對話紀錄（\(savedHistoryCount)）"))
+                            .accessibilityIdentifier("live.searchAI.history")
                         }
 
                         if let onSwitchToSearch {
@@ -4008,6 +4252,11 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
     let onOpenCityPlanner: (LiveCityFilter) -> Void
     let onCaptureURL: (String) -> Void
     let onDismiss: () -> Void
+    var savedThreads: [SavvyAIChatThreadRecord] = []
+    var activeThreadID: UUID? = nil
+    var isShowingHistory: Binding<Bool> = .constant(false)
+    var onSelectHistoryThread: ((SavvyAIChatThreadRecord) -> Void)? = nil
+    var onDeleteHistoryThread: ((SavvyAIChatThreadRecord) -> Void)? = nil
 
     @FocusState private var composerFocused: Bool
 
@@ -4017,7 +4266,33 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
 
     var body: some View {
         Group {
-            if showsConversation {
+            if isShowingHistory.wrappedValue {
+                LiveUnifiedChatHistoryView(
+                    threads: savedThreads,
+                    activeThreadID: activeThreadID,
+                    onBack: {
+                        isShowingHistory.wrappedValue = false
+                    },
+                    onNewChat: {
+                        isShowingHistory.wrappedValue = false
+                        onNewChat()
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(120))
+                            composerFocused = true
+                        }
+                    },
+                    onSelectThread: { thread in
+                        composerFocused = false
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        isShowingHistory.wrappedValue = false
+                        onSelectHistoryThread?(thread)
+                    },
+                    onDeleteThread: { thread in
+                        onDeleteHistoryThread?(thread)
+                    },
+                    onDismiss: onDismiss
+                )
+            } else if showsConversation {
                 LiveUnifiedSearchAIConversationSheet(
                     turns: turns,
                     places: places,
@@ -4058,7 +4333,13 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                         composerFocused = false
                         onSendFollowUp(query)
                     },
-                    isFullScreenSheet: true
+                    isFullScreenSheet: true,
+                    savedHistoryCount: savedThreads.count,
+                    onOpenHistory: {
+                        composerFocused = false
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        isShowingHistory.wrappedValue = true
+                    }
                 )
             } else {
                 LiveUnifiedSearchAIUpwardSheet(
@@ -4093,7 +4374,18 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                         composerFocused = false
                         onSendFollowUp(query)
                     },
-                    isFullScreenSheet: true
+                    isFullScreenSheet: true,
+                    savedThreads: savedThreads,
+                    onOpenHistory: {
+                        composerFocused = false
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        isShowingHistory.wrappedValue = true
+                    },
+                    onSelectHistoryThread: { thread in
+                        composerFocused = false
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        onSelectHistoryThread?(thread)
+                    }
                 )
             }
         }
@@ -4102,9 +4394,9 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
         .task {
             // Avoid premature synchronous keyboard-focus bounce during native .sheet presentation:
             // only focus after the .large detent settles when opening fresh empty Search.
-            guard !showsConversation, turns.isEmpty else { return }
+            guard !isShowingHistory.wrappedValue, !showsConversation, turns.isEmpty else { return }
             try? await Task.sleep(for: .milliseconds(320))
-            guard !Task.isCancelled, !showsConversation else { return }
+            guard !Task.isCancelled, !isShowingHistory.wrappedValue, !showsConversation else { return }
             composerFocused = true
         }
     }

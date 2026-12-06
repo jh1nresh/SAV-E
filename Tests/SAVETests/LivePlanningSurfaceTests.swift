@@ -2301,6 +2301,448 @@ final class LivePlanningSurfaceTests: XCTestCase {
     }
 
     @MainActor
+    func testBuild250PersistentAIChatHistoryUIRoundTripAndContract() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("savvy-build250-ui-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = SavvyAIChatHistoryStore(directoryURL: tempDir)
+        let savedPlaceID = UUID(uuidString: "00000000-0000-4000-8250-000000000001")!
+        let secondPlaceID = UUID(uuidString: "00000000-0000-4000-8250-000000000002")!
+        let savedPlace = Place(
+            id: savedPlaceID,
+            name: "讚鐵板燒",
+            address: "台北市中山區長春路172號",
+            latitude: 25.0544,
+            longitude: 121.5318,
+            googlePlaceId: nil,
+            category: .food,
+            status: .wantToGo,
+            rating: nil,
+            note: nil,
+            sourceUrl: nil,
+            sourcePlatform: .threads,
+            createdAt: Date(timeIntervalSince1970: 1_765_000_000)
+        )
+        let secondPlace = Place(
+            id: secondPlaceID,
+            name: "Fika Fika Cafe",
+            address: "台北市中山區伊通街33號",
+            latitude: 25.0512,
+            longitude: 121.5349,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .visited,
+            rating: nil,
+            note: nil,
+            sourceUrl: nil,
+            sourcePlatform: .instagram,
+            createdAt: Date(timeIntervalSince1970: 1_765_000_100)
+        )
+        let places = [savedPlace, secondPlace]
+
+        // 1. Verify 1:1 LiveUnifiedSearchChatTurn <-> SavvyAIChatTurnRecord round-trip
+        let userTurn = LiveUnifiedSearchChatTurn(
+            id: UUID(uuidString: "00000000-0000-4000-8250-100000000001")!,
+            role: .user,
+            text: "台北中山區 2 天順路行程"
+        )
+        let assistantTurn = LiveUnifiedSearchChatTurn(
+            id: UUID(uuidString: "00000000-0000-4000-8250-100000000002")!,
+            role: .assistant,
+            text: "**Day 1 中山散步** 先到 **Fika Fika Cafe**，晚餐吃 **讚鐵板燒**。",
+            matchedPlaceIDs: [savedPlaceID, secondPlaceID],
+            groundingPlaces: [
+                LiveAssistantGroundingPlace(
+                    title: "讚鐵板燒",
+                    uri: "https://maps.google.com/?cid=12345",
+                    placeId: "ChIJ-taipei-zan"
+                )
+            ],
+            taxiCard: LiveGroundedTaxiCard(
+                place: savedPlace,
+                localName: "讚鐵板燒",
+                localAddress: "台北市中山區長春路172號"
+            ),
+            detectedURL: "https://www.threads.net/@foodie/post/abc123",
+            isError: false,
+            retryQuery: nil,
+            isDailyAILimitReached: false,
+            dailyAILimit: nil
+        )
+        let errorTurn = LiveUnifiedSearchChatTurn(
+            id: UUID(uuidString: "00000000-0000-4000-8250-100000000003")!,
+            role: .assistant,
+            text: "今日免費額度已達上限",
+            isError: true,
+            retryQuery: "台北中山區 2 天順路行程",
+            isDailyAILimitReached: true,
+            dailyAILimit: 10
+        )
+
+        let thread1ID = UUID(uuidString: "00000000-0000-4000-8250-200000000001")!
+        let t1 = Date(timeIntervalSince1970: 1_796_000_000)
+        let record1 = LiveUnifiedSearchConversation.makeThreadRecord(
+            id: thread1ID,
+            existingCreatedAt: nil,
+            turns: [userTurn, assistantTurn, errorTurn],
+            city: .taipei,
+            now: t1
+        )
+        XCTAssertEqual(record1.title, "台北中山區 2 天順路行程")
+        XCTAssertEqual(record1.cityRawValue, "taipei")
+
+        let afterFirstUpsert = store.upsertThread(record1, for: "account-A", now: t1)
+        XCTAssertEqual(afterFirstUpsert.count, 1)
+
+        // Restore with full saved places -> 1:1 parity on every single field
+        let loadedForA = store.loadThreads(for: "account-A")
+        let restoredThread1 = try XCTUnwrap(loadedForA.first)
+        let restoredTurns = LiveUnifiedSearchConversation.restoreTurns(from: restoredThread1, places: places)
+        XCTAssertEqual(restoredTurns, [userTurn, assistantTurn, errorTurn])
+        XCTAssertEqual(LiveUnifiedSearchConversation.restoreCity(from: restoredThread1), .taipei)
+        XCTAssertEqual(restoredTurns[1].taxiCard?.place.id, savedPlaceID)
+        XCTAssertEqual(restoredTurns[1].groundingPlaces.first?.placeId, "ChIJ-taipei-zan")
+        XCTAssertEqual(restoredTurns[2].isDailyAILimitReached, true)
+        XCTAssertEqual(restoredTurns[2].dailyAILimit, 10)
+
+        // Deleted-place safety: if taxiCard's Place was deleted, restore cleanly with taxiCard == nil
+        let restoredWithoutDeletedPlace = LiveUnifiedSearchConversation.restoreTurns(
+            from: restoredThread1,
+            places: [secondPlace]
+        )
+        XCTAssertNil(restoredWithoutDeletedPlace[1].taxiCard)
+        XCTAssertEqual(restoredWithoutDeletedPlace[1].matchedPlaceIDs, [savedPlaceID, secondPlaceID])
+
+        // 2. Verify 「新對話」 preserves prior archived thread and creates a new thread cleanly
+        let thread2ID = UUID(uuidString: "00000000-0000-4000-8250-200000000002")!
+        let t2 = t1.addingTimeInterval(600)
+        let shanghaiUser = LiveUnifiedSearchChatTurn(role: .user, text: "上海一日散步行程")
+        let shanghaiReply = LiveUnifiedSearchChatTurn(role: .assistant, text: "**法租界** 午後咖啡散步推薦")
+        let record2 = LiveUnifiedSearchConversation.makeThreadRecord(
+            id: thread2ID,
+            existingCreatedAt: nil,
+            turns: [shanghaiUser, shanghaiReply],
+            city: .shanghai,
+            now: t2
+        )
+        let afterNewChat = store.upsertThread(record2, for: "account-A", now: t2)
+        XCTAssertEqual(afterNewChat.map(\.id), [thread2ID, thread1ID], "Starting a new chat must preserve previous thread in history")
+
+        // 3. Verify selecting thread 1 & deleting thread 2 + strict cross-account isolation
+        let selected1 = try XCTUnwrap(afterNewChat.first(where: { $0.id == thread1ID }))
+        XCTAssertEqual(LiveUnifiedSearchConversation.restoreCity(from: selected1), .taipei)
+        XCTAssertEqual(LiveUnifiedSearchConversation.restoreTurns(from: selected1, places: places).count, 3)
+
+        let afterDelete = store.deleteThread(id: thread2ID, for: "account-A")
+        XCTAssertEqual(afterDelete.map(\.id), [thread1ID])
+        XCTAssertTrue(store.loadThreads(for: "account-B").isEmpty, "Account B must never see Account A's chat history")
+
+        // 4. Verify formatting helpers (markdown stripping + compact metadata)
+        XCTAssertEqual(
+            LiveUnifiedChatHistoryFormatting.assistantPreview(for: record1),
+            "Day 1 中山散步 先到 Fika Fika Cafe，晚餐吃 讚鐵板燒。"
+        )
+        XCTAssertEqual(
+            LiveUnifiedChatHistoryFormatting.compactMeta(
+                for: record2,
+                city: .shanghai,
+                relativeTo: t2.addingTimeInterval(20),
+                language: .traditionalChinese
+            ),
+            "上海 · 2 則 · 剛剛"
+        )
+        XCTAssertEqual(
+            LiveUnifiedChatHistoryFormatting.compactMeta(
+                for: record2,
+                city: .shanghai,
+                relativeTo: t2.addingTimeInterval(20),
+                language: .english
+            ),
+            "Shanghai · 2 msgs · Just now"
+        )
+
+        // 5. Verify source wiring invariants across LivePlanningMapRoot & LivePlanningLibrary
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(mapRootSource.contains("@State private var savedChatThreads: [SavvyAIChatThreadRecord] = []"))
+        XCTAssertTrue(mapRootSource.contains("@State private var activeUnifiedChatThreadID: UUID? = nil"))
+        XCTAssertTrue(mapRootSource.contains("@State private var isShowingChatHistoryList = false"))
+        XCTAssertTrue(mapRootSource.contains(".onChange(of: authService.currentUserId) { _, _ in handleChatHistoryAccountChange() }"))
+        XCTAssertTrue(mapRootSource.contains("SavvyAIChatHistoryStore.shared.loadThreads("))
+        XCTAssertTrue(mapRootSource.contains("SavvyAIChatHistoryStore.shared.upsertThread("))
+        XCTAssertTrue(mapRootSource.contains("SavvyAIChatHistoryStore.shared.deleteThread("))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.history"))
+        XCTAssertTrue(mapRootSource.contains("LiveUnifiedChatHistoryView("))
+
+        // resetUnifiedAIConversation must NEVER delete threads from SavvyAIChatHistoryStore
+        let resetStart = try XCTUnwrap(mapRootSource.range(of: "private func resetUnifiedAIConversation()"))
+        let resetEnd = try XCTUnwrap(mapRootSource.range(of: "private func triggerUnifiedSavvyAI(", range: resetStart.upperBound..<mapRootSource.endIndex))
+        let resetSlice = String(mapRootSource[resetStart.lowerBound..<resetEnd.lowerBound])
+        XCTAssertFalse(resetSlice.contains("deleteThread"), "新對話 must never delete archived history")
+        XCTAssertFalse(resetSlice.contains("clearAll"), "新對話 must never clear archived history")
+        XCTAssertTrue(resetSlice.contains("activeUnifiedChatThreadID = nil"))
+
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(librarySource.contains("struct LiveUnifiedChatHistoryView: View"))
+        XCTAssertTrue(librarySource.contains("live.searchAI.history"))
+        XCTAssertTrue(librarySource.contains("live.searchAI.history.view"))
+        XCTAssertTrue(librarySource.contains("live.searchAI.recentThreads.viewAll"))
+        XCTAssertTrue(librarySource.contains("最近對話"))
+        XCTAssertTrue(librarySource.contains("歷史對話紀錄"))
+        XCTAssertTrue(librarySource.contains(".swipeActions("))
+    }
+
+    @MainActor
+    func testCaptureBuild250AIChatHistoryVisualProof() async throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD250_SCREENSHOT"] == "1" else { return }
+#if targetEnvironment(simulator)
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let suiteName = "live-planning-build250.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let lang = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+
+        let p1 = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8250-300000000001")!,
+            name: "讚鐵板燒",
+            address: "台北市中山區長春路172號",
+            latitude: 25.0544,
+            longitude: 121.5318,
+            googlePlaceId: nil,
+            category: .food,
+            status: .wantToGo,
+            rating: nil,
+            note: nil,
+            sourceUrl: nil,
+            sourcePlatform: .threads,
+            createdAt: Date(timeIntervalSince1970: 1_765_000_000)
+        )
+        let p2 = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8250-300000000002")!,
+            name: "Fika Fika Cafe",
+            address: "台北市中山區伊通街33號",
+            latitude: 25.0512,
+            longitude: 121.5349,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .visited,
+            rating: nil,
+            note: nil,
+            sourceUrl: nil,
+            sourcePlatform: .instagram,
+            createdAt: Date(timeIntervalSince1970: 1_765_000_100)
+        )
+        let samplePlaces = [p1, p2]
+        let now = Date(timeIntervalSince1970: 1_796_050_000)
+
+        let activeThreadID = UUID(uuidString: "00000000-0000-4000-8250-400000000001")!
+        let activeTurns: [LiveUnifiedSearchChatTurn] = [
+            LiveUnifiedSearchChatTurn(role: .user, text: "幫我把中山區收藏排一個輕鬆 2 天行程"),
+            LiveUnifiedSearchChatTurn(
+                role: .assistant,
+                text: "幫你整理了 **中山區 2 天不趕行程**：\n\n• **Day 1 午後**：先到 **Fika Fika Cafe** 喝一杯北歐淺焙，順路逛赤峰街選物店。\n• **Day 1 晚餐**：步行到 **讚鐵板燒**，剛好避開尖峰人潮。",
+                matchedPlaceIDs: [p2.id, p1.id]
+            )
+        ]
+
+        let sampleThreads: [SavvyAIChatThreadRecord] = [
+            SavvyAIChatThreadRecord(
+                id: activeThreadID,
+                title: "幫我把中山區收藏排一個輕鬆 2 天行程",
+                cityRawValue: LiveCityFilter.taipei.rawValue,
+                createdAt: now.addingTimeInterval(-300),
+                updatedAt: now.addingTimeInterval(-25),
+                turns: activeTurns.map { $0.toHistoryRecord() }
+            ),
+            SavvyAIChatThreadRecord(
+                id: UUID(uuidString: "00000000-0000-4000-8250-400000000002")!,
+                title: "上海法租界一日散步咖啡路線",
+                cityRawValue: LiveCityFilter.shanghai.rawValue,
+                createdAt: now.addingTimeInterval(-7200),
+                updatedAt: now.addingTimeInterval(-5400),
+                turns: [
+                    SavvyAIChatTurnRecord(role: .user, text: "上海法租界一日散步咖啡路線"),
+                    SavvyAIChatTurnRecord(role: .assistant, text: "**安福路 → 武康路** 安排兩間手沖與獨立書店，步調很舒服。"),
+                    SavvyAIChatTurnRecord(role: .user, text: "傍晚想加一間本幫菜"),
+                    SavvyAIChatTurnRecord(role: .assistant, text: "傍晚可步行轉進 **永康路** 附近的小館，記得提早半小時抽號碼牌。")
+                ]
+            ),
+            SavvyAIChatThreadRecord(
+                id: UUID(uuidString: "00000000-0000-4000-8250-400000000003")!,
+                title: "下雨天台北室內約會備案",
+                cityRawValue: LiveCityFilter.taipei.rawValue,
+                createdAt: now.addingTimeInterval(-90000),
+                updatedAt: now.addingTimeInterval(-86400),
+                turns: [
+                    SavvyAIChatTurnRecord(role: .user, text: "下雨天台北室內約會備案"),
+                    SavvyAIChatTurnRecord(role: .assistant, text: "推薦從 **松菸誠品** 串聯周邊室內展演空間與深夜咖啡廳。")
+                ]
+            ),
+            SavvyAIChatThreadRecord(
+                id: UUID(uuidString: "00000000-0000-4000-8250-400000000004")!,
+                title: "北京胡同胡亂走＋宵夜清單",
+                cityRawValue: LiveCityFilter.beijing.rawValue,
+                createdAt: now.addingTimeInterval(-270000),
+                updatedAt: now.addingTimeInterval(-259200),
+                turns: [
+                    SavvyAIChatTurnRecord(role: .user, text: "北京胡同胡亂走＋宵夜清單"),
+                    SavvyAIChatTurnRecord(role: .assistant, text: "從 **五道營胡同** 往南走到 **北鑼鼓巷**，收尾吃炭火銅鍋涮肉。")
+                ]
+            )
+        ]
+
+        let proofView = VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Build 250 · Account-Scoped Persistent Savvy AI Chat History")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Color(hex: "111111"))
+                Text("Header clock.arrow.circlepath trigger · Monochrome Edits 歷史對話紀錄 · Zero nested sheet flash")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color(hex: "6E6E73"))
+            }
+
+            HStack(alignment: .top, spacing: 22) {
+                // LEFT: Panel A — Full-Screen Conversation with History Button
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("A · FULL-SCREEN AI CHAT + HEADER HISTORY BUTTON")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(hex: "6E6E73"))
+
+                    VStack(spacing: 0) {
+                        Capsule()
+                            .fill(Color(hex: "C7C7CC"))
+                            .frame(width: 36, height: 5)
+                            .padding(.top, 8)
+                        LiveUnifiedFullScreenAISheetContainer(
+                            query: .constant(""),
+                            turns: activeTurns,
+                            places: samplePlaces,
+                            aiState: .idle,
+                            activeCity: .taipei,
+                            prefersTripPrompts: false,
+                            isChatExpanded: .constant(true),
+                            onSendFollowUp: { _ in },
+                            onStopAI: {},
+                            onNewChat: {},
+                            onClearQuery: {},
+                            onUpgradeToPro: { _ in },
+                            onOpenPlace: { _ in },
+                            onOpenCityPlanner: { _ in },
+                            onCaptureURL: { _ in },
+                            onDismiss: {},
+                            savedThreads: sampleThreads,
+                            activeThreadID: activeThreadID,
+                            isShowingHistory: .constant(false),
+                            onSelectHistoryThread: { _ in },
+                            onDeleteHistoryThread: { _ in }
+                        )
+                    }
+                    .frame(width: 416, height: 700)
+                    .background(EditsPalette.canvas)
+                    .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 32, style: .continuous)
+                            .stroke(Color(hex: "E5E5EA"), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.10), radius: 18, y: 8)
+                }
+
+                // RIGHT: Panel B — Monochrome Edits 歷史對話紀錄
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("B · MONOCHROME EDITS 歷史對話紀錄 LIST")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(hex: "6E6E73"))
+
+                    VStack(spacing: 0) {
+                        Capsule()
+                            .fill(Color(hex: "C7C7CC"))
+                            .frame(width: 36, height: 5)
+                            .padding(.top, 8)
+                        LiveUnifiedChatHistoryView(
+                            threads: sampleThreads,
+                            activeThreadID: activeThreadID,
+                            onBack: {},
+                            onNewChat: {},
+                            onSelectThread: { _ in },
+                            onDeleteThread: { _ in },
+                            onDismiss: {},
+                            referenceDate: now
+                        )
+                    }
+                    .frame(width: 416, height: 700)
+                    .background(EditsPalette.canvas)
+                    .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 32, style: .continuous)
+                            .stroke(Color(hex: "E5E5EA"), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.10), radius: 18, y: 8)
+                }
+            }
+        }
+        .padding(28)
+        .frame(width: 910, height: 860, alignment: .topLeading)
+        .background(Color(hex: "F8F8FA"))
+        .preferredColorScheme(.light)
+        .environment(\.colorScheme, .light)
+        .environment(\.appLanguageSettings, lang)
+
+        let size = CGSize(width: 910, height: 860)
+        let host = UIHostingController(rootView: proofView)
+        host.overrideUserInterfaceStyle = .light
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.overrideUserInterfaceStyle = .light
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = UIColor(Color(hex: "F8F8FA"))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 400_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor(Color(hex: "F8F8FA")).setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: size))
+            _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let png = try XCTUnwrap(image.pngData())
+        let dest = outDir.appendingPathComponent("61-build250-ai-chat-history.png")
+        try png.write(to: dest, options: .atomic)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dest.path))
+#endif
+    }
+
+    @MainActor
     private func animatedStateCard(
         title: String,
         subtitle: String,
