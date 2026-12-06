@@ -5879,6 +5879,7 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
     var composerFocusBinding: FocusState<Bool>.Binding? = nil
     var onComposerClear: (() -> Void)? = nil
     var onComposerAskSavvy: (() -> Void)? = nil
+    var isFullScreenSheet: Bool = false
 
     @Environment(\.appLanguageSettings) private var language
 
@@ -5887,17 +5888,19 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Top grabber + header (drag-to-dismiss lives ONLY here — never competes with buttons or ScrollView!)
+        let contentBody = VStack(spacing: 0) {
+            // Top header (in legacy floating mode includes grabber + drag-to-dismiss; in native full-screen .sheet uses native drag indicator)
             VStack(spacing: 8) {
-                Capsule()
-                    .fill(EditsPalette.hairline)
-                    .frame(width: 36, height: 4)
-                    .padding(.top, 8)
-                    .accessibilityHidden(true)
+                if !isFullScreenSheet {
+                    Capsule()
+                        .fill(EditsPalette.hairline)
+                        .frame(width: 36, height: 4)
+                        .padding(.top, 8)
+                        .accessibilityHidden(true)
+                }
 
                 HStack(spacing: 9) {
-                    SavvyMiniCompanionEyes(size: 28, mood: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .listening : .searching)
+                    SavvyMiniCompanionEyes(size: isFullScreenSheet ? 32 : 28, mood: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .listening : .searching)
                     Text(copy("Search your map or ask Savvy", "搜尋你的收藏，或直接問 Savvy"))
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(EditsPalette.ink)
@@ -5922,13 +5925,15 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                         .accessibilityIdentifier("live.searchAI.close")
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 16)
+                .padding(.top, isFullScreenSheet ? 14 : 0)
+                .padding(.bottom, 12)
             }
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: isFullScreenSheet ? 10_000 : 24)
                     .onEnded { value in
+                        guard !isFullScreenSheet else { return }
                         if value.translation.height > 44, abs(value.translation.height) > abs(value.translation.width) * 1.3 {
                             onDismiss?()
                         }
@@ -5996,12 +6001,14 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .frame(maxHeight: 360)
+                .frame(maxWidth: .infinity, maxHeight: isFullScreenSheet ? .infinity : 360)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, isFullScreenSheet ? 8 : 12)
+            .frame(maxWidth: .infinity, maxHeight: isFullScreenSheet ? .infinity : nil, alignment: .top)
 
-            if let composerQuery {
+            if !isFullScreenSheet, let composerQuery {
                 Rectangle()
                     .fill(Color(hex: "E6E5E2"))
                     .frame(height: 1)
@@ -6018,16 +6025,47 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                 )
             }
         }
-        .background(
-            EditsPalette.canvas.opacity(0.98),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(EditsPalette.hairline, lineWidth: 0.75)
-        )
-        .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+
+        Group {
+            if isFullScreenSheet {
+                contentBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .background(EditsPalette.canvas)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if let composerQuery {
+                            VStack(spacing: 0) {
+                                Rectangle()
+                                    .fill(Color(hex: "E6E5E2"))
+                                    .frame(height: 1)
+
+                                LiveUnifiedBottomSearchBar(
+                                    query: composerQuery,
+                                    aiState: aiState,
+                                    focusBinding: composerFocusBinding,
+                                    isEmbeddedInUnifiedSheet: true,
+                                    onClear: onComposerClear ?? {},
+                                    onAskSavvy: onComposerAskSavvy ?? { onAskSavvy(composerQuery.wrappedValue) },
+                                    onStopAI: onStopAI,
+                                    onDismiss: onDismiss
+                                )
+                            }
+                            .background(EditsPalette.canvas)
+                        }
+                    }
+            } else {
+                contentBody
+                    .background(
+                        EditsPalette.canvas.opacity(0.98),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                    )
+                    .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.searchAI.sheet")
     }
