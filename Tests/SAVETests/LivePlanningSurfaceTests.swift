@@ -705,6 +705,188 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertFalse(LiveInteractiveMapSurface.shouldShowHeatZoneOverlay(visibleSpan: MKCoordinateSpan(latitudeDelta: .nan, longitudeDelta: 0.05)))
     }
 
+    func testBuild238MapPOICleanSelectionNoLoadingPopupAndModalPrefetchGuard() throws {
+        // 1. Native Apple Maps POI tap NEVER spawns a duplicate black searchPin (and clears stale searchPin);
+        // explicit Map Search selection still sets searchPin for unsaved places.
+        let searchPlace = fixtures[0]
+        let savedPin = try XCTUnwrap(LiveMapPlace.saved(searchPlace))
+        let searchItem = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: 25.0339, longitude: 121.5645)))
+        searchItem.name = "Apple Maps POI Cafe"
+        let poiSearchPin = try XCTUnwrap(LiveMapPlace.search(searchItem))
+
+        XCTAssertNil(
+            LivePlanningMapRoot.resolvedSearchPinAfterSelection(
+                currentSearchPin: nil,
+                resolvedPin: poiSearchPin,
+                fromMapFeature: true
+            ),
+            "Native Apple Maps POI tap must NOT spawn a Savvy black searchPin over Apple's native POI"
+        )
+        XCTAssertNil(
+            LivePlanningMapRoot.resolvedSearchPinAfterSelection(
+                currentSearchPin: poiSearchPin,
+                resolvedPin: poiSearchPin,
+                fromMapFeature: true
+            ),
+            "Native Apple Maps POI tap must clear any stale searchPin"
+        )
+        XCTAssertEqual(
+            LivePlanningMapRoot.resolvedSearchPinAfterSelection(
+                currentSearchPin: nil,
+                resolvedPin: poiSearchPin,
+                fromMapFeature: false
+            )?.id,
+            poiSearchPin.id,
+            "Explicit Map Search selection must still drop a searchPin"
+        )
+        XCTAssertEqual(
+            LivePlanningMapRoot.resolvedSearchPinAfterSelection(
+                currentSearchPin: poiSearchPin,
+                resolvedPin: savedPin,
+                fromMapFeature: false
+            )?.id,
+            poiSearchPin.id
+        )
+
+        // 2. Noisy "正在取得 Apple Maps 地點…" loading popup never shows while resolving; error-only overlay stays available.
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowRequestStatusOverlay(isLoading: true, hasError: false))
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldShowRequestStatusOverlay(isLoading: false, hasError: false))
+        XCTAssertTrue(LiveInteractiveMapSurface.shouldShowRequestStatusOverlay(isLoading: false, hasError: true))
+
+        // 3. selectedFeature lifecycle keeps native POI steady while detail sheet is open (zero color flash),
+        // clears cleanly on sheet dismiss (activePinID -> nil), and invalidates when saved or switched.
+        XCTAssertEqual(
+            LiveInteractiveMapSurface.featureSelectionAction(
+                forActivePinID: poiSearchPin.id,
+                selectedFeaturePinID: poiSearchPin.id,
+                hasSelectedFeature: true,
+                isLoadingFeature: false
+            ),
+            .keep
+        )
+        XCTAssertEqual(
+            LiveInteractiveMapSurface.featureSelectionAction(
+                forActivePinID: nil,
+                selectedFeaturePinID: poiSearchPin.id,
+                hasSelectedFeature: true,
+                isLoadingFeature: false
+            ),
+            .clearSelection
+        )
+        XCTAssertEqual(
+            LiveInteractiveMapSurface.featureSelectionAction(
+                forActivePinID: savedPin.id,
+                selectedFeaturePinID: poiSearchPin.id,
+                hasSelectedFeature: true,
+                isLoadingFeature: false
+            ),
+            .invalidate
+        )
+        XCTAssertEqual(
+            LiveInteractiveMapSurface.featureSelectionAction(
+                forActivePinID: nil,
+                selectedFeaturePinID: nil,
+                hasSelectedFeature: true,
+                isLoadingFeature: true
+            ),
+            .keep,
+            "In-flight silent MKMapItemRequest resolution must not be cleared before it completes"
+        )
+        XCTAssertTrue(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionOnPinsChange(
+                activePinID: poiSearchPin.id,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            )
+        )
+        XCTAssertTrue(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionOnPinsChange(
+                activePinID: nil,
+                selectedFeaturePinID: nil,
+                isLoadingFeature: true
+            ),
+            "Background pins update during in-flight MKMapItemRequest must never cancel Tap 1 mid-animation"
+        )
+        XCTAssertFalse(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionOnPinsChange(
+                activePinID: savedPin.id,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            )
+        )
+        XCTAssertFalse(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionOnPinsChange(
+                activePinID: nil,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            )
+        )
+
+        // 3b. Opening THIS POI's own detail sheet disables `isInteractive` (`mapCanSelect`), which must NOT
+        // slam `selectedFeature = nil` mid-animation; leaving the map / opening Search (`activePinID == nil`) still invalidates.
+        XCTAssertTrue(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: poiSearchPin.id,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            ),
+            "Opening this POI's own detail sheet must keep Apple Maps native pin-pop animation intact"
+        )
+        XCTAssertTrue(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: savedPin.id,
+                selectedFeaturePinID: savedPin.id,
+                isLoadingFeature: false
+            ),
+            "Already-saved POI resolved to savedPin.id must also preserve selection while its sheet is open"
+        )
+        XCTAssertFalse(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: nil,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            ),
+            "Leaving map / opening Search (`activePinID == nil`) must still invalidate stale feature selection"
+        )
+        XCTAssertFalse(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: savedPin.id,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            ),
+            "Saving an unsaved POI (switching activePinID from search -> saved) must invalidate native feature selection"
+        )
+
+        // 4. Prefetch pauses while a modal place detail sheet covers the map so RenderablePinGroup.id never mutates behind it.
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldPrefetchPinImages(activePinID: savedPin.id))
+        XCTAssertFalse(LiveInteractiveMapSurface.shouldPrefetchPinImages(activePinID: poiSearchPin.id))
+        XCTAssertTrue(LiveInteractiveMapSurface.shouldPrefetchPinImages(activePinID: nil))
+
+        // 5. Source contracts confirming loading popup removal and clean feature-selection wiring.
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let surfaceSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LiveInteractiveMapSurface.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(surfaceSource.contains("正在取得 Apple Maps 地點"))
+        XCTAssertFalse(surfaceSource.contains("Opening Apple Maps place"))
+        XCTAssertTrue(surfaceSource.contains("if let resolvedID = onSelectMapFeature(pin)"))
+        XCTAssertTrue(surfaceSource.contains("shouldPreserveFeatureSelectionWhenDisabled"))
+        XCTAssertTrue(surfaceSource.contains("isLoadingFeature: isLoading"))
+        XCTAssertTrue(surfaceSource.contains("Self.shouldPrefetchPinImages(activePinID: activePinID)"))
+
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(mapRootSource.contains("onSelectMapFeature: { selectMapPin($0, fromMapFeature: true) }"))
+        XCTAssertTrue(mapRootSource.contains("private func selectMapPin(_ pin: LiveMapPlace, fromMapFeature: Bool = false) -> String?"))
+        XCTAssertTrue(mapRootSource.contains("resolvedSearchPinAfterSelection"))
+    }
+
     func testMapHeatZoneEngineScoringDistrictsPerformanceAndPropertyInvariants() throws {
         // 1. District extraction across Taipei, Shanghai, Beijing, English, and non-administrative exclusions.
         XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "106台灣台北市大安區永康街1號"), "大安區")

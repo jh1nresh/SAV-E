@@ -18,11 +18,13 @@ struct LiveInteractiveMapSurface: View {
     let ownerSubject: String
     let sessionGeneration: Int
     let onSelect: (LiveMapPlace) -> Void
+    let onSelectMapFeature: ((LiveMapPlace) -> String?)?
     let onCameraSettled: (MapCamera, MKCoordinateRegion) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedFeature: MapFeature?
+    @State private var selectedFeaturePinID: String?
     @State private var cameraDistance: Double
     @State private var visibleSpan: MKCoordinateSpan
     @State private var visibleRegion: MKCoordinateRegion?
@@ -150,6 +152,7 @@ struct LiveInteractiveMapSurface: View {
          showsQuickScopeFilter: Bool = false,
          quickScopeBottomInset: CGFloat? = nil,
          onSelect: @escaping (LiveMapPlace) -> Void,
+         onSelectMapFeature: ((LiveMapPlace) -> String?)? = nil,
          onCameraSettled: @escaping (MapCamera, MKCoordinateRegion) -> Void) {
         _position = position
         self.pins = pins
@@ -165,6 +168,7 @@ struct LiveInteractiveMapSurface: View {
         self.showsQuickScopeFilter = showsQuickScopeFilter
         self.quickScopeBottomInset = quickScopeBottomInset
         self.onSelect = onSelect
+        self.onSelectMapFeature = onSelectMapFeature
         self.onCameraSettled = onCameraSettled
         _quickScope = State(initialValue: initialQuickScope)
         _pinImageStore = StateObject(wrappedValue: pinImageStore ?? LiveMapPinImageStore())
@@ -199,6 +203,70 @@ struct LiveInteractiveMapSurface: View {
             latitudeDelta: min(lat * clusteringSpanMultiplier, 180.0),
             longitudeDelta: min(lon * clusteringSpanMultiplier, 360.0)
         )
+    }
+
+    enum FeatureSelectionAction: Equatable, Sendable {
+        case keep
+        case clearSelection
+        case invalidate
+    }
+
+    /// Never display a noisy loading popup while `MKMapItemRequest` resolves silently in the background;
+    /// surface the status card only when an actual resolution error occurs.
+    static func shouldShowRequestStatusOverlay(isLoading: Bool, hasError: Bool) -> Bool {
+        _ = isLoading
+        return hasError
+    }
+
+    /// Pause viewport photo prefetching while a modal place detail sheet covers the map so
+    /// `RenderablePinGroup.id` (`:v0 -> :v1`) never mutates behind a presenting/dismissing modal.
+    static func shouldPrefetchPinImages(activePinID: String?) -> Bool {
+        activePinID == nil
+    }
+
+    /// Coordinates Apple Maps native `selectedFeature` lifecycle with `activePinID`:
+    /// - Sheet dismissed (`activePinID == nil`): clear `selectedFeature` so the native POI returns cleanly.
+    /// - Sheet open for the tapped native POI (`activePinID == selectedFeaturePinID`): keep native POI selected (zero flash).
+    /// - Switched to a saved/other pin or POI was just saved (`activePinID != selectedFeaturePinID`): invalidate cleanly.
+    static func featureSelectionAction(
+        forActivePinID activePinID: String?,
+        selectedFeaturePinID: String?,
+        hasSelectedFeature: Bool,
+        isLoadingFeature: Bool
+    ) -> FeatureSelectionAction {
+        guard let activePinID else {
+            if !isLoadingFeature && (hasSelectedFeature || selectedFeaturePinID != nil) {
+                return .clearSelection
+            }
+            return .keep
+        }
+        if activePinID == selectedFeaturePinID {
+            return .keep
+        }
+        return .invalidate
+    }
+
+    static func shouldPreserveFeatureSelectionOnPinsChange(
+        activePinID: String?,
+        selectedFeaturePinID: String?,
+        isLoadingFeature: Bool = false
+    ) -> Bool {
+        if isLoadingFeature { return true }
+        guard let activePinID, let selectedFeaturePinID else { return false }
+        return activePinID == selectedFeaturePinID
+    }
+
+    /// Opening the detail sheet for the tapped Apple Maps POI flips `isInteractive` (`mapCanSelect`) from
+    /// `true -> false`. Preserve `selectedFeature` during THAT sheet presentation so Apple Maps finishes its
+    /// native pin-pop animation smoothly; still invalidate when leaving the map or opening Search (`activePinID == nil`).
+    static func shouldPreserveFeatureSelectionWhenDisabled(
+        activePinID: String?,
+        selectedFeaturePinID: String?,
+        isLoadingFeature: Bool = false
+    ) -> Bool {
+        _ = isLoadingFeature
+        guard let activePinID, let selectedFeaturePinID else { return false }
+        return activePinID == selectedFeaturePinID
     }
 
     var body: some View {
@@ -238,7 +306,8 @@ struct LiveInteractiveMapSurface: View {
             publicVenues: publicVenues,
             now: now
         )
-        let prefetchTaskID = "\(ownerSubject):\(sessionGeneration):\(quickScope.rawValue):\(publicCoverURLByPlaceID.count):"
+        let prefetchState = Self.shouldPrefetchPinImages(activePinID: activePinID) ? "ready" : "paused"
+        let prefetchTaskID = "\(prefetchState):\(ownerSubject):\(sessionGeneration):\(quickScope.rawValue):\(publicCoverURLByPlaceID.count):"
             + viewportPrefetchPins.map(\.id).joined(separator: "|")
         let hotPlaceIDs: Set<String> = visibleHeatZones.reduce(into: Set<String>()) { $0.formUnion($1.hotPlaceIDs) }
         let showPinHeatBadge = !visibleHeatZones.isEmpty && !showHeatOverlay
@@ -296,7 +365,7 @@ struct LiveInteractiveMapSurface: View {
         .mapFeatureSelectionDisabled { $0.kind != .pointOfInterest }
         .mapControls { MapCompass() }
         .task(id: prefetchTaskID) {
-            guard sessionIsCurrent else { return }
+            guard sessionIsCurrent, Self.shouldPrefetchPinImages(activePinID: activePinID) else { return }
             await pinImageStore.prefetch(pins: viewportPrefetchPins, publicCoverURLs: publicCoverURLByPlaceID)
         }
         .onMapCameraChange(frequency: .onEnd) { context in
@@ -314,13 +383,37 @@ struct LiveInteractiveMapSurface: View {
             }
         }
         .onChange(of: selectedFeature) { _, feature in
-            if let feature { resolve(feature) }
-            else { cancelRequest(clearSelection: false) }
+            if let feature {
+                resolve(feature)
+            } else {
+                selectedFeaturePinID = nil
+                cancelRequest(clearSelection: false)
+            }
         }
         .onChange(of: activePinID) { _, id in
-            if id != nil { invalidateInteraction() }
+            switch Self.featureSelectionAction(
+                forActivePinID: id,
+                selectedFeaturePinID: selectedFeaturePinID,
+                hasSelectedFeature: selectedFeature != nil,
+                isLoadingFeature: isLoading
+            ) {
+            case .keep:
+                break
+            case .clearSelection:
+                cancelRequest(clearSelection: true)
+            case .invalidate:
+                invalidateInteraction()
+            }
         }
-        .onChange(of: pins.map(\.id)) { _, _ in invalidateInteraction() }
+        .onChange(of: pins.map(\.id)) { _, _ in
+            if !Self.shouldPreserveFeatureSelectionOnPinsChange(
+                activePinID: activePinID,
+                selectedFeaturePinID: selectedFeaturePinID,
+                isLoadingFeature: isLoading
+            ) {
+                invalidateInteraction()
+            }
+        }
         .onChange(of: pins.isEmpty) { wasEmpty, isEmpty in
             // Force fresh MapKit annotation registration across N -> 0 -> N category filter round-trips.
             if wasEmpty && !isEmpty { emptyResetEpoch &+= 1 }
@@ -330,7 +423,13 @@ struct LiveInteractiveMapSurface: View {
             emptyResetEpoch &+= 1
         }
         .onChange(of: isInteractive) { _, enabled in
-            if !enabled { invalidateInteraction() }
+            if !enabled && !Self.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: activePinID,
+                selectedFeaturePinID: selectedFeaturePinID,
+                isLoadingFeature: isLoading
+            ) {
+                invalidateInteraction()
+            }
         }
         .onChange(of: ownerSubject) { _, _ in
             invalidateInteraction()
@@ -579,6 +678,7 @@ struct LiveInteractiveMapSurface: View {
 
     private func resolve(_ feature: MapFeature) {
         cancelRequest(clearSelection: false)
+        selectedFeaturePinID = nil
         guard isMounted, isInteractive, sessionIsCurrent else { selectedFeature = nil; return }
         let ticket = revision
         let request = MKMapItemRequest(feature: feature)
@@ -595,8 +695,20 @@ struct LiveInteractiveMapSurface: View {
                     return
                 }
                 itemRequest = nil; requestTask = nil; isLoading = false
-                selectedFeature = nil
-                onSelect(pin)
+                // Keep Apple's native POI selected cleanly while LivePlaceDetail is open (zero color-switch flash);
+                // store the exact resolved pin ID returned by parent (including already-saved projections) so
+                // `.onChange(of: activePinID)` and `.onChange(of: isInteractive)` preserve selection until sheet dismissal.
+                if let onSelectMapFeature {
+                    if let resolvedID = onSelectMapFeature(pin) {
+                        selectedFeaturePinID = resolvedID
+                    } else {
+                        selectedFeature = nil
+                        selectedFeaturePinID = nil
+                    }
+                } else {
+                    selectedFeaturePinID = pin.id
+                    onSelect(pin)
+                }
             } catch {
                 guard !Task.isCancelled, ticket == revision, isMounted, isInteractive,
                       sessionIsCurrent, selectedFeature == feature else { return }
@@ -610,24 +722,25 @@ struct LiveInteractiveMapSurface: View {
         itemRequest?.cancel(); itemRequest = nil
         requestTask?.cancel(); requestTask = nil
         isLoading = false; hasError = false
-        if clearSelection { selectedFeature = nil }
+        if clearSelection {
+            selectedFeature = nil
+            selectedFeaturePinID = nil
+        }
     }
 
     @ViewBuilder private var requestStatus: some View {
-        if isLoading || hasError {
+        if Self.shouldShowRequestStatusOverlay(isLoading: isLoading, hasError: hasError) {
             VStack(alignment: .leading, spacing: 12) {
-                if isLoading {
-                    ProgressView(copy("Opening Apple Maps place…", "正在取得 Apple Maps 地點…"))
-                } else {
-                    Label(copy("This place could not be opened. Try again.", "暫時無法取得這個地點，請重試。"),
-                          systemImage: "exclamationmark.circle")
+                Label(copy("This place could not be opened. Try again.", "暫時無法取得這個地點，請重試。"),
+                      systemImage: "exclamationmark.circle")
+                HStack(spacing: 12) {
                     if let feature = selectedFeature {
                         Button(copy("Retry", "重試")) { resolve(feature) }
                             .frame(minHeight: 44).accessibilityIdentifier("live.map.poi.retry")
                     }
+                    Button(copy("Cancel", "取消")) { cancelRequest(clearSelection: true) }
+                        .frame(minHeight: 44).accessibilityIdentifier("live.map.poi.cancel")
                 }
-                Button(copy("Cancel", "取消")) { cancelRequest(clearSelection: true) }
-                    .frame(minHeight: 44).accessibilityIdentifier("live.map.poi.cancel")
             }
             .font(.system(.subheadline, design: .rounded))
             .foregroundStyle(DateTheme.ink).tint(DateTheme.blue)
