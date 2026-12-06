@@ -1330,6 +1330,10 @@ test("multi-turn itinerary chat validates history & openingHours, bumps 800/1200
   assert.match(systemText, /openingHours/i);
   assert.match(systemText, /NEVER force 5 slots/i);
   assert.match(systemText, /宵夜/);
+  assert.match(systemText, /NEVER plan an all-eating marathon/i);
+  assert.match(systemText, /maximum of 2 per day/i);
+  assert.match(systemText, /NEVER schedule consecutive heavy meals/i);
+  assert.match(systemText, /interleave non-food saved places/i);
 
   const contents = payload.contents as Array<{ role: string; parts: Array<{ text: string }> }>;
   // 8 alternating history turns (user, model, ..., model) + current grounded user turn = 9 turns.
