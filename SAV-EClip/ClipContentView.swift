@@ -134,6 +134,7 @@ struct ClipContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ClipDottedBackground().ignoresSafeArea())
+        .preferredColorScheme(.light)
         .background {
             ClipSKOverlayHost(isPresented: $presentsAppClipOverlay)
         }
@@ -180,15 +181,16 @@ struct ClipContentView: View {
         VStack(spacing: 0) {
             hero(photoURL: nil, category: nil, sender: nil, listTitle: nil, pageIndex: 0, pageCount: 1)
                 .overlay {
-                    VStack(spacing: 16) {
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(ClipJournalPalette.cream.opacity(0.35))
-                            .frame(width: 180, height: 18)
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(ClipJournalPalette.cream.opacity(0.22))
-                            .frame(width: 120, height: 14)
+                    VStack(spacing: 14) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(ClipEditsPalette.hairline)
+                            .frame(width: 168, height: 16)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(ClipEditsPalette.hairline.opacity(0.7))
+                            .frame(width: 112, height: 12)
                         ClipLoadingDots(reduceMotion: reduceMotion)
                     }
+                    .padding(.top, 24)
                 }
             Spacer()
         }
@@ -260,44 +262,50 @@ struct ClipContentView: View {
                 pageCount: pageCount
             )
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(draft.name)
-                        .font(ClipDisplayType.placeName)
-                        .foregroundStyle(ClipJournalPalette.ink)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let meta = areaCategoryLine(draft) {
-                        Text(meta)
-                            .font(ClipJournalType.system(15, weight: .regular, relativeTo: .subheadline))
-                            .foregroundStyle(ClipJournalPalette.muted)
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(draft.name)
+                            .font(ClipDisplayType.placeName)
+                            .tracking(-0.5)
+                            .foregroundStyle(ClipEditsPalette.ink)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.82)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let meta = areaCategoryLine(draft) {
+                            Text(meta)
+                                .font(ClipJournalType.system(15, weight: .regular, relativeTo: .subheadline))
+                                .foregroundStyle(ClipEditsPalette.muted)
+                        }
                     }
                     if let note = draft.note, !note.isEmpty {
                         ClipWashiNote(text: note, attribution: sender)
                     }
-                    ClipJournalPrimaryButton(
-                        title: ClipCopy.string("clip.save"),
-                        enabled: !isSaving
-                    ) {
-                        beginSave(draft: draft, listTitle: listTitle)
-                    }
-                    .accessibilityIdentifier(listTitle == nil ? "clip.place.open" : "clip.list.open")
-                    .accessibilityHint(ClipCopy.format("clip.signin.reason", draft.name))
-                    if listTitle != nil, pageCount > 0 {
-                        ClipJournalSecondaryButton(
-                            title: ClipCopy.format("clip.saveAll", pageCount),
+                    VStack(spacing: ClipJournalLayout.buttonGap) {
+                        ClipJournalPrimaryButton(
+                            title: ClipCopy.string("clip.save"),
                             enabled: !isSaving
                         ) {
-                            beginSaveWholeList()
+                            beginSave(draft: draft, listTitle: listTitle)
                         }
-                        .accessibilityIdentifier("clip.list.saveAll")
-                    }
-                    if let maps = draft.mapsURL() {
-                        ClipMapsTextLink(title: ClipCopy.string("clip.openMaps")) {
-                            UIApplication.shared.open(maps)
+                        .accessibilityIdentifier(listTitle == nil ? "clip.place.open" : "clip.list.open")
+                        .accessibilityHint(ClipCopy.format("clip.signin.reason", draft.name))
+                        if listTitle != nil, pageCount > 0 {
+                            ClipJournalSecondaryButton(
+                                title: ClipCopy.format("clip.saveAll", pageCount),
+                                enabled: !isSaving
+                            ) {
+                                beginSaveWholeList()
+                            }
+                            .accessibilityIdentifier("clip.list.saveAll")
                         }
-                        .accessibilityIdentifier("clip.place.maps")
+                        if let maps = draft.mapsURL() {
+                            ClipMapsTextLink(title: ClipCopy.string("clip.openMaps")) {
+                                UIApplication.shared.open(maps)
+                            }
+                            .accessibilityIdentifier("clip.place.maps")
+                        }
                     }
+                    .padding(.top, 4)
                     if listTitle != nil,
                        ClipListSwipeHint.shouldShow(
                            pageIndex: pageIndex,
@@ -305,14 +313,14 @@ struct ClipContentView: View {
                            dismissed: !showListSwipeHint
                        ) {
                         Text("⌃ \(ClipCopy.string("clip.list.swipe"))")
-                            .font(ClipJournalType.system(13, weight: .regular, relativeTo: .footnote))
-                            .foregroundStyle(ClipJournalPalette.muted)
+                            .font(ClipJournalType.system(13, weight: .medium, relativeTo: .footnote))
+                            .foregroundStyle(ClipEditsPalette.muted)
                             .frame(maxWidth: .infinity)
                             .accessibilityIdentifier("clip.list.swipe")
                     }
                 }
                 .padding(.horizontal, ClipJournalLayout.screenMargin)
-                .padding(.top, 16)
+                .padding(.top, 20)
                 .padding(.bottom, ClipJournalLayout.buttonGroupBottom)
             }
             .scrollIndicators(.hidden)
@@ -336,15 +344,21 @@ struct ClipContentView: View {
                         ClipOwnedPhoto(url: photoURL)
                             .accessibilityIdentifier("clip.place.photo")
                     } else {
-                        ClipJournalPalette.coral
-                        ClipHeroSticker(kind: .forHero(category))
+                        ZStack {
+                            ClipEditsPalette.card
+                            if category != nil || sender != nil || listTitle != nil {
+                                ClipHeroSticker(kind: .forHero(category))
+                                    .padding(.top, 28)
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(ClipTornPaperEdge())
+                .clipped()
                 .overlay(alignment: .bottom) {
-                    ClipTornPaperEdge()
-                        .stroke(ClipJournalPalette.ink, lineWidth: ClipJournalPalette.strokeWidth)
+                    Rectangle()
+                        .fill(ClipEditsPalette.hairline)
+                        .frame(height: 0.5)
                 }
                 .overlay(alignment: .top) {
                     HStack(alignment: .top, spacing: 8) {
@@ -356,12 +370,19 @@ struct ClipContentView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(listTitle)
                                         .font(ClipDisplayType.title(ClipJournalLayout.listTitlePoint, relativeTo: .title3))
-                                        .foregroundStyle(ClipJournalPalette.cream)
+                                        .foregroundStyle(photoURL != nil ? ClipEditsPalette.canvas : ClipEditsPalette.ink)
                                         .lineLimit(2)
                                     Text(ClipCopy.format("clip.list.count", pageIndex + 1, pageCount))
                                         .font(ClipJournalType.system(13, weight: .semibold, relativeTo: .footnote))
-                                        .foregroundStyle(ClipJournalPalette.cream.opacity(0.9))
+                                        .monospacedDigit()
+                                        .foregroundStyle(photoURL != nil ? ClipEditsPalette.canvas.opacity(0.92) : ClipEditsPalette.muted)
                                 }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(
+                                    (photoURL != nil ? ClipEditsPalette.ink.opacity(0.55) : ClipEditsPalette.canvas.opacity(0.92)),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
                             }
                             if sender == nil && (listTitle == nil || listTitle?.isEmpty == true) {
                                 Spacer(minLength: 0)
@@ -371,12 +392,12 @@ struct ClipContentView: View {
                         ClipWordmarkPlate()
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 54)
+                    .padding(.top, 56)
                 }
                 if pageCount > 1 {
                     ClipPageIndicator(count: pageCount, current: pageIndex)
-                        .padding(.trailing, 10)
-                        .padding(.bottom, 28)
+                        .padding(.trailing, 12)
+                        .padding(.bottom, 20)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 }
             }
@@ -453,8 +474,8 @@ struct ClipContentView: View {
                         presentsAppClipOverlay = false
                     }
                     .font(ClipJournalType.system(15, weight: .semibold, relativeTo: .subheadline))
-                    .foregroundStyle(ClipJournalPalette.coral)
-                    .underline()
+                    .foregroundStyle(ClipEditsPalette.ink)
+                    .frame(minHeight: ClipJournalLayout.minTap)
                     .accessibilityIdentifier("clip.cap50.back")
                 }
             }
@@ -488,6 +509,9 @@ struct ClipContentView: View {
             }
             .accessibilityIdentifier("clip.pending.continue")
             Button(ClipCopy.string("clip.cap50.back")) { surface = .preview }
+                .font(ClipJournalType.system(15, weight: .semibold, relativeTo: .subheadline))
+                .foregroundStyle(ClipEditsPalette.muted)
+                .frame(minHeight: ClipJournalLayout.minTap)
                 .accessibilityIdentifier("clip.pending.back")
         }
         .padding(.horizontal, ClipJournalLayout.screenMargin)

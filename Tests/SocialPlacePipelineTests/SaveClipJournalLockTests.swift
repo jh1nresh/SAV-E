@@ -15,47 +15,22 @@ final class SaveClipJournalLockTests: XCTestCase {
         let entitlements = try source(at: "SAV-EClip/SAV-EClip.entitlements")
 
         XCTAssertTrue(theme.contains("enum ClipJournalPalette"))
+        XCTAssertTrue(theme.contains("enum ClipEditsPalette"))
         XCTAssertTrue(theme.contains("enum ClipDisplayType"))
-        XCTAssertTrue(theme.contains("Iansui-SavvySubset.ttf (3.48 MB)"))
-        XCTAssertTrue(theme.contains("Iansui-ClipTitles.ttf"))
         XCTAssertTrue(theme.contains("static var wordmark"))
-        XCTAssertTrue(theme.contains("ClipJournalPalette.forest"))
-        XCTAssertTrue(theme.contains("dotGridStep: CGFloat = 14"))
-        XCTAssertTrue(theme.contains("heroHeight: CGFloat = 470"))
+        XCTAssertTrue(theme.contains("ClipEditsPalette.roseAccent"))
+        XCTAssertTrue(theme.contains("heroHeight: CGFloat = 360"))
         XCTAssertTrue(theme.contains("buttonHeight: CGFloat = 54"))
-        XCTAssertTrue(theme.contains("struct ClipTornPaperEdge"))
         XCTAssertTrue(theme.contains("static func forHero"))
-        XCTAssertTrue(theme.contains("drawCoffeeCup"))
-        XCTAssertTrue(theme.contains("drawNoodleBowl"))
-        XCTAssertTrue(theme.contains("drawPostageStamp"))
-        XCTAssertTrue(theme.contains("drawPaperAirplane"))
-        XCTAssertTrue(theme.contains("ClipScallopedStamp"))
-        XCTAssertTrue(theme.contains("ClipDashedInkLine"))
-        XCTAssertTrue(theme.contains("dash: [3.5, 4.5]"))
-        XCTAssertTrue(theme.contains("Iansui-Regular"))
-        XCTAssertTrue(theme.contains("Iansui-ClipTitles.ttf"))
-        XCTAssertTrue(theme.contains(".cascadeList"))
         XCTAssertTrue(theme.contains("minimumScaleFactor(0.85)"))
-        XCTAssertTrue(theme.contains("titleInkOverflow: CGFloat = 18"))
         XCTAssertTrue(theme.contains("clip.friendNote"))
-        XCTAssertTrue(theme.contains("enum ClipStickerInk"))
-        XCTAssertTrue(theme.contains("static let plate"))
-        XCTAssertTrue(theme.contains("#EADDC6"))
-        XCTAssertTrue(theme.contains("#2F2E23"))
-        XCTAssertTrue(theme.contains("Never a black fill or black stroke"))
-        XCTAssertTrue(theme.contains("plateStroke: CGFloat = 1.6"))
-        XCTAssertTrue(theme.contains("bowlStroke: CGFloat = 1.6"))
-        XCTAssertTrue(theme.contains("cupStroke: CGFloat = 1.6"))
-        XCTAssertTrue(theme.contains("handleStroke: CGFloat = 2.4"))
-        XCTAssertTrue(theme.contains("chopstickStroke: CGFloat = 2.0"))
-        XCTAssertTrue(theme.contains("ClipStickerInk.plate"))
-        XCTAssertTrue(theme.contains("ClipStickerInk.outline"))
-        XCTAssertTrue(theme.contains("ClipStickerInk.plateStroke"))
-        XCTAssertTrue(theme.contains("ClipStickerInk.bowlStroke"))
-        XCTAssertTrue(theme.contains("ClipStickerInk.cupStroke"))
-        XCTAssertTrue(theme.contains("ClipStickerInk.handleStroke"))
-        XCTAssertTrue(theme.contains("ClipStickerInk.chopstickStroke"))
         XCTAssertTrue(theme.contains("accessibilityIdentifier(\"clip.sharer\")"))
+        XCTAssertTrue(theme.contains("ClipEditsPressButtonStyle"))
+        XCTAssertFalse(theme.contains("Iansui-Regular"), "Edits Monochrome Light App Clip uses SF Pro, not Iansui")
+        XCTAssertFalse(theme.contains("Caveat"), "Edits Monochrome Light App Clip uses SF Pro, not Caveat")
+        XCTAssertFalse(theme.contains("struct ClipTornPaperEdge"), "Edits Monochrome Light App Clip removes torn-paper edge")
+        XCTAssertFalse(theme.contains("dotGridStep"), "Edits Monochrome Light App Clip uses pure #FFFFFF canvas with no dot grid")
+        XCTAssertFalse(theme.contains("rotationEffect(.degrees(-1.4))"), "Edits Monochrome Light App Clip removes tilted washi tape")
         XCTAssertGreaterThanOrEqual(
             theme.components(separatedBy: "accessibilityElement(children: .ignore)").count - 1,
             2,
@@ -66,11 +41,19 @@ final class SaveClipJournalLockTests: XCTestCase {
         XCTAssertFalse(theme.contains("colorScheme == .dark ? Color.black"))
         XCTAssertGreaterThan(
             ClipContrastEvidence.ratio(
-                foreground: ClipContrastEvidence.stickerInk,
-                background: ClipContrastEvidence.cream
+                foreground: ClipContrastEvidence.editsInk,
+                background: ClipContrastEvidence.editsCanvas
             ),
-            4.5,
-            "ClipStickerInk on cream must stay WCAG AA in dark mode"
+            15.0,
+            "#111111 ink on #FFFFFF canvas must far exceed WCAG AAA"
+        )
+        XCTAssertGreaterThan(
+            ClipContrastEvidence.ratio(
+                foreground: ClipContrastEvidence.editsInk,
+                background: ClipContrastEvidence.editsCard
+            ),
+            12.0,
+            "#111111 ink on #F2F2F5 card must far exceed WCAG AAA"
         )
         XCTAssertFalse(theme.contains("SavvyLogo"))
         XCTAssertFalse(theme.contains("case elephant"))
@@ -80,7 +63,8 @@ final class SaveClipJournalLockTests: XCTestCase {
         XCTAssertFalse(theme.contains("mark.addLine(to: CGPoint(x: size.width * 0.68, y: size.height * 0.38))"))
         XCTAssertFalse(theme.contains("Path(roundedRect: CGRect(x: size.width * 0.24, y: size.height * 0.2, width: size.width * 0.42, height: size.height * 0.46)"))
         XCTAssertFalse(theme.contains(".stroke(ClipJournalPalette.line, lineWidth: 1)"))
-        XCTAssertTrue(clip.contains("ClipJournalPalette"))
+        XCTAssertTrue(clip.contains(".preferredColorScheme(.light)"))
+        XCTAssertTrue(clip.contains("ClipEditsPalette"))
         XCTAssertTrue(clip.contains("scrollTargetBehavior(.paging)"))
         XCTAssertTrue(clip.contains("SKOverlay.AppClipConfiguration(position: .bottom)"))
         XCTAssertTrue(save.contains("PendingShareStore.write"))
@@ -134,10 +118,8 @@ final class SaveClipJournalLockTests: XCTestCase {
         XCTAssertTrue(theme.contains("ClipListSaveCountTable"))
         XCTAssertTrue(theme.contains("clip.listSaved.row.new"))
         XCTAssertTrue(theme.contains("case .seal:"))
-        XCTAssertTrue(theme.contains("nonisolated private func jitteredPath"))
-        XCTAssertTrue(theme.contains("nonisolated struct ClipJitterRoundedRect"))
-        XCTAssertTrue(theme.contains("ClipJitterRoundedRect(radius: 14, seed: 21)"))
-        XCTAssertFalse(theme.contains("ClipJitterRoundedRect(seed:"))
+        XCTAssertFalse(theme.contains("nonisolated private func jitteredPath"))
+        XCTAssertFalse(theme.contains("ClipJitterRoundedRect"))
         XCTAssertFalse(clip.contains("ClipGooglePhoto"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: repositoryRoot.appendingPathComponent("SAV-EClip/ClipGooglePhotoView.swift").path))
         XCTAssertFalse(save.contains("POST"))
@@ -508,7 +490,10 @@ final class SaveClipJournalLockTests: XCTestCase {
         )
         XCTAssertNotNil(project)
         XCTAssertFalse((project ?? "").contains("DisplayFont in SAVEClip Resources"))
-        XCTAssertTrue((project ?? "").contains("Caveat-SemiBold.ttf in SAVEClip Resources"))
+        XCTAssertTrue(
+            (project ?? "").contains("Caveat-SemiBold.ttf in SAVEClip Resources")
+                || (project ?? "").contains("Caveat-SemiBold.ttf in Resources")
+        )
         XCTAssertTrue((project ?? "").contains("\"Caveat-SemiBold.ttf\""))
         XCTAssertTrue((project ?? "").contains("Iansui-ClipTitles.ttf"))
         XCTAssertTrue((project ?? "").contains("ClipSaveService.swift"))
@@ -652,28 +637,39 @@ final class SaveClipJournalLockTests: XCTestCase {
         XCTAssertTrue(proof.contains("Caveat"))
     }
 
-    func testClipCoralStaysF26B4AInDark() throws {
+    func testClipCoralStaysRoseCoralFF4D6DInLightAndDark() throws {
         let coral = try source(at: "SAV-EClip/Assets.xcassets/ClipCoral.colorset/Contents.json")
-        XCTAssertTrue(coral.contains("\"red\": \"0.949\""))
-        XCTAssertTrue(coral.contains("\"green\": \"0.420\""))
-        XCTAssertTrue(coral.contains("\"blue\": \"0.290\""))
+        XCTAssertTrue(coral.contains("\"red\": \"1.000\""))
+        XCTAssertTrue(coral.contains("\"green\": \"0.302\""))
+        XCTAssertTrue(coral.contains("\"blue\": \"0.427\""))
         XCTAssertTrue(coral.contains("\"value\": \"dark\""))
-        XCTAssertEqual(coral.components(separatedBy: "0.949").count - 1, 2)
+        XCTAssertEqual(coral.components(separatedBy: "0.427").count - 1, 2)
     }
 
-    func testClipStickerInkCatalogDoesNotFlipInDark() throws {
-        let ink = try source(at: "SAV-EClip/Assets.xcassets/ClipStickerInk.colorset/Contents.json")
+    func testClipEditsMonochromeLightCatalogDoesNotFlipInDark() throws {
+        let canvas = try source(at: "SAV-EClip/Assets.xcassets/ClipCanvas.colorset/Contents.json")
+        XCTAssertTrue(canvas.contains("\"value\": \"dark\""))
+        XCTAssertEqual(canvas.components(separatedBy: "\"red\": \"1.000\"").count - 1, 2)
+
+        let ink = try source(at: "SAV-EClip/Assets.xcassets/ClipInk.colorset/Contents.json")
         XCTAssertTrue(ink.contains("\"value\": \"dark\""))
-        XCTAssertEqual(ink.components(separatedBy: "\"red\": \"0.184\"").count - 1, 2)
-        XCTAssertEqual(ink.components(separatedBy: "\"green\": \"0.180\"").count - 1, 2)
-        XCTAssertEqual(ink.components(separatedBy: "\"blue\": \"0.137\"").count - 1, 2)
+        XCTAssertEqual(ink.components(separatedBy: "\"red\": \"0.067\"").count - 1, 2)
+
+        let card = try source(at: "SAV-EClip/Assets.xcassets/ClipCard.colorset/Contents.json")
+        XCTAssertTrue(card.contains("\"value\": \"dark\""))
+        XCTAssertEqual(card.components(separatedBy: "\"red\": \"0.949\"").count - 1, 2)
+
+        let stickerInk = try source(at: "SAV-EClip/Assets.xcassets/ClipStickerInk.colorset/Contents.json")
+        XCTAssertTrue(stickerInk.contains("\"value\": \"dark\""))
+        XCTAssertEqual(stickerInk.components(separatedBy: "\"red\": \"0.067\"").count - 1, 2)
+
         XCTAssertGreaterThan(
             ClipContrastEvidence.ratio(
-                foreground: ClipContrastEvidence.stickerInk,
-                background: ClipContrastEvidence.cream
+                foreground: ClipContrastEvidence.editsInk,
+                background: ClipContrastEvidence.editsCanvas
             ),
-            7.0,
-            "Mina shared with you on cream must stay well above AA"
+            15.0,
+            "Edits #111111 ink on #FFFFFF canvas must far exceed WCAG AAA"
         )
     }
 
@@ -690,6 +686,9 @@ final class SaveClipJournalLockTests: XCTestCase {
 }
 
 enum ClipContrastEvidence {
+    static let editsInk = (17.0 / 255.0, 17.0 / 255.0, 17.0 / 255.0)
+    static let editsCanvas = (1.0, 1.0, 1.0)
+    static let editsCard = (242.0 / 255.0, 242.0 / 255.0, 245.0 / 255.0)
     static let stickerInk = (47.0 / 255.0, 46.0 / 255.0, 35.0 / 255.0)
     static let cream = (1.0, 249.0 / 255.0, 235.0 / 255.0)
     static let plate = (234.0 / 255.0, 221.0 / 255.0, 198.0 / 255.0)
