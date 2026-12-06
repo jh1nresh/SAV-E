@@ -575,11 +575,11 @@ struct SavvyPaywallStatusBanner: View {
     let banner: SavvyPaywallViewModel.StatusBanner
 
     var body: some View {
-        let errorAccent = colorScheme == .dark ? Color(hex: "FF9B95") : Color(hex: "C9343B")
+        let errorAccent = Color(hex: "C9343B")
         let accentColor: Color = {
             switch banner.kind {
             case .info:
-                return colorScheme == .dark ? SaveBrandUI.accent : SaveBrandUI.brand
+                return SavvyPaywallEditorialColors.ink
             case .warning:
                 return SavvyPaywallEditorialColors.coral
             case .error:
@@ -587,8 +587,8 @@ struct SavvyPaywallStatusBanner: View {
             }
         }()
         let fillColor: Color = banner.kind == .error
-            ? errorAccent.opacity(colorScheme == .dark ? 0.16 : 0.10)
-            : SaveBrandUI.surface.opacity(colorScheme == .dark ? 0.72 : 0.86)
+            ? errorAccent.opacity(0.10)
+            : SavvyPaywallEditorialColors.card
 
         HStack(alignment: .top, spacing: SaveSpace.xs) {
             Image(systemName: iconName)

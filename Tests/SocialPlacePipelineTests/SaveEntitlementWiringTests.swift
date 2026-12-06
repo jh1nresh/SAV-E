@@ -239,7 +239,7 @@ final class SaveEntitlementWiringTests: XCTestCase {
         let policy = try source(at: "SAV-EShared/SAVEProAccessPolicy.swift")
         XCTAssertTrue(profile.contains("if !passportPlaces.isEmpty"))
         XCTAssertTrue(profile.contains("showProPaywall = true"))
-        XCTAssertTrue(profile.contains("SaveProPaywallView(trigger: .passport)"))
+        XCTAssertTrue(profile.contains("SavvyPaywallView(trigger: .passport)"))
         XCTAssertFalse(profile.contains("SaveEntitlementStore"))
         XCTAssertTrue(policy.contains("shouldOfferProFromPassport"))
         XCTAssertTrue(policy.contains("purchasingIsAvailable && hasConfirmedMapStamp"))
@@ -256,13 +256,14 @@ final class SaveEntitlementWiringTests: XCTestCase {
             profile.contains(".accessibilityElement(children: .contain)"),
             "CI 39703881022: parent identifier flattened Savvy Pro off profile.pro"
         )
-        XCTAssertTrue(profile.contains("SaveProPaywallView(trigger: .passport)"))
+        XCTAssertTrue(profile.contains("SavvyPaywallView(trigger: .passport)"))
         XCTAssertFalse(profile.contains("shouldOfferProFromPassport"))
         XCTAssertFalse(profile.contains("if SAVEProAccessPolicy.purchasingIsAvailable"))
         XCTAssertFalse(profile.contains("SaveProPaywallView(trigger: .savedPlaceLimit)"))
+        XCTAssertFalse(profile.contains("SavvyPaywallView(trigger: .savedPlaceLimit"))
         XCTAssertFalse(profile.contains("SaveProPaywallView(trigger: .aiAssistExhausted)"))
         XCTAssertFalse(content.contains("aiAssistExhausted"))
-        XCTAssertTrue(content.contains("SaveProPaywallView(trigger: .savedPlaceLimit)"))
+        XCTAssertTrue(content.contains("SavvyPaywallView(trigger: .savedPlaceLimit(currentCount: mapVM.places.count))"))
     }
 
     /// B7: exhausted AI quota stays a neutral analysis notice, never the Pro wall.

@@ -111,19 +111,23 @@ final class SAVEProductionConfigTests: XCTestCase {
             profile.contains("traditionalChinese: \"免費：\\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點\"")
                 || profile.contains("traditionalChinese: \"免費：500 個地點\"")
         )
-        XCTAssertTrue(profile.contains("SaveProPaywallView(trigger: .passport)"))
+        XCTAssertTrue(profile.contains("SavvyPaywallView(trigger: .passport)"))
         XCTAssertTrue(profile.contains("profile.pro"))
         XCTAssertTrue(profile.contains("if !passportPlaces.isEmpty"))
         XCTAssertFalse(
             profile.contains("SaveProPaywallView(trigger: .savedPlaceLimit)"),
             "Q1: Settings/Passport uses neutral copy, not the saved-50 line"
         )
+        XCTAssertFalse(
+            profile.contains("SavvyPaywallView(trigger: .savedPlaceLimit"),
+            "Q1: Settings/Passport uses neutral copy, not the saved-limit trigger"
+        )
 
         let share = try source(at: "SAV-EShareExtension/ShareViewController.swift")
         let content = try source(at: "SAV-E/App/ContentView.swift")
         XCTAssertTrue(share.contains("SaveShareExtensionPlaceDestination.resolve"))
         XCTAssertTrue(share.contains("unplacedReviewCandidate"))
-        XCTAssertTrue(content.contains("SaveProPaywallView(trigger: .savedPlaceLimit)"))
+        XCTAssertTrue(content.contains("SavvyPaywallView(trigger: .savedPlaceLimit(currentCount: mapVM.places.count))"))
         XCTAssertTrue(content.contains("consumePendingSavedPlaceLimitPaywall"))
 
         // Backend metering stays intact and untouched by this slice.
@@ -2972,7 +2976,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let content = try source(at: "SAV-E/App/ContentView.swift")
         XCTAssertTrue(content.contains(".onChange(of: mapVM.shouldPresentSavedPlaceLimitPaywall)"))
         XCTAssertTrue(content.contains("presentSavedPlaceLimitPaywall()"))
-        XCTAssertTrue(content.contains("SaveProPaywallView(trigger: .savedPlaceLimit)"))
+        XCTAssertTrue(content.contains("SavvyPaywallView(trigger: .savedPlaceLimit(currentCount: mapVM.places.count))"))
         let paywall = try source(at: "SAV-E/Views/Profile/SaveProPaywallView.swift")
         XCTAssertTrue(paywall.contains("if trigger == .savedPlaceLimit"))
         XCTAssertTrue(
@@ -7419,12 +7423,12 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(storeKit.contains("savvy.pro.annual"))
         XCTAssertTrue(storeKit.contains("savvy.pro.monthly"))
         XCTAssertEqual(
-            storeKit.components(separatedBy: "Save unlimited places. Free plan includes 50.").count - 1,
+            storeKit.components(separatedBy: "Save unlimited places. Free plan includes 500.").count - 1,
             2,
             "monthly and annual must share the HoP English subscription description"
         )
         XCTAssertEqual(
-            storeKit.components(separatedBy: "無限收藏地點。免費版可收藏 50 個。").count - 1,
+            storeKit.components(separatedBy: "無限收藏地點。免費版可收藏 500 個。").count - 1,
             2,
             "monthly and annual must share the HoP Traditional Chinese description"
         )

@@ -4879,6 +4879,13 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertTrue(storekitSource.contains("免費版可收藏 500 個。"))
         XCTAssertFalse(storekitSource.contains("includes 50."))
         XCTAssertFalse(storekitSource.contains("50 個。"))
+
+        // 5. Build 236: SavvyOneLineOpeningView lives in Onboarding intro (skipped under Reduce Motion & UI tests)
+        XCTAssertTrue(OnboardingView.shouldShowOneLineIntro(isReplay: false, initialStep: .clue, reduceMotion: false, arguments: []))
+        XCTAssertFalse(OnboardingView.shouldShowOneLineIntro(isReplay: false, initialStep: .clue, reduceMotion: true, arguments: []))
+        XCTAssertFalse(OnboardingView.shouldShowOneLineIntro(isReplay: false, initialStep: .clue, reduceMotion: false, arguments: ["--uitest-skip-opening"]))
+        XCTAssertFalse(OnboardingView.shouldShowOneLineIntro(isReplay: false, initialStep: .clue, reduceMotion: false, arguments: ["--uitest-reset-onboarding"]))
+        XCTAssertTrue(OnboardingView.shouldShowOneLineIntro(isReplay: false, initialStep: .clue, reduceMotion: false, arguments: ["--uitest-reset-onboarding", "--uitest-show-onboarding-intro"]))
     }
 
     func testCaptureBuild234OneLineStreakAndThemeVisualProof() throws {
