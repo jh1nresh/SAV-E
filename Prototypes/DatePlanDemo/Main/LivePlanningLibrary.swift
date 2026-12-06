@@ -2463,13 +2463,12 @@ enum LiveTripAIPacing: String, CaseIterable, Identifiable, Equatable, Hashable, 
     }
 }
 
-/// Launch descriptor for opening `LiveCityDayPlannerSheet` from Trips' bottom AI Quick Planner.
+/// Launch descriptor for opening the deterministic offline day-by-day route planner (`LiveCityDayPlannerSheet`).
 struct LiveTripDayPlanLaunch: Identifiable, Equatable {
     let id = UUID()
     let city: LiveCityFilter
     let dayCount: Int
     let pacing: LiveTripAIPacing?
-    let autoTriggerAI: Bool
 }
 
 enum LiveCityDayPlannerAIError: Error, Equatable, Sendable {
@@ -2798,13 +2797,10 @@ struct LiveCityDayPlannerSheet: View {
     let onOpenPlace: (Place) -> Void
     let onClose: () -> Void
     var onCaptureURL: ((String) -> Void)? = nil
-    var onDiscussWithAI: ((String) -> Void)? = nil
 
     let pacing: LiveTripAIPacing?
-    let autoTriggerAI: Bool
 
     @State private var selectedDays: Int
-    @State private var didAutoTriggerAI = false
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2815,24 +2811,14 @@ struct LiveCityDayPlannerSheet: View {
         onClose: @escaping () -> Void,
         onCaptureURL: ((String) -> Void)? = nil,
         initialSelectedDays: Int = 2,
-        initialPacing: LiveTripAIPacing? = nil,
-        autoTriggerAI: Bool = false,
-        initialAICache: LiveCityDayPlannerAI.Cache = .init(),
-        onDiscussWithAI: ((String) -> Void)? = nil,
-        aiPlanner: @escaping (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse = { request in
-            try await SupabaseService.shared.queryAssistant(request)
-        }
+        initialPacing: LiveTripAIPacing? = nil
     ) {
-        _ = initialAICache
-        _ = aiPlanner
         self.city = city
         self.places = places
         self.onOpenPlace = onOpenPlace
         self.onClose = onClose
         self.onCaptureURL = onCaptureURL
         self.pacing = initialPacing
-        self.autoTriggerAI = autoTriggerAI
-        self.onDiscussWithAI = onDiscussWithAI
         _selectedDays = State(initialValue: max(1, min(3, initialSelectedDays)))
     }
 
@@ -2853,22 +2839,10 @@ struct LiveCityDayPlannerSheet: View {
         )
     }
 
-    private func launchUnifiedAIChat() {
-        let prompt = LiveCityDayPlannerAI.buildPrompt(
-            city: city,
-            dayCount: selectedDays,
-            language: language.language,
-            pacing: pacing
-        )
-        onClose()
-        onDiscussWithAI?(prompt)
-    }
-
     var body: some View {
         let plan = LiveCityDayPlanner.build(for: city, places: places, dayCount: selectedDays)
         let cityName = city.displayName(language: language.language)
         let shareURL = plan.sharedTrip(language: language.language)?.toURL()
-        let hasCityPlaces = !LiveCityDayPlannerAI.prioritizedCityPlaces(for: city, from: places).isEmpty
 
         NavigationStack {
             ScrollView {
@@ -2926,11 +2900,6 @@ struct LiveCityDayPlannerSheet: View {
                     }
                     .padding(14)
                     .modifier(LiveLibraryCard())
-
-                    // Unified Savvy AI itinerary discussion CTA card
-                    if hasCityPlaces {
-                        discussWithAICard(cityName: cityName)
-                    }
 
                     // Day 1..N cards
                     ForEach(plan.days) { day in
@@ -3037,68 +3006,6 @@ struct LiveCityDayPlannerSheet: View {
         .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.planner.sheet")
-        .task {
-            guard autoTriggerAI, !didAutoTriggerAI, onDiscussWithAI != nil else { return }
-            didAutoTriggerAI = true
-            launchUnifiedAIChat()
-        }
-    }
-
-    private func discussWithAICard(cityName: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: 34, height: 34)
-                    .background(EditsPalette.ink, in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(copy("Discuss itinerary with Savvy AI", "跟 Savvy AI 討論排行程"))
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(EditsPalette.ink)
-                    Text(
-                        copy(
-                            "Plans 3–4 realistic \(cityName) stops/day by neighborhood & hours — refine together in chat.",
-                            "依真實營業時間與同區順路精選每日 3–4 站，可在對話中隨時微調。"
-                        )
-                    )
-                    .font(.caption)
-                    .foregroundStyle(EditsPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-
-            Button {
-                SaveHaptics.tap()
-                launchUnifiedAIChat()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles")
-                        .font(.subheadline.weight(.semibold))
-                    Text(copy("Discuss \(selectedDays)-day \(cityName) plan", "跟 Savvy AI 討論 \(selectedDays) 天\(cityName)行程"))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .padding(.horizontal, 16)
-                .foregroundStyle(Color.white)
-                .background(EditsPalette.ink, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .savvyPressFeedback(prominent: true)
-            .accessibilityIdentifier("live.planner.ai.discuss")
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(EditsPalette.hairline, lineWidth: 0.75)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.planner.ai.card")
     }
 }
 
@@ -3121,7 +3028,6 @@ struct LiveTripsHomeView: View {
     var isImportingStarterPack: Bool = false
     var isSearchVisible: Binding<Bool> = .constant(false)
     var searchQuery: Binding<String> = .constant("")
-    var onDiscussWithAI: ((String) -> Void)? = nil
 
     @State private var isReviewBannerExpanded = false
     @State private var planningCity: LiveCityFilter?
@@ -3205,8 +3111,7 @@ struct LiveTripsHomeView: View {
                 onOpenPlace: { place in
                     onOpenPlace?(place)
                 },
-                onClose: { planningCity = nil },
-                onDiscussWithAI: onDiscussWithAI
+                onClose: { planningCity = nil }
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -3831,6 +3736,127 @@ enum LiveGroundedAssistantClient {
         return result
     }
 
+    /// Defense-in-depth unwrap: if Gemini/backend ever returns a raw JSON envelope string
+    /// (e.g. `{"answer": "...", "matchedPlaceIds": [...], "taxiCard": null}`, with or without
+    /// markdown fences, literal newlines, or truncation), extract only the clean prose `"answer"`.
+    static func unwrapJSONEnvelopeAnswerIfNeeded(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let looksLikeEnvelope = trimmed.contains("\"answer\"")
+            && (trimmed.contains("\"matchedPlaceIds\"")
+                || trimmed.contains("\"taxiCard\"")
+                || trimmed.contains("\"detectedUrl\"")
+                || trimmed.hasPrefix("{")
+                || trimmed.contains("```"))
+        let leaksEnvelopeKeys = trimmed.contains("\"matchedPlaceIds\"") || trimmed.contains("\"taxiCard\"")
+        guard looksLikeEnvelope || leaksEnvelopeKeys else { return trimmed }
+
+        var candidate = trimmed
+        if let fenceRegex = try? NSRegularExpression(pattern: #"```(?:json)?\s*([\s\S]*?)```"#, options: [.caseInsensitive]),
+           let match = fenceRegex.firstMatch(in: candidate, range: NSRange(candidate.startIndex..., in: candidate)),
+           match.numberOfRanges > 1,
+           let range = Range(match.range(at: 1), in: candidate) {
+            candidate = String(candidate[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            candidate = candidate
+                .replacingOccurrences(of: #"```(?:json)?"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: "```", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if let firstBrace = candidate.firstIndex(of: "{") {
+            let sliced = candidate.lastIndex(of: "}").map { String(candidate[firstBrace...$0]) } ?? String(candidate[firstBrace...])
+            if let decoded = decodeJSONAnswerField(from: sliced) {
+                return decoded
+            }
+            let repaired = repairControlCharsInsideJSONStrings(sliced)
+            if let decoded = decodeJSONAnswerField(from: repaired) {
+                return decoded
+            }
+            if let extracted = extractAnswerFieldFallback(from: sliced) {
+                return extracted
+            }
+        }
+
+        if let extracted = extractAnswerFieldFallback(from: candidate) {
+            return extracted
+        }
+
+        // Hard invariant: never leak raw JSON envelope keys into user-facing chat bubbles.
+        return leaksEnvelopeKeys ? "" : trimmed
+    }
+
+    private static func decodeJSONAnswerField(from jsonString: String) -> String? {
+        guard let data = jsonString.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let answer = object["answer"] as? String else { return nil }
+        let cleaned = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private static func repairControlCharsInsideJSONStrings(_ input: String) -> String {
+        var result = String()
+        result.reserveCapacity(input.count + 16)
+        var inString = false
+        var escaped = false
+        for ch in input {
+            if inString {
+                if escaped {
+                    result.append(ch)
+                    escaped = false
+                } else if ch == "\\" {
+                    result.append(ch)
+                    escaped = true
+                } else if ch == "\"" {
+                    result.append(ch)
+                    inString = false
+                } else if ch == "\n" {
+                    result.append("\\n")
+                } else if ch == "\r" {
+                    result.append("\\r")
+                } else if ch == "\t" {
+                    result.append("\\t")
+                } else {
+                    result.append(ch)
+                }
+            } else {
+                if ch == "\"" { inString = true }
+                result.append(ch)
+            }
+        }
+        return result
+    }
+
+    private static func extractAnswerFieldFallback(from input: String) -> String? {
+        guard let keyRegex = try? NSRegularExpression(pattern: #""answer"\s*:\s*""#),
+              let keyMatch = keyRegex.firstMatch(in: input, range: NSRange(input.startIndex..., in: input)),
+              let valueStart = Range(keyMatch.range, in: input)?.upperBound else { return nil }
+
+        let tail = String(input[valueStart...])
+        let boundaryPattern = #""\s*(?:,\s*"(?:matchedPlaceIds|taxiCard|detectedUrl|groundingPlaces|mode|model)"|\})"#
+        let rawSegment: String
+        if let boundaryRegex = try? NSRegularExpression(pattern: boundaryPattern),
+           let boundaryMatch = boundaryRegex.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
+           let boundaryRange = Range(boundaryMatch.range, in: tail) {
+            rawSegment = String(tail[..<boundaryRange.lowerBound])
+        } else {
+            rawSegment = tail.trimmingCharacters(in: CharacterSet(charactersIn: "\" \n\r\t}"))
+        }
+
+        let unescaped = rawSegment
+            .replacingOccurrences(of: "\\n", with: "\n")
+            .replacingOccurrences(of: "\\r", with: "\r")
+            .replacingOccurrences(of: "\\t", with: "\t")
+            .replacingOccurrences(of: "\\\"", with: "\"")
+            .replacingOccurrences(of: "\\\\", with: "\\")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !unescaped.isEmpty,
+              !unescaped.contains("\"matchedPlaceIds\""),
+              !unescaped.contains("\"taxiCard\"") else { return nil }
+        return unescaped
+    }
+
     /// Defense-in-depth grounding: drops any `matchedPlaceId` or `taxiCard.placeId`
     /// not present in the user's real `places` array, deduplicates, and bounds output.
     static func sanitize(
@@ -3868,7 +3894,8 @@ enum LiveGroundedAssistantClient {
 
         let cleanURL = validatedURL(response.detectedUrl)
         let cleanGroundingPlaces = sanitizeGroundingPlaces(response.groundingPlaces)
-        let trimmedAnswer = String(response.answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxAnswerLength))
+        let unwrappedAnswer = unwrapJSONEnvelopeAnswerIfNeeded(response.answer)
+        let trimmedAnswer = String(unwrappedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxAnswerLength))
         let cleanAnswer = trimmedAnswer.isEmpty ? fallback.summary(language: language) : trimmedAnswer
         let source: LiveGroundedAssistantReply.Source = response.mode == "gemini" ? .gemini : .backendFallback
 
@@ -5333,21 +5360,21 @@ enum LiveUnifiedSearchEngine {
         let cities = Set(LiveTripCitySummary.build(from: places).map(\.city))
         if language == .english {
             var prompts = [
-                "Dinner spots in Taipei tonight",
+                "Taipei 2-day route plan",
                 "Quiet cafes I haven't visited",
-                "Plan a 2-day foodie route"
+                "Dinner spots in Taipei tonight"
             ]
             if cities.contains(.shanghai) {
-                prompts.append("Best spots around Jing'an, Shanghai")
+                prompts.append("Shanghai 1-day walking route")
             } else {
                 prompts.append("Hidden gems from my saves")
             }
             return prompts
         } else {
             var prompts = [
+                "台北 2 天順路行程",
                 "今晚大安區吃什麼",
-                "台北安靜咖啡廳",
-                "台北 2 天吃貨行程"
+                "台北安靜咖啡廳"
             ]
             if cities.contains(.shanghai) {
                 prompts.append("上海靜安寺推薦")
@@ -5629,6 +5656,8 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
     let places: [Place]
     let aiState: LiveUnifiedSearchAIState
     var prefersTripPrompts: Bool = false
+    var resumableChatTurnCount: Int = 0
+    var onResumeChat: (() -> Void)? = nil
     let onSelectPrompt: (String) -> Void
     let onAskSavvy: (String) -> Void
     let onStopAI: () -> Void
@@ -5652,6 +5681,36 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                     .frame(width: 36, height: 4)
                     .padding(.top, -2)
                     .accessibilityHidden(true)
+
+                if aiState == .idle, resumableChatTurnCount > 0, let onResumeChat {
+                    Button {
+                        SaveHaptics.tap()
+                        onResumeChat()
+                    } label: {
+                        HStack(spacing: 8) {
+                            SavvyMiniCompanionEyes(size: 22, mood: .happy)
+                            Text(
+                                copy(
+                                    "Resume AI chat (\(resumableChatTurnCount))",
+                                    "繼續剛才的 AI 對話（\(resumableChatTurnCount) 則）"
+                                )
+                            )
+                            .font(.caption.weight(.bold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(EditsPalette.ink, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback(prominent: true)
+                    .accessibilityIdentifier("live.searchAI.resumeChat")
+                }
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -5697,16 +5756,16 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
             guard prefersTripPrompts else { return basePrompts }
             if language.language == .english {
                 return [
-                    "Taipei 2-day foodie route",
-                    "Shanghai Jing'an walking route",
-                    "Weekend cafe hopping plan",
+                    "Taipei 2-day route plan",
+                    "Shanghai 1-day walking route",
+                    "Weekend cafe & walk route",
                     "Hidden gems from my saves"
                 ]
             } else {
                 return [
-                    "台北 2 天吃貨行程",
-                    "上海靜安寺散步路線",
-                    "週末咖啡廳順路行程",
+                    "台北 2 天順路行程",
+                    "上海一日散步行程",
+                    "週末咖啡廳散步路線",
                     "還沒去過的口袋名單"
                 ]
             }
@@ -6620,7 +6679,7 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
 }
 
 /// Crisp `rit3zh` `StatusMenu`-style vertical Liquid Glass List for Tab 3 (`旅程`):
-/// tap once to switch views (`散步足跡` / `城市行程`) or launch actions (`Gemini AI 排行程`, `快速打卡今天`, `城市護照`, `建立共編 / 新增地點`).
+/// tap once to switch views (`散步牆` / `拱門月曆` / `打卡連勝` / `城市行程`) or launch actions (`快速打卡今天`, `城市護照`, `建立共編 / 新增地點`).
 @MainActor
 struct LiveJourneyMenuListSheet: View {
     let activeSubmode: LiveJourneySubmode
@@ -6628,7 +6687,6 @@ struct LiveJourneyMenuListSheet: View {
     let pendingReviewCount: Int
     let onSelectMosey: () -> Void
     let onSelectTrips: () -> Void
-    let onLaunchAIPlan: () -> Void
     let onQuickCheckInToday: () -> Void
     let onOpenCityPassport: () -> Void
     let onAddOrManageTrips: () -> Void
@@ -6703,15 +6761,6 @@ struct LiveJourneyMenuListSheet: View {
                     .overlay(EditsPalette.hairline)
                     .padding(.vertical, 4)
 
-                menuRow(
-                    icon: "sparkles",
-                    title: copy("Gemini AI Day Plan", "Gemini AI 排行程"),
-                    isSelected: false,
-                    badge: nil,
-                    showsChevron: true,
-                    id: "live.journey.menu.aiPlan",
-                    action: onLaunchAIPlan
-                )
                 menuRow(
                     icon: "pencil",
                     title: copy("Quick check-in today", "快速打卡今天"),
