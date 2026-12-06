@@ -107,6 +107,7 @@ struct LivePlanningMapRoot: View {
     @State private var guideAccess = LiveGuideAccess()
     @State private var teamPresented = false
     @State private var showProPaywall = false
+    @State private var paywallTrigger: SavvyPaywallTrigger = .passport
     @State private var newListTitle = ""
     @State private var joinCode = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -373,7 +374,10 @@ struct LivePlanningMapRoot: View {
                                 topSafeAreaInset: geometry.safeAreaInsets.top,
                                 expandedWidth: LiveTopRightSettingsEar.resolvedExpandedWidth(for: geometry.size.width),
                                 onOpenAccount: { onOpenAccount() },
-                                onOpenPaywall: { showProPaywall = true },
+                                onOpenPaywall: {
+                                    paywallTrigger = .passport
+                                    showProPaywall = true
+                                },
                                 onOpenReviewInbox: { reviewInboxPresented = true },
                                 onBeforeExpand: {
                                     dismissUnifiedSearchAndKeyboard()
@@ -540,7 +544,7 @@ struct LivePlanningMapRoot: View {
         .onChange(of: selected?.id) { _, _ in saveError = nil }
         .sheet(isPresented: $teamPresented) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
         .fullScreenCover(isPresented: $showProPaywall) {
-            SavvyPaywallView(trigger: .passport)
+            SavvyPaywallView(trigger: paywallTrigger)
                 .environment(\.appLanguageSettings, language)
         }
         .sheet(isPresented: $reviewInboxPresented, onDismiss: finishReviewInboxDismissal) {
@@ -1515,7 +1519,10 @@ struct LivePlanningMapRoot: View {
             onManageTrips: { teamPresented = true },
             onOpenLibrary: { navigate(to: .saved) },
             onOpenAccount: onOpenAccount,
-            onOpenPro: { showProPaywall = true }
+            onOpenPro: {
+                paywallTrigger = .passport
+                showProPaywall = true
+            }
         )
     }
 
@@ -1808,6 +1815,24 @@ struct LivePlanningMapRoot: View {
                 return
             } catch {
                 guard !Task.isCancelled, sessionIsCurrent else { return }
+                if let dailyLimit = SaveAssistantDailyLimitError.from(error) {
+                    let limitMessage = copy(
+                        "You've reached today's free Savvy AI limit (\(dailyLimit.limit)/day). Upgrade to Savvy Pro for unlimited trip planning.",
+                        "今日免費 Savvy AI 額度已達上限（每日 \(dailyLimit.limit) 次）。升級 Savvy Pro 即可無限討論行程與推薦。"
+                    )
+                    let limitTurn = LiveUnifiedSearchChatTurn(
+                        role: .assistant,
+                        text: limitMessage,
+                        isError: true,
+                        isDailyAILimitReached: true,
+                        dailyAILimit: dailyLimit.limit
+                    )
+                    withAnimation(moseyGlassAnimation) {
+                        unifiedChatTurns.append(limitTurn)
+                        unifiedAIState = .failed(query: trimmed, message: limitMessage)
+                    }
+                    return
+                }
                 let errorMessage = copy(
                     "Couldn't reach Savvy AI right now. Tap Retry or try another message.",
                     "暫時無法連線至 Savvy AI，可點擊重試或換個說法再問。"
@@ -1865,6 +1890,11 @@ struct LivePlanningMapRoot: View {
                             onDismissKeyboard: {
                                 unifiedSearchFocused = false
                                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            },
+                            onUpgradeToPro: { limit in
+                                dismissUnifiedSearchAndKeyboard()
+                                paywallTrigger = .dailyAILimitReached(limit: limit)
+                                showProPaywall = true
                             },
                             onOpenPlace: { place in
                                 dismissUnifiedSearchAndKeyboard()
@@ -2950,6 +2980,8 @@ struct LiveUnifiedSearchChatTurn: Identifiable, Equatable {
     let detectedURL: String?
     let isError: Bool
     let retryQuery: String?
+    let isDailyAILimitReached: Bool
+    let dailyAILimit: Int?
 
     init(
         id: UUID = UUID(),
@@ -2960,7 +2992,9 @@ struct LiveUnifiedSearchChatTurn: Identifiable, Equatable {
         taxiCard: LiveGroundedTaxiCard? = nil,
         detectedURL: String? = nil,
         isError: Bool = false,
-        retryQuery: String? = nil
+        retryQuery: String? = nil,
+        isDailyAILimitReached: Bool = false,
+        dailyAILimit: Int? = nil
     ) {
         self.id = id
         self.role = role
@@ -2971,6 +3005,8 @@ struct LiveUnifiedSearchChatTurn: Identifiable, Equatable {
         self.detectedURL = detectedURL
         self.isError = isError
         self.retryQuery = retryQuery
+        self.isDailyAILimitReached = isDailyAILimitReached
+        self.dailyAILimit = dailyAILimit
     }
 }
 
@@ -3093,6 +3129,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
     let onStopAI: () -> Void
     let onNewChat: () -> Void
     var onDismissKeyboard: (() -> Void)? = nil
+    var onUpgradeToPro: ((Int) -> Void)? = nil
     let onOpenPlace: (Place) -> Void
     let onCaptureURL: (String) -> Void
     var onDismiss: (() -> Void)? = nil
@@ -3356,36 +3393,83 @@ struct LiveUnifiedSearchAIConversationSheet: View {
         }
 
         return VStack(alignment: .leading, spacing: 9) {
-            // Pure Edits monochrome answer card
-            VStack(alignment: .leading, spacing: 8) {
-                Text(turn.text)
-                    .font(.subheadline)
-                    .foregroundStyle(turn.isError ? EditsPalette.muted : EditsPalette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+            // Pure Edits monochrome answer card (or daily AI quota upgrade card)
+            if turn.isDailyAILimitReached {
+                let effectiveLimit = turn.dailyAILimit ?? SAVEProAccessPolicy.freeDailyAILimit
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        Text(copy("Daily free Savvy AI limit (\(effectiveLimit)/day)", "今日免費 Savvy AI 已達上限（每日 \(effectiveLimit) 次）"))
+                            .font(.caption.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(EditsPalette.ink)
+                    }
 
-                if turn.isError, let retryQuery = turn.retryQuery {
+                    Text(turn.text)
+                        .font(.subheadline)
+                        .foregroundStyle(EditsPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+
                     Button {
                         SaveHaptics.tap()
-                        onSendFollowUp(retryQuery)
+                        onUpgradeToPro?(effectiveLimit)
                     } label: {
-                        Text(copy("Retry", "重試"))
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 14)
-                            .frame(height: 32)
-                            .background(EditsPalette.ink, in: Capsule())
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                                .font(.caption.weight(.bold))
+                            Text(copy("Upgrade to Savvy Pro", "升級 Savvy Pro"))
+                                .font(.subheadline.weight(.bold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(EditsPalette.ink, in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("live.searchAI.retry")
+                    .savvyPressFeedback(prominent: true)
+                    .accessibilityIdentifier("live.searchAI.upgradePro")
                 }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(EditsPalette.ink, lineWidth: 1.25)
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("live.searchAI.dailyLimitBanner")
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(turn.text)
+                        .font(.subheadline)
+                        .foregroundStyle(turn.isError ? EditsPalette.muted : EditsPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if turn.isError, let retryQuery = turn.retryQuery {
+                        Button {
+                            SaveHaptics.tap()
+                            onSendFollowUp(retryQuery)
+                        } label: {
+                            Text(copy("Retry", "重試"))
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(EditsPalette.ink, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("live.searchAI.retry")
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(turn.isError ? EditsPalette.hairline : EditsPalette.ink, lineWidth: turn.isError ? 1 : 1.25)
+                )
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(turn.isError ? EditsPalette.hairline : EditsPalette.ink, lineWidth: turn.isError ? 1 : 1.25)
-            )
 
             // Tappable matched saved place pills
             if !matchedPlaces.isEmpty {

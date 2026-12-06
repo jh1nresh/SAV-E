@@ -211,6 +211,16 @@ final class SavvyPaywallTests: XCTestCase {
         )
         XCTAssertNil(passportVM.limitBadgeText(language: .english))
         XCTAssertTrue(passportVM.subtitle(language: .english).contains("\(limit)"))
+        XCTAssertTrue(passportVM.subtitle(language: .english).contains("\(SAVEProAccessPolicy.freeDailyAILimit)"))
+
+        let aiLimitVM = SavvyPaywallViewModel(
+            trigger: .dailyAILimitReached(limit: SAVEProAccessPolicy.freeDailyAILimit),
+            client: MockPaywallStoreClient()
+        )
+        XCTAssertEqual(aiLimitVM.limitBadgeText(language: .english), "10 / 10 daily AI used")
+        XCTAssertEqual(aiLimitVM.limitBadgeText(language: .traditionalChinese), "今日 AI 額度 10 / 10")
+        XCTAssertTrue(aiLimitVM.subtitle(language: .english).contains("10"))
+        XCTAssertTrue(aiLimitVM.subtitle(language: .traditionalChinese).contains("10"))
     }
 
     @MainActor
@@ -603,13 +613,16 @@ final class SavvyPaywallTests: XCTestCase {
             )
         }
 
-        // Commercial truth: zero hardcoded prices, zero AI quota / assist / trip-planning claims
-        for forbiddenCopy in ["$6.99", "$39.99", "AI quota", "AI assist", "assist", "次數", "trip planning", "itinerary"] {
+        // Commercial truth: zero hardcoded storefront prices (prices must always come from StoreKit)
+        for forbiddenCopy in ["$6.99", "$39.99"] {
             XCTAssertFalse(
                 combined.localizedCaseInsensitiveContains(forbiddenCopy),
-                "Paywall source must not contain forbidden commercial copy: \(forbiddenCopy)"
+                "Paywall source must not contain hardcoded storefront price: \(forbiddenCopy)"
             )
         }
+        // Build 243: Paywall highlights 100 free places + 10/day Savvy AI + Screenshot & Share-as-Prompt
+        XCTAssertTrue(componentsSource.contains("SAVEProAccessPolicy.freeSavedPlaceLimit"))
+        XCTAssertTrue(componentsSource.contains("SAVEProAccessPolicy.freeDailyAILimit"))
 
         // Required accessibility identifiers stay wired
         for identifier in [

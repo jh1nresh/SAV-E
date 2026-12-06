@@ -887,6 +887,109 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(mapRootSource.contains("resolvedSearchPinAfterSelection"))
     }
 
+    func testBuild243MonetizationTiersDailyAILimitAndRailwayGoogleMapsListImport() async throws {
+        // 1. Authoritative Build 243 Free Tier boundaries (100 places + 10 AI/day)
+        XCTAssertEqual(SAVEProAccessPolicy.freeSavedPlaceLimit, 100)
+        XCTAssertEqual(SAVEProAccessPolicy.freeDailyAILimit, 10)
+        XCTAssertEqual(SavvyClipPolicyConfig.default.freeSavedPlaceLimit, 100)
+        XCTAssertEqual(ClipListSaveCounts.freeLimit, 100)
+
+        // 2. HTTP 429 daily_ai_limit_reached detection
+        let limitBody = #"{"code":"daily_ai_limit_reached","error":"Daily free Savvy AI limit reached (10/day).","limit":10,"used":10,"resetAt":"2026-12-07T00:00:00.000Z"}"#
+        let parsed = try XCTUnwrap(SaveAssistantDailyLimitError.from(statusCode: 429, body: limitBody))
+        XCTAssertEqual(parsed.limit, 10)
+        XCTAssertEqual(parsed.used, 10)
+        XCTAssertEqual(parsed.resetAt, "2026-12-07T00:00:00.000Z")
+        XCTAssertEqual(
+            SaveAssistantDailyLimitError.from(SupabaseError.apiError(429, limitBody)),
+            parsed
+        )
+        XCTAssertNil(SaveAssistantDailyLimitError.from(statusCode: 429, body: #"{"error":"rate_limited"}"#))
+        XCTAssertNil(SaveAssistantDailyLimitError.from(statusCode: 500, body: limitBody))
+
+        // 3. Railway Google Maps shared-list DTO conversion & URL detection
+        let imported = SaveGoogleMapsListImportResponse(
+            title: "台北必去清單",
+            totalCount: 2,
+            places: [
+                SaveGoogleMapsListImportedPlace(
+                    name: "興波咖啡 Simple Kaffa",
+                    address: "台北市中正區忠孝東路二段27號",
+                    latitude: 25.0442,
+                    longitude: 121.5295,
+                    placeKey: "k1"
+                ),
+                SaveGoogleMapsListImportedPlace(
+                    name: "Bad Coord",
+                    address: "Invalid",
+                    latitude: .nan,
+                    longitude: 121.5,
+                    placeKey: "k2"
+                )
+            ]
+        )
+        let analysis = imported.toGoogleMapsListAnalysis()
+        XCTAssertEqual(analysis.title, "台北必去清單")
+        XCTAssertEqual(analysis.candidates.count, 1)
+        XCTAssertEqual(analysis.candidates.first?.name, "興波咖啡 Simple Kaffa")
+        XCTAssertNil(analysis.notice)
+
+        XCTAssertTrue(SocialLinkReviewCandidateService.isGoogleMapsListCandidateURL("https://maps.app.goo.gl/abc123XYZ"))
+        XCTAssertTrue(SocialLinkReviewCandidateService.isGoogleMapsListCandidateURL("https://www.google.com/maps/placelists/list/abcdefghij12345"))
+        XCTAssertFalse(SocialLinkReviewCandidateService.isGoogleMapsListCandidateURL("https://www.instagram.com/p/abc123/"))
+
+        // 4. SocialLinkReviewCandidateService tries Railway importer FIRST for maps.app.goo.gl list links
+        let importerCalled = LockedCounter()
+        let service = SocialLinkReviewCandidateService(
+            googleMapsListImporter: { rawURL in
+                if rawURL == "https://maps.app.goo.gl/taipeiList888" {
+                    importerCalled.increment()
+                    return analysis
+                }
+                return nil
+            }
+        )
+        let shortURL = try XCTUnwrap(URL(string: "https://maps.app.goo.gl/taipeiList888"))
+        let candidates = try await service.reviewCandidates(from: shortURL)
+        XCTAssertEqual(importerCalled.value, 1)
+        XCTAssertEqual(candidates.count, 1)
+        XCTAssertEqual(candidates.first?.candidateName, "興波咖啡 Simple Kaffa")
+        XCTAssertEqual(candidates.first?.reviewState, "map_match_ready")
+
+        // 5. Source contracts: Paywall 3 perks, AI chat upgrade banner, Capture Google Maps List primary row
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let paywallComponents = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Views/Paywall/SavvyPaywallComponents.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(paywallComponents.contains("無限地點收藏（免費版 \\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個）"))
+        XCTAssertTrue(paywallComponents.contains("無限 Savvy AI 行程討論（免費版每日 \\(SAVEProAccessPolicy.freeDailyAILimit) 次）"))
+        XCTAssertTrue(paywallComponents.contains("無限截圖與分享即 Prompt"))
+
+        let captureSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Views/Capture/SaveCaptureFlowView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(captureSource.contains("capture.importGoogleMapsList"))
+        XCTAssertTrue(captureSource.contains("匯入 Google Maps 清單"))
+        XCTAssertTrue(captureSource.contains("capture.gmapsListHelper"))
+        XCTAssertTrue(captureSource.contains("capture.gmapsListPasteAndImport"))
+        XCTAssertTrue(captureSource.contains("capture.importGoogleTakeout"))
+
+        let mapRootSource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(mapRootSource.contains("SaveAssistantDailyLimitError.from(error)"))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.dailyLimitBanner"))
+        XCTAssertTrue(mapRootSource.contains("live.searchAI.upgradePro"))
+        XCTAssertTrue(mapRootSource.contains("升級 Savvy Pro"))
+        XCTAssertTrue(mapRootSource.contains("SavvyPaywallView(trigger: paywallTrigger)"))
+    }
+
     func testMapHeatZoneEngineScoringDistrictsPerformanceAndPropertyInvariants() throws {
         // 1. District extraction across Taipei, Shanghai, Beijing, English, and non-administrative exclusions.
         XCTAssertEqual(LiveMapHeatZoneEngine.extractSingleDistrict(from: "106台灣台北市大安區永康街1號"), "大安區")
