@@ -266,6 +266,11 @@ import {
   createAssistantQueryRateLimiter,
   executeAssistantQuery,
 } from "./assistantQuery.js";
+import {
+  createScreenshotCaptureRateLimiter,
+  executeScreenshotCapture,
+  SCREENSHOT_CAPTURE_MAX_BODY_BYTES,
+} from "./screenshotPrompt.js";
 import { loadPublicDiscoverySaveIntake } from "./publicDiscoverySaveIntake.js";
 import {
   normalizeShareAnalyzeInput,
@@ -291,6 +296,7 @@ const geminiProxyRequestMaxBytes = 64 * 1024;
 const geminiProxyResponseMaxBytes = 512 * 1024;
 const relatedPlaceSourcesRateLimiter = new RelatedPlaceSourcesOwnerRateLimiter();
 const assistantQueryRateLimiter = createAssistantQueryRateLimiter();
+const screenshotCaptureRateLimiter = createScreenshotCaptureRateLimiter();
 const verifyRelatedSourcesPublicVenue = createCachedGooglePublicVenueVerifier({
   apiKey: process.env.GOOGLE_PLACES_API_KEY,
 });
@@ -905,6 +911,13 @@ createServer(async (request, response) => {
     // revocable restricted token and never pass through resolveUserId().
     if (isV0 && resource === "share-extension") {
       return await handleShareExtension(request, response, segments.slice(1));
+    }
+
+    // Read-only screenshot-to-plan vision endpoint: accepts either the
+    // route-scoped revocable Share Extension token (x-save-share-token) or
+    // standard Bearer auth via resolveUserId(), without widening resolveUserId().
+    if (isV0 && resource === "capture" && id === "screenshot" && segments.length === 2) {
+      return await handleScreenshotCapture(request, response);
     }
 
     if (isV0 && resource === "discovery") {
@@ -2612,6 +2625,53 @@ async function handleAssistantQuery(
   const body = await readJson(request, ASSISTANT_QUERY_MAX_BODY_BYTES);
   const result = await executeAssistantQuery(body, {
     consumeQuota: () => assistantQueryRateLimiter.consume(userId),
+    onTelemetry: async (event) => {
+      await recordAIUsageEvent(userId, buildGeminiUsageEvent({
+        model: event.model,
+        outcome: event.outcome,
+        upstreamStatus: event.upstreamStatus,
+        latencyMs: event.latencyMs,
+      }));
+    },
+  });
+  if (result.statusCode === 429) {
+    response.setHeader("Retry-After", String(result.retryAfterSeconds));
+  }
+  return sendJson(response, result.body, result.statusCode);
+}
+
+async function handleScreenshotCapture(
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  if (request.method !== "POST") {
+    return sendJson(response, { error: "Method not allowed" }, 405);
+  }
+  response.setHeader("Cache-Control", "private, no-store");
+  response.setHeader("Referrer-Policy", "no-referrer");
+
+  let userId: string;
+  if (request.headers["x-save-share-token"] !== undefined) {
+    try {
+      const shareToken = requiredShareExtensionToken(request);
+      const session = await shareExtensionSessionStore.authorize(shareToken);
+      userId = session.ownerId;
+    } catch (error) {
+      if (error instanceof ShareExtensionSessionError) {
+        return sendJson(response, { error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
+      }
+      if (isMissingRelationError(error)) {
+        return sendJson(response, { error: "Share Extension sessions are unavailable" }, 503);
+      }
+      throw error;
+    }
+  } else {
+    userId = await resolveUserId(request);
+  }
+
+  const body = await readJson(request, SCREENSHOT_CAPTURE_MAX_BODY_BYTES);
+  const result = await executeScreenshotCapture(body, {
+    consumeQuota: () => screenshotCaptureRateLimiter.consume(userId),
     onTelemetry: async (event) => {
       await recordAIUsageEvent(userId, buildGeminiUsageEvent({
         model: event.model,
