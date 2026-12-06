@@ -604,10 +604,10 @@ struct ContentView: View {
             ProcessInfo.processInfo.arguments.contains("--uitest-show-paywall")
                 || ProcessInfo.processInfo.arguments.contains("--uitest-show-paywall-cap")
         )) {
-            SavvyPaywallView(
+            SaveProPaywallView(
                 trigger: ProcessInfo.processInfo.arguments.contains("--uitest-show-paywall-cap")
-                    ? .savedPlaceLimit(currentCount: SAVEProAccessPolicy.freeSavedPlaceLimit)
-                    : .passport
+                    ? .savedPlacesCap
+                    : .settings
             )
                 .environment(\.appLanguageSettings, languageSettings)
         }
