@@ -878,32 +878,6 @@ struct LivePlaceDetail: View {
             .background(EditsPalette.searchField)
     }
 
-    private var sourceTitle: String {
-        switch pin.origin {
-        case .saved:
-            return pin.place.status == .visited
-                ? copy("Saved · Marked visited", "已收藏・自行標記去過")
-                : copy("Saved · Want to go", "已收藏・想去")
-        case .search:
-            return copy("Apple Maps result · Not saved", "Apple Maps 結果・尚未收藏")
-        case .publicPost:
-            return copy("Public post · Not saved", "公開貼文・尚未收藏")
-        case .shared:
-            return pin.sourceLabel == "朋友已分享"
-                ? copy("Shared by friends · Not saved", "朋友分享・尚未收藏")
-                : copy("Outing candidate · Not saved", "出遊候選・尚未收藏")
-        }
-    }
-
-    private var sourceSymbol: String {
-        switch pin.origin {
-        case .saved: return "bookmark.fill"
-        case .search: return "magnifyingglass"
-        case .shared: return "person.2"
-        case .publicPost: return "text.bubble"
-        }
-    }
-
     private func copy(_ english: String, _ traditionalChinese: String) -> String {
         language.localized(english: english, traditionalChinese: traditionalChinese)
     }

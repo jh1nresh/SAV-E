@@ -106,52 +106,6 @@ struct SavvyClipHeroFeatheredFade: View {
     }
 }
 
-/// Editorial real-photograph card with crisp gallery mat & natural drop shadow.
-struct SavvyClipFramedPhoto: View {
-    let imageName: String
-    var cornerRadius: CGFloat = 18
-    var borderWidth: CGFloat = 3
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        Image(imageName)
-            .resizable()
-            .scaledToFill()
-            .clipShape(shape)
-            .overlay(
-                shape.strokeBorder(Color.white.opacity(0.92), lineWidth: borderWidth)
-            )
-            .shadow(color: .black.opacity(0.24), radius: 18, x: 0, y: 10)
-            .accessibilityHidden(true)
-    }
-}
-
-/// Compact emerald Zero-Ad Consensus shield pill matching `UnbiasedConsensusView`.
-struct SavvyClipZeroAdPill: View {
-    let language: SavvyClipLanguage
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "checkmark.shield.fill")
-                .font(.system(size: 10, weight: .bold))
-            Text(language.localized(
-                english: "Zero-Ad Consensus",
-                traditionalChinese: "無業配共識"
-            ))
-            .font(SavvyClipBrandType.caption2)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-        }
-        .foregroundStyle(SavvyClipBrandUI.consensusInk)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(SavvyClipBrandUI.consensusSurface, in: Capsule())
-        .overlay(
-            Capsule().strokeBorder(SavvyClipBrandUI.consensusStroke, lineWidth: 1)
-        )
-    }
-}
-
 // MARK: - Translucent Liquid Glass Floating Chrome
 
 struct SavvyClipGlassSurfaceModifier<S: InsettableShape>: ViewModifier {

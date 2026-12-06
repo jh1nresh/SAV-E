@@ -661,107 +661,6 @@ struct ContentView: View {
     }
 
     /// Passport. Reachable two ways since the five-tab restructure: as the
-    /// Profile root tab, and as the sheet the older surfaces still push. One
-    /// definition so the two entry points cannot drift apart.
-    @ViewBuilder
-    private func passportView(isRootTab: Bool, collectionMode: SavePassportCollectionMode = .collection) -> some View {
-        ProfileView(
-            savedPlaces: mapVM.places,
-            waitingClues: mapVM.reviewCandidates.count,
-            collaborativeLists: mapVM.collaborativeLists,
-            followedFriends: mapVM.followedFriends,
-            isLoadingFollowedFriends: mapVM.isLoadingFollowedFriends,
-            hasMoreFollowedFriends: mapVM.hasMoreFollowedFriends,
-            onUpdatePlaceVisibility: { place, visibility in
-                try await mapVM.updatePlaceVisibility(place, visibility: visibility)
-            },
-            onCreateList: { title, note in
-                _ = mapVM.createCollaborativeList(title: title, note: note)
-            },
-            onShareListURL: { list, role in
-                mapVM.shareURL(for: list, role: role)
-            },
-            onShareListLink: { list, role in
-                await mapVM.shareLink(for: list, role: role)
-            },
-            onLoadMyReferralURL: {
-                await mapVM.myReferralURL()
-            },
-            onOpenListOnMap: openCollaborativeListOnMap,
-            currentUserID: PrivyAuthService.shared.currentUserId,
-            onRefreshLists: {
-                // Sync entry point that spawns its own server refresh —
-                // an async wrapper keeps the poll-on-open contract simple.
-                mapVM.reloadCollaborativeLists()
-            },
-            onLoadListMembers: { list in
-                await mapVM.listMembers(for: list)
-            },
-            onRemoveListMember: { member, list in
-                try await mapVM.removeListMember(member, from: list)
-            },
-            onLoadListShareCodes: { list in
-                await mapVM.listShareCodes(for: list)
-            },
-            onRevokeListShareCode: { code, list in
-                try await mapVM.revokeListShareCode(code.code, for: list)
-            },
-            onFollowReferral: { value in
-                try await mapVM.followReferral(value)
-            },
-            onRefreshFollowedFriends: {
-                await mapVM.refreshFollowedFriends(force: true)
-            },
-            onSearchFollowedFriends: { query in
-                await mapVM.refreshFollowedFriends(query: query, force: true)
-            },
-            onLoadMoreFollowedFriends: {
-                await mapVM.loadMoreFollowedFriends()
-            },
-            onUnfollowFriend: { friend in
-                try await mapVM.unfollowFriend(friend)
-            },
-            onReviewAll: {
-                // Same destination Home's review CTA uses: the Saves child
-                // with the review pocket. Sheet Passport dismisses first so
-                // the push lands on the root stack.
-                if isPassportPresented {
-                    isPassportPresented = false
-                }
-                rootPath = SaveChromeNavigation.pathByOpening(
-                    .saves,
-                    currently: rootPath
-                )
-            },
-            onUpdatePlace: { place in
-                try await mapVM.updatePlace(place)
-            },
-            onOpenPlace: { openMapDetail(.savedPlace($0)) },
-            isRootTab: isRootTab,
-            collectionMode: collectionMode,
-            requestsConnections: $requestsSocialConnections
-        )
-        .environment(\.appLanguageSettings, languageSettings)
-    }
-
-    /// Tab bar selection. `.capture` is a control, not a destination: it opens
-    /// the capture cover and leaves the current tab selected, so tapping it and
-    /// cancelling returns the user exactly where they were.
-    private func selectRootTab(_ tab: SaveRootTab) {
-        guard !tab.isCaptureControl else {
-            openDrawer(.addLink, tripID: nil)
-            return
-        }
-        // Root destinations must leave any pushed Saves, Trips, or Trip route.
-        // The tab bar can remain in the accessibility tree behind those
-        // children, so changing only the selection leaves the child visible.
-        rootPath = SaveChromeNavigation.pathAfterSelectingRootTab()
-        selectedRootTab = SaveChromeNavigation.destination(
-            afterSelecting: tab,
-            current: selectedRootTab
-        )
-    }
-
     /// Search, show-on-map, and list handoffs open Map without a Home filter.
     /// Review correction keeps the exact-search session.
     private func showMapTab() {
@@ -799,12 +698,6 @@ struct ContentView: View {
     private func collapseMapPanel() {
         isMapPanelExpanded = false
         handleRootSheetDismiss()
-    }
-
-    private func closeMapSearch() {
-        endCanceledExactSearchCorrection()
-        invalidateExactSearchRequest()
-        collapseMapPanel()
     }
 
     /// `map.search.close` cancels Review correction. Collapse/reopen still
@@ -1416,15 +1309,6 @@ struct ContentView: View {
         }
     }
 
-    private func openCollaborativeListOnMap(_ list: SaveCollaborativeList) {
-        isPassportPresented = false
-        showMapTab()
-        rootPath.removeAll()
-        Task {
-            await mapVM.planCollaborativeList(list)
-        }
-    }
-
     private func openReviewCandidate(
         _ candidate: PlaceReviewCandidate,
         tripID: UUID?,
@@ -1935,10 +1819,6 @@ struct ContentView: View {
 
     private func openPlanAround(_ place: Place) {
         stagePlaceInPlan(place, addingToTrip: false)
-    }
-
-    private func openPlanConversation(submittedQuery: String? = nil) {
-        presentAfterClearingExclusiveChrome(.plan)
     }
 
     private var clipListConfirmation: some View {

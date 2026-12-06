@@ -2656,15 +2656,6 @@ struct SocialPlaceParser {
         return regex.matches(in: text, range: range)
     }
 
-    private func candidateScore(_ candidate: SocialPlaceCandidateDraft) -> Double {
-        var score = candidate.confidence
-        if !candidate.locationClues.isEmpty { score += 0.14 }
-        if !candidate.venueHandles.isEmpty { score += 0.08 }
-        if !candidate.bookingLinks.isEmpty { score += 0.06 }
-        if candidate.category == "stay" || candidate.category == "food" { score += 0.03 }
-        return score
-    }
-
     private func sourceSummary(
         for text: String,
         ocrLineCount: Int,

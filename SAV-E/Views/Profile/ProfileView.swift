@@ -331,17 +331,12 @@ struct ProfileView: View {
     var collectionMode: SavePassportCollectionMode = .collection
     @Binding var requestsConnections: Bool
     @State private var opensConnections = false
-    @State private var opensCollected = false
     @State private var opensListsDirectly = false
     @State private var shareFocusPlace: Place?
     @State private var hasSharedInvite = SavePassportInviteShareStore.shared.hasSharedInvite
     @State private var recentFieldActivity = SavePassportFieldStreakStore.shared.recentActivity
     @State private var fieldStreak = SavePassportFieldStreakStore.shared.currentStreak
     @State private var hasFieldActionToday = SavePassportFieldStreakStore.shared.hasFieldActionToday
-    @State private var visitFocusPlace: Place?
-    @State private var isUpdatingVisit = false
-    @State private var visitError: String?
-    @State private var inviteURLAvailable = false
     private var passportStats: PassportStats {
         PassportStats(profile: viewModel.profile, savedPlaces: passportPlaces, waitingClues: waitingClues)
     }
@@ -351,28 +346,6 @@ struct ProfileView: View {
     /// Collected from `savedPlaces`, so do not wait on the local copy.
     private var passportPlaces: [Place] {
         localSavedPlaces.isEmpty ? savedPlaces : localSavedPlaces
-    }
-
-    /// DEBUG rail launch-arg. Production Settings Pro row follows B7
-    /// (`!passportPlaces.isEmpty`); this flag does not widen that gate.
-    private var offersProForUITest: Bool {
-#if DEBUG
-        ProcessInfo.processInfo.arguments.contains("--uitest-show-paywall")
-            && !passportPlaces.isEmpty
-#else
-        false
-#endif
-    }
-
-    private var todayMissions: [SavePassportTodayMission] {
-        guard isRootTab else { return [] }
-        return SavePassportTodayCatalog.missions(
-            waitingClues: waitingClues,
-            savedPlaces: passportPlaces,
-            followedFriends: followedFriends,
-            hasSharedInvite: hasSharedInvite,
-            inviteURLAvailable: inviteURLAvailable
-        )
     }
 
     /// Sticker grid or Collected. Collected stays an if-else, never an
@@ -943,84 +916,6 @@ struct ProfileView: View {
         }.savvyPressFeedback().accessibilityIdentifier(identifier)
     }
 
-    @ViewBuilder
-    private var missionsOverlay: some View {
-        if !todayMissions.isEmpty {
-            PassportTodayOnSavvyStrip(missions: todayMissions) { missionID in
-                handleTodayMission(missionID)
-            }
-            .padding(.horizontal, SaveLayout.screenMargin)
-            .padding(.top, 48 + SaveSpace.xs)
-        }
-    }
-
-    private var collectedPage: some View {
-        ScrollView {
-            VStack(spacing: SaveTheme.Spacing.lg) {
-                PassportTopBar(
-                    waitingClues: waitingClues,
-                    allowsEditing: true,
-                    showsCloseButton: true,
-                    onClose: { opensCollected = false },
-                    onEdit: { showSettings = true }
-                )
-                .padding(.horizontal)
-
-                passportIdentity
-                    .padding(.horizontal, 16)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("profile.cover")
-
-                if let errorMessage = viewModel.errorMessage {
-                    HStack(spacing: SaveTheme.Spacing.sm) {
-                        Image(systemName: "exclamationmark.triangle")
-                        Text(errorMessage)
-                            .lineLimit(2)
-                        Spacer()
-                    }
-                    .font(SaveTheme.Typography.supporting)
-                    .foregroundColor(.saveError)
-                    .padding(SaveTheme.Spacing.md)
-                    .background(Color.saveError.opacity(0.08))
-                    .cornerRadius(SaveTheme.Spacing.md)
-                    .padding(.horizontal)
-                }
-
-                HStack {
-                    Text(languageSettings.localized(english: "Shared places", traditionalChinese: "我的分享"))
-                        .font(SaveAtlasType.strong(18))
-                    Spacer()
-                    Label(languageSettings.localized(english: "Followers only", traditionalChinese: "追蹤你的人可見"), systemImage: "eye")
-                        .font(SaveAtlasType.body(11)).foregroundStyle(SaveAtlasPalette.muted)
-                }.foregroundStyle(SaveAtlasPalette.forest).padding(.horizontal, 16)
-
-                Button {
-                    SaveHaptics.tap()
-                    opensListsDirectly = false
-                    opensConnections = true
-                } label: {
-                    SettingsRow(
-                        icon: "person.2.fill",
-                        title: languageSettings.localized(english: "Friends & Lists", traditionalChinese: "朋友與清單"),
-                        detail: languageSettings.localized(
-                            english: "\(followedFriends.count) friends · \(collaborativeLists.count) lists",
-                            traditionalChinese: "\(followedFriends.count) 位朋友 · \(collaborativeLists.count) 個清單"
-                        ),
-                        color: SaveAtlasPalette.mint
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 16)
-                .accessibilityIdentifier("profile.connections")
-            }
-            .padding(.bottom, SaveSpace.lg)
-            .padding(.top, SaveSpace.sm)
-        }
-        .background(SaveDottedBackground().ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .accessibilityIdentifier("profile.collected.root")
-    }
-
     private var settingsContent: some View {
         VStack(spacing: 20) {
             VStack(alignment: .leading, spacing: SaveTheme.Spacing.sm) {
@@ -1183,38 +1078,6 @@ struct ProfileView: View {
         }
     }
 
-
-    private var passportIdentity: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 18) {
-                Button { editIdentity() } label: {
-                    ProfileAvatarView(avatarURLString: viewModel.profile.avatarUrl, localAvatarData: viewModel.localAvatarData, size: 72)
-                }
-                .buttonStyle(.plain).disabled(PrivyAuthService.shared.isReviewerDemo)
-                .accessibilityLabel(languageSettings.localized(english: "Change Passport photo", traditionalChinese: "變更護照照片"))
-                .accessibilityIdentifier("profile.editAvatar")
-                Spacer(minLength: 0)
-            }
-            Text(viewModel.profile.displayName).font(SaveAtlasType.strong(22))
-            Text(languageSettings.localized(english: "Places I dream of. Places I remember.", traditionalChinese: "收藏想去的風景，分享走過的日常。"))
-                .font(SaveAtlasType.body(13)).foregroundStyle(SaveAtlasPalette.muted)
-            HStack(spacing: 10) {
-                Button { editIdentity() } label: {
-                    Text(languageSettings.localized(english: "Edit profile", traditionalChinese: "編輯個人資料")).frame(maxWidth: .infinity, minHeight: 38)
-                }.disabled(PrivyAuthService.shared.isReviewerDemo).accessibilityIdentifier("profile.edit")
-            }
-            .font(SaveAtlasType.strong(13)).buttonStyle(.bordered).tint(SaveAtlasPalette.forest)
-        }
-        .foregroundStyle(SaveAtlasPalette.forest)
-    }
-
-    private func profileCount(_ count: Int?, title: String) -> some View {
-        VStack(spacing: 4) {
-            Text(count.map(String.init) ?? "—").font(SaveAtlasType.strong(21)).monospacedDigit()
-            Text(title).font(SaveAtlasType.body(12))
-        }.frame(maxWidth: .infinity, minHeight: 48)
-    }
-
     private func editIdentity() {
         draftDisplayName = viewModel.profile.displayName
         draftAvatarData = nil
@@ -1255,7 +1118,6 @@ struct ProfileView: View {
             refreshOfflineVaultSnapshot()
             refreshFieldStreak()
             hasSharedInvite = SavePassportInviteShareStore.shared.hasSharedInvite
-            if !compactAccountOnly { inviteURLAvailable = await onLoadMyReferralURL() != nil }
             await viewModel.loadProfile()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -1273,9 +1135,6 @@ struct ProfileView: View {
             guard !isOpen else { return }
             hasSharedInvite = SavePassportInviteShareStore.shared.hasSharedInvite
             opensListsDirectly = false
-        }
-        .sheet(item: $visitFocusPlace) { place in
-            visitMissionSheet(place)
         }
         .sheet(isPresented: $showEditProfile) {
             EditProfileSheet(
@@ -1330,20 +1189,6 @@ struct ProfileView: View {
 #endif
     }
 
-    private var localMemoryTitle: String {
-        switch languageSettings.language {
-        case .english: return "Raw local memory"
-        case .traditionalChinese: return "原始本機記憶"
-        }
-    }
-
-    private var localMemoryDetail: String {
-        switch languageSettings.language {
-        case .english: return "Captured clue inbox"
-        case .traditionalChinese: return "已捕捉線索的收件匣"
-        }
-    }
-
     private var visibilityPlaces: [Place] {
         guard let focused = shareFocusPlace else { return passportPlaces }
         return [focused] + passportPlaces.filter { $0.id != focused.id }
@@ -1376,29 +1221,6 @@ struct ProfileView: View {
         )
     }
 
-    private func handleTodayMission(
-        _ missionID: SavePassportTodayMissionID,
-        scrollProxy: ScrollViewProxy? = nil
-    ) {
-        switch missionID {
-        case .confirmWaitingClue:
-            onReviewAll()
-        case .markVisitedStamp:
-            visitError = nil
-            visitFocusPlace = SavePassportTodayCatalog.firstVisitEligiblePlace(in: passportPlaces)
-            withAnimation(SaveTheme.Motion.standardSpring) {
-                scrollProxy?.scrollTo("profile.today", anchor: .center)
-            }
-        case .shareRecommendation:
-            shareFocusPlace = SavePassportTodayCatalog.firstShareEligiblePlace(in: passportPlaces)
-            withAnimation(SaveTheme.Motion.standardSpring) {
-                scrollProxy?.scrollTo("profile.posts", anchor: .top)
-            }
-        case .inviteOrFollowFriend:
-            opensConnections = true
-        }
-    }
-
     private func markInviteShared() {
         SavePassportInviteShareStore.shared.markShared()
         hasSharedInvite = true
@@ -1409,97 +1231,6 @@ struct ProfileView: View {
         fieldStreak = SavePassportFieldStreakStore.shared.currentStreak
         hasFieldActionToday = SavePassportFieldStreakStore.shared.hasFieldActionToday
     }
-
-    @discardableResult
-    private func markPlaceVisited(_ place: Place) async -> Bool {
-        var updated = place
-        updated.status = .visited
-        do {
-            try await onUpdatePlace(updated)
-            SavePassportFieldStreakStore.shared.recordFieldAction()
-            refreshFieldStreak()
-            if let index = localSavedPlaces.firstIndex(where: { $0.id == place.id }) {
-                localSavedPlaces[index].status = .visited
-            }
-            return true
-        } catch {
-            visitError = languageSettings.localized(
-                english: "Couldn’t update this place. Please try again.",
-                traditionalChinese: "暫時無法更新這個地點，請再試一次。"
-            )
-            return false
-        }
-    }
-
-    private func visitMissionSheet(_ place: Place) -> some View {
-        VStack(alignment: .leading, spacing: SaveTheme.Spacing.md) {
-            HStack(spacing: SaveTheme.Spacing.md) {
-                PassportIconButton(systemName: "xmark") {
-                    SaveHaptics.tap()
-                    visitFocusPlace = nil
-                }
-                .accessibilityLabel(languageSettings.localized(english: "Close", traditionalChinese: "關閉"))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(languageSettings.localized(
-                        english: "MARK VISITED",
-                        traditionalChinese: "標記去過"
-                    ))
-                    .font(SaveAtlasType.strong(11))
-                    .tracking(0.9)
-                    .foregroundStyle(SaveAtlasPalette.forest)
-                    Text(place.name)
-                        .font(SaveAtlasType.body(13))
-                        .foregroundStyle(SaveAtlasPalette.muted)
-                        .lineLimit(2)
-                }
-            }
-
-            Text(languageSettings.localized(
-                english: "Mark a saved place as visited to complete today’s activity.",
-                traditionalChinese: "將一個已存地點標記為去過，完成今天的探索紀錄。"
-            ))
-            .font(SaveAtlasType.body(13))
-            .foregroundStyle(SaveAtlasPalette.ink)
-
-            Button {
-                SaveHaptics.tap()
-                isUpdatingVisit = true
-                visitError = nil
-                Task {
-                    defer { isUpdatingVisit = false }
-                    let didVisit = await markPlaceVisited(place)
-                    if didVisit {
-                        visitFocusPlace = nil
-                    }
-                }
-            } label: {
-                Text(languageSettings.localized(english: "Mark visited", traditionalChinese: "標記去過"))
-                    .font(SaveAtlasType.strong(15))
-                    .foregroundStyle(SaveAtlasPalette.paper)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(SaveAtlasPalette.coral, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(isUpdatingVisit)
-            .accessibilityIdentifier("profile.today.markVisitedConfirm")
-            if isUpdatingVisit { ProgressView() }
-            if let visitError {
-                Text(visitError)
-                    .font(SaveAtlasType.body(13))
-                    .foregroundStyle(SaveAtlasPalette.ink)
-                    .accessibilityIdentifier("profile.today.visitError")
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(SaveTheme.Spacing.lg)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(SaveDottedBackground().ignoresSafeArea())
-        .presentationDetents([.medium])
-    }
-
 
     private func updatePlaceVisibility(_ place: Place, visibility: PlaceVisibility) async throws {
         try await onUpdatePlaceVisibility(place, visibility)
@@ -2892,229 +2623,6 @@ private struct PassportFieldStreakStrip: View {
             english: "Save one place or mark a place visited today. Activity is kept on this device.",
             traditionalChinese: "今天存一個地點，或將一個地點標記為去過。紀錄保留在此裝置。"
         )
-    }
-}
-
-private struct PassportTodayOnSavvyStrip: View {
-    @Environment(\.appLanguageSettings) private var languageSettings
-    @State private var expanded = false
-    let missions: [SavePassportTodayMission]
-    let onSelect: (SavePassportTodayMissionID) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(languageSettings.localized(english: "Your quests", traditionalChinese: "你的探索任務"))
-                    .font(SaveAtlasType.strong(17))
-                    .foregroundStyle(SaveAtlasPalette.forest)
-                Spacer()
-                if missions.count > 1 {
-                    Button {
-                        expanded.toggle()
-                    } label: {
-                        Label(languageSettings.localized(english: expanded ? "Less" : "All \(missions.count)", traditionalChinese: expanded ? "收起" : "全部 \(missions.count) 項"), systemImage: expanded ? "chevron.up" : "chevron.down")
-                            .font(SaveAtlasType.body(12)).frame(minHeight: 44)
-                    }.accessibilityIdentifier("profile.today.expand")
-                }
-            }
-            VStack(spacing: 0) {
-                ForEach(expanded ? missions : Array(missions.prefix(1))) { mission in
-                    PassportTodayMissionRow(mission: mission) {
-                        SaveHaptics.tap()
-                        onSelect(mission.id)
-                    }
-                    if expanded && mission.id != missions.last?.id {
-                        Rectangle()
-                            .fill(SaveAtlasPalette.line.opacity(0.2))
-                            .frame(height: 1)
-                            .padding(.leading, 62)
-                            .padding(.trailing, 16)
-                    }
-                }
-            }
-            .saveAtlasPaper(radius: 18)
-        }
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("profile.today")
-    }
-}
-
-private struct PassportTodayMissionRow: View {
-    @Environment(\.appLanguageSettings) private var languageSettings
-    let mission: SavePassportTodayMission
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: SaveTheme.Spacing.md) {
-                Image(systemName: iconName)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(SaveAtlasPalette.forest)
-                    .frame(width: 36, height: 40)
-                    .background(medallionTint.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(SaveAtlasType.strong(15))
-                        .foregroundStyle(SaveAtlasPalette.forest)
-                    Text(detail)
-                        .font(SaveAtlasType.body(12))
-                        .foregroundStyle(SaveAtlasPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 8)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(SaveAtlasPalette.muted)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(rowAccessibilityIdentifier)
-    }
-
-    private var rowAccessibilityIdentifier: String {
-        switch mission.id {
-        case .confirmWaitingClue:
-            return "profile.today.confirmWaitingClue"
-        case .markVisitedStamp:
-            return "profile.today.markVisitedStamp"
-        case .shareRecommendation:
-            return "profile.today.shareRecommendation"
-        case .inviteOrFollowFriend:
-            return "profile.today.inviteFriend"
-        }
-    }
-
-    private var title: String {
-        switch mission.id {
-        case .confirmWaitingClue:
-            return languageSettings.localized(
-                english: "Confirm a waiting clue",
-                traditionalChinese: "確認一個待審線索"
-            )
-        case .markVisitedStamp:
-            return languageSettings.localized(
-                english: "Mark one Map Stamp visited",
-                traditionalChinese: "把一個地圖章標成去過"
-            )
-        case .shareRecommendation:
-            return languageSettings.localized(
-                english: "Share one Map Stamp",
-                traditionalChinese: "分享一個地圖章推薦"
-            )
-        case .inviteOrFollowFriend:
-            return languageSettings.localized(
-                english: "Invite or follow a friend",
-                traditionalChinese: "邀請或追蹤朋友"
-            )
-        }
-    }
-
-    private var detail: String {
-        switch mission.id {
-        case .confirmWaitingClue:
-            return languageSettings.localized(
-                english: "Choose which places belong in your memory",
-                traditionalChinese: "看看哪些地點值得留下"
-            )
-        case .markVisitedStamp:
-            return languageSettings.localized(
-                english: "Keep a memory of somewhere you’ve been",
-                traditionalChinese: "把走過的地方留在記憶裡"
-            )
-        case .shareRecommendation:
-            return languageSettings.localized(
-                english: "Let friends discover a place you recommend",
-                traditionalChinese: "讓朋友發現你推薦的好地方"
-            )
-        case .inviteOrFollowFriend:
-            return languageSettings.localized(
-                english: "Find inspiration in a friend’s places",
-                traditionalChinese: "從朋友的地點找些新靈感"
-            )
-        }
-    }
-
-    private var iconName: String {
-        switch mission.id {
-        case .confirmWaitingClue:
-            return "circle.hexagongrid"
-        case .markVisitedStamp:
-            return "figure.walk"
-        case .shareRecommendation:
-            return "square.and.arrow.up"
-        case .inviteOrFollowFriend:
-            return "person.badge.plus"
-        }
-    }
-
-    private var medallionTint: Color {
-        switch mission.id {
-        case .confirmWaitingClue:
-            return SaveAtlasPalette.coral
-        case .markVisitedStamp:
-            return SaveAtlasPalette.mint
-        case .shareRecommendation:
-            return SaveAtlasPalette.mint
-        case .inviteOrFollowFriend:
-            return SaveAtlasPalette.kraft
-        }
-    }
-}
-
-// MARK: - Passport
-
-private struct PassportTopBar: View {
-    @Environment(\.appLanguageSettings) private var languageSettings
-    let waitingClues: Int
-    let allowsEditing: Bool
-    let showsCloseButton: Bool
-    let onClose: () -> Void
-    let onEdit: () -> Void
-
-    var body: some View {
-        HStack(spacing: SaveTheme.Spacing.md) {
-            if showsCloseButton {
-                PassportIconButton(systemName: "xmark", action: onClose)
-                    .accessibilityIdentifier("profile.close")
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                SaveDisplayTitle(text: "Savvy", pointSize: 22)
-                    .accessibilityLabel("Savvy")
-                    .accessibilityIdentifier("profile.brandLogo")
-                Text(languageSettings.localized(english: "Your personal atlas", traditionalChinese: "你的私人地點圖鑑"))
-                    .font(SaveAtlasType.body(12))
-                    .foregroundStyle(SaveAtlasPalette.muted)
-            }
-
-            Spacer()
-
-            if allowsEditing {
-                Button(action: onEdit) {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(SaveAtlasPalette.ink)
-                        .frame(width: 44, height: 44)
-                        .background(SaveAtlasPalette.paper, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14)
-                                .stroke(SaveAtlasPalette.kraft.opacity(0.68), lineWidth: 1)
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(languageSettings.localized(english: "Settings", traditionalChinese: "設定"))
-                .accessibilityIdentifier("profile.settings")
-            }
-        }
-        .padding(.vertical, SaveTheme.Spacing.xs)
     }
 }
 

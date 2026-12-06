@@ -490,35 +490,6 @@ extension SaveLLMClient {
     }
 }
 
-struct DeterministicSaveIntentParser: SaveLLMClient {
-    private let parser: SaveSearchIntentParser
-
-    init(parser: SaveSearchIntentParser = SaveSearchIntentParser()) {
-        self.parser = parser
-    }
-
-    func parseIntent(_ request: IntentParseRequest) async throws -> SaveSearchIntent {
-        guard let intent = parser.parse(request.query) else {
-            throw SaveSearchIntentValidationError.malformedJSON
-        }
-        return intent
-    }
-
-    func renderGroundedAnswer(_ request: GroundedAnswerRequest) async throws -> GroundedLLMAnswer {
-        if request.sections.allSatisfy(\.results.isEmpty) {
-            return GroundedLLMAnswer(
-                message: "No matching Map Stamps passed the category and location gates.",
-                citedResultIds: []
-            )
-        }
-        let message = request.sections
-            .filter { !$0.results.isEmpty }
-            .map { "\($0.title): \($0.results.count)" }
-            .joined(separator: "\n")
-        return GroundedLLMAnswer(message: message, citedResultIds: Array(request.allowedPlaceIds.prefix(2)))
-    }
-}
-
 final class GeminiSaveLLMClient: SaveLLMClient {
     private let validator: SaveSearchIntentJSONValidator
     private let groundedAnswerValidator: GroundedAnswerJSONValidator
