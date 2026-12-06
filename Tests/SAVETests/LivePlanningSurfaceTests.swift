@@ -795,20 +795,66 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(
             LiveInteractiveMapSurface.shouldPreserveFeatureSelectionOnPinsChange(
                 activePinID: poiSearchPin.id,
-                selectedFeaturePinID: poiSearchPin.id
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
             )
+        )
+        XCTAssertTrue(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionOnPinsChange(
+                activePinID: nil,
+                selectedFeaturePinID: nil,
+                isLoadingFeature: true
+            ),
+            "Background pins update during in-flight MKMapItemRequest must never cancel Tap 1 mid-animation"
         )
         XCTAssertFalse(
             LiveInteractiveMapSurface.shouldPreserveFeatureSelectionOnPinsChange(
                 activePinID: savedPin.id,
-                selectedFeaturePinID: poiSearchPin.id
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
             )
         )
         XCTAssertFalse(
             LiveInteractiveMapSurface.shouldPreserveFeatureSelectionOnPinsChange(
                 activePinID: nil,
-                selectedFeaturePinID: poiSearchPin.id
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
             )
+        )
+
+        // 3b. Opening THIS POI's own detail sheet disables `isInteractive` (`mapCanSelect`), which must NOT
+        // slam `selectedFeature = nil` mid-animation; leaving the map / opening Search (`activePinID == nil`) still invalidates.
+        XCTAssertTrue(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: poiSearchPin.id,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            ),
+            "Opening this POI's own detail sheet must keep Apple Maps native pin-pop animation intact"
+        )
+        XCTAssertTrue(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: savedPin.id,
+                selectedFeaturePinID: savedPin.id,
+                isLoadingFeature: false
+            ),
+            "Already-saved POI resolved to savedPin.id must also preserve selection while its sheet is open"
+        )
+        XCTAssertFalse(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: nil,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            ),
+            "Leaving map / opening Search (`activePinID == nil`) must still invalidate stale feature selection"
+        )
+        XCTAssertFalse(
+            LiveInteractiveMapSurface.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: savedPin.id,
+                selectedFeaturePinID: poiSearchPin.id,
+                isLoadingFeature: false
+            ),
+            "Saving an unsaved POI (switching activePinID from search -> saved) must invalidate native feature selection"
         )
 
         // 4. Prefetch pauses while a modal place detail sheet covers the map so RenderablePinGroup.id never mutates behind it.
@@ -827,8 +873,9 @@ final class LivePlanningSurfaceTests: XCTestCase {
         )
         XCTAssertFalse(surfaceSource.contains("正在取得 Apple Maps 地點"))
         XCTAssertFalse(surfaceSource.contains("Opening Apple Maps place"))
-        XCTAssertTrue(surfaceSource.contains("selectedFeaturePinID = pin.id"))
-        XCTAssertTrue(surfaceSource.contains("onSelectMapFeature"))
+        XCTAssertTrue(surfaceSource.contains("if let resolvedID = onSelectMapFeature(pin)"))
+        XCTAssertTrue(surfaceSource.contains("shouldPreserveFeatureSelectionWhenDisabled"))
+        XCTAssertTrue(surfaceSource.contains("isLoadingFeature: isLoading"))
         XCTAssertTrue(surfaceSource.contains("Self.shouldPrefetchPinImages(activePinID: activePinID)"))
 
         let mapRootSource = try String(
@@ -836,6 +883,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             encoding: .utf8
         )
         XCTAssertTrue(mapRootSource.contains("onSelectMapFeature: { selectMapPin($0, fromMapFeature: true) }"))
+        XCTAssertTrue(mapRootSource.contains("private func selectMapPin(_ pin: LiveMapPlace, fromMapFeature: Bool = false) -> String?"))
         XCTAssertTrue(mapRootSource.contains("resolvedSearchPinAfterSelection"))
     }
 

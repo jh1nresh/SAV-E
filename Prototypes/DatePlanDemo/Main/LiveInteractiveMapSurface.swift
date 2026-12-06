@@ -18,7 +18,7 @@ struct LiveInteractiveMapSurface: View {
     let ownerSubject: String
     let sessionGeneration: Int
     let onSelect: (LiveMapPlace) -> Void
-    let onSelectMapFeature: ((LiveMapPlace) -> Void)?
+    let onSelectMapFeature: ((LiveMapPlace) -> String?)?
     let onCameraSettled: (MapCamera, MKCoordinateRegion) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguageSettings) private var language
@@ -152,7 +152,7 @@ struct LiveInteractiveMapSurface: View {
          showsQuickScopeFilter: Bool = false,
          quickScopeBottomInset: CGFloat? = nil,
          onSelect: @escaping (LiveMapPlace) -> Void,
-         onSelectMapFeature: ((LiveMapPlace) -> Void)? = nil,
+         onSelectMapFeature: ((LiveMapPlace) -> String?)? = nil,
          onCameraSettled: @escaping (MapCamera, MKCoordinateRegion) -> Void) {
         _position = position
         self.pins = pins
@@ -248,8 +248,23 @@ struct LiveInteractiveMapSurface: View {
 
     static func shouldPreserveFeatureSelectionOnPinsChange(
         activePinID: String?,
-        selectedFeaturePinID: String?
+        selectedFeaturePinID: String?,
+        isLoadingFeature: Bool = false
     ) -> Bool {
+        if isLoadingFeature { return true }
+        guard let activePinID, let selectedFeaturePinID else { return false }
+        return activePinID == selectedFeaturePinID
+    }
+
+    /// Opening the detail sheet for the tapped Apple Maps POI flips `isInteractive` (`mapCanSelect`) from
+    /// `true -> false`. Preserve `selectedFeature` during THAT sheet presentation so Apple Maps finishes its
+    /// native pin-pop animation smoothly; still invalidate when leaving the map or opening Search (`activePinID == nil`).
+    static func shouldPreserveFeatureSelectionWhenDisabled(
+        activePinID: String?,
+        selectedFeaturePinID: String?,
+        isLoadingFeature: Bool = false
+    ) -> Bool {
+        _ = isLoadingFeature
         guard let activePinID, let selectedFeaturePinID else { return false }
         return activePinID == selectedFeaturePinID
     }
@@ -393,7 +408,8 @@ struct LiveInteractiveMapSurface: View {
         .onChange(of: pins.map(\.id)) { _, _ in
             if !Self.shouldPreserveFeatureSelectionOnPinsChange(
                 activePinID: activePinID,
-                selectedFeaturePinID: selectedFeaturePinID
+                selectedFeaturePinID: selectedFeaturePinID,
+                isLoadingFeature: isLoading
             ) {
                 invalidateInteraction()
             }
@@ -407,7 +423,13 @@ struct LiveInteractiveMapSurface: View {
             emptyResetEpoch &+= 1
         }
         .onChange(of: isInteractive) { _, enabled in
-            if !enabled { invalidateInteraction() }
+            if !enabled && !Self.shouldPreserveFeatureSelectionWhenDisabled(
+                activePinID: activePinID,
+                selectedFeaturePinID: selectedFeaturePinID,
+                isLoadingFeature: isLoading
+            ) {
+                invalidateInteraction()
+            }
         }
         .onChange(of: ownerSubject) { _, _ in
             invalidateInteraction()
@@ -674,11 +696,17 @@ struct LiveInteractiveMapSurface: View {
                 }
                 itemRequest = nil; requestTask = nil; isLoading = false
                 // Keep Apple's native POI selected cleanly while LivePlaceDetail is open (zero color-switch flash);
-                // `.onChange(of: activePinID)` clears `selectedFeature` on sheet dismissal or when saved/switched.
-                selectedFeaturePinID = pin.id
+                // store the exact resolved pin ID returned by parent (including already-saved projections) so
+                // `.onChange(of: activePinID)` and `.onChange(of: isInteractive)` preserve selection until sheet dismissal.
                 if let onSelectMapFeature {
-                    onSelectMapFeature(pin)
+                    if let resolvedID = onSelectMapFeature(pin) {
+                        selectedFeaturePinID = resolvedID
+                    } else {
+                        selectedFeature = nil
+                        selectedFeaturePinID = nil
+                    }
                 } else {
+                    selectedFeaturePinID = pin.id
                     onSelect(pin)
                 }
             } catch {

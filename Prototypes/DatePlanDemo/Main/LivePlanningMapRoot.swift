@@ -861,8 +861,9 @@ struct LivePlanningMapRoot: View {
         return currentSearchPin
     }
 
-    private func selectMapPin(_ pin: LiveMapPlace, fromMapFeature: Bool = false) {
-        guard sessionIsCurrent, mapCanSelect else { return }
+    @discardableResult
+    private func selectMapPin(_ pin: LiveMapPlace, fromMapFeature: Bool = false) -> String? {
+        guard sessionIsCurrent, mapCanSelect else { return nil }
         // Preserve the public post or the friend's sharing context when its
         // branch is also in the owner's collection.
         let resolved = pin.origin == .search ? (pin.existingSavedProjection(in: mapVM.places) ?? pin) : pin
@@ -872,6 +873,7 @@ struct LivePlanningMapRoot: View {
             fromMapFeature: fromMapFeature
         )
         selected = resolved
+        return resolved.id
     }
 
     private var heatZones: [LiveMapHeatZone] {
@@ -894,7 +896,7 @@ struct LivePlanningMapRoot: View {
             heatZones: heatZones,
             savedVenueKeys: savedVenueKeys,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
-            onSelect: { selectMapPin($0, fromMapFeature: false) },
+            onSelect: { _ = selectMapPin($0, fromMapFeature: false) },
             onSelectMapFeature: { selectMapPin($0, fromMapFeature: true) },
             onCameraSettled: { _, region in
                 if sessionIsCurrent && destination == .map { searchRegion = region }
