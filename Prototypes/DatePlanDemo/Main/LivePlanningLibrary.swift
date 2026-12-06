@@ -119,46 +119,18 @@ enum LiveCityFilter: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// Dynamic monochrome Edits design tokens supporting Light (`#FFFFFF`) and Dark (`#171718`) themes.
+/// Pure Edits Monochrome Light design tokens (`#FFFFFF` canvas, `#F2F2F5` cards, `#111111` ink).
+/// Locked to Light values so white capsules never invert to white-on-white on dark-mode devices.
 enum EditsPalette {
-    private static func dynamic(light: UIColor, dark: UIColor) -> Color {
-        Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark ? dark : light
-        })
-    }
-
-    static let canvas = dynamic(
-        light: UIColor(Color.white),
-        dark: UIColor(Color(hex: "171718"))
-    )
-    static let card = dynamic(
-        light: UIColor(Color(hex: "F2F2F5")),
-        dark: UIColor(Color(hex: "242426"))
-    )
-    static let tile = dynamic(
-        light: UIColor(Color(hex: "F3F3F6")),
-        dark: UIColor(Color(hex: "202022"))
-    )
-    static let searchField = dynamic(
-        light: UIColor(Color(hex: "F2F2F5")),
-        dark: UIColor(Color(hex: "242426"))
-    )
-    static let activePill = dynamic(
-        light: UIColor(Color(hex: "EBEBEF")),
-        dark: UIColor(Color(hex: "2E2E31"))
-    )
-    static let ink = dynamic(
-        light: UIColor(Color(hex: "111111")),
-        dark: UIColor(Color(hex: "F5F5F7"))
-    )
-    static let muted = dynamic(
-        light: UIColor(Color(hex: "6E6E73")),
-        dark: UIColor(Color(hex: "98989D"))
-    )
-    static let hairline = dynamic(
-        light: UIColor.black.withAlphaComponent(0.06),
-        dark: UIColor.white.withAlphaComponent(0.10)
-    )
+    static let canvas = Color.white
+    static let card = Color(hex: "F2F2F5")
+    static let tile = Color(hex: "F3F3F6")
+    static let searchField = Color(hex: "F2F2F5")
+    static let activePill = Color(hex: "EBEBEF")
+    static let ink = Color(hex: "111111")
+    static let muted = Color(hex: "6E6E73")
+    static let hairline = Color(hex: "E5E5EA")
+    static let accent = Color(hex: "FF4D6D")
 }
 
 @MainActor
@@ -2512,6 +2484,9 @@ enum LiveCityDayPlannerAI {
     static let maxPlaces = 40
     static let maxAnswerLength = 2_400
     static let maxMatchedPlaces = 24
+    static let maxHistoryTurns = 8
+    static let maxHistoryTurnChars = 800
+    static let maxOpeningHoursChars = 160
 
     struct CacheKey: Hashable, Sendable {
         let dayCount: Int
@@ -2608,6 +2583,50 @@ enum LiveCityDayPlannerAI {
         return String(collapsed.prefix(200))
     }
 
+    /// Extracts bounded opening-hours context from `place.openingHours` or a legacy `Hours:` / `營業時間:` line in `place.note`.
+    static func extractOpeningHours(for place: Place) -> String? {
+        if let direct = place.openingHours?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !direct.isEmpty {
+            let cleaned = direct
+                .replacingOccurrences(of: #"(?i)https?://\S+"#, with: "", options: .regularExpression)
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            if !cleaned.isEmpty {
+                return String(cleaned.prefix(maxOpeningHoursChars))
+            }
+        }
+        guard let rawNote = place.note, !rawNote.isEmpty else { return nil }
+        let prefixes = ["hours:", "opening hours:", "營業時間:", "營業時間："]
+        for line in rawNote.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowered = trimmed.lowercased()
+            if let matchedPrefix = prefixes.first(where: { lowered.hasPrefix($0) }) {
+                let value = String(trimmed.dropFirst(matchedPrefix.count))
+                    .replacingOccurrences(of: #"(?i)https?://\S+"#, with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    return String(value.prefix(maxOpeningHoursChars))
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Sanitizes and bounds multi-turn chat history (`user` / `assistant`, max 8 recent turns).
+    static func sanitizeHistory(_ rawHistory: [SaveAssistantHistoryTurn]?) -> [SaveAssistantHistoryTurn]? {
+        guard let rawHistory, !rawHistory.isEmpty else { return nil }
+        let valid: [SaveAssistantHistoryTurn] = rawHistory.compactMap { turn in
+            let role = turn.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard role == "user" || role == "assistant" else { return nil }
+            let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return SaveAssistantHistoryTurn(role: role, text: String(text.prefix(maxHistoryTurnChars)))
+        }
+        guard !valid.isEmpty else { return nil }
+        return Array(valid.suffix(maxHistoryTurns))
+    }
+
     static func buildPrompt(
         city: LiveCityFilter,
         dayCount: Int,
@@ -2621,29 +2640,15 @@ enum LiveCityDayPlannerAI {
         switch language {
         case .english:
             let dayUnit = clampedDays == 1 ? "1-day" : "\(clampedDays)-day"
-            raw = "Organize my saved places in \(cityName) into a smooth \(dayUnit) itinerary grouped by morning, lunch, afternoon cafe, dinner, and late-night following geographic flow.\(pacingTail) Add 1 concise tip per stop. Use ONLY my saved places—never invent new venues."
+            raw = "Plan a realistic \(dayUnit) \(cityName) itinerary around my saved places—never invent saved venues. Cluster each day in 1 walkable neighborhood (3–4 stops/day, no zig-zagging) respecting real opening hours & meal types (no fried rice/ramen for breakfast, no daytime cafes late-night). Never an all-eating marathon: max 2 main meals/day (+ at most 1 cafe/bar), always interleave non-food spots, shops, or walkable neighborhood strolls (clearly distinguish saved spots vs nearby walk ideas). End by asking what vibe or edits I want next.\(pacingTail)"
         case .traditionalChinese:
-            raw = "請只使用我已收藏的\(cityName)地點，排出一份 \(clampedDays) 天順路行程，依地理動線分成上午、午餐、下午咖啡、晚餐與宵夜。\(pacingTail)每站附 1 句精簡建議，絕對不要虛構我沒收藏的新店家。"
+            raw = "請以我已收藏的\(cityName)地點排 \(clampedDays) 天順路行程，不要虛構未收藏店家。每天集中在同一生活圈 3–4 站（不跨區折返），嚴守真實營業時間與時段（不把炒飯/拉麵排早餐、不把白天咖啡排宵夜）；絕不安排整天一直吃——每天最多 2 頓正餐（午晚餐＋最多 1 間咖啡/甜點/小酌），餐間務必穿插非餐飲景點、逛街或散步街區（若收藏偏餐飲，請補充同區順路散步或逛街建議並清楚區分已收藏與周邊散步），最後簡短問我想怎麼微調。\(pacingTail)"
         }
         return String(raw.prefix(LiveGroundedAssistantClient.maxQueryLength))
     }
 
-    static func buildRequest(
-        city: LiveCityFilter,
-        places: [Place],
-        dayCount: Int,
-        language: AppLanguage,
-        pacing: LiveTripAIPacing? = nil
-    ) -> SaveAssistantQueryRequest? {
-        let clampedDays = max(1, min(3, dayCount))
-        let scoped = prioritizedCityPlaces(for: city, from: places, limit: maxPlaces)
-        guard !scoped.isEmpty else { return nil }
-
-        let locale = language == .english ? "en" : "zh-Hant"
-        let cityParam: String? = city == .all ? nil : city.displayName(language: .english)
-        let prompt = String(buildPrompt(city: city, dayCount: clampedDays, language: language, pacing: pacing).prefix(LiveGroundedAssistantClient.maxQueryLength))
-
-        let inputs: [SaveAssistantPlaceInput] = scoped.compactMap { place in
+    static func placeInputs(for city: LiveCityFilter, scoped: [Place]) -> [SaveAssistantPlaceInput] {
+        scoped.compactMap { place in
             let cleanName = String(place.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
             guard !cleanName.isEmpty else { return nil }
             let trimmedAddress = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2659,9 +2664,30 @@ enum LiveCityDayPlannerAI {
                 city: detectedCity,
                 category: place.category.rawValue,
                 status: place.status == .visited ? "visited" : "want_to_go",
-                note: sanitizeNoteForPrompt(place.note)
+                note: sanitizeNoteForPrompt(place.note),
+                latitude: coord?.latitude,
+                longitude: coord?.longitude,
+                openingHours: extractOpeningHours(for: place)
             )
         }
+    }
+
+    static func buildRequest(
+        city: LiveCityFilter,
+        places: [Place],
+        dayCount: Int,
+        language: AppLanguage,
+        pacing: LiveTripAIPacing? = nil,
+        history: [SaveAssistantHistoryTurn]? = nil
+    ) -> SaveAssistantQueryRequest? {
+        let clampedDays = max(1, min(3, dayCount))
+        let scoped = prioritizedCityPlaces(for: city, from: places, limit: maxPlaces)
+        guard !scoped.isEmpty else { return nil }
+
+        let locale = language == .english ? "en" : "zh-Hant"
+        let cityParam: String? = city == .all ? nil : city.displayName(language: .english)
+        let prompt = String(buildPrompt(city: city, dayCount: clampedDays, language: language, pacing: pacing).prefix(LiveGroundedAssistantClient.maxQueryLength))
+        let inputs = placeInputs(for: city, scoped: scoped)
         guard !inputs.isEmpty else { return nil }
 
         return SaveAssistantQueryRequest(
@@ -2669,7 +2695,37 @@ enum LiveCityDayPlannerAI {
             locale: locale,
             city: cityParam,
             places: inputs,
-            supportsGroundingSources: true
+            supportsGroundingSources: true,
+            history: sanitizeHistory(history)
+        )
+    }
+
+    /// Builds a grounded multi-turn follow-up request so the unified Savvy AI chat can refine an itinerary.
+    static func buildFollowUpRequest(
+        followUp: String,
+        history: [SaveAssistantHistoryTurn],
+        city: LiveCityFilter,
+        places: [Place],
+        language: AppLanguage
+    ) -> SaveAssistantQueryRequest? {
+        let trimmed = followUp.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let scoped = prioritizedCityPlaces(for: city, from: places, limit: maxPlaces)
+        guard !scoped.isEmpty else { return nil }
+
+        let locale = language == .english ? "en" : "zh-Hant"
+        let cityParam: String? = city == .all ? nil : city.displayName(language: .english)
+        let boundedQuery = String(trimmed.prefix(LiveGroundedAssistantClient.maxQueryLength))
+        let inputs = placeInputs(for: city, scoped: scoped)
+        guard !inputs.isEmpty else { return nil }
+
+        return SaveAssistantQueryRequest(
+            query: boundedQuery,
+            locale: locale,
+            city: cityParam,
+            places: inputs,
+            supportsGroundingSources: true,
+            history: sanitizeHistory(history)
         )
     }
 
@@ -2716,11 +2772,12 @@ enum LiveCityDayPlannerAI {
         dayCount: Int,
         language: AppLanguage,
         pacing: LiveTripAIPacing? = nil,
+        history: [SaveAssistantHistoryTurn]? = nil,
         remote: (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse
     ) async throws -> PlanResult {
         let clampedDays = max(1, min(3, dayCount))
         let scoped = prioritizedCityPlaces(for: city, from: places, limit: maxPlaces)
-        guard let request = buildRequest(city: city, places: scoped, dayCount: clampedDays, language: language, pacing: pacing) else {
+        guard let request = buildRequest(city: city, places: scoped, dayCount: clampedDays, language: language, pacing: pacing, history: history) else {
             throw LiveCityDayPlannerAIError.noSavedPlaces
         }
         let response = try await remote(request)
@@ -2733,7 +2790,7 @@ enum LiveCityDayPlannerAI {
 }
 
 /// Offline Edits monochrome Day-by-Day route planner sheet for a city collection,
-/// enhanced with optional live Gemini 3.5 Flash itinerary optimization.
+/// handing off conversational itinerary optimization cleanly to the unified Savvy AI chat.
 @MainActor
 struct LiveCityDayPlannerSheet: View {
     let city: LiveCityFilter
@@ -2741,20 +2798,12 @@ struct LiveCityDayPlannerSheet: View {
     let onOpenPlace: (Place) -> Void
     let onClose: () -> Void
     var onCaptureURL: ((String) -> Void)? = nil
-    var aiPlanner: (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse = { request in
-        try await SupabaseService.shared.queryAssistant(request)
-    }
+    var onDiscussWithAI: ((String) -> Void)? = nil
 
     let pacing: LiveTripAIPacing?
     let autoTriggerAI: Bool
 
     @State private var selectedDays: Int
-    @State private var aiCache: LiveCityDayPlannerAI.Cache
-    @State private var loadingDayCount: Int?
-    @State private var hiddenDayCounts: Set<Int> = []
-    @State private var aiErrorsByDayCount: [Int: String] = [:]
-    @State private var aiTask: Task<Void, Never>?
-    @State private var aiRequestRevision: UInt64 = 0
     @State private var didAutoTriggerAI = false
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2769,10 +2818,13 @@ struct LiveCityDayPlannerSheet: View {
         initialPacing: LiveTripAIPacing? = nil,
         autoTriggerAI: Bool = false,
         initialAICache: LiveCityDayPlannerAI.Cache = .init(),
+        onDiscussWithAI: ((String) -> Void)? = nil,
         aiPlanner: @escaping (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse = { request in
             try await SupabaseService.shared.queryAssistant(request)
         }
     ) {
+        _ = initialAICache
+        _ = aiPlanner
         self.city = city
         self.places = places
         self.onOpenPlace = onOpenPlace
@@ -2780,29 +2832,36 @@ struct LiveCityDayPlannerSheet: View {
         self.onCaptureURL = onCaptureURL
         self.pacing = initialPacing
         self.autoTriggerAI = autoTriggerAI
-        self.aiPlanner = aiPlanner
+        self.onDiscussWithAI = onDiscussWithAI
         _selectedDays = State(initialValue: max(1, min(3, initialSelectedDays)))
-        _aiCache = State(initialValue: initialAICache)
     }
 
     private func copy(_ en: String, _ zh: String) -> String {
         language.localized(english: en, traditionalChinese: zh)
     }
 
-    private var activeAIResult: LiveCityDayPlannerAI.PlanResult? {
-        aiCache.result(for: selectedDays, pacing: pacing)
+    private func summaryHeadline(cityName: String, plan: LiveCityDayPlan) -> String {
+        if plan.totalStops > selectedDays * 5 {
+            return copy(
+                "\(cityName) · \(plan.totalStops) saved places by area",
+                "\(cityName)共 \(plan.totalStops) 間收藏・依地理動線排列"
+            )
+        }
+        return copy(
+            "\(cityName) · \(plan.totalStops) saved places · \(String(format: "%.1f", plan.totalDistanceKm)) km",
+            "\(cityName)共 \(plan.totalStops) 間收藏・順路 \(String(format: "%.1f", plan.totalDistanceKm)) km"
+        )
     }
 
-    private var isActiveDayLoading: Bool {
-        loadingDayCount == selectedDays
-    }
-
-    private var isActiveResultVisible: Bool {
-        activeAIResult != nil && !hiddenDayCounts.contains(selectedDays)
-    }
-
-    private var activeAIError: String? {
-        aiErrorsByDayCount[selectedDays]
+    private func launchUnifiedAIChat() {
+        let prompt = LiveCityDayPlannerAI.buildPrompt(
+            city: city,
+            dayCount: selectedDays,
+            language: language.language,
+            pacing: pacing
+        )
+        onClose()
+        onDiscussWithAI?(prompt)
     }
 
     var body: some View {
@@ -2820,9 +2879,6 @@ struct LiveCityDayPlannerSheet: View {
                             let isSelected = selectedDays == count
                             Button {
                                 guard selectedDays != count else { return }
-                                aiTask?.cancel()
-                                aiTask = nil
-                                loadingDayCount = nil
                                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                                     selectedDays = count
                                 }
@@ -2843,13 +2899,13 @@ struct LiveCityDayPlannerSheet: View {
                     // Summary + App Clip ShareLink bar
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(copy("\(plan.totalStops) stops · \(String(format: "%.1f", plan.totalDistanceKm)) km",
-                                      "共 \(plan.totalStops) 站・順路 \(String(format: "%.1f", plan.totalDistanceKm)) km"))
+                            Text(summaryHeadline(cityName: cityName, plan: plan))
                                 .font(.subheadline.weight(.semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(EditsPalette.ink)
-                            Text(copy("Offline geographic route · tap any stop for details",
-                                      "離線地理順路排程・點擊任意地點查看詳情"))
+                                .accessibilityIdentifier("live.planner.summary")
+                            Text(copy("Sorted by neighborhood · tap any place for details",
+                                      "依生活圈與地理動線排序・點擊任意地點查看詳情"))
                                 .font(.caption)
                                 .foregroundStyle(EditsPalette.muted)
                         }
@@ -2871,9 +2927,9 @@ struct LiveCityDayPlannerSheet: View {
                     .padding(14)
                     .modifier(LiveLibraryCard())
 
-                    // Savvy AI (Gemini) itinerary action pill / loading / result / error
+                    // Unified Savvy AI itinerary discussion CTA card
                     if hasCityPlaces {
-                        aiPlannerSection(cityName: cityName)
+                        discussWithAICard(cityName: cityName)
                     }
 
                     // Day 1..N cards
@@ -2894,8 +2950,8 @@ struct LiveCityDayPlannerSheet: View {
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
-                                Text(copy("\(day.stops.count) stops · \(String(format: "%.1f", day.totalDistanceKm)) km",
-                                          "\(day.stops.count) 站・\(String(format: "%.1f", day.totalDistanceKm)) km"))
+                                Text(copy("\(day.stops.count) places · \(String(format: "%.1f", day.totalDistanceKm)) km",
+                                          "\(day.stops.count) 間・\(String(format: "%.1f", day.totalDistanceKm)) km"))
                                     .font(.caption.weight(.medium))
                                     .monospacedDigit()
                                     .foregroundStyle(EditsPalette.muted)
@@ -2978,313 +3034,71 @@ struct LiveCityDayPlannerSheet: View {
         }
         .tint(EditsPalette.ink)
         .foregroundStyle(EditsPalette.ink)
-        .onDisappear {
-            aiTask?.cancel()
-            aiTask = nil
-            loadingDayCount = nil
-        }
+        .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.planner.sheet")
         .task {
-            guard autoTriggerAI, !didAutoTriggerAI else { return }
+            guard autoTriggerAI, !didAutoTriggerAI, onDiscussWithAI != nil else { return }
             didAutoTriggerAI = true
-            requestAIPlan(forceRefresh: false)
+            launchUnifiedAIChat()
         }
     }
 
-    @ViewBuilder
-    private func aiPlannerSection(cityName: String) -> some View {
-        if isActiveDayLoading {
-            LiveAssistantThinkingSkeleton(
-                statusText: copy(
-                    "Savvy AI is planning your \(selectedDays)-day \(cityName) route…",
-                    "Savvy AI 正在排你的 \(selectedDays) 天\(cityName)順路行程…"
-                )
-            )
-            .accessibilityIdentifier("live.planner.ai.loading")
-        } else if isActiveResultVisible, let result = activeAIResult {
-            aiResultCard(result)
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    if activeAIResult != nil {
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                            hiddenDayCounts.remove(selectedDays)
-                        }
-                    } else {
-                        requestAIPlan(forceRefresh: false)
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.subheadline.weight(.semibold))
-                        Text(
-                            activeAIResult != nil
-                                ? copy("Show Savvy AI Itinerary", "顯示 Savvy AI 建議行程")
-                                : copy("Plan with Savvy AI", "用 Savvy AI 排行程")
-                        )
-                        .font(.subheadline.weight(.semibold))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.horizontal, 16)
-                    .foregroundStyle(Color.white)
-                    .background(EditsPalette.ink, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .savvyPressFeedback(prominent: true)
-                .accessibilityIdentifier("live.planner.ai.trigger")
-
-                if let errorMessage = activeAIError {
-                    aiErrorBanner(message: errorMessage)
-                }
-            }
-        }
-    }
-
-    private func aiResultCard(_ result: LiveCityDayPlannerAI.PlanResult) -> some View {
+    private func discussWithAICard(cityName: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: "sparkles")
-                    .font(.caption.weight(.bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Color.white)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 34, height: 34)
                     .background(EditsPalette.ink, in: Circle())
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(copy("Savvy AI Itinerary", "Savvy AI 建議行程"))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy("Discuss itinerary with Savvy AI", "跟 Savvy AI 討論排行程"))
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(EditsPalette.ink)
-                        .lineLimit(1)
                     Text(
-                        result.source == .gemini
-                            ? copy("Gemini · Saved places only", "Gemini・僅依據你的收藏地點")
-                            : copy("Saved places only", "僅依據你的收藏地點")
+                        copy(
+                            "Plans 3–4 realistic \(cityName) stops/day by neighborhood & hours — refine together in chat.",
+                            "依真實營業時間與同區順路精選每日 3–4 站，可在對話中隨時微調。"
+                        )
                     )
-                    .font(.caption2.weight(.medium))
+                    .font(.caption)
                     .foregroundStyle(EditsPalette.muted)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 4)
-                Button {
-                    requestAIPlan(forceRefresh: true)
-                } label: {
-                    Label(copy("Regenerate", "重新排"), systemImage: "arrow.clockwise")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(EditsPalette.ink)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 36)
-                        .background(Color.white, in: Capsule())
-                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .savvyPressFeedback()
-                .accessibilityIdentifier("live.planner.ai.regenerate")
-
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                        hiddenDayCounts.insert(selectedDays)
-                    }
-                } label: {
-                    Text(copy("Hide", "收起"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(EditsPalette.muted)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 36)
-                        .background(Color.white, in: Capsule())
-                        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .savvyPressFeedback()
-                .accessibilityIdentifier("live.planner.ai.hide")
+                Spacer(minLength: 0)
             }
 
-            Text(verbatim: result.answer)
-                .font(.subheadline)
-                .foregroundStyle(EditsPalette.ink)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("live.planner.ai.answer")
-
-            if !result.matchedPlaces.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(copy("Mentioned stops · tap to view", "提及地點・點擊查看詳情"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(EditsPalette.muted)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(result.matchedPlaces) { place in
-                                Button {
-                                    onClose()
-                                    onOpenPlace(place)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: place.category.iconName)
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(EditsPalette.ink)
-                                        Text(place.name)
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(EditsPalette.ink)
-                                            .lineLimit(1)
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(EditsPalette.muted)
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 38)
-                                    .background(Color.white, in: Capsule())
-                                    .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
-                                }
-                                .buttonStyle(.plain)
-                                .savvyPressFeedback()
-                                .accessibilityIdentifier("live.planner.ai.match.\(place.id.uuidString)")
-                            }
-                        }
-                    }
+            Button {
+                SaveHaptics.tap()
+                launchUnifiedAIChat()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.subheadline.weight(.semibold))
+                    Text(copy("Discuss \(selectedDays)-day \(cityName) plan", "跟 Savvy AI 討論 \(selectedDays) 天\(cityName)行程"))
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .padding(.horizontal, 16)
+                .foregroundStyle(Color.white)
+                .background(EditsPalette.ink, in: Capsule())
             }
-
-            if !result.groundingPlaces.isEmpty {
-                if let onCaptureURL {
-                    LiveAssistantGroundingPlacesCard(
-                        places: result.groundingPlaces,
-                        onCaptureURL: onCaptureURL
-                    )
-                } else {
-                    aiGroundingLinksStrip(result.groundingPlaces)
-                }
-            }
+            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: true)
+            .accessibilityIdentifier("live.planner.ai.discuss")
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(EditsPalette.ink.opacity(0.14), lineWidth: 1)
+                .stroke(EditsPalette.hairline, lineWidth: 0.75)
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.planner.ai.card")
-    }
-
-    @ViewBuilder
-    private func aiGroundingLinksStrip(_ groundingPlaces: [LiveAssistantGroundingPlace]) -> some View {
-        let validRows: [(place: LiveAssistantGroundingPlace, url: URL)] = groundingPlaces.compactMap { entry in
-            guard let url = LiveGroundedAssistantClient.validatedPublicHTTPSURL(entry.uri) else { return nil }
-            return (entry, url)
-        }
-        if !validRows.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(copy("Google Maps reference", "Google 地圖參考"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(EditsPalette.muted)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(validRows, id: \.place.id) { row in
-                            Link(destination: row.url) {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "map")
-                                        .font(.caption2.weight(.semibold))
-                                    Text(verbatim: row.place.title)
-                                        .font(.caption.weight(.medium))
-                                        .lineLimit(1)
-                                    Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(EditsPalette.muted)
-                                }
-                                .foregroundStyle(EditsPalette.ink)
-                                .padding(.horizontal, 11)
-                                .frame(minHeight: 36)
-                                .background(Color.white, in: Capsule())
-                                .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.5))
-                            }
-                            .accessibilityIdentifier("live.planner.ai.grounding.\(row.place.id)")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func aiErrorBanner(message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "wifi.slash")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(EditsPalette.ink)
-                .frame(width: 28, height: 28)
-                .background(Color.white, in: Circle())
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(EditsPalette.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            Button {
-                requestAIPlan(forceRefresh: true)
-            } label: {
-                Text(copy("Retry", "重試"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 34)
-                    .background(EditsPalette.ink, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .savvyPressFeedback(prominent: true)
-            .accessibilityIdentifier("live.planner.ai.retry")
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(LiveLibraryCard())
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.planner.ai.error")
-    }
-
-    private func requestAIPlan(forceRefresh: Bool) {
-        let dayCount = selectedDays
-        let currentPacing = pacing
-        if !forceRefresh, aiCache.result(for: dayCount, pacing: currentPacing) != nil {
-            hiddenDayCounts.remove(dayCount)
-            aiErrorsByDayCount.removeValue(forKey: dayCount)
-            return
-        }
-
-        aiTask?.cancel()
-        aiRequestRevision &+= 1
-        let revision = aiRequestRevision
-        let currentCity = city
-        let currentPlaces = places
-        let currentLanguage = language.language
-        let planner = aiPlanner
-
-        loadingDayCount = dayCount
-        aiErrorsByDayCount.removeValue(forKey: dayCount)
-        hiddenDayCounts.remove(dayCount)
-
-        aiTask = Task { @MainActor in
-            do {
-                let result = try await LiveCityDayPlannerAI.generate(
-                    city: currentCity,
-                    places: currentPlaces,
-                    dayCount: dayCount,
-                    language: currentLanguage,
-                    pacing: currentPacing,
-                    remote: planner
-                )
-                guard !Task.isCancelled, aiRequestRevision == revision else { return }
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                    aiCache.store(result)
-                    loadingDayCount = nil
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled, aiRequestRevision == revision else { return }
-                loadingDayCount = nil
-                aiErrorsByDayCount[dayCount] = copy(
-                    "Couldn't reach Savvy AI right now. Your offline route below is still ready.",
-                    "暫時無法連線至 Savvy AI，下方離線順路行程仍可直接使用。"
-                )
-            }
-        }
     }
 }
 
@@ -3307,6 +3121,7 @@ struct LiveTripsHomeView: View {
     var isImportingStarterPack: Bool = false
     var isSearchVisible: Binding<Bool> = .constant(false)
     var searchQuery: Binding<String> = .constant("")
+    var onDiscussWithAI: ((String) -> Void)? = nil
 
     @State private var isReviewBannerExpanded = false
     @State private var planningCity: LiveCityFilter?
@@ -3390,7 +3205,8 @@ struct LiveTripsHomeView: View {
                 onOpenPlace: { place in
                     onOpenPlace?(place)
                 },
-                onClose: { planningCity = nil }
+                onClose: { planningCity = nil },
+                onDiscussWithAI: onDiscussWithAI
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -3879,7 +3695,8 @@ struct LiveGroundedAssistantReply: Equatable {
 
 /// Pure request builder, defense-in-depth sanitizer, and resilient resolver for `POST /v0/assistant/query`.
 enum LiveGroundedAssistantClient {
-    static let maxQueryLength = 600
+    static let maxQueryLength = 800
+    static let maxAnswerLength = 1_200
     static let maxPlaces = 200
     static let maxReturnedMatches = 12
     static let maxGroundingPlaces = 6
@@ -3888,7 +3705,8 @@ enum LiveGroundedAssistantClient {
         query: String,
         places: [Place],
         language: AppLanguage,
-        activeCity: LiveCityFilter
+        activeCity: LiveCityFilter,
+        history: [SaveAssistantHistoryTurn]? = nil
     ) -> SaveAssistantQueryRequest? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -3913,8 +3731,7 @@ enum LiveGroundedAssistantClient {
             let cleanAddress = trimmedAddress.isEmpty ? nil : String(trimmedAddress.prefix(240))
             let coord = place.hasValidCoordinate ? place.coordinate : nil
             let detectedCity = LiveCityFilter.detect(address: place.address, coordinate: coord)?.displayName(language: .english)
-            let trimmedNote = place.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let cleanNote = trimmedNote.isEmpty ? nil : String(trimmedNote.prefix(240))
+            let cleanNote = LiveCityDayPlannerAI.sanitizeNoteForPrompt(place.note)
             return SaveAssistantPlaceInput(
                 id: place.id.uuidString,
                 name: cleanName,
@@ -3922,7 +3739,10 @@ enum LiveGroundedAssistantClient {
                 city: detectedCity,
                 category: place.category.rawValue,
                 status: place.status == .visited ? "visited" : "want_to_go",
-                note: cleanNote
+                note: cleanNote,
+                latitude: coord?.latitude,
+                longitude: coord?.longitude,
+                openingHours: LiveCityDayPlannerAI.extractOpeningHours(for: place)
             )
         }.prefix(maxPlaces).map { $0 }
 
@@ -3931,7 +3751,8 @@ enum LiveGroundedAssistantClient {
             locale: locale,
             city: cityName,
             places: inputs,
-            supportsGroundingSources: true
+            supportsGroundingSources: true,
+            history: LiveCityDayPlannerAI.sanitizeHistory(history)
         )
     }
 
@@ -4047,7 +3868,7 @@ enum LiveGroundedAssistantClient {
 
         let cleanURL = validatedURL(response.detectedUrl)
         let cleanGroundingPlaces = sanitizeGroundingPlaces(response.groundingPlaces)
-        let trimmedAnswer = String(response.answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxQueryLength))
+        let trimmedAnswer = String(response.answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxAnswerLength))
         let cleanAnswer = trimmedAnswer.isEmpty ? fallback.summary(language: language) : trimmedAnswer
         let source: LiveGroundedAssistantReply.Source = response.mode == "gemini" ? .gemini : .backendFallback
 
@@ -4082,10 +3903,11 @@ enum LiveGroundedAssistantClient {
         places: [Place],
         language: AppLanguage,
         activeCity: LiveCityFilter,
+        history: [SaveAssistantHistoryTurn]? = nil,
         remote: (SaveAssistantQueryRequest) async throws -> SaveAssistantQueryResponse
     ) async throws -> LiveGroundedAssistantReply {
         let local = LiveGroundedPlaceAssistant.evaluate(query: query, in: places)
-        guard let request = buildRequest(query: query, places: places, language: language, activeCity: activeCity) else {
+        guard let request = buildRequest(query: query, places: places, language: language, activeCity: activeCity, history: history) else {
             return fallbackReply(from: local, language: language)
         }
         do {

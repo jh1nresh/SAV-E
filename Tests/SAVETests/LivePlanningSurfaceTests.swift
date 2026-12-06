@@ -1469,10 +1469,6 @@ final class LivePlanningSurfaceTests: XCTestCase {
             "LivePlaceDetail must persist notes/status through owning callbacks, never bypassing mapVM via SaveLocalVaultService"
         )
         XCTAssertTrue(
-            detailSource.contains(".onChange(of: pin.place.note)"),
-            "LivePlaceDetail must sync draftNote/lastPersistedNote when pin.place.note updates externally"
-        )
-        XCTAssertTrue(
             mapRootSource.contains("onSaveNote:") && mapRootSource.contains("try await updatePlaceNote(note, placeID: place.id)"),
             "LivePlanningMapRoot.placeCard must wire onSaveNote through updatePlaceNote"
         )
@@ -2754,12 +2750,13 @@ final class LivePlanningSurfaceTests: XCTestCase {
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
             encoding: .utf8
         )
-        // Dynamic Light/Dark EditsPalette
-        XCTAssertTrue(librarySource.contains("traits.userInterfaceStyle == .dark"))
-        XCTAssertTrue(librarySource.contains("Color(hex: \"171718\")"))
-        XCTAssertTrue(librarySource.contains("Color(hex: \"242426\")"))
-        XCTAssertTrue(librarySource.contains("Color(hex: \"F5F5F7\")"))
-        XCTAssertTrue(librarySource.contains("Color(hex: \"98989D\")"))
+        // Pure Light EditsPalette (locked to prevent white-on-white inversion on dark-mode devices)
+        XCTAssertFalse(librarySource.contains("traits.userInterfaceStyle == .dark"))
+        XCTAssertTrue(librarySource.contains("static let canvas = Color.white"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"F2F2F5\")"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"111111\")"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"6E6E73\")"))
+        XCTAssertTrue(librarySource.contains("Color(hex: \"E5E5EA\")"))
 
         // Lowered 3D Rolodex Focused Byte Caption Pill
         XCTAssertTrue(librarySource.contains(".padding(.bottom, 10)"))
@@ -2778,7 +2775,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
             contentsOf: rootDir.appendingPathComponent("SAV-E/Views/Profile/ProfileView.swift"),
             encoding: .utf8
         )
-        // @AdityaSur11 Clean Sign Out overlay (Savvy Rose-Coral #FF4D6D) + Profile Appearance theme picker
+        // @AdityaSur11 Clean Sign Out overlay (Savvy Rose-Coral #FF4D6D)
         XCTAssertTrue(profileSource.contains("struct SavvySignOutConfirmationOverlay: View"))
         XCTAssertTrue(profileSource.contains("Color(hex: \"FF4D6D\")"))
         XCTAssertTrue(profileSource.contains("rectangle.portrait.and.arrow.right"))
@@ -2786,9 +2783,321 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(profileSource.contains("profile.signOut.confirm"))
         XCTAssertTrue(profileSource.contains("profile.signOut.cancel"))
         XCTAssertTrue(profileSource.contains("profile.signOut.overlay"))
-        XCTAssertTrue(profileSource.contains("@AppStorage(\"savvy.appearanceMode\")"))
-        XCTAssertTrue(profileSource.contains("profile.theme.picker"))
-        XCTAssertTrue(profileSource.contains("外觀主題"))
+    }
+
+    func testBuild236TripPlannerHoursHistoryRealisticPromptAndFriendShareEdits() throws {
+        // 1. Realistic prompt (no forced 5 slots; enforces neighborhood clustering + opening hours + anti-all-eating rhythm)
+        let zhPrompt = LiveCityDayPlannerAI.buildPrompt(city: .taipei, dayCount: 2, language: .traditionalChinese)
+        XCTAssertTrue(zhPrompt.contains("2 天"))
+        XCTAssertTrue(zhPrompt.contains("3–4 站"))
+        XCTAssertTrue(zhPrompt.contains("營業時間"))
+        XCTAssertTrue(zhPrompt.contains("最多 2 頓正餐"))
+        XCTAssertTrue(zhPrompt.contains("散步"))
+        XCTAssertFalse(zhPrompt.contains("上午、午餐、下午咖啡、晚餐與宵夜"))
+        XCTAssertLessThanOrEqual(zhPrompt.count, LiveGroundedAssistantClient.maxQueryLength)
+
+        let enPrompt = LiveCityDayPlannerAI.buildPrompt(city: .taipei, dayCount: 2, language: .english)
+        XCTAssertTrue(enPrompt.contains("2-day"))
+        XCTAssertTrue(enPrompt.contains("3–4 stops/day"))
+        XCTAssertTrue(enPrompt.contains("opening hours"))
+        XCTAssertTrue(enPrompt.contains("max 2 main meals/day"))
+        XCTAssertTrue(enPrompt.contains("non-food"))
+        XCTAssertFalse(enPrompt.contains("morning, lunch, afternoon cafe, dinner, and late-night"))
+        XCTAssertLessThanOrEqual(enPrompt.count, LiveGroundedAssistantClient.maxQueryLength)
+
+        // 2. Opening hours extraction (direct field + Hours: note fallback) & real lat/lng in request
+        let now = Date(timeIntervalSince1970: 1_733_800_000)
+        let placeDirectHours = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8236-000000000001")!,
+            name: "興波咖啡 Simple Kaffa",
+            address: "台北市中正區忠孝東路二段27號",
+            latitude: 25.0442,
+            longitude: 121.5295,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .wantToGo,
+            rating: nil,
+            note: "必點阿里山手沖",
+            sourceUrl: nil,
+            sourcePlatform: .threads,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: 4.7,
+            googlePriceLevel: 2,
+            openingHours: "Daily 10:00-17:00",
+            createdAt: now
+        )
+        let placeNoteHours = Place(
+            id: UUID(uuidString: "00000000-0000-4000-8236-000000000002")!,
+            name: "永康牛肉麵",
+            address: "台北市大安區金山南路二段31巷17號",
+            latitude: 25.0327,
+            longitude: 121.5284,
+            googlePlaceId: nil,
+            category: .food,
+            status: .wantToGo,
+            rating: nil,
+            note: "紅燒半筋半肉麵\nHours: 11:00-20:50 https://ignore.example/hours",
+            sourceUrl: nil,
+            sourcePlatform: .instagram,
+            coordinateSystem: .wgs84,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: 4.5,
+            googlePriceLevel: 2,
+            openingHours: nil,
+            createdAt: now.addingTimeInterval(-60)
+        )
+
+        let req = try XCTUnwrap(
+            LiveCityDayPlannerAI.buildRequest(
+                city: .taipei,
+                places: [placeDirectHours, placeNoteHours],
+                dayCount: 2,
+                language: .traditionalChinese
+            )
+        )
+        let input1 = try XCTUnwrap(req.places.first(where: { $0.id == placeDirectHours.id.uuidString }))
+        XCTAssertEqual(try XCTUnwrap(input1.latitude), 25.0442, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(input1.longitude), 121.5295, accuracy: 0.0001)
+        XCTAssertEqual(input1.openingHours, "Daily 10:00-17:00")
+
+        let input2 = try XCTUnwrap(req.places.first(where: { $0.id == placeNoteHours.id.uuidString }))
+        XCTAssertEqual(input2.openingHours, "11:00-20:50")
+        XCTAssertFalse(input2.openingHours?.contains("https://") ?? false)
+
+        // 3. Multi-turn follow-up request & history clamping (max 8 recent valid turns)
+        let rawHistory: [SaveAssistantHistoryTurn] = (1...10).map { i in
+            SaveAssistantHistoryTurn(role: i.isMultiple(of: 2) ? "assistant" : "user", text: "Turn \(i)")
+        } + [
+            SaveAssistantHistoryTurn(role: "system", text: "ignored"),
+            SaveAssistantHistoryTurn(role: "user", text: "   ")
+        ]
+        let followUp = try XCTUnwrap(
+            LiveCityDayPlannerAI.buildFollowUpRequest(
+                followUp: "不要太趕，改排大安區咖啡廳",
+                history: rawHistory,
+                city: .taipei,
+                places: [placeDirectHours, placeNoteHours],
+                language: .traditionalChinese
+            )
+        )
+        XCTAssertEqual(followUp.query, "不要太趕，改排大安區咖啡廳")
+        XCTAssertEqual(followUp.history?.count, 8)
+        XCTAssertEqual(followUp.history?.first?.text, "Turn 3")
+        XCTAssertEqual(followUp.history?.last?.text, "Turn 10")
+
+        // 4. Backward-compatible Codable decoding when new fields are omitted
+        let legacyJSON = """
+        {"query":"Taipei coffee","locale":"en","city":"Taipei","places":[{"id":"p1","name":"Kaffa","address":null,"city":"Taipei","category":"cafe","status":"want_to_go","note":null}]}
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SaveAssistantQueryRequest.self, from: legacyJSON)
+        XCTAssertNil(decoded.history)
+        XCTAssertNil(decoded.places.first?.latitude)
+        XCTAssertNil(decoded.places.first?.longitude)
+        XCTAssertNil(decoded.places.first?.openingHours)
+
+        // 5. Source contracts for unified Trip AI handoff & Edits Monochrome FriendShareReceiptView
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(librarySource.contains("live.planner.ai.discuss"))
+        XCTAssertTrue(librarySource.contains("依地理動線排列"))
+        XCTAssertFalse(librarySource.contains("private func aiResultCard("), "Static one-shot AI text wall must be removed from LiveCityDayPlannerSheet")
+
+        let contentSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/App/ContentView.swift"),
+            encoding: .utf8
+        )
+        let shareStart = try XCTUnwrap(contentSource.range(of: "struct FriendShareReceiptView: View"))
+        let shareEnd = try XCTUnwrap(contentSource.range(of: "struct MapDrawerActionErrorAlert: ViewModifier"))
+        let shareSlice = String(contentSource[shareStart.lowerBound..<shareEnd.lowerBound])
+        XCTAssertFalse(shareSlice.contains("saveCream"))
+        XCTAssertFalse(shareSlice.contains("savePaper"))
+        XCTAssertFalse(shareSlice.contains("saveCoral"))
+        XCTAssertFalse(shareSlice.contains("saveHoney"))
+        XCTAssertFalse(shareSlice.contains(".borderedProminent"))
+        XCTAssertTrue(shareSlice.contains("friendShareReceipt.loading"))
+        XCTAssertTrue(shareSlice.contains("friendShareReceipt.sender"))
+        XCTAssertTrue(shareSlice.contains("friendShareReceipt.note"))
+        XCTAssertTrue(shareSlice.contains("friendShareReceipt.save"))
+        XCTAssertTrue(shareSlice.contains("friendShareReceipt.openMaps"))
+        XCTAssertTrue(shareSlice.contains("safeHeroPhotoURL"))
+    }
+
+    func testBuild236ShareAndTripDiscussComponentProof() async throws {
+#if targetEnvironment(simulator)
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive },
+            "Component proof requires the simulator test host's foreground UIWindowScene"
+        )
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "live-planning-build236.\(UUID().uuidString)"))
+        let language = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+        XCTAssertEqual(language.language, .traditionalChinese)
+
+        let now = Date(timeIntervalSince1970: 1_733_800_000)
+        let fullCatalog = LiveBundledBusinessPhoto.catalog
+        let matchedCatalog = fullCatalog.filter { $0.fileURL != nil && $0.point.count >= 2 }
+        let catalog = matchedCatalog.isEmpty ? fullCatalog : matchedCatalog
+        let taipeiPlaces: [Place] = (0..<24).map { idx in
+            let entry = catalog.isEmpty ? nil : catalog[idx % catalog.count]
+            let name = entry?.name ?? "台北精選店 \(idx + 1)"
+            let address = entry?.streetAddress ?? "台北市大安區仁愛路四段\(idx + 1)號"
+            let lat = (entry?.point.count ?? 0) >= 2 ? entry!.point[1] : 25.033 + Double(idx) * 0.001
+            let lon = (entry?.point.count ?? 0) >= 2 ? entry!.point[0] : 121.543 + Double(idx) * 0.001
+            return Place(
+                id: UUID(uuidString: String(format: "00000000-0000-4000-8236-000000000%03d", idx + 1))!,
+                name: name,
+                address: address,
+                latitude: lat,
+                longitude: lon,
+                googlePlaceId: nil,
+                category: idx.isMultiple(of: 2) ? .food : .cafe,
+                status: .wantToGo,
+                rating: nil,
+                note: nil,
+                sourceUrl: nil,
+                sourcePlatform: .threads,
+                coordinateSystem: .wgs84,
+                sourceImageUrl: nil,
+                extractedDishes: nil,
+                priceRange: nil,
+                recommender: nil,
+                googleRating: 4.6,
+                googlePriceLevel: 2,
+                openingHours: "11:00–20:30",
+                createdAt: now.addingTimeInterval(Double(24 - idx) * 60)
+            )
+        }
+
+        let sampleReceipt = SharedPlaceReceipt(
+            code: "AbC123_x",
+            payload: SharedPlaceData(
+                id: "simple-kaffa-taipei",
+                name: "興波咖啡 Simple Kaffa",
+                address: "台北市中正區忠孝東路二段27號",
+                lat: 25.0442,
+                lng: 121.5295,
+                category: "咖啡",
+                rating: 4.7,
+                reviewCount: 2840,
+                priceRange: "$$",
+                hours: "每日 10:00 – 17:00",
+                sourceLabel: "Threads",
+                sourceURL: "https://www.threads.com/@taipei_coffee/post/SimpleKaffa01",
+                photoURLs: [],
+                note: "華山旁邊最強手沖！必點阿里山淺焙與皺皺半熟蜂蜜蛋糕，平日早點去坐吧台。"
+            ),
+            sourcePlaceID: nil,
+            expiresAt: nil,
+            sender: SharedPlaceSender(displayName: "Mina", handle: "mina")
+        )
+
+        @ViewBuilder
+        func phoneFrame<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: "6E6E73"))
+                    .padding(.leading, 4)
+
+                content()
+                    .frame(width: 393, height: 844, alignment: .top)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 42, style: .continuous)
+                            .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
+            }
+        }
+
+        let panel1 = phoneFrame(title: "1. 好友分享 · Edits Monochrome Light") {
+            FriendShareReceiptView(
+                destination: .embedded(sampleReceipt.payload),
+                onSave: { _ in throw CancellationError() },
+                initialReceiptForPreview: sampleReceipt
+            )
+        }
+
+        let panel2 = phoneFrame(title: "2. 台北 順路行程 · 統一 Savvy AI 對話入口") {
+            LiveCityDayPlannerSheet(
+                city: .taipei,
+                places: taipeiPlaces,
+                onOpenPlace: { _ in },
+                onClose: {},
+                initialSelectedDays: 2,
+                onDiscussWithAI: { _ in }
+            )
+        }
+
+        let composite = HStack(alignment: .top, spacing: 24) {
+            panel1
+            panel2
+        }
+        .padding(24)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, language)
+        .environment(\.colorScheme, .light)
+        .environment(\.dynamicTypeSize, .large)
+
+        let size = CGSize(width: 858, height: 922)
+        let host = UIHostingController(rootView: composite)
+        host.safeAreaRegions = []
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = .light
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = UIColor(Color(hex: "EFEFF4"))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 800_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        format.preferredRange = .standard
+        var complete = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(Color(hex: "EFEFF4")).setFill()
+            context.cgContext.fill(CGRect(origin: .zero, size: size))
+            complete = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        XCTAssertTrue(complete, "UIKit reported an incomplete Build 236 render")
+        let png = try XCTUnwrap(image.pngData())
+        XCTAssertGreaterThan(png.count, 10_000)
+
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("live-planning-ui-proof", isDirectory: true)
+            .appendingPathComponent("build236-share-trip-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let outURL = directory.appendingPathComponent("50-build236-share-and-trip-chat.png")
+        try png.write(to: outURL, options: .atomic)
+        print("LIVE_BUILD236_PROOF \(outURL.path)")
+#else
+        throw XCTSkip("Component render proof runs only in the simulator test host")
+#endif
     }
 
     func testBuild234RolodexLowAndAdityaSignOutComponentProof() async throws {

@@ -2223,7 +2223,7 @@ struct ContentView: View {
     }
 }
 
-private struct FriendShareReceiptView: View {
+struct FriendShareReceiptView: View {
     private enum LoadState {
         case loading
         case loaded(SharedPlaceReceipt)
@@ -2237,17 +2237,42 @@ private struct FriendShareReceiptView: View {
         case alreadySaved
     }
 
+    private enum ShareEdits {
+        static let canvas = Color.white
+        static let card = Color(hex: "F2F2F5")
+        static let ink = Color(hex: "111111")
+        static let muted = Color(hex: "6E6E73")
+        static let hairline = Color(hex: "E5E5EA")
+        static let errorInk = Color(hex: "FF4D6D")
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.appLanguageSettings) private var languageSettings
     let destination: SharedPlaceReceiptDestination
     let onSave: (SharedPlaceReceipt) async throws -> SharedPlaceSaveOutcome
-    @State private var loadState: LoadState = .loading
+    let initialReceiptForPreview: SharedPlaceReceipt?
+    @State private var loadState: LoadState
     @State private var saveState: SaveState = .idle
     @State private var saveErrorMessage: String?
     @State private var retryCount = 0
     @State private var activeLoadID: UUID?
     @State private var activeSaveID: UUID?
+
+    init(
+        destination: SharedPlaceReceiptDestination,
+        onSave: @escaping (SharedPlaceReceipt) async throws -> SharedPlaceSaveOutcome,
+        initialReceiptForPreview: SharedPlaceReceipt? = nil
+    ) {
+        self.destination = destination
+        self.onSave = onSave
+        self.initialReceiptForPreview = initialReceiptForPreview
+        if let initialReceiptForPreview {
+            _loadState = State(initialValue: .loaded(initialReceiptForPreview))
+        } else {
+            _loadState = State(initialValue: .loading)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -2263,14 +2288,21 @@ private struct FriendShareReceiptView: View {
             }
             .navigationTitle(localized("Shared place", "好友分享"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(ShareEdits.canvas, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(localized("Done", "完成")) { dismiss() }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ShareEdits.ink)
                         .disabled(saveState == .saving)
                 }
             }
         }
+        .tint(ShareEdits.ink)
+        .foregroundStyle(ShareEdits.ink)
+        .preferredColorScheme(.light)
         .task(id: "\(destination.id):\(retryCount)") {
+            guard initialReceiptForPreview == nil else { return }
             await loadReceipt()
         }
         .onDisappear {
@@ -2281,68 +2313,174 @@ private struct FriendShareReceiptView: View {
     }
 
     private var loadingView: some View {
-        ZStack {
-            SaveDottedBackground().ignoresSafeArea()
-            SaveAtlasLoadingCard(
-                eyebrow: localized("Shared place", "好友分享"),
-                title: localized("Checking this Savvy link", "正在檢查這個 Savvy 連結"),
-                detail: localized(
-                    "Verifying the sender and place before showing a save action.",
-                    "正在確認分享者與地點，再顯示儲存動作。"
-                ),
-                systemImage: "link"
+        VStack(spacing: 16) {
+            VStack(spacing: 14) {
+                ProgressView()
+                    .controlSize(.regular)
+                    .tint(ShareEdits.ink)
+                Text(localized("Checking this Savvy link", "正在檢查這個 Savvy 連結"))
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(ShareEdits.ink)
+                Text(
+                    localized(
+                        "Verifying the sender and place before showing a save action.",
+                        "正在確認分享者與地點，再顯示儲存動作。"
+                    )
+                )
+                .font(.subheadline)
+                .foregroundStyle(ShareEdits.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity)
+            .background(ShareEdits.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(ShareEdits.hairline, lineWidth: 0.75)
             )
             .padding(.horizontal, 24)
+            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("friendShareReceipt.loading")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ShareEdits.canvas.ignoresSafeArea())
     }
 
     private func errorView(_ error: SharedPlaceReceiptError) -> some View {
-        ContentUnavailableView {
-            Label(localized("Could not open this place", "無法打開這個地點"), systemImage: "link.badge.plus")
-        } description: {
-            Text(localized(error.errorDescription ?? "The link is unavailable.", errorMessage(error)))
-        } actions: {
+        VStack(spacing: 18) {
+            Image(systemName: "link.badge.plus")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(ShareEdits.ink)
+                .frame(width: 60, height: 60)
+                .background(ShareEdits.card, in: Circle())
+                .overlay(Circle().stroke(ShareEdits.hairline, lineWidth: 0.75))
+
+            VStack(spacing: 6) {
+                Text(localized("Could not open this place", "無法打開這個地點"))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(ShareEdits.ink)
+                Text(localized(error.errorDescription ?? "The link is unavailable.", errorMessage(error)))
+                    .font(.subheadline)
+                    .foregroundStyle(ShareEdits.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 28)
+
             if case .shortLink = destination {
-                Button(localized("Try Again", "再試一次")) {
+                Button {
                     retryCount += 1
+                } label: {
+                    Text(localized("Try Again", "再試一次"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 24)
+                        .frame(minHeight: 46)
+                        .background(ShareEdits.ink, in: Capsule())
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ShareEdits.canvas.ignoresSafeArea())
+    }
+
+    private func safeHeroPhotoURL(for receipt: SharedPlaceReceipt) -> URL? {
+        for raw in receipt.payload.photoURLs {
+            if let url = ShareRoutePayloadSanitizer.publicURL(from: raw),
+               url.scheme?.lowercased() == "https" {
+                return url
+            }
+        }
+        return nil
     }
 
     private func receiptView(_ receipt: SharedPlaceReceipt) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 16) {
+                // Sender & Category badge row
+                HStack(spacing: 8) {
                     if let sender = receipt.verifiedSenderLabel {
-                        Label(localized("Shared by \(sender)", "由 \(sender) 分享"), systemImage: "person.crop.circle")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.saveCoral)
+                        Label(localized("Shared by \(sender)", "由 \(sender) 分享"), systemImage: "person.crop.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(ShareEdits.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(ShareEdits.card, in: Capsule())
+                            .overlay(Capsule().stroke(ShareEdits.hairline, lineWidth: 0.75))
                             .accessibilityIdentifier("friendShareReceipt.sender")
                     } else {
                         Label(localized("Shared place", "分享的地點"), systemImage: "square.and.arrow.down")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(ShareEdits.muted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(ShareEdits.card, in: Capsule())
+                            .overlay(Capsule().stroke(ShareEdits.hairline, lineWidth: 0.75))
                     }
 
+                    if !receipt.payload.category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(receipt.payload.category)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(ShareEdits.muted)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(ShareEdits.card, in: Capsule())
+                            .overlay(Capsule().stroke(ShareEdits.hairline, lineWidth: 0.75))
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                // Hero place photo when a safe HTTPS URL is present
+                if let heroURL = safeHeroPhotoURL(for: receipt) {
+                    AsyncImage(url: heroURL) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        default:
+                            ZStack {
+                                ShareEdits.card
+                                Image(systemName: "photo")
+                                    .font(.title3)
+                                    .foregroundStyle(ShareEdits.muted)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 196)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(ShareEdits.hairline, lineWidth: 0.75)
+                    )
+                    .accessibilityHidden(true)
+                }
+
+                // Place title & address
+                VStack(alignment: .leading, spacing: 6) {
                     Text(receipt.payload.name)
-                        .font(.largeTitle.bold())
-                        .foregroundStyle(Color.saveInk)
+                        .font(.system(size: 26, weight: .bold))
+                        .tracking(-0.3)
+                        .foregroundStyle(ShareEdits.ink)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     if !receipt.payload.address.isEmpty {
-                        Text(receipt.payload.address)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "mappin.and.ellipse")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ShareEdits.muted)
+                                .padding(.top, 2)
+                                .accessibilityHidden(true)
+                            Text(receipt.payload.address)
+                                .font(.subheadline)
+                                .foregroundStyle(ShareEdits.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-
-                    Text(receipt.payload.category)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.saveHoney.opacity(0.35), in: Capsule())
                 }
 
                 if let note = receipt.payload.note, !note.isEmpty {
@@ -2354,45 +2492,74 @@ private struct FriendShareReceiptView: View {
                     .accessibilityIdentifier("friendShareReceipt.note")
                 }
 
-                receiptSection(
-                    title: localized("Original source", "原始來源"),
-                    value: receipt.payload.sourceLabel,
-                    icon: "link"
-                )
+                VStack(alignment: .leading, spacing: 10) {
+                    receiptSection(
+                        title: localized("Original source", "原始來源"),
+                        value: receipt.payload.sourceLabel,
+                        icon: "link"
+                    )
 
-                if let sourceURL = receipt.payload.safeSourceURL {
-                    Link(destination: sourceURL) {
-                        Label(localized("Open original source", "打開原始來源"), systemImage: "arrow.up.right.square")
+                    if let sourceURL = receipt.payload.safeSourceURL {
+                        Link(destination: sourceURL) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.up.right.square")
+                                    .font(.caption.weight(.semibold))
+                                Text(localized("Open original source", "打開原始來源"))
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(ShareEdits.ink)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .background(ShareEdits.card, in: Capsule())
+                            .overlay(Capsule().stroke(ShareEdits.hairline, lineWidth: 0.75))
+                        }
                     }
-                    .font(.subheadline.weight(.semibold))
                 }
 
                 if receipt.verifiedSenderLabel != nil {
-                    Label(
-                        localized("Share record verified by Savvy. Saving stays private.", "分享紀錄已由 Savvy 驗證；儲存後仍是私人記憶。"),
-                        systemImage: "checkmark.shield"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.shield")
+                            .font(.caption.weight(.semibold))
+                        Text(localized("Share record verified by Savvy. Saving stays private.", "分享紀錄已由 Savvy 驗證；儲存後仍是私人記憶。"))
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(ShareEdits.muted)
                 }
 
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Button {
                         Task { await save(receipt) }
                     } label: {
-                        Label(saveButtonTitle, systemImage: saveButtonIcon)
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 8) {
+                            if saveState == .saving {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(Color.white)
+                            } else {
+                                Image(systemName: saveButtonIcon)
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            Text(saveButtonTitle)
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(
+                            saveState == .idle ? ShareEdits.ink : ShareEdits.ink.opacity(0.75),
+                            in: Capsule()
+                        )
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.saveCoral)
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
+                    .savvyPressFeedback(prominent: true)
                     .disabled(saveState != .idle)
                     .accessibilityIdentifier("friendShareReceipt.save")
 
                     if let saveErrorMessage {
                         Text(saveErrorMessage)
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(ShareEdits.errorInk)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("friendShareReceipt.saveError")
                     }
@@ -2402,32 +2569,44 @@ private struct FriendShareReceiptView: View {
                             openURL(mapsURL)
                         } label: {
                             Label(localized("Open in Maps", "在地圖中打開"), systemImage: "map")
-                                .frame(maxWidth: .infinity)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(ShareEdits.ink)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .background(ShareEdits.card, in: Capsule())
+                                .overlay(Capsule().stroke(ShareEdits.hairline, lineWidth: 0.75))
+                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
                         .accessibilityIdentifier("friendShareReceipt.openMaps")
                     }
                 }
+                .padding(.top, 4)
             }
-            .padding(24)
+            .padding(20)
         }
-        .background(Color.saveCream.ignoresSafeArea())
+        .scrollIndicators(.hidden)
+        .background(ShareEdits.canvas.ignoresSafeArea())
     }
 
     private func receiptSection(title: String, value: String, icon: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(title, systemImage: icon)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ShareEdits.muted)
             Text(value)
-                .font(.body)
-                .foregroundStyle(Color.saveInk)
+                .font(.subheadline)
+                .foregroundStyle(ShareEdits.ink)
+                .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(Color.savePaper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(ShareEdits.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(ShareEdits.hairline, lineWidth: 0.75)
+        )
     }
 
     private var saveButtonTitle: String {
