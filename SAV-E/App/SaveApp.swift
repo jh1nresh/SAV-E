@@ -1336,58 +1336,77 @@ struct AuthLoadingView: View {
                     .frame(maxWidth: .infinity, minHeight: max(380, proxy.size.height))
                     .accessibilityIdentifier("opening.loading")
             } else {
-                ScrollView {
-                    VStack(spacing: 8) {
-                        SaveInkEntryBrand()
-                            .padding(.horizontal, 16)
-                        ProgressView()
-                            .tint(AuthEditsPalette.ink)
-                            .accessibilityLabel(languageSettings.text(.opening))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 380)
-                            .accessibilityIdentifier("opening.loading")
-                    }
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-                }
+                SavvyMinimalLaunchView()
+                    .frame(maxWidth: .infinity, minHeight: max(380, proxy.size.height))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(languageSettings.text(.opening))
+                    .accessibilityIdentifier("opening.loading")
             }
         }
         .foregroundStyle(AuthEditsPalette.ink)
         .background(AuthEditsPalette.canvas.ignoresSafeArea())
         .preferredColorScheme(.light)
     }
+}
 
-    private var originalLoading: some View {
-        GeometryReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    SaveInkEntryBrand()
-                    HStack(spacing: 12) {
-                        ProgressView()
-                            .tint(AuthEditsPalette.ink)
-                            .accessibilityHidden(true)
-                        Text(languageSettings.text(.opening))
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(languageSettings.text(.opening))
-                    .accessibilityIdentifier("opening.loading")
-                    Text(languageSettings.localized(
-                        english: "Just a moment.",
-                        traditionalChinese: "稍等一下，就好。"
-                    ))
-                    .font(.system(size: 15))
-                    .foregroundStyle(AuthEditsPalette.muted)
-                }
-                .frame(maxWidth: 390, alignment: .leading)
-                .padding(24)
-                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-            }
-            .clipped()
+/// Minimalist architectural cold-launch view (Pure Edits Monochrome Light):
+/// Pure `#FFFFFF` canvas, optically centered `#111111` `SavvyWordmark` + subtle `#FF4D6D` dot,
+/// and a silent `48×2.5pt` `#E5E5EA` hairline rail with a gliding `#111111` ink bar.
+/// Zero spinning wheel, zero visible loading copy, zero artificial delay.
+struct SavvyMinimalLaunchView: View {
+    /// Optional deterministic phase (`-1...1`) used by visual snapshot tests.
+    var debugRailPhase: CGFloat? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isSweepingRight = false
+
+    private static let railWidth: CGFloat = 48
+    private static let barWidth: CGFloat = 18
+    private static let railHeight: CGFloat = 2.5
+    private static let roseDot = Color(red: 1.0, green: 77.0 / 255.0, blue: 109.0 / 255.0)
+
+    private var barOffsetX: CGFloat {
+        let maxOffset = (Self.railWidth - Self.barWidth) / 2
+        if let debugRailPhase {
+            return min(max(debugRailPhase, -1), 1) * maxOffset
         }
-        .foregroundStyle(AuthEditsPalette.ink)
-        .background(AuthEditsPalette.canvas.ignoresSafeArea())
+        if reduceMotion { return 0 }
+        return isSweepingRight ? maxOffset : -maxOffset
+    }
+
+    var body: some View {
+        VStack(spacing: 22) {
+            HStack(alignment: .top, spacing: 5) {
+                SaveInkEntryBrand(usesBrandTint: false)
+                Circle()
+                    .fill(Self.roseDot)
+                    .frame(width: 6, height: 6)
+                    .padding(.top, 5)
+                    .accessibilityHidden(true)
+            }
+
+            ZStack {
+                Capsule()
+                    .fill(AuthEditsPalette.hairline)
+                    .frame(width: Self.railWidth, height: Self.railHeight)
+
+                Capsule()
+                    .fill(AuthEditsPalette.ink)
+                    .frame(width: Self.barWidth, height: Self.railHeight)
+                    .offset(x: barOffsetX)
+            }
+            .frame(width: Self.railWidth, height: Self.railHeight)
+            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AuthEditsPalette.canvas)
         .preferredColorScheme(.light)
+        .onAppear {
+            guard debugRailPhase == nil, !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+                isSweepingRight = true
+            }
+        }
     }
 }
 

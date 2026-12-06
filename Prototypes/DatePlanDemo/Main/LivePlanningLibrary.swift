@@ -133,6 +133,89 @@ enum EditsPalette {
     static let accent = Color(hex: "FF4D6D")
 }
 
+/// Silent, text-free, spinner-free 2-column Edits Monochrome Light skeleton grid
+/// matching `editsPhotoGrid` (`3:4` aspect ratio, `16pt` corner radius, `10pt` gutter).
+/// Honors `accessibilityReduceMotion` strictly with a static placeholder state.
+struct LiveSavedSkeletonGrid: View {
+    var isAccessibilitySize: Bool = false
+    var accessibilityText: String = "Loading saved places"
+    var cardCount: Int = 6
+    var debugOpacity: Double? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPulsing = false
+
+    private var activeOpacity: Double {
+        if let debugOpacity { return debugOpacity }
+        if reduceMotion { return 1.0 }
+        return isPulsing ? 0.58 : 1.0
+    }
+
+    var body: some View {
+        let columns = isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(0..<cardCount, id: \.self) { index in
+                    skeletonCard(index: index)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 120)
+        }
+        .scrollIndicators(.hidden)
+        .opacity(activeOpacity)
+        .onAppear {
+            guard debugOpacity == nil, !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+                isPulsing = true
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityIdentifier("live.saved.loading")
+    }
+
+    private func skeletonCard(index: Int) -> some View {
+        let primaryFraction: CGFloat = index.isMultiple(of: 2) ? 0.64 : 0.56
+        let secondaryFraction: CGFloat = index.isMultiple(of: 2) ? 0.38 : 0.44
+
+        return Color.clear
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            .background(EditsPalette.card)
+            .overlay(alignment: .topTrailing) {
+                Circle()
+                    .fill(EditsPalette.hairline)
+                    .frame(width: 24, height: 24)
+                    .padding(8)
+            }
+            .overlay(alignment: .bottomLeading) {
+                GeometryReader { proxy in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Spacer(minLength: 0)
+                        Capsule()
+                            .fill(EditsPalette.hairline)
+                            .frame(width: max(48, (proxy.size.width - 20) * primaryFraction), height: 11)
+                        Capsule()
+                            .fill(EditsPalette.hairline.opacity(0.8))
+                            .frame(width: max(32, (proxy.size.width - 20) * secondaryFraction), height: 9)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 12)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(EditsPalette.hairline.opacity(0.75), lineWidth: 0.5)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
 @MainActor
 /// Saved Tab (`收藏`) visual presentation mode, persisted via `@AppStorage("savvy.saved.viewMode")`.
 enum LiveSavedViewMode: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -704,12 +787,12 @@ struct LivePlanningLibraryView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
             } else {
-                if isLoading {
-                    ProgressView(copy("Loading saved places…", "載入收藏…"))
-                        .font(.subheadline).padding(.vertical, 16)
-                        .frame(maxWidth: .infinity)
-                }
-                if collection.matches.isEmpty && !isLoading {
+                if isLoading && collection.matches.isEmpty {
+                    LiveSavedSkeletonGrid(
+                        isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
+                        accessibilityText: copy("Loading saved places", "正在載入收藏")
+                    )
+                } else if collection.matches.isEmpty {
                     emptyState.padding(.horizontal, 16)
                     Spacer(minLength: 0)
                 } else {
