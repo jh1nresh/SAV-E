@@ -1150,6 +1150,22 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(companionSlice.contains("if interactive {"))
         XCTAssertTrue(companionSlice.contains(".allowsHitTesting(false)"))
 
+        // Build 246 regression guard: bottom dock avatar IS the full 52pt circular button directly —
+        // zero outer glass/circle wrapper (no circle-inside-a-circle), zero clipping of radar rings,
+        // and outer modifiers key ONLY on constant `hasStandaloneAvatar` (never `isPrimary`) so
+        // SwiftUI never remounts Segment 1 / TextField / @FocusState across expand/collapse.
+        let dockRange = try XCTUnwrap(moseySource.range(of: "struct LiveExpandableBottomDock"))
+        let dockSlice = String(moseySource[dockRange.lowerBound...])
+        XCTAssertTrue(dockSlice.contains("let hasStandaloneAvatar = (primaryAvatarMood != nil)"))
+        XCTAssertFalse(dockSlice.contains("isStandaloneAvatarButton"), "Outer modifiers must never toggle on isPrimary")
+        XCTAssertTrue(dockSlice.contains("size: circleWidth"))
+        XCTAssertFalse(dockSlice.contains("size: 26"), "Dock button must render avatar at full circleWidth, not 26pt inside an outer circle")
+        XCTAssertTrue(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: !hasStandaloneAvatar)"))
+        XCTAssertTrue(dockSlice.contains("ConditionalCapsuleClip(enabled: !hasStandaloneAvatar)"))
+        XCTAssertTrue(dockSlice.contains("DockMorphID(id: \"dock.primary\", namespace: dockMorphNS, enabled: !hasStandaloneAvatar)"))
+        XCTAssertFalse(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: hasStandaloneAvatar)"), "Expanded pill background must not attach .glassEffect inside opacity(0) layer")
+        XCTAssertTrue(dockSlice.contains(".frame(width: primaryWidth, height: 52)\n                            .opacity(isPrimary ? 1 : 0)"))
+
         let librarySource = try String(
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
             encoding: .utf8
@@ -1400,6 +1416,261 @@ final class LivePlanningSurfaceTests: XCTestCase {
         }
         let png = try XCTUnwrap(image.pngData())
         let dest = outDir.appendingPathComponent("57-build245-circle-calm-avatar-states.png")
+        try png.write(to: dest, options: .atomic)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dest.path))
+#endif
+    }
+
+    @MainActor
+    func testCaptureBuild246AvatarIsDockButtonVisualProof() async throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD246_SCREENSHOT"] == "1" else { return }
+#if targetEnvironment(simulator)
+        let outDir = URL(fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let suiteName = "live-planning-build246.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let lang = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
+
+        @ViewBuilder
+        func dockPreview(mood: SavvyCompanionMood, label: String, subtitle: String) -> some View {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(label)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(hex: "111111"))
+                    Spacer()
+                    Text(subtitle)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(hex: "6E6E73"))
+                }
+
+                ZStack {
+                    // Subtle live-map grid backdrop so zero-outer-circle legibility is immediately verifiable
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: "ECEFEA"), Color(hex: "F4F5F2"), Color(hex: "E8EDE9")],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            Path { path in
+                                path.move(to: CGPoint(x: 0, y: 34))
+                                path.addLine(to: CGPoint(x: 410, y: 58))
+                                path.move(to: CGPoint(x: 95, y: 0))
+                                path.addLine(to: CGPoint(x: 130, y: 92))
+                                path.move(to: CGPoint(x: 270, y: 0))
+                                path.addLine(to: CGPoint(x: 245, y: 92))
+                            }
+                            .stroke(Color.white.opacity(0.85), lineWidth: 5)
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .stroke(Color(hex: "E5E5EA"), lineWidth: 1)
+                        )
+
+                    LiveExpandableBottomDock(
+                        mode: .constant(.collapsed),
+                        collapsedTabIcon: "map.fill",
+                        primaryIcon: "",
+                        primaryAvatarMood: mood,
+                        primaryBadgeSymbol: nil,
+                        primaryLabel: "Savvy 行程規劃夥伴",
+                        primaryExpandedTitle: "搜尋與行程規劃",
+                        primaryID: "live.ai.open",
+                        primaryExpandedID: "live.searchAI.bar",
+                        secondaryIcon: "slider.horizontal.3",
+                        secondaryLabel: "地圖工具與篩選",
+                        secondaryExpandedTitle: "地圖工具",
+                        secondaryID: "live.map.dock.filter",
+                        secondaryExpandedID: "live.map.dock.filter.expanded",
+                        dockID: "live.map.dock",
+                        collapsedTabs: {
+                            HStack(spacing: 0) {
+                                ForEach(["收藏", "地圖", "旅程"], id: \.self) { tab in
+                                    Text(tab)
+                                        .font(.system(size: 13, weight: tab == "地圖" ? .bold : .medium))
+                                        .foregroundStyle(tab == "地圖" ? Color.white : Color(hex: "111111"))
+                                        .frame(maxWidth: .infinity, minHeight: 38)
+                                        .background(tab == "地圖" ? Color(hex: "111111") : Color.clear, in: Capsule())
+                                }
+                            }
+                            .padding(4)
+                        }
+                    )
+                    .frame(width: 361)
+                }
+                .frame(height: 92)
+            }
+            .padding(16)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+        }
+
+        let proofView = VStack(alignment: .leading, spacing: 20) {
+            // Header
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Build 246 · Avatar IS the Dock Button")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(Color(hex: "111111"))
+                    Text("Zero Outer Circle Wrapper · 52pt Flush Alignment with Tab Pill & Filter · Pure Circle + Calm 120Hz Pacing")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(hex: "6E6E73"))
+                }
+                Spacer()
+                Text("No Double Circle")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: "1E1D1B"), in: Capsule())
+            }
+
+            // Live Dock Comparison across 4 states directly over light map canvas
+            VStack(alignment: .leading, spacing: 10) {
+                Text("1 · LIVE BOTTOM DOCK BAR OVER MAP CANVAS (52pt MATTE CIRCLE AVATAR — ZERO OUTER GLASS RING)")
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color(hex: "6E6E73"))
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                    dockPreview(mood: .idle, label: "Idle · Default Map Dock", subtitle: "52pt · neutral")
+                    dockPreview(mood: .happy, label: "Happy · Place Saved Pulse", subtitle: "52pt · Done_A")
+                    dockPreview(mood: .searching, label: "Searching · Unclipped Radar", subtitle: "52pt · 2.6s rings")
+                    dockPreview(mood: .thinking, label: "Thinking · Map-Legible Dots", subtitle: "52pt · 3-dot wave")
+                }
+            }
+
+            // Expanded Search Pill + Chat Header
+            VStack(alignment: .leading, spacing: 10) {
+                Text("2 · EXPANDED SEARCH BAR & AI TRIP PLANNER HEADER (CLEAN TRANSITION, ZERO REDUNDANT RING)")
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color(hex: "6E6E73"))
+
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Expanded Dock Primary Pill (Search + AI)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(hex: "6E6E73"))
+                        LiveExpandableBottomDock(
+                            mode: .constant(.primary),
+                            collapsedTabIcon: "map.fill",
+                            primaryIcon: "",
+                            primaryAvatarMood: .listening,
+                            primaryBadgeSymbol: nil,
+                            primaryLabel: "Savvy 行程規劃夥伴",
+                            primaryExpandedTitle: "搜尋與行程規劃",
+                            primaryID: "live.ai.open",
+                            primaryExpandedID: "live.searchAI.bar",
+                            secondaryIcon: "slider.horizontal.3",
+                            secondaryLabel: "地圖工具與篩選",
+                            secondaryExpandedTitle: "地圖工具",
+                            secondaryID: "live.map.dock.filter",
+                            secondaryExpandedID: "live.map.dock.filter.expanded",
+                            dockID: "live.map.dock",
+                            hidesSecondaryWhenPrimaryExpanded: true,
+                            usesLightPrimaryExpandedSurface: true,
+                            collapsedTabs: { EmptyView() },
+                            primaryExpandedContent: { _ in
+                                LiveUnifiedBottomSearchBar(
+                                    query: .constant("台北安靜咖啡廳"),
+                                    aiState: .idle,
+                                    onClear: {},
+                                    onAskSavvy: {},
+                                    onStopAI: {}
+                                )
+                            }
+                        )
+                        .frame(width: 361)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("AI Trip Planner Header (40pt Interactive Circle)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(hex: "6E6E73"))
+                        HStack(spacing: 12) {
+                            SavvyMiniCompanionEyes(size: 40, mood: .happy, interactive: true, frozenPhase: 0.61)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Savvy AI")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(Color(hex: "111111"))
+                                Text("行程規劃討論 · 台北 · 4 則")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color(hex: "6E6E73"))
+                            }
+                            Spacer()
+                            Text("新對話")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Color(hex: "111111"))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Color(hex: "F2F2F5"), in: Capsule())
+                                .overlay(Capsule().stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color(hex: "E5E5EA"), lineWidth: 1))
+                }
+            }
+        }
+        .padding(28)
+        .frame(width: 960, height: 610, alignment: .topLeading)
+        .background(Color(hex: "FFFFFF"))
+        .preferredColorScheme(.light)
+        .environment(\.colorScheme, .light)
+        .environment(\.appLanguageSettings, lang)
+
+        let size = CGSize(width: 960, height: 610)
+        let host = UIHostingController(rootView: proofView)
+        host.overrideUserInterfaceStyle = .light
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.overrideUserInterfaceStyle = .light
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.backgroundColor = .white
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 550_000_000)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: size))
+            _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let png = try XCTUnwrap(image.pngData())
+        let dest = outDir.appendingPathComponent("58-build246-avatar-is-dock-button.png")
         try png.write(to: dest, options: .atomic)
         XCTAssertTrue(FileManager.default.fileExists(atPath: dest.path))
 #endif

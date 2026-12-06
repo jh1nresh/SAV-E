@@ -2714,6 +2714,7 @@ struct SavvyMiniCompanionEyes: View {
                 Circle()
                     .fill(Self.bodyFill)
                     .frame(width: dotDiameter, height: dotDiameter)
+                    .shadow(color: Self.eyeFill.opacity(0.75), radius: 2.5, y: 0)
                     .scaleEffect(pulseScale)
                     .offset(y: -lift)
             }
@@ -4462,6 +4463,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
             let leftWidth = isExpanded ? circleWidth : standardWideWidth
             let primaryWidth = isPrimary ? (hideSecondaryNow ? fullWideWidth : standardWideWidth) : circleWidth
             let secondaryWidth = hideSecondaryNow ? 0 : (isSecondary ? standardWideWidth : circleWidth)
+            let hasStandaloneAvatar = (primaryAvatarMood != nil)
 
             HStack(spacing: 0) {
                 // Segment 0: Persistent tab strip <-> collapsed active-tab circle (zero if/else remount)
@@ -4497,16 +4499,24 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                 Spacer().frame(width: gap)
 
                 // Segment 1: Persistent primary circle <-> expanded primary pill / interactive search bar
+                // Note: outer modifiers key ONLY on constant `hasStandaloneAvatar` (never `isPrimary`)
+                // so SwiftUI never remounts `TextField` / `@FocusState` / spring morph on expand/collapse.
+                // Background Capsule uses pure SwiftUI fill+shadow (zero `.glassEffect`) so `.opacity(0)`
+                // stays 100% invisible when collapsed and never tints/obscures the expanded search bar.
                 ZStack {
                     if !usesLightPrimaryExpandedSurface {
                         Capsule()
                             .fill(EditsPalette.ink)
+                            .shadow(color: hasStandaloneAvatar ? .black.opacity(0.12) : .clear, radius: 14, y: 4)
+                            .frame(width: primaryWidth, height: 52)
                             .opacity(isPrimary ? 1 : 0)
                             .allowsHitTesting(false)
                     } else {
                         Capsule()
                             .fill(Color.white.opacity(0.96))
                             .overlay(Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1))
+                            .shadow(color: hasStandaloneAvatar ? .black.opacity(0.10) : .clear, radius: 14, y: 4)
+                            .frame(width: primaryWidth, height: 52)
                             .opacity(isPrimary ? 1 : 0)
                             .allowsHitTesting(false)
                     }
@@ -4521,9 +4531,10 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                         ZStack(alignment: .topTrailing) {
                             if let primaryAvatarMood {
                                 SavvyMiniCompanionEyes(
-                                    size: 26,
+                                    size: circleWidth,
                                     mood: primaryAvatarMood
                                 )
+                                .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                                 .frame(width: circleWidth, height: 52)
                             } else {
                                 Image(systemName: primaryIcon)
@@ -4539,15 +4550,15 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                             }
                             if primaryHasIndicator {
                                 Circle()
-                                    .fill(EditsPalette.ink)
+                                    .fill(primaryAvatarMood != nil ? Color(hex: "FAF9F4") : EditsPalette.ink)
                                     .frame(width: 6, height: 6)
-                                    .offset(x: -11, y: 12)
+                                    .offset(x: -8, y: 8)
                             }
                         }
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .savvyPressFeedback()
+                    .savvyPressFeedback(prominent: primaryAvatarMood != nil)
                     .accessibilityLabel(primaryLabel)
                     .accessibilityIdentifier(primaryID)
                     .modifier(DockMorphBlur(isVisible: !isPrimary, reduceMotion: reduceMotion))
@@ -4589,12 +4600,14 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                             .accessibilityIdentifier(primaryExpandedID)
                         }
                     }
+                    .frame(width: primaryWidth, height: 52)
+                    .clipShape(Capsule())
                     .modifier(DockMorphBlur(isVisible: isPrimary, reduceMotion: reduceMotion))
                 }
                 .frame(width: primaryWidth, height: 52)
-                .clipShape(Capsule())
-                .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
-                .modifier(DockMorphID(id: "dock.primary", namespace: dockMorphNS))
+                .modifier(ConditionalCapsuleClip(enabled: !hasStandaloneAvatar))
+                .modifier(MoseyLiquidGlassSurface(shape: Capsule(), enabled: !hasStandaloneAvatar))
+                .modifier(DockMorphID(id: "dock.primary", namespace: dockMorphNS, enabled: !hasStandaloneAvatar))
 
                 Spacer().frame(width: hideSecondaryNow ? 0 : gap)
 
@@ -4685,12 +4698,25 @@ private struct DockMorphBlur: ViewModifier {
     }
 }
 
+private struct ConditionalCapsuleClip: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.clipShape(Capsule())
+        } else {
+            content
+        }
+    }
+}
+
 private struct DockMorphID: ViewModifier {
     let id: String
     let namespace: Namespace.ID
+    var enabled: Bool = true
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if enabled, #available(iOS 26.0, *) {
             content.glassEffectID(id, in: namespace)
         } else {
             content
