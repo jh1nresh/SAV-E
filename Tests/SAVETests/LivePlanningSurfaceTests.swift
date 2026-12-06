@@ -1151,15 +1151,19 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(companionSlice.contains(".allowsHitTesting(false)"))
 
         // Build 246 regression guard: bottom dock avatar IS the full 52pt circular button directly —
-        // zero outer glass/circle wrapper (no circle-inside-a-circle) and zero clipping of radar rings.
+        // zero outer glass/circle wrapper (no circle-inside-a-circle), zero clipping of radar rings,
+        // and outer modifiers key ONLY on constant `hasStandaloneAvatar` (never `isPrimary`) so
+        // SwiftUI never remounts Segment 1 / TextField / @FocusState across expand/collapse.
         let dockRange = try XCTUnwrap(moseySource.range(of: "struct LiveExpandableBottomDock"))
         let dockSlice = String(moseySource[dockRange.lowerBound...])
-        XCTAssertTrue(dockSlice.contains("let isStandaloneAvatarButton = (primaryAvatarMood != nil) && !isPrimary"))
+        XCTAssertTrue(dockSlice.contains("let hasStandaloneAvatar = (primaryAvatarMood != nil)"))
+        XCTAssertFalse(dockSlice.contains("isStandaloneAvatarButton"), "Outer modifiers must never toggle on isPrimary")
         XCTAssertTrue(dockSlice.contains("size: circleWidth"))
         XCTAssertFalse(dockSlice.contains("size: 26"), "Dock button must render avatar at full circleWidth, not 26pt inside an outer circle")
-        XCTAssertTrue(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: !isStandaloneAvatarButton)"))
-        XCTAssertTrue(dockSlice.contains("ConditionalCapsuleClip(enabled: !isStandaloneAvatarButton)"))
-        XCTAssertTrue(dockSlice.contains("DockMorphID(id: \"dock.primary\", namespace: dockMorphNS, enabled: !isStandaloneAvatarButton)"))
+        XCTAssertTrue(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: !hasStandaloneAvatar)"))
+        XCTAssertTrue(dockSlice.contains("ConditionalCapsuleClip(enabled: !hasStandaloneAvatar)"))
+        XCTAssertTrue(dockSlice.contains("DockMorphID(id: \"dock.primary\", namespace: dockMorphNS, enabled: !hasStandaloneAvatar)"))
+        XCTAssertTrue(dockSlice.contains("MoseyLiquidGlassSurface(shape: Capsule(), enabled: hasStandaloneAvatar)"))
 
         let librarySource = try String(
             contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
