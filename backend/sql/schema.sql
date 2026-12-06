@@ -31,6 +31,7 @@ declare
         'collection_places',
         'collections',
         'credit_ledger',
+        'daily_ai_quota_usage',
         'evidence_items',
         'extraction_cache_epochs',
         'follows',
@@ -378,6 +379,15 @@ create table if not exists ai_usage_events (
 
 create index if not exists idx_ai_usage_events_user_created
     on ai_usage_events(user_id, created_at desc);
+
+create table if not exists daily_ai_quota_usage (
+    user_id text references profiles(id) on delete cascade not null,
+    utc_day date not null,
+    used_count integer not null default 0,
+    updated_at timestamptz not null default now(),
+    primary key (user_id, utc_day),
+    constraint daily_ai_quota_usage_count_check check (used_count >= 0)
+);
 
 create table if not exists places (
     id uuid primary key default gen_random_uuid(),
@@ -2210,6 +2220,7 @@ declare
         'collection_places',
         'collections',
         'credit_ledger',
+        'daily_ai_quota_usage',
         'evidence_items',
         'extraction_cache_epochs',
         'follows',

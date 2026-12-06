@@ -3,6 +3,10 @@ export const DAILY_AI_QUOTA_MAX_TRACKED_USERS = 20_000;
 
 export type AIQuotaTier = "free" | "pro";
 
+export type DailyAIQuotaQueryable = {
+  query(sql: string, values?: readonly unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
+};
+
 export type DailyAIQuotaDecision =
   | {
       allowed: true;
@@ -41,6 +45,13 @@ export type DailyAILimitExceededBody = {
   resetAt: string;
 };
 
+export type DailyAIQuotaStoreOptions = {
+  pool?: DailyAIQuotaQueryable;
+  freeLimit?: number;
+  maxTrackedUsers?: number;
+  now?: () => number;
+};
+
 function utcDayWindow(nowMs: number): { dayKey: string; resetAtMs: number; resetAt: string } {
   const date = new Date(nowMs);
   const year = date.getUTCFullYear();
@@ -57,15 +68,20 @@ type UserDayCounter = {
 };
 
 export class DailyAIQuotaStore {
+  readonly freeLimit: number;
+  private readonly pool?: DailyAIQuotaQueryable;
+  private readonly maxTrackedUsers: number;
+  private readonly now: () => number;
   private readonly counters = new Map<string, UserDayCounter>();
 
-  constructor(
-    readonly freeLimit: number = FREE_DAILY_AI_LIMIT,
-    private readonly maxTrackedUsers: number = DAILY_AI_QUOTA_MAX_TRACKED_USERS,
-    private readonly now: () => number = Date.now,
-  ) {}
+  constructor(options: DailyAIQuotaStoreOptions = {}) {
+    this.pool = options.pool;
+    this.freeLimit = options.freeLimit ?? FREE_DAILY_AI_LIMIT;
+    this.maxTrackedUsers = options.maxTrackedUsers ?? DAILY_AI_QUOTA_MAX_TRACKED_USERS;
+    this.now = options.now ?? Date.now;
+  }
 
-  consume(userId: string, tier: AIQuotaTier): DailyAIQuotaDecision {
+  async consume(userId: string, tier: AIQuotaTier): Promise<DailyAIQuotaDecision> {
     const nowMs = this.now();
     const { dayKey, resetAtMs, resetAt } = utcDayWindow(nowMs);
 
@@ -81,6 +97,116 @@ export class DailyAIQuotaStore {
       };
     }
 
+    if (this.pool) {
+      try {
+        const { rows } = await this.pool.query(
+          `insert into daily_ai_quota_usage (user_id, utc_day, used_count, updated_at)
+           values ($1, $2::date, 1, now())
+           on conflict (user_id, utc_day) do update
+             set used_count = daily_ai_quota_usage.used_count + 1,
+                 updated_at = now()
+             where daily_ai_quota_usage.used_count < $3
+           returning used_count`,
+          [userId, dayKey, this.freeLimit],
+        );
+        if (rows.length > 0) {
+          const used = Math.max(1, Number(rows[0]?.used_count ?? 1));
+          return {
+            allowed: true,
+            tier: "free",
+            limit: this.freeLimit,
+            used,
+            remaining: Math.max(0, this.freeLimit - used),
+            resetAt,
+            dayKey,
+          };
+        }
+        const retryAfterSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1_000));
+        return {
+          allowed: false,
+          tier: "free",
+          limit: this.freeLimit,
+          used: this.freeLimit,
+          remaining: 0,
+          resetAt,
+          retryAfterSeconds,
+          dayKey,
+        };
+      } catch {
+        // Fall back gracefully to bounded in-memory counter if daily_ai_quota_usage
+        // table is not yet migrated (42P01) or DB is transiently unreachable.
+      }
+    }
+
+    return this.consumeInMemory(userId, nowMs, dayKey, resetAtMs, resetAt);
+  }
+
+  /// Refund a consumed slot when the request failed client-side input
+  /// validation (400/413), per-minute burst throttling (429), or threw before
+  /// completion. Returns the updated post-refund quota decision so response
+  /// headers stay accurate.
+  async refund(userId: string, dayKey: string): Promise<DailyAIQuotaDecision> {
+    const nowMs = this.now();
+    const { resetAt } = utcDayWindow(nowMs);
+
+    if (this.pool) {
+      try {
+        const { rows } = await this.pool.query(
+          `update daily_ai_quota_usage
+           set used_count = greatest(used_count - 1, 0),
+               updated_at = now()
+           where user_id = $1 and utc_day = $2::date
+           returning used_count`,
+          [userId, dayKey],
+        );
+        const used = rows.length > 0 ? Math.max(0, Number(rows[0]?.used_count ?? 0)) : 0;
+        return {
+          allowed: true,
+          tier: "free",
+          limit: this.freeLimit,
+          used,
+          remaining: Math.max(0, this.freeLimit - used),
+          resetAt,
+          dayKey,
+        };
+      } catch {
+        // Fall through to in-memory refund fallback.
+      }
+    }
+
+    const existing = this.counters.get(userId);
+    let nextUsed = 0;
+    if (existing && existing.dayKey === dayKey) {
+      if (existing.used <= 1) {
+        this.counters.delete(userId);
+        nextUsed = 0;
+      } else {
+        existing.used -= 1;
+        nextUsed = existing.used;
+      }
+    }
+    return {
+      allowed: true,
+      tier: "free",
+      limit: this.freeLimit,
+      used: nextUsed,
+      remaining: Math.max(0, this.freeLimit - nextUsed),
+      resetAt,
+      dayKey,
+    };
+  }
+
+  get trackedUserCount(): number {
+    return this.counters.size;
+  }
+
+  private consumeInMemory(
+    userId: string,
+    nowMs: number,
+    dayKey: string,
+    resetAtMs: number,
+    resetAt: string,
+  ): DailyAIQuotaDecision {
     const existing = this.counters.get(userId);
     const currentUsed = existing && existing.dayKey === dayKey ? existing.used : 0;
 
@@ -101,7 +227,6 @@ export class DailyAIQuotaStore {
     if (!existing) {
       this.evictIfFull(dayKey);
     } else {
-      // Refresh LRU ordering.
       this.counters.delete(userId);
     }
 
@@ -119,31 +244,13 @@ export class DailyAIQuotaStore {
     };
   }
 
-  /// Refund a consumed slot when the request failed client-side input
-  /// validation (400/413) or per-minute burst throttling (429) before AI ran.
-  refund(userId: string, dayKey: string): void {
-    const existing = this.counters.get(userId);
-    if (!existing || existing.dayKey !== dayKey) return;
-    if (existing.used <= 1) {
-      this.counters.delete(userId);
-    } else {
-      existing.used -= 1;
-    }
-  }
-
-  get trackedUserCount(): number {
-    return this.counters.size;
-  }
-
   private evictIfFull(currentDayKey: string): void {
     if (this.counters.size < this.maxTrackedUsers) return;
-    // First prune expired prior-UTC-day entries.
     for (const [key, entry] of this.counters) {
       if (entry.dayKey !== currentDayKey) {
         this.counters.delete(key);
       }
     }
-    // If still at capacity, evict oldest entries.
     while (this.counters.size >= this.maxTrackedUsers) {
       const oldestKey = this.counters.keys().next().value;
       if (oldestKey === undefined) break;

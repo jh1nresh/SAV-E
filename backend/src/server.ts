@@ -307,7 +307,6 @@ const geminiProxyResponseMaxBytes = 512 * 1024;
 const relatedPlaceSourcesRateLimiter = new RelatedPlaceSourcesOwnerRateLimiter();
 const assistantQueryRateLimiter = createAssistantQueryRateLimiter();
 const screenshotCaptureRateLimiter = createScreenshotCaptureRateLimiter();
-const dailyAIQuotaStore = new DailyAIQuotaStore();
 const googleMapsListImportRateLimiter = createGoogleMapsListImportRateLimiter();
 const verifyRelatedSourcesPublicVenue = createCachedGooglePublicVenueVerifier({
   apiKey: process.env.GOOGLE_PLACES_API_KEY,
@@ -326,6 +325,7 @@ const pool = new Pool({
   ssl: databaseSSLConfig(databaseUrl),
   options: "-c search_path=public",
 });
+const dailyAIQuotaStore = new DailyAIQuotaStore({ pool });
 // Isolate health probes from user requests; bound connection, queue and SQL waits.
 const analysisHealthPool = new Pool({
   connectionString: databaseUrl, ssl: databaseSSLConfig(databaseUrl),
@@ -2639,25 +2639,36 @@ async function handleAssistantQuery(
   response.setHeader("Cache-Control", "private, no-store");
   const body = await readJson(request, ASSISTANT_QUERY_MAX_BODY_BYTES);
   const tier = await currentEntitlementTier(userId);
-  const dailyQuota = dailyAIQuotaStore.consume(userId, tier);
-  applyDailyAIQuotaHeaders(response, dailyQuota);
+  const dailyQuota = await dailyAIQuotaStore.consume(userId, tier);
   if (!dailyQuota.allowed) {
+    applyDailyAIQuotaHeaders(response, dailyQuota);
     response.setHeader("Retry-After", String(dailyQuota.retryAfterSeconds));
     return sendJson(response, dailyAILimitExceededBody(dailyQuota), 429);
   }
-  const result = await executeAssistantQuery(body, {
-    consumeQuota: () => assistantQueryRateLimiter.consume(userId),
-    onTelemetry: async (event) => {
-      await recordAIUsageEvent(userId, buildGeminiUsageEvent({
-        model: event.model,
-        outcome: event.outcome,
-        upstreamStatus: event.upstreamStatus,
-        latencyMs: event.latencyMs,
-      }));
-    },
-  });
+  let result;
+  try {
+    result = await executeAssistantQuery(body, {
+      consumeQuota: () => assistantQueryRateLimiter.consume(userId),
+      onTelemetry: async (event) => {
+        await recordAIUsageEvent(userId, buildGeminiUsageEvent({
+          model: event.model,
+          outcome: event.outcome,
+          upstreamStatus: event.upstreamStatus,
+          latencyMs: event.latencyMs,
+        }));
+      },
+    });
+  } catch (error) {
+    if (dailyQuota.tier === "free") {
+      await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+    }
+    throw error;
+  }
   if (result.statusCode !== 200 && dailyQuota.tier === "free") {
-    dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+    const refundedQuota = await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+    applyDailyAIQuotaHeaders(response, refundedQuota);
+  } else {
+    applyDailyAIQuotaHeaders(response, dailyQuota);
   }
   if (result.statusCode === 429) {
     response.setHeader("Retry-After", String(result.retryAfterSeconds));
@@ -2696,25 +2707,36 @@ async function handleScreenshotCapture(
 
   const body = await readJson(request, SCREENSHOT_CAPTURE_MAX_BODY_BYTES);
   const tier = await currentEntitlementTier(userId);
-  const dailyQuota = dailyAIQuotaStore.consume(userId, tier);
-  applyDailyAIQuotaHeaders(response, dailyQuota);
+  const dailyQuota = await dailyAIQuotaStore.consume(userId, tier);
   if (!dailyQuota.allowed) {
+    applyDailyAIQuotaHeaders(response, dailyQuota);
     response.setHeader("Retry-After", String(dailyQuota.retryAfterSeconds));
     return sendJson(response, dailyAILimitExceededBody(dailyQuota), 429);
   }
-  const result = await executeScreenshotCapture(body, {
-    consumeQuota: () => screenshotCaptureRateLimiter.consume(userId),
-    onTelemetry: async (event) => {
-      await recordAIUsageEvent(userId, buildGeminiUsageEvent({
-        model: event.model,
-        outcome: event.outcome,
-        upstreamStatus: event.upstreamStatus,
-        latencyMs: event.latencyMs,
-      }));
-    },
-  });
+  let result;
+  try {
+    result = await executeScreenshotCapture(body, {
+      consumeQuota: () => screenshotCaptureRateLimiter.consume(userId),
+      onTelemetry: async (event) => {
+        await recordAIUsageEvent(userId, buildGeminiUsageEvent({
+          model: event.model,
+          outcome: event.outcome,
+          upstreamStatus: event.upstreamStatus,
+          latencyMs: event.latencyMs,
+        }));
+      },
+    });
+  } catch (error) {
+    if (dailyQuota.tier === "free") {
+      await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+    }
+    throw error;
+  }
   if (result.statusCode !== 200 && dailyQuota.tier === "free") {
-    dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+    const refundedQuota = await dailyAIQuotaStore.refund(userId, dailyQuota.dayKey);
+    applyDailyAIQuotaHeaders(response, refundedQuota);
+  } else {
+    applyDailyAIQuotaHeaders(response, dailyQuota);
   }
   if (result.statusCode === 429) {
     response.setHeader("Retry-After", String(result.retryAfterSeconds));
