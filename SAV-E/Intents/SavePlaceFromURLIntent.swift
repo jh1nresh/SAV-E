@@ -486,7 +486,7 @@ struct SaveScreenshotIntent: AppIntent {
                 isSourceOnly: true,
                 reviewState: "screenshot_source_only"
             )
-            _ = try? SaveLocalVaultService.shared.saveReviewCandidate(clue)
+            _ = try SaveLocalVaultService.shared.saveReviewCandidate(clue)
             let fallbackPlan = ScreenshotPromptPlan(
                 intent: "trip_inspiration",
                 headline: isChinese ? "未自動辨識到店名" : "No venue name detected",
@@ -507,13 +507,27 @@ struct SaveScreenshotIntent: AppIntent {
         }
 
         var savedCount = 0
+        var failedCount = 0
+        var firstSaveError: Error?
+        var savedCandidateNames: [String] = []
         for var candidate in candidates {
             if candidate.ownerSubject == nil {
                 candidate.ownerSubject = startedBy
             }
-            if (try? SaveLocalVaultService.shared.saveReviewCandidate(candidate)) != nil {
+            do {
+                _ = try SaveLocalVaultService.shared.saveReviewCandidate(candidate)
                 savedCount += 1
+                savedCandidateNames.append(candidate.candidateName)
+            } catch {
+                failedCount += 1
+                if firstSaveError == nil {
+                    firstSaveError = error
+                }
             }
+        }
+
+        if savedCount == 0, let firstSaveError {
+            throw firstSaveError
         }
 
         let displayPlan = resolvedPlan ?? ScreenshotPromptPlan(
@@ -538,13 +552,17 @@ struct SaveScreenshotIntent: AppIntent {
         )
 
         let dialogText: String
-        if isChinese {
+        if failedCount > 0 {
+            dialogText = isChinese
+                ? "已將 \(savedCount) 個地點加入 Savvy 待確認清單，另有 \(failedCount) 個無法儲存。"
+                : "Added \(savedCount) places to Savvy Review. \(failedCount) could not be saved."
+        } else if isChinese {
             dialogText = savedCount == 1
-                ? "已將「\(candidates[0].candidateName)」加入 Savvy 待確認清單。"
+                ? "已將「\(savedCandidateNames[0])」加入 Savvy 待確認清單。"
                 : "已將 \(savedCount) 個地點加入 Savvy 待確認清單。"
         } else {
             dialogText = savedCount == 1
-                ? "Added \(candidates[0].candidateName) to Savvy Review."
+                ? "Added \(savedCandidateNames[0]) to Savvy Review."
                 : "Added \(savedCount) places to Savvy Review."
         }
 
