@@ -2907,11 +2907,23 @@ final class LivePlanningSurfaceTests: XCTestCase {
             encoding: .utf8
         )
         let authStart = try XCTUnwrap(saveAppSource.range(of: "struct AuthLoadingView: View"))
-        let authEnd = try XCTUnwrap(saveAppSource.range(of: "private var originalLoading: some View"))
+        let authEnd = try XCTUnwrap(saveAppSource.range(of: "private struct SaveInkEntryBrand: View"))
         let authSlice = String(saveAppSource[authStart.lowerBound..<authEnd.lowerBound])
-        XCTAssertTrue(authSlice.contains(".frame(height: 380)"))
-        XCTAssertFalse(authSlice.contains(".clipped()"), "AuthLoadingView must not clip the skewed SakugaOpening progress bar")
+        XCTAssertTrue(authSlice.contains("SavvyMinimalLaunchView()"))
+        XCTAssertTrue(authSlice.contains("opening.loading"))
+        XCTAssertFalse(authSlice.contains("ProgressView("), "AuthLoadingView must not show a spinning iOS ProgressView")
+        XCTAssertFalse(authSlice.contains("稍等一下"), "AuthLoadingView must not show visible loading copy")
+        XCTAssertFalse(authSlice.contains(".clipped()"), "AuthLoadingView must not clip the opening view")
         XCTAssertFalse(authSlice.contains(".frame(maxWidth: 400).padding(.horizontal, 16)"))
+
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(librarySource.contains("LiveSavedSkeletonGrid("))
+        XCTAssertTrue(librarySource.contains("live.saved.loading"))
+        XCTAssertFalse(librarySource.contains("載入收藏…"), "Saved view must use silent Edits skeleton grid instead of loading text")
+        XCTAssertFalse(librarySource.contains("Loading saved places…"), "Saved view must use silent Edits skeleton grid instead of loading text")
 
         let openingCSS = try String(
             contentsOf: rootDir.appendingPathComponent("SAV-E/Resources/SakugaOpening/opening.css"),

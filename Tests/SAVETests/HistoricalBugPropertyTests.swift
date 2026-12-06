@@ -5409,5 +5409,118 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let png53 = try XCTUnwrap(img53.pngData())
         try png53.write(to: outDir.appendingPathComponent("53-build237-screenshot-plan-review.png"))
     }
+
+    func testBuild240SilentEditsLaunchAndSavedSkeletonContracts() throws {
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        // 1. AuthLoadingView / SavvyMinimalLaunchView: zero ProgressView spinner, zero visible loading copy,
+        //    preserves SavvyOneLineOpeningView & opening.loading VoiceOver/UI test identifier
+        let saveAppSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/App/SaveApp.swift"),
+            encoding: .utf8
+        )
+        let authStart = try XCTUnwrap(saveAppSource.range(of: "struct AuthLoadingView: View"))
+        let brandStart = try XCTUnwrap(saveAppSource.range(of: "private struct SaveInkEntryBrand: View"))
+        let authSlice = String(saveAppSource[authStart.lowerBound..<brandStart.lowerBound])
+        XCTAssertTrue(authSlice.contains("struct SavvyMinimalLaunchView: View"))
+        XCTAssertTrue(authSlice.contains("SavvyOneLineOpeningView()"))
+        XCTAssertTrue(authSlice.contains("SaveInkEntryBrand(usesBrandTint: false)"))
+        XCTAssertTrue(authSlice.contains("accessibilityReduceMotion"))
+        XCTAssertTrue(authSlice.contains(".accessibilityIdentifier(\"opening.loading\")"))
+        XCTAssertTrue(authSlice.contains(".accessibilityLabel(languageSettings.text(.opening))"))
+        XCTAssertFalse(authSlice.contains("ProgressView"), "AuthLoadingView must not render a spinning ProgressView")
+        XCTAssertFalse(authSlice.contains("稍等一下"), "AuthLoadingView must not render visible loading copy")
+        XCTAssertFalse(authSlice.contains("Just a moment"), "AuthLoadingView must not render visible loading copy")
+
+        // 2. Saved view: silent 2-column Edits skeleton grid with live.saved.loading, zero spinner/loading text
+        let librarySource = try String(
+            contentsOf: rootDir.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(librarySource.contains("struct LiveSavedSkeletonGrid: View"))
+        XCTAssertTrue(librarySource.contains(".accessibilityIdentifier(\"live.saved.loading\")"))
+        XCTAssertTrue(librarySource.contains("accessibilityReduceMotion"))
+        XCTAssertFalse(librarySource.contains("載入收藏…"), "Saved view must not show 載入收藏… text")
+        XCTAssertFalse(librarySource.contains("Loading saved places…"), "Saved view must not show Loading saved places… text")
+    }
+
+    func testCaptureBuild240MinimalLaunchAndSkeletonVisualProof() throws {
+        guard ProcessInfo.processInfo.environment["SAVVY_CAPTURE_BUILD240_SCREENSHOT"] == "1" else { return }
+        let outDir = URL(
+            fileURLWithPath: "/Users/jhinresh/.gemini/antigravity/brain/914c0ede-464c-4342-bf93-b30c7f3eb9e8/screenshots",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let lang = AppLanguageSettings()
+        lang.language = .traditionalChinese
+
+        let savedHeader = HStack(spacing: 10) {
+            Text("收藏")
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(EditsPalette.ink)
+            Spacer()
+            HStack(spacing: 6) {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(EditsPalette.ink, in: Circle())
+                Image(systemName: "circle.grid.3x3.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(EditsPalette.muted)
+                    .frame(width: 30, height: 30)
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(EditsPalette.muted)
+                    .frame(width: 30, height: 30)
+            }
+            .padding(3)
+            .background(EditsPalette.card, in: Capsule())
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 64)
+        .padding(.bottom, 10)
+
+        let composite55 = HStack(alignment: .top, spacing: 20) {
+            // Left: Minimalist Architectural Cold-Launch Loading
+            SavvyMinimalLaunchView(debugRailPhase: -0.15)
+                .frame(width: 393, height: 844)
+                .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 44, style: .continuous)
+                        .stroke(Color.black.opacity(0.14), lineWidth: 1)
+                )
+
+            // Right: Silent 2-Column Edits Saved Skeleton Grid
+            VStack(spacing: 0) {
+                savedHeader
+                LiveSavedSkeletonGrid(
+                    isAccessibilitySize: false,
+                    accessibilityText: "正在載入收藏",
+                    cardCount: 6,
+                    debugOpacity: 0.92
+                )
+            }
+            .frame(width: 393, height: 844)
+            .background(EditsPalette.canvas)
+            .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 44, style: .continuous)
+                    .stroke(Color.black.opacity(0.14), lineWidth: 1)
+            )
+        }
+        .padding(20)
+        .background(Color(hex: "EFEFF4"))
+        .environment(\.appLanguageSettings, lang)
+        .preferredColorScheme(.light)
+
+        let img55 = renderHostedSnapshot(composite55, size: CGSize(width: 846, height: 884))
+        let png55 = try XCTUnwrap(img55.pngData())
+        try png55.write(to: outDir.appendingPathComponent("55-build240-minimal-launch-and-skeleton.png"))
+    }
 }
 #endif
