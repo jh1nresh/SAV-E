@@ -10,6 +10,7 @@ import {
   MIN_REVIEW_UNIX_TS,
   createOnDemandReviewRefresher,
   fetchPttRecentReviews,
+  fetchRedditRecentReviews,
   fetchYoutubeRecentReviews,
   isRecentYoutubeDateText,
   type FetchLike,
@@ -182,21 +183,90 @@ test("on-demand refresher enforces 24h Postgres cooldown and deduplicates concur
     fetchImpl: mockFetch,
   });
 
-  // Two concurrent refreshes trigger only one upstream pass (PTT + YT = 2 fetches, not 4)
+  // Two concurrent refreshes trigger only one upstream pass (YT + Reddit + PTT = 3 fetches, not 6)
   const [r1, r2] = await Promise.all([
     refresher.refreshPlaceReviews("svp_taipei_cat_testramen01"),
     refresher.refreshPlaceReviews("svp_taipei_cat_testramen01"),
   ]);
   assert.equal(r1?.refreshed, true);
   assert.equal(r2?.refreshed, true);
-  assert.equal(fetchCalls, 2);
+  assert.equal(fetchCalls, 3);
 
   // Subsequent refresh hits 24h Postgres cooldown with zero upstream fetches
   const r3 = await refresher.refreshPlaceReviews("svp_taipei_cat_testramen01");
   assert.equal(r3?.refreshed, false);
   assert.equal(r3?.cached, true);
   assert.equal(r3?.reason, "cooldown_active");
-  assert.equal(fetchCalls, 2);
+  assert.equal(fetchCalls, 3);
+});
+
+test("fetchRedditRecentReviews keeps 2025-2026 English community reviews and skips pre-2025 & sponsored posts", async () => {
+  const recentTs = MIN_REVIEW_UNIX_TS + 15_000_000;
+  const oldTs = MIN_REVIEW_UNIX_TS - 86400 * 60;
+  const mockPayload = {
+    data: {
+      children: [
+        {
+          data: {
+            created_utc: oldTs,
+            permalink: "/r/taipei/comments/old123/katsuo_ramen_2024",
+            title: "Katsuo Ramen review from 2024",
+            selftext: "Great chicken broth",
+            subreddit: "taipei",
+            author: "oldtraveler",
+            ups: 42,
+            num_comments: 15,
+          },
+        },
+        {
+          data: {
+            created_utc: recentTs,
+            permalink: "/r/taipei/comments/ads123/katsuo_sponsored",
+            title: "Katsuo Ramen #sponsored paid partnership",
+            selftext: "Use promo code",
+            subreddit: "taipei",
+            author: "shillbot",
+            ups: 80,
+            num_comments: 10,
+          },
+        },
+        {
+          data: {
+            created_utc: recentTs,
+            permalink: "/r/taipei/comments/ok9876/best_ramen_in_taipei_2025",
+            title: "Tried Katsuo Ramen in Taipei — worth the 40 min queue?",
+            selftext: "Rich chicken paitan broth, tender chashu, cash only inside.",
+            subreddit: "taipei",
+            author: "euro_foodie",
+            ups: 34,
+            num_comments: 19,
+          },
+        },
+      ],
+    },
+  };
+
+  const mockFetch: FetchLike = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify(mockPayload),
+    json: async () => mockPayload,
+  });
+
+  const links = await fetchRedditRecentReviews({
+    savvyPlaceId: "svp_taipei_cat_testramen01",
+    placeName: "勝王拉麵",
+    englishName: "Katsuo Ramen",
+    city: "taipei",
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(links.length, 1);
+  assert.equal(links[0].platform, "reddit");
+  assert.match(links[0].link_id, /^psl_[a-z0-9]{12,32}$/);
+  assert.equal(links[0].canonical_url, "https://www.reddit.com/r/taipei/comments/ok9876/best_ramen_in_taipei_2025");
+  assert.equal(links[0].creator_handle, "@u_euro_foodie");
+  assert.equal(links[0].virality_signals.likes, 34);
 });
 
 test("BoundedRateLimiter caps per-IP requests and evicts oldest keys when full", () => {
