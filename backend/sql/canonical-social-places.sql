@@ -53,6 +53,7 @@ create table if not exists canonical_places (
     check (place_info is null or jsonb_typeof(place_info) = 'object'),
   cover_image jsonb
     check (cover_image is null or jsonb_typeof(cover_image) = 'object'),
+  reviews_refreshed_at timestamptz,
   pack_version text not null
     check (btrim(pack_version) <> ''),
   created_at timestamptz not null default now(),
@@ -78,6 +79,7 @@ revoke all privileges on table canonical_places from public;
 
 alter table canonical_places add column if not exists place_info jsonb;
 alter table canonical_places add column if not exists cover_image jsonb;
+alter table canonical_places add column if not exists reviews_refreshed_at timestamptz;
 
 create index if not exists idx_canonical_places_city_jurisdiction
   on canonical_places(city, region_jurisdiction);
