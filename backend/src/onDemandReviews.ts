@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import type {
   CanonicalPlaceDetailResponse,
   CanonicalPlaceWithSocialLinks,
+  MustOrderItem,
   PlaceSocialLink,
   SocialLinkPlatform,
   UnbiasedConsensus,
@@ -723,11 +724,111 @@ export class BoundedRateLimiter {
   }
 }
 
+export interface EnglishDistillation {
+  en_name: string | null;
+  summary_en: string;
+  highlights_en: string[];
+  caveats_en: string[];
+  must_order: MustOrderItem[];
+}
+
+export async function distillEnglishConsensusWithGemini(input: {
+  place: CanonicalPlaceWithSocialLinks;
+  links: Array<PlaceSocialLink | DiscoveredReviewLink>;
+  geminiApiKey: string;
+  fetchImpl: FetchLike;
+}): Promise<EnglishDistillation | null> {
+  if (!input.geminiApiKey.trim() || input.links.length === 0) return null;
+  const quotes = input.links
+    .slice(0, 5)
+    .map((l) => `[${l.platform}] ${l.evidence_quote}`)
+    .filter(Boolean);
+  if (quotes.length === 0) return null;
+
+  const promptPayload = {
+    name: input.place.canonical_name,
+    en_hint: input.place.localized_names?.en ?? null,
+    city: input.place.city,
+    district: input.place.district,
+    region: input.place.region_jurisdiction,
+    category: input.place.category,
+    reviews: quotes,
+  };
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(input.geminiApiKey)}`;
+  try {
+    const res = await fetchWithTimeout(
+      input.fetchImpl,
+      url,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [
+              {
+                text: 'Synthesize local Taiwan/China social reviews into natural English for Western travelers. Never invent facts or mention Google Maps. Return JSON: {"en_name":"...","summary_en":"1-2 sentences <=200 chars","highlights_en":["..."],"caveats_en":["..."],"must_order":[{"en":"...","local":"中文"}]}',
+              },
+            ],
+          },
+          contents: [{ role: "user", parts: [{ text: JSON.stringify(promptPayload) }] }],
+          generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
+        }),
+      },
+      9000,
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const rawText = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((p) => p.text ?? "")
+      .join("")
+      .trim();
+    if (!rawText) return null;
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    const scrub = (s: unknown, max: number) =>
+      typeof s === "string"
+        ? s.replace(/\bgoogle(?:\s*maps?)?\b/gi, "local maps").replace(/\s+/g, " ").trim().slice(0, max)
+        : "";
+    const summaryEn = scrub(parsed.summary_en, 220);
+    if (!summaryEn) return null;
+    const enName = scrub(parsed.en_name, 90) || null;
+    const highlightsEn = Array.isArray(parsed.highlights_en)
+      ? parsed.highlights_en.map((h) => scrub(h, 130)).filter((h) => h.length >= 6).slice(0, 4)
+      : [];
+    const caveatsEn = Array.isArray(parsed.caveats_en)
+      ? parsed.caveats_en.map((c) => scrub(c, 130)).filter((c) => c.length >= 6).slice(0, 4)
+      : [];
+    const mustOrder: MustOrderItem[] = [];
+    if (Array.isArray(parsed.must_order)) {
+      for (const item of parsed.must_order) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Record<string, unknown>;
+        const en = scrub(rec.en, 60);
+        const local = scrub(rec.local, 40);
+        if (en && local) mustOrder.push({ en, local });
+        if (mustOrder.length >= 4) break;
+      }
+    }
+    return {
+      en_name: enName,
+      summary_en: summaryEn,
+      highlights_en: highlightsEn,
+      caveats_en: caveatsEn,
+      must_order: mustOrder,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createOnDemandReviewRefresher(options: {
   pool?: SimpleQueryable;
   getPlace: (savvyPlaceId: string) => Promise<CanonicalPlaceDetailResponse | undefined>;
   fetchImpl?: FetchLike;
   serperApiKey?: string;
+  geminiApiKey?: string;
   cooldownMs?: number;
 }) {
   const fetchImpl: FetchLike =
@@ -810,9 +911,27 @@ export function createOnDemandReviewRefresher(options: {
       }
     }
 
+    const geminiKey = (options.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
+    const shouldDistillEn =
+      Boolean(geminiKey) &&
+      mergedLinks.length > 0 &&
+      (newLinks.length > 0 || !place.unbiased_consensus.summary_en);
+    const enDistilled = shouldDistillEn
+      ? await distillEnglishConsensusWithGemini({
+          place,
+          links: mergedLinks,
+          geminiApiKey: geminiKey,
+          fetchImpl,
+        })
+      : null;
+
     const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
     const updatedConsensus: UnbiasedConsensus = {
       ...place.unbiased_consensus,
+      ...(enDistilled?.summary_en ? { summary_en: enDistilled.summary_en } : {}),
+      ...(enDistilled?.highlights_en?.length ? { highlights_en: enDistilled.highlights_en } : {}),
+      ...(enDistilled?.caveats_en?.length ? { caveats_en: enDistilled.caveats_en } : {}),
+      ...(enDistilled?.must_order?.length ? { must_order: enDistilled.must_order } : {}),
       creator_count: creators.size,
       source_count: mergedLinks.length,
       platform_breakdown: breakdown,
@@ -843,23 +962,38 @@ export function createOnDemandReviewRefresher(options: {
       },
     };
 
+    const updatedLocalizedNames =
+      enDistilled?.en_name && !place.localized_names?.en
+        ? { ...place.localized_names, en: enDistilled.en_name }
+        : place.localized_names;
+
     try {
       await pool.query(
         `update canonical_places
          set unbiased_consensus = $2::jsonb,
+             localized_names = $3::jsonb,
              reviews_refreshed_at = now(),
              updated_at = now()
          where savvy_place_id = $1`,
-        [place.savvy_place_id, JSON.stringify(updatedConsensus)],
+        [
+          place.savvy_place_id,
+          JSON.stringify(updatedConsensus),
+          JSON.stringify(updatedLocalizedNames),
+        ],
       );
     } catch {
       // Fallback if reviews_refreshed_at column is not migrated yet
       await pool.query(
         `update canonical_places
          set unbiased_consensus = $2::jsonb,
+             localized_names = $3::jsonb,
              updated_at = now()
          where savvy_place_id = $1`,
-        [place.savvy_place_id, JSON.stringify(updatedConsensus)],
+        [
+          place.savvy_place_id,
+          JSON.stringify(updatedConsensus),
+          JSON.stringify(updatedLocalizedNames),
+        ],
       );
     }
 
