@@ -8,7 +8,6 @@ struct LiveSourcePostView: View {
     let expiresAt: Date
     let isCurrent: @MainActor () -> Bool
     let onClose: () -> Void
-    var usesInkStyle = false
     @StateObject private var model = LiveSourcePostModel()
     @State private var attempt = 0
     @Environment(\.appLanguageSettings) private var language
@@ -18,11 +17,11 @@ struct LiveSourcePostView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Text(source.platform.displayName).font(usesInkStyle ? SaveInkType.shop : .headline)
+                Text(source.platform.displayName).font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Button(action: close) {
-                    Text(copy("Done", "完成")).font(usesInkStyle ? SaveInkType.secondaryButton : .subheadline.weight(.semibold))
+                    Text(copy("Done", "完成")).font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 12)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
@@ -60,9 +59,9 @@ struct LiveSourcePostView: View {
             .accessibilityIdentifier("live.sourcePost.original")
         }
         .padding(16)
-        .background(readerPaper.ignoresSafeArea())
-        .foregroundStyle(readerInk)
-        .tint(readerTint)
+        .background(DateTheme.canvas.ignoresSafeArea())
+        .foregroundStyle(DateTheme.ink)
+        .tint(DateTheme.blue)
         .task(id: attempt) {
             guard canRead() else { close(); return }
             await model.load(source: source, isCurrent: canRead)
@@ -75,21 +74,6 @@ struct LiveSourcePostView: View {
         .onChange(of: isCurrent()) { _, allowed in if !allowed { close() } }
         .onChange(of: scenePhase) { _, phase in if phase != .active { close() } }
         .onDisappear { model.cancel() }
-    }
-
-    private var readerPaper: Color {
-        if !usesInkStyle { return DateTheme.canvas }
-        return SaveInkPalette.paper
-    }
-
-    private var readerInk: Color {
-        if !usesInkStyle { return DateTheme.ink }
-        return SaveInkPalette.ink
-    }
-
-    private var readerTint: Color {
-        if !usesInkStyle { return DateTheme.blue }
-        return SaveInkPalette.ink
     }
 
     private func canRead() -> Bool { Date() < expiresAt && isCurrent() }

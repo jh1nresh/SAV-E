@@ -91,9 +91,47 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
         domains.contains { host == $0 || host.hasSuffix(".\($0)") }
     }
 
+    private static func fastLowercasedHost(from rawURL: String) -> String? {
+        let utf8 = rawURL.utf8
+        guard let colonIndex = utf8.firstIndex(of: UInt8(ascii: ":")) else { return nil }
+        let afterColon = utf8.index(after: colonIndex)
+        guard afterColon < utf8.endIndex, utf8[afterColon] == UInt8(ascii: "/") else { return nil }
+        let afterFirstSlash = utf8.index(after: afterColon)
+        guard afterFirstSlash < utf8.endIndex, utf8[afterFirstSlash] == UInt8(ascii: "/") else { return nil }
+        var hostStart = utf8.index(after: afterFirstSlash)
+        var authorityEnd = hostStart
+        var needsFallback = false
+        while authorityEnd < utf8.endIndex {
+            let byte = utf8[authorityEnd]
+            if byte == UInt8(ascii: "/") || byte == UInt8(ascii: "?") || byte == UInt8(ascii: "#") {
+                break
+            }
+            if byte == UInt8(ascii: "@") {
+                hostStart = utf8.index(after: authorityEnd)
+            } else if byte == UInt8(ascii: "%") || byte == UInt8(ascii: "[") || byte >= 0x80 {
+                needsFallback = true
+            }
+            authorityEnd = utf8.index(after: authorityEnd)
+        }
+        if needsFallback {
+            return URLComponents(string: rawURL)?.host?.lowercased()
+        }
+        var hostEnd = authorityEnd
+        var cursor = hostStart
+        while cursor < authorityEnd {
+            if utf8[cursor] == UInt8(ascii: ":") {
+                hostEnd = cursor
+                break
+            }
+            cursor = utf8.index(after: cursor)
+        }
+        guard hostStart < hostEnd else { return nil }
+        return String(rawURL[hostStart..<hostEnd]).lowercased()
+    }
+
     private static func savedSourceURLMatches(_ rawURL: String?, platformKey: String) -> Bool {
         guard let rawURL,
-              let host = URLComponents(string: rawURL)?.host?.lowercased(),
+              let host = fastLowercasedHost(from: rawURL),
               !host.isEmpty else { return false }
         switch platformKey {
         case "threads": return hostMatches(host, domains: ["threads.com", "threads.net"])
@@ -444,8 +482,9 @@ enum LiveMapPinScope {
                     let anyVisited = group.contains(where: \.hasVisited)
                     return matches(pin, friendVisited: anyVisited) ? pin : nil
                 }
+                let friendIndex = LivePlaceMatchIndex(friends.map(\.place))
                 let listCandidates = groupPlaces.filter { groupPin in
-                    !friends.contains { $0.place.matches(groupPin.place) } && matches(groupPin)
+                    matches(groupPin) && !friendIndex.containsMatch(for: groupPin.place)
                 }
                 values += friends + listCandidates
             }
@@ -505,6 +544,17 @@ struct LiveMapPlace: Identifiable {
 
     static func saved(_ place: Place) -> LiveMapPlace? {
         guard place.isMapKitMappable else { return nil }
+        return makeSavedProjection(place)
+    }
+
+    /// Detail-sheet projection for any confirmed saved place, including
+    /// source-only entries without map coordinates. Map pins continue to use
+    /// `saved(_:)` so unmapped entries never appear on the map.
+    static func savedDetail(_ place: Place) -> LiveMapPlace {
+        makeSavedProjection(place)
+    }
+
+    private static func makeSavedProjection(_ place: Place) -> LiveMapPlace {
         let id = "saved:\(place.id.uuidString)"
         let payload = venuePayload(
             id: id, source: .savedPlace, sourceID: place.id.uuidString,
@@ -682,9 +732,11 @@ struct LiveMapPlace: Identifiable {
         category: PlaceCategory?, coordinateSystem: PlaceCoordinateSystem?,
         provider: PlaceMatchProvider?, googleID: String?, addedAt: Date
     ) -> SaveListItem {
-        SaveListItem(
+        let safeLatitude = latitude.isFinite ? latitude : 0
+        let safeLongitude = longitude.isFinite ? longitude : 0
+        return SaveListItem(
             id: stableUUID(id), source: source, sourceID: sourceID,
-            title: name, subtitle: address, latitude: latitude, longitude: longitude,
+            title: name, subtitle: address, latitude: safeLatitude, longitude: safeLongitude,
             category: category, rating: nil, reviewCount: nil, sourceURL: nil,
             photoURLs: [], note: nil, addedByDisplayName: "", addedAt: addedAt,
             extraPlaceIds: nil, coordinateSystem: coordinateSystem, locationProvider: provider,
@@ -1228,4 +1280,72 @@ enum LiveMapQuickScope: String, CaseIterable, Identifiable, Equatable, Sendable 
         }
     }
 }
+/// O(1)-amortized lookup index formally equivalent to `places.contains { $0.matches(query) }`.
+///
+/// Proof of equivalence: every `true` path in `Place.matches(_:)` requires at least one of
+/// identical `id`, identical `(locationProvider, providerPlaceId)`, identical `googlePlaceId`,
+/// or identical non-empty `name.normalizedVenueIdentity`. Collecting bucket candidates across
+/// those four keys and verifying exact `candidate.matches(query)` preserves all precedence and
+/// negative-match rules while reducing O(G * F) scans to O(G + F).
+struct LivePlaceMatchIndex {
+    private struct ProviderKey: Hashable {
+        let provider: PlaceMatchProvider
+        let id: String
+    }
+
+    private var byID: [UUID: [Place]] = [:]
+    private var byProvider: [ProviderKey: [Place]] = [:]
+    private var byGoogleID: [String: [Place]] = [:]
+    private var byNormalizedName: [String: [Place]] = [:]
+
+    init(_ places: [Place]) {
+        byID.reserveCapacity(places.count)
+        byNormalizedName.reserveCapacity(places.count)
+        for place in places {
+            byID[place.id, default: []].append(place)
+            if let provider = place.locationProvider,
+               let providerID = Self.nonEmpty(place.providerPlaceId) {
+                byProvider[ProviderKey(provider: provider, id: providerID), default: []].append(place)
+            }
+            if let googleID = Self.nonEmpty(place.googlePlaceId) {
+                byGoogleID[googleID, default: []].append(place)
+            }
+            let normalizedName = place.name.normalizedVenueIdentity
+            if !normalizedName.isEmpty {
+                byNormalizedName[normalizedName, default: []].append(place)
+            }
+        }
+    }
+
+    func containsMatch(for query: Place) -> Bool {
+        if let candidates = byID[query.id], candidates.contains(where: { $0.matches(query) }) {
+            return true
+        }
+        if let provider = query.locationProvider,
+           let providerID = Self.nonEmpty(query.providerPlaceId),
+           let candidates = byProvider[ProviderKey(provider: provider, id: providerID)],
+           candidates.contains(where: { $0.matches(query) }) {
+            return true
+        }
+        if let googleID = Self.nonEmpty(query.googlePlaceId),
+           let candidates = byGoogleID[googleID],
+           candidates.contains(where: { $0.matches(query) }) {
+            return true
+        }
+        let normalizedName = query.name.normalizedVenueIdentity
+        if !normalizedName.isEmpty,
+           let candidates = byNormalizedName[normalizedName],
+           candidates.contains(where: { $0.matches(query) }) {
+            return true
+        }
+        return false
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
 #endif

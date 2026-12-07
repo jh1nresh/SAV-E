@@ -35,7 +35,7 @@ final class LivePlaceNativeProbeTests: XCTestCase {
         let language = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
         var opened: [URL] = []
         let root = LivePlaceDetail(pin: pin, isSaving: false, saveError: nil,
-            onSave: { XCTFail("Read-only probe") }, onOpenSaved: nil,
+            onSave: { XCTFail("Read-only probe") },
             onDirections: { XCTFail("No navigation") }, onAddToOuting: nil,
             canAddToOuting: false, onClose: {})
             .environment(\.appLanguageSettings, language)
@@ -92,7 +92,7 @@ final class LivePlaceNativeProbeTests: XCTestCase {
         let language = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] })
         let root = LivePlaceDetail(pin: pin, isSaving: false, saveError: nil,
             ownerSubject: "public-probe", sessionGeneration: 0, informationModel: model, websitePhotoModel: photo,
-            onSave: { XCTFail("Probe must never save") }, onOpenSaved: nil,
+            onSave: { XCTFail("Probe must never save") },
             onDirections: { XCTFail("Probe must not start navigation") },
             onAddToOuting: nil, canAddToOuting: false, onClose: {})
             .environment(\.appLanguageSettings, language)

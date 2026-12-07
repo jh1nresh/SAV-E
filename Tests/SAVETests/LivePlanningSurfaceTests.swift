@@ -130,7 +130,7 @@ final class LivePlanningSurfaceTests: XCTestCase {
         let pin = try XCTUnwrap(LiveMapPlace.saved(place))
         try await recordComponent("place-detail") {
             LivePlaceDetail(pin: pin, isSaving: false, saveError: nil,
-                onSave: nil, onOpenSaved: { XCTFail("Render must not open saved editor") },
+                onSave: nil,
                 onDirections: { XCTFail("Render must not start navigation") },
                 onAddToOuting: nil, canAddToOuting: false,
                 onClose: { XCTFail("Render must not close detail") })
@@ -451,7 +451,6 @@ final class LivePlanningSurfaceTests: XCTestCase {
             sessionGeneration: 1,
             informationModel: infoModel,
             onSave: nil,
-            onOpenSaved: {},
             onDirections: {},
             onAddToOuting: nil,
             canAddToOuting: false,
@@ -3381,7 +3380,6 @@ final class LivePlanningSurfaceTests: XCTestCase {
                 mapVM: mapVM,
                 ownerSubject: "component-fixture",
                 sessionGeneration: 0,
-                onOpenSaved: { _ in },
                 onOpenAccount: {},
                 onCapture: {},
                 dependencies: deps
@@ -3703,7 +3701,6 @@ final class LivePlanningSurfaceTests: XCTestCase {
                 sessionGeneration: 0,
                 publicVenue: venue,
                 onSave: nil,
-                onOpenSaved: { XCTFail("Render must not open saved editor") },
                 onDirections: { XCTFail("Render must not open directions") },
                 onAddToOuting: nil,
                 canAddToOuting: false,
@@ -3936,7 +3933,6 @@ final class LivePlanningSurfaceTests: XCTestCase {
                 ownerSubject: "component-fixture",
                 sessionGeneration: 0,
                 onSave: nil,
-                onOpenSaved: { XCTFail("Render must not open saved editor") },
                 onDirections: { XCTFail("Render must not open directions") },
                 onAddToOuting: nil,
                 canAddToOuting: false,

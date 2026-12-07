@@ -1,112 +1,6 @@
 import SwiftUI
 import UIKit
 
-struct PlaceBasicInfoPanel: View {
-    @Environment(\.appLanguageSettings) private var languageSettings
-    let place: Place
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "info.circle.fill")
-                    .font(.caption.weight(.bold))
-                Text(languageSettings.localized(english: "Basic info", traditionalChinese: "基本資訊"))
-                    .font(.caption.weight(.bold))
-                Spacer()
-            }
-            .foregroundColor(.saveCocoa)
-
-            VStack(spacing: 7) {
-                PlaceInfoRow(icon: "star", title: languageSettings.localized(english: "Rating", traditionalChinese: "評分"), value: ratingText)
-                if let reviewCountText {
-                    PlaceInfoRow(icon: "text.bubble", title: languageSettings.localized(english: "Reviews", traditionalChinese: "評論"), value: reviewCountText)
-                }
-                PlaceInfoRow(icon: place.category.detailIconName, title: languageSettings.localized(english: "Category", traditionalChinese: "分類"), value: place.category.displayName(language: languageSettings.language))
-                PlaceInfoRow(icon: "mappin", title: languageSettings.localized(english: "Address", traditionalChinese: "地址"), value: place.address.isEmpty ? languageSettings.localized(english: "No address saved", traditionalChinese: "尚未保存地址") : place.address)
-                PlaceInfoRow(icon: "link", title: languageSettings.localized(english: "Source", traditionalChinese: "來源"), value: place.sourceConfirmationLabel(language: languageSettings.language))
-                if let priceRange = place.priceRange {
-                    PlaceInfoRow(icon: "tag", title: languageSettings.localized(english: "Price", traditionalChinese: "價格"), value: priceRange)
-                }
-                if let openingHours = place.openingHours?.trimmingCharacters(in: .whitespacesAndNewlines), !openingHours.isEmpty {
-                    PlaceInfoRow(icon: "clock", title: languageSettings.localized(english: "Hours", traditionalChinese: "營業時間"), value: openingHours)
-                }
-            }
-        }
-        .padding(10)
-        .saveNotebookSurface(cornerRadius: 12, fill: .saveNotebookPage, opacity: 0.64)
-    }
-
-    private var ratingText: String {
-        if let rating = place.googleRating ?? place.rating {
-            return String(format: "%.1f", rating)
-        }
-        return languageSettings.localized(english: "No rating yet", traditionalChinese: "尚無評分")
-    }
-
-    private var reviewCountText: String? {
-        for line in place.sourceEvidence {
-            let prefix = "External reviews:"
-            guard line.localizedCaseInsensitiveContains(prefix) else { continue }
-            let value = line
-                .replacingOccurrences(of: prefix, with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !value.isEmpty else { continue }
-            return languageSettings.localized(english: "\(value) reviews", traditionalChinese: "\(value) 則評論")
-        }
-        return nil
-    }
-}
-
-private struct PlaceInfoRow: View {
-    let icon: String
-    let title: String
-    let value: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            SaveIconTile(
-                systemName: icon,
-                size: 22,
-                iconSize: 10,
-                fill: Color.saveCream.opacity(0.74),
-                foreground: .saveCocoa,
-                strokeOpacity: 0.54
-            )
-            .padding(.top, 1)
-
-            Text(title)
-                .font(.caption2.weight(.bold))
-                .foregroundColor(.saveCocoa)
-                .frame(width: 58, alignment: .leading)
-
-            Text(value)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.saveInk)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-private extension PlaceCategory {
-    var detailIconName: String {
-        switch self {
-        case .food: return "fork.knife"
-        case .cafe: return "cup.and.saucer"
-        case .bar: return "wineglass"
-        case .attraction: return "star"
-        case .stay: return "bed.double"
-        case .shopping: return "bag"
-        }
-    }
-}
-
-struct PlaceVerificationChip: Hashable {
-    let icon: String
-    let text: String
-}
-
 extension Place {
     var sourceConfirmationLabel: String {
         if primarySourceURL?.host(percentEncoded: false)?.localizedCaseInsensitiveContains("maps.apple.com") == true {
@@ -163,36 +57,6 @@ extension Place {
             }
         guard !cleanedLines.isEmpty else { return nil }
         return cleanedLines.joined(separator: "\n")
-    }
-
-    func verificationChips(sourceLabel: String? = nil) -> [PlaceVerificationChip] {
-        var chips: [PlaceVerificationChip] = []
-        if !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            chips.append(PlaceVerificationChip(icon: "mappin.and.ellipse", text: "Address saved"))
-        }
-        chips.append(PlaceVerificationChip(icon: "link", text: sourceLabel ?? sourceConfirmationLabel))
-        if googlePlaceId != nil || googleRating != nil || googlePriceLevel != nil || openingHours != nil {
-            chips.append(PlaceVerificationChip(icon: "building.2.fill", text: "Google Places details"))
-        }
-        return chips
-    }
-
-    func verificationChips(language: AppLanguage, sourceLabel: String? = nil) -> [PlaceVerificationChip] {
-        var chips: [PlaceVerificationChip] = []
-        if !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            chips.append(PlaceVerificationChip(
-                icon: "mappin.and.ellipse",
-                text: language.localized(english: "Address saved", traditionalChinese: "已保存地址")
-            ))
-        }
-        chips.append(PlaceVerificationChip(icon: "link", text: sourceLabel ?? sourceConfirmationLabel(language: language)))
-        if googlePlaceId != nil || googleRating != nil || googlePriceLevel != nil || openingHours != nil {
-            chips.append(PlaceVerificationChip(
-                icon: "building.2.fill",
-                text: language.localized(english: "Google Places details", traditionalChinese: "Google Places 詳細資料")
-            ))
-        }
-        return chips
     }
 
     var memorySummary: String {
@@ -284,27 +148,6 @@ struct FlowLayout: Layout {
 
         let totalHeight = y + rowHeight
         return (CGSize(width: maxWidth, height: totalHeight), frames)
-    }
-}
-
-struct PlaceDetailActionLabel: View {
-    var title: String
-    var systemImage: String
-    var fill: Color
-
-    var body: some View {
-        Label(title, systemImage: systemImage)
-            .font(.caption.weight(.bold))
-            .foregroundColor(.saveInk)
-            .lineLimit(1)
-            .minimumScaleFactor(0.78)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(fill)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.saveNotebookLine, lineWidth: 1.4)
-            )
     }
 }
 

@@ -628,26 +628,6 @@ final class TripPackStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testReviewerDemoKMLUsesConfirmedPlacesInOrderWithoutPrivateNotes() throws {
-        let first = makePlace(name: "A & B", address: "1 <Tokyo>")
-        let second = makePlace(name: "Second", address: "2 Tokyo")
-
-        let data = try TripKMLExportService.reviewerDemoData(
-            placeIDs: [second.id, first.id],
-            places: [first, second]
-        )
-        let document = try XCTUnwrap(String(data: data, encoding: .utf8))
-
-        XCTAssertLessThan(
-            try XCTUnwrap(document.range(of: "Second")).lowerBound,
-            try XCTUnwrap(document.range(of: "A &amp; B")).lowerBound
-        )
-        XCTAssertTrue(document.contains("1 &lt;Tokyo&gt;"))
-        XCTAssertTrue(document.contains("139.6503,35.6762,0"))
-        XCTAssertFalse(document.contains("Private memory"))
-    }
-
-    @MainActor
     func testTripRoutePlacesIgnorePreviousCategoryFilterAndKeepPlanOrder() {
         let cafe = makePlace(name: "Cafe", category: .cafe)
         let dinner = makePlace(name: "Dinner", category: .food)

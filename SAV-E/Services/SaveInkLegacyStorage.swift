@@ -1,34 +1,4 @@
-import CoreText
 import Foundation
-import SwiftUI
-import UIKit
-
-enum SaveInkPalette {
-    static let ink = Color(hex: "1E1D1B")
-    static let paper = Color(hex: "FAF9F4")
-}
-
-enum SaveInkType {
-    static let faceName = "Iansui-Ink"
-    private static let register: Void = {
-        let candidates = [
-            Bundle.main.url(forResource: "Iansui-Ink", withExtension: "ttf", subdirectory: "DisplayFont"),
-            Bundle.main.url(forResource: "Iansui-Ink", withExtension: "ttf"),
-        ]
-        if let url = candidates.compactMap({ $0 }).first {
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-        }
-    }()
-
-    static func font(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font {
-        _ = register
-        let name = UIFont(name: faceName, size: size) != nil ? faceName : "Iansui-Regular"
-        return Font.custom(name, size: size, relativeTo: style)
-    }
-
-    static var shop: Font { font(23, relativeTo: .title3) }
-    static var secondaryButton: Font { font(19, relativeTo: .body) }
-}
 
 enum SaveInkLaunch {
     static var defaults: UserDefaults {

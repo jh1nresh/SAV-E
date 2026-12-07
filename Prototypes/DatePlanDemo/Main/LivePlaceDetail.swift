@@ -7,13 +7,19 @@ import UIKit
 /// actions; opening this view never saves a candidate or records a visit.
 @MainActor
 struct LivePlaceDetail: View {
+    private enum ActiveChildSheet: String, Identifiable {
+        case nativeCard
+        case edit
+        case addToList
+        var id: String { rawValue }
+    }
+
     let pin: LiveMapPlace
     let isSaving: Bool
     let saveError: String?
     let ownerSubject: String?
     let sessionGeneration: Int?
     let onSave: (() -> Void)?
-    let onOpenSaved: (() -> Void)?
     let onShowOnMap: (() -> Void)?
     let onDirections: () -> Void
     let onAddToOuting: (() -> Void)?
@@ -21,14 +27,22 @@ struct LivePlaceDetail: View {
     let onClose: () -> Void
     let onChangeVisitStatus: ((PlaceStatus) -> Void)?
     let onSaveNote: ((String?) async throws -> Void)?
+    let onUpdatePlace: ((Place) async throws -> Void)?
+    let onDeletePlace: (() async throws -> Void)?
+    let editableLists: [SaveCollaborativeList]
+    let onCreateList: ((String) -> SaveCollaborativeList)?
+    let onAddPlaceToList: ((UUID) throws -> Void)?
     let publicVenue: LivePublicDiscoveryVenue?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var information: LivePlaceInformationModel
     @StateObject private var websitePhoto: LiveBusinessWebsitePhotoModel
-    @State private var nativeCardPresented = false
+    @State private var activeChildSheet: ActiveChildSheet?
     @State private var taxiCardPresented = false
+    @State private var deleteConfirmationPresented = false
+    @State private var isDeleting = false
+    @State private var actionError: String?
     @State private var currentStatus: PlaceStatus
     @State private var hydratedCover: LiveSavedPlacePhotoHydrator.HydratedCover?
     @State private var hydratedExtraPhotos: [(url: URL, requiresGoogleAttribution: Bool)] = []
@@ -42,11 +56,16 @@ struct LivePlaceDetail: View {
          ownerSubject: String? = nil, sessionGeneration: Int? = nil,
          informationModel: LivePlaceInformationModel? = nil, websitePhotoModel: LiveBusinessWebsitePhotoModel? = nil,
          publicVenue: LivePublicDiscoveryVenue? = nil,
-         onSave: (() -> Void)?, onOpenSaved: (() -> Void)?,
+         onSave: (() -> Void)?,
          onShowOnMap: (() -> Void)? = nil, onDirections: @escaping () -> Void, onAddToOuting: (() -> Void)?,
          canAddToOuting: Bool, onClose: @escaping () -> Void,
          onChangeVisitStatus: ((PlaceStatus) -> Void)? = nil,
-         onSaveNote: ((String?) async throws -> Void)? = nil) {
+         onSaveNote: ((String?) async throws -> Void)? = nil,
+         onUpdatePlace: ((Place) async throws -> Void)? = nil,
+         onDeletePlace: (() async throws -> Void)? = nil,
+         editableLists: [SaveCollaborativeList] = [],
+         onCreateList: ((String) -> SaveCollaborativeList)? = nil,
+         onAddPlaceToList: ((UUID) throws -> Void)? = nil) {
         self.pin = pin
         self.isSaving = isSaving
         self.saveError = saveError
@@ -56,7 +75,6 @@ struct LivePlaceDetail: View {
         _information = StateObject(wrappedValue: informationModel ?? LivePlaceInformationModel())
         _websitePhoto = StateObject(wrappedValue: websitePhotoModel ?? LiveBusinessWebsitePhotoModel())
         self.onSave = onSave
-        self.onOpenSaved = onOpenSaved
         self.onShowOnMap = onShowOnMap
         self.onDirections = onDirections
         self.onAddToOuting = onAddToOuting
@@ -64,6 +82,11 @@ struct LivePlaceDetail: View {
         self.onClose = onClose
         self.onChangeVisitStatus = onChangeVisitStatus
         self.onSaveNote = onSaveNote
+        self.onUpdatePlace = onUpdatePlace
+        self.onDeletePlace = onDeletePlace
+        self.editableLists = editableLists
+        self.onCreateList = onCreateList
+        self.onAddPlaceToList = onAddPlaceToList
         _currentStatus = State(initialValue: pin.place.status)
         _resolvedShareURL = State(initialValue: LivePlaceShortLinkCache.shared.cachedURL(for: pin.place.id))
     }
@@ -93,16 +116,49 @@ struct LivePlaceDetail: View {
                 information.cancel()
                 websitePhoto.cancel()
             }
-            .sheet(isPresented: $nativeCardPresented) {
-                if #available(iOS 18.0, *), let item = information.item {
-                    LiveNativePlaceCard(item: item, onClose: { nativeCardPresented = false })
-                        .presentationDetents([.large])
+            .sheet(item: $activeChildSheet) { sheet in
+                switch sheet {
+                case .nativeCard:
+                    if #available(iOS 18.0, *), let item = information.item {
+                        LiveNativePlaceCard(item: item, onClose: { activeChildSheet = nil })
+                            .presentationDetents([.large])
+                    }
+                case .edit:
+                    if let onUpdatePlace {
+                        LiveSavedPlaceEditorSheet(
+                            place: pin.place,
+                            onSave: onUpdatePlace
+                        )
+                        .environment(\.appLanguageSettings, language)
+                    }
+                case .addToList:
+                    if let onCreateList, let onAddPlaceToList {
+                        LiveAddToSharedListSheet(
+                            place: pin.place,
+                            lists: editableLists,
+                            onCreateList: onCreateList,
+                            onAddToList: onAddPlaceToList
+                        )
+                        .environment(\.appLanguageSettings, language)
+                    }
                 }
             }
             .fullScreenCover(isPresented: $taxiCardPresented) {
                 if let model = taxiCardModel {
                     LivePlaceTaxiCardSheet(model: model, onClose: { taxiCardPresented = false })
                 }
+            }
+            .confirmationDialog(
+                copy("Remove \(displayIdentity.name)?", "從收藏移除「\(displayIdentity.name)」？"),
+                isPresented: $deleteConfirmationPresented,
+                titleVisibility: .visible
+            ) {
+                Button(copy("Remove from Saved", "取消收藏"), role: .destructive) {
+                    performDeletePlace()
+                }
+                Button(copy("Cancel", "取消"), role: .cancel) {}
+            } message: {
+                Text(copy("This removes the saved place from your collection.", "這會將這個地點從你的收藏中移除。"))
             }
     }
 
@@ -197,7 +253,9 @@ struct LivePlaceDetail: View {
     }
 
     private var personalStatusAndNoteSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let splitNote = LivePlaceNotePersistence.split(rawNote: pin.place.note)
+        let displayedNote = splitNote.personalNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 12) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(spacing: 10) {
                     visitButton(.wantToGo)
@@ -209,12 +267,52 @@ struct LivePlaceDetail: View {
                     visitButton(.visited)
                 }
             }
-            if isSaving {
-                ProgressView()
-                    .accessibilityLabel(copy("Saving…", "儲存中…"))
+            if !displayedNote.isEmpty || onUpdatePlace != nil {
+                Button {
+                    guard onUpdatePlace != nil else { return }
+                    SaveHaptics.tap()
+                    activeChildSheet = .edit
+                } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: displayedNote.isEmpty ? "note.text.badge.plus" : "note.text")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(EditsPalette.muted)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(copy("Personal note", "個人備註"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(EditsPalette.muted)
+                            Text(displayedNote.isEmpty
+                                 ? copy("Add a note…", "新增備註…")
+                                 : displayedNote)
+                                .font(.subheadline)
+                                .foregroundStyle(displayedNote.isEmpty ? EditsPalette.muted : EditsPalette.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 8)
+                        if onUpdatePlace != nil {
+                            Image(systemName: "pencil")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(EditsPalette.muted)
+                                .padding(.top, 2)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .disabled(onUpdatePlace == nil || isSaving || isDeleting)
+                .accessibilityIdentifier("live.place.note")
             }
-            if let saveError, !saveError.isEmpty {
-                Label(saveError, systemImage: "exclamationmark.circle")
+            if isSaving || isDeleting {
+                ProgressView()
+                    .accessibilityLabel(isDeleting ? copy("Removing…", "移除中…") : copy("Saving…", "儲存中…"))
+            }
+            if let errorMessage = actionError ?? saveError, !errorMessage.isEmpty {
+                Label(errorMessage, systemImage: "exclamationmark.circle")
                     .font(.subheadline).foregroundStyle(EditsPalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("live.place.saveError")
@@ -399,7 +497,7 @@ struct LivePlaceDetail: View {
             }
             if #available(iOS 18.0, *), information.item != nil {
                 Divider()
-                Button { nativeCardPresented = true } label: {
+                Button { activeChildSheet = .nativeCard } label: {
                     HStack {
                         Label(copy("More in Apple Maps", "Apple Maps 詳細資訊"), systemImage: "info.circle")
                             .font(.subheadline)
@@ -553,32 +651,131 @@ struct LivePlaceDetail: View {
         .accessibilityIdentifier("live.place.showDriver")
     }
 
+    private var isSavedPlace: Bool {
+        pin.origin == .saved || onUpdatePlace != nil || onDeletePlace != nil
+    }
+
+    private var canAddToSharedList: Bool {
+        onCreateList != nil && onAddPlaceToList != nil
+    }
+
+    private var hasSavedMenuActions: Bool {
+        onUpdatePlace != nil || canAddToSharedList || onDeletePlace != nil
+    }
+
+    @ViewBuilder
     private var primaryAction: some View {
-        let saved = pin.origin == .saved || onOpenSaved != nil
-        return Button {
-            if saved { onOpenSaved?() } else { onSave?() }
-        } label: {
-            HStack(spacing: 5) {
-                if isSaving && !saved {
-                    ProgressView().tint(EditsPalette.ink)
-                } else {
-                    Image(systemName: saved ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 13, weight: .semibold))
+        if isSavedPlace {
+            if hasSavedMenuActions {
+                Menu {
+                    if onUpdatePlace != nil {
+                        Button {
+                            SaveHaptics.tap()
+                            activeChildSheet = .edit
+                        } label: {
+                            Label(copy("Edit details", "編輯地點"), systemImage: "pencil")
+                        }
+                        .accessibilityIdentifier("live.place.savedMenu.edit")
+                    }
+                    if canAddToSharedList {
+                        Button {
+                            SaveHaptics.tap()
+                            activeChildSheet = .addToList
+                        } label: {
+                            Label(copy("Add to shared list", "加入共同清單"), systemImage: "person.2.badge.plus")
+                        }
+                        .accessibilityIdentifier("live.place.savedMenu.addToList")
+                    }
+                    if onDeletePlace != nil {
+                        Divider()
+                        Button(role: .destructive) {
+                            SaveHaptics.tap()
+                            deleteConfirmationPresented = true
+                        } label: {
+                            Label(copy("Remove from Saved", "取消收藏"), systemImage: "trash")
+                        }
+                        .accessibilityIdentifier("live.place.savedMenu.delete")
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if isDeleting {
+                            ProgressView().tint(EditsPalette.ink)
+                        } else {
+                            Image(systemName: "bookmark.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Text(copy("Saved", "已收藏"))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+                    .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                Text(saved
-                     ? copy("Saved", "已收藏")
-                     : (isSaving ? copy("Saving…", "儲存中…") : copy("Save", "收藏")))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+                .disabled(isSaving || isDeleting)
+                .accessibilityIdentifier("live.place.savedMenu")
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(copy("Saved", "已收藏"))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(EditsPalette.ink)
+                .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityIdentifier("live.place.savedBadge")
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(EditsPalette.ink)
-            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
-            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        } else {
+            Button {
+                onSave?()
+            } label: {
+                HStack(spacing: 5) {
+                    if isSaving {
+                        ProgressView().tint(EditsPalette.ink)
+                    } else {
+                        Image(systemName: "bookmark")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    Text(isSaving ? copy("Saving…", "儲存中…") : copy("Save", "收藏"))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(EditsPalette.ink)
+                .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+                .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isSaving || onSave == nil)
+            .accessibilityIdentifier("live.place.save")
         }
-        .buttonStyle(.plain)
-        .disabled(isSaving || (saved ? onOpenSaved == nil : onSave == nil))
-        .accessibilityIdentifier(saved ? "live.place.openSaved" : "live.place.save")
+    }
+
+    private func performDeletePlace() {
+        guard let onDeletePlace, !isDeleting else { return }
+        isDeleting = true
+        actionError = nil
+        Task {
+            do {
+                try await onDeletePlace()
+                await MainActor.run {
+                    isDeleting = false
+                    onClose()
+                }
+            } catch {
+                await MainActor.run {
+                    isDeleting = false
+                    actionError = error.localizedDescription
+                }
+            }
+        }
     }
 
     private func visitButton(_ status: PlaceStatus) -> some View {
@@ -1761,6 +1958,304 @@ enum LivePlaceDetailGallery {
         }
 
         return items
+    }
+}
+
+/// Monochrome Edits-styled editor for a confirmed saved place's identity and personal note.
+@MainActor
+struct LiveSavedPlaceEditorSheet: View {
+    let place: Place
+    let onSave: (Place) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguageSettings) private var language
+    @State private var nameDraft: String
+    @State private var addressDraft: String
+    @State private var categoryDraft: PlaceCategory
+    @State private var personalNoteDraft: String
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    private let preservedLegacyMetadata: String?
+
+    init(place: Place, onSave: @escaping (Place) async throws -> Void) {
+        self.place = place
+        self.onSave = onSave
+        let split = LivePlaceNotePersistence.split(rawNote: place.note)
+        _nameDraft = State(initialValue: place.name)
+        _addressDraft = State(initialValue: place.address)
+        _categoryDraft = State(initialValue: place.category)
+        _personalNoteDraft = State(initialValue: split.personalNote)
+        self.preservedLegacyMetadata = split.legacyMetadata
+    }
+
+    private var trimmedName: String {
+        nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    fieldGroup(title: copy("Place name", "地點名稱")) {
+                        TextField(copy("Place name", "地點名稱"), text: $nameDraft)
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 46)
+                            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityIdentifier("live.place.editor.name")
+                    }
+
+                    fieldGroup(title: copy("Address", "地址")) {
+                        TextField(copy("Address", "地址"), text: $addressDraft)
+                            .autocorrectionDisabled()
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 46)
+                            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityIdentifier("live.place.editor.address")
+                    }
+
+                    fieldGroup(title: copy("Category", "分類")) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(PlaceCategory.allCases, id: \.self) { category in
+                                    let selected = categoryDraft == category
+                                    Button {
+                                        SaveHaptics.tap()
+                                        categoryDraft = category
+                                    } label: {
+                                        Label(category.displayName(language: language.language), systemImage: category.iconName)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(selected ? Color.white : EditsPalette.ink)
+                                            .padding(.horizontal, 12)
+                                            .frame(minHeight: 38)
+                                            .background(selected ? EditsPalette.ink : EditsPalette.searchField, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    fieldGroup(title: copy("Personal note", "個人備註")) {
+                        TextField(copy("What to order, who recommended it…", "必點、誰推薦的、想記下來的細節…"),
+                                  text: $personalNoteDraft,
+                                  axis: .vertical)
+                            .lineLimit(3...6)
+                            .padding(14)
+                            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityIdentifier("live.place.editor.note")
+                    }
+
+                    if let errorMessage, !errorMessage.isEmpty {
+                        Label(errorMessage, systemImage: "exclamationmark.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(EditsPalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(EditsPalette.canvas.ignoresSafeArea())
+            .foregroundStyle(EditsPalette.ink)
+            .navigationTitle(copy("Edit place", "編輯地點"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(copy("Cancel", "取消")) { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(copy("Save", "儲存")) { saveChanges() }
+                        .font(.body.weight(.semibold))
+                        .disabled(isSaving || trimmedName.isEmpty)
+                        .accessibilityIdentifier("live.place.editor.save")
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+    }
+
+    private func fieldGroup<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(EditsPalette.muted)
+            content()
+        }
+    }
+
+    private func saveChanges() {
+        guard !isSaving, !trimmedName.isEmpty else { return }
+        var updated = place
+        updated.name = trimmedName
+        updated.address = addressDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.category = categoryDraft
+        updated.note = LivePlaceNotePersistence.recombine(
+            personalNote: personalNoteDraft,
+            preservingLegacyMetadata: preservedLegacyMetadata
+        )
+        isSaving = true
+        errorMessage = nil
+        Task {
+            do {
+                try await onSave(updated)
+                await MainActor.run {
+                    isSaving = false
+                    dismiss()
+                }
+            } catch {
+                await MainActor.run {
+                    isSaving = false
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func copy(_ english: String, _ chinese: String) -> String {
+        language.localized(english: english, traditionalChinese: chinese)
+    }
+}
+
+/// Monochrome Edits-styled sheet for adding a saved place to a shared list.
+@MainActor
+struct LiveAddToSharedListSheet: View {
+    let place: Place
+    let lists: [SaveCollaborativeList]
+    let onCreateList: (String) -> SaveCollaborativeList
+    let onAddToList: (UUID) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguageSettings) private var language
+    @State private var newListTitle = ""
+    @State private var statusMessage: String?
+    @State private var addedListIDs: Set<UUID>
+
+    init(
+        place: Place,
+        lists: [SaveCollaborativeList],
+        onCreateList: @escaping (String) -> SaveCollaborativeList,
+        onAddToList: @escaping (UUID) throws -> Void
+    ) {
+        self.place = place
+        self.lists = lists
+        self.onCreateList = onCreateList
+        self.onAddToList = onAddToList
+        let placeIDString = place.id.uuidString
+        let preContained = Set(lists.compactMap { list in
+            list.items.contains { $0.sourceID == placeIDString } ? list.id : nil
+        })
+        _addedListIDs = State(initialValue: preContained)
+    }
+
+    private var editableLists: [SaveCollaborativeList] {
+        lists.filter(\.canEdit)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(place.name)
+                        .font(.headline)
+                        .foregroundStyle(EditsPalette.ink)
+
+                    HStack(spacing: 8) {
+                        TextField(copy("New shared list name", "新共同清單名稱"), text: $newListTitle)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Button {
+                            let title = newListTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !title.isEmpty else { return }
+                            SaveHaptics.tap()
+                            let created = onCreateList(title)
+                            newListTitle = ""
+                            add(to: created)
+                        } label: {
+                            Text(copy("Create & Add", "建立並加入"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(newListTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if editableLists.isEmpty {
+                        Text(copy("Create a list above to organize places or share with friends.", "在上方建立一份清單，就能整理地點或與朋友共享。"))
+                            .font(.subheadline)
+                            .foregroundStyle(EditsPalette.muted)
+                            .padding(.top, 4)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(editableLists) { list in
+                                let alreadyAdded = addedListIDs.contains(list.id)
+                                Button {
+                                    SaveHaptics.tap()
+                                    add(to: list)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(list.title)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(EditsPalette.ink)
+                                            Text(copy("\(list.items.count) places", "\(list.items.count) 個地點"))
+                                                .font(.caption)
+                                                .foregroundStyle(EditsPalette.muted)
+                                        }
+                                        Spacer()
+                                        Image(systemName: alreadyAdded ? "checkmark.circle.fill" : "plus.circle")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundStyle(alreadyAdded ? EditsPalette.ink : EditsPalette.muted)
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                                    .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    if let statusMessage, !statusMessage.isEmpty {
+                        Text(statusMessage)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(EditsPalette.ink)
+                    }
+                }
+                .padding(20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(EditsPalette.canvas.ignoresSafeArea())
+            .foregroundStyle(EditsPalette.ink)
+            .navigationTitle(copy("Add to shared list", "加入共同清單"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(copy("Done", "完成")) { dismiss() }
+                        .font(.body.weight(.semibold))
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+    }
+
+    private func add(to list: SaveCollaborativeList) {
+        do {
+            try onAddToList(list.id)
+            addedListIDs.insert(list.id)
+            statusMessage = copy("Added to \(list.title).", "已加入「\(list.title)」。")
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    private func copy(_ english: String, _ chinese: String) -> String {
+        language.localized(english: english, traditionalChinese: chinese)
     }
 }
 #endif

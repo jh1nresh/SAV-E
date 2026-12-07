@@ -535,16 +535,16 @@ final class SaveLocalVaultServiceTests: XCTestCase {
             ownerSubject: "did:privy:b"
         ))
 
-        let visibleToB = try SaveMemoryInspector.records(in: vault, belongingTo: "did:privy:b")
+        let visibleToB = try vault.recentRecords(limit: 50, belongingTo: "did:privy:b")
         XCTAssertEqual(visibleToB.map(\.title), ["B secret clue"])
         XCTAssertEqual(visibleToB.first?.address, "9 Private Road")
         XCTAssertFalse(visibleToB.contains { $0.ownerSubject == "did:privy:a" })
         XCTAssertEqual(
-            try SaveMemoryInspector.records(in: vault, belongingTo: "did:privy:a").map(\.title),
+            try vault.recentRecords(limit: 50, belongingTo: "did:privy:a").map(\.title),
             ["A Harbor Cafe"]
         )
         XCTAssertTrue(
-            try SaveMemoryInspector.records(in: vault, belongingTo: nil).isEmpty,
+            try vault.recentRecords(limit: 50, belongingTo: nil).isEmpty,
             "signed-in inspector with no owner must not dump the shared vault"
         )
     }

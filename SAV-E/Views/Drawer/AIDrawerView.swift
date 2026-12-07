@@ -144,7 +144,7 @@ struct AIDrawerView: View {
             if let mapDetailDrawerItem {
                 mapDetailDrawer(for: mapDetailDrawerItem)
             } else {
-                AtlasPostcardDrawerBackground(colorScheme: colorScheme)
+                Color.white.ignoresSafeArea()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -474,8 +474,9 @@ struct AIDrawerView: View {
         withAnimation { drawerDetent = .medium }
     }
 
-    private func createListForPicker() -> SaveCollaborativeList {
-        onCreateList("Trip ideas", "")
+    private func createListForPicker(_ title: String) -> SaveCollaborativeList {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return onCreateList(trimmed.isEmpty ? "Trip ideas" : trimmed, "")
     }
 }
 
@@ -507,239 +508,116 @@ struct MapDetailDrawerView: View {
     let onUpdatePlace: (Place) async throws -> Void
     let onFindRelatedSources: (Place, Bool) async throws -> RelatedPlaceSourcePack
     let onAddPlaceToTrip: (Place) -> Void
-    let onCreateList: () -> SaveCollaborativeList
+    let onCreateList: (String) -> SaveCollaborativeList
     let onAddPlaceToList: (Place, UUID) throws -> Void
     @State private var statusMessage: String?
 
     var body: some View {
-        GeometryReader { proxy in
-            if proxy.size.height <= 132 {
-                SelectedPlaceCapsule(
-                    item: item,
-                    onExpand: expandDetail,
-                    onClose: onClose
+        Group {
+            if case .savedPlace(let place) = item {
+#if SAVVY_MAIN_APP
+                LivePlaceDetail(
+                    pin: LiveMapPlace.savedDetail(place),
+                    isSaving: false,
+                    saveError: nil,
+                    onSave: nil,
+                    onShowOnMap: place.isMapKitMappable ? { onShowPlaceOnMap(place) } : nil,
+                    onDirections: {
+                        if let providerURL = place.providerMapDestinationURL {
+                            UIApplication.shared.open(providerURL)
+                        } else {
+                            NavigationService.navigate(to: place.coordinate, name: place.name)
+                        }
+                    },
+                    onAddToOuting: nil,
+                    canAddToOuting: false,
+                    onClose: onClose,
+                    onChangeVisitStatus: { status in
+                        var updated = place
+                        updated.status = status
+                        Task { try? await onUpdatePlace(updated) }
+                    },
+                    onUpdatePlace: { updated in
+                        try await onUpdatePlace(updated)
+                    },
+                    onDeletePlace: {
+                        try await onDeletePlace(place)
+                    },
+                    editableLists: editableLists,
+                    onCreateList: onCreateList,
+                    onAddPlaceToList: { listID in
+                        try onAddPlaceToList(place, listID)
+                    }
                 )
-                .padding(.horizontal, 18)
-                .padding(.top, 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else {
-                VStack(spacing: 0) {
-                    expandedHeader
-                    Divider()
-                        .overlay((usesBrandSearchResultStyle || usesBrandCaptureStyle)
-                                 ? Color.black.opacity(0.06)
-                                 : SaveAtlasPalette.line.opacity(0.28))
-                        .padding(.horizontal, 18)
-                    expandedContent
+                .id(place.id)
+#else
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(place.name)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(Color(hex: "111111"))
+                        Spacer()
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .frame(width: 36, height: 36)
+                                .background(Color(hex: "F2F2F5"), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color(hex: "111111"))
+                        .accessibilityIdentifier("drawer.place.close")
+                    }
+                    if !place.address.isEmpty {
+                        Text(place.address)
+                            .font(.subheadline)
+                            .foregroundStyle(Color(hex: "66666B"))
+                    }
+                    Spacer()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background {
-                    if usesBrandSearchResultStyle || usesBrandCaptureStyle {
-                        Color.white.ignoresSafeArea()
+                .padding(20)
+                .background(Color.white.ignoresSafeArea())
+#endif
+            } else {
+                GeometryReader { proxy in
+                    if proxy.size.height <= 132 {
+                        SelectedPlaceCapsule(
+                            item: item,
+                            onExpand: expandDetail,
+                            onClose: onClose
+                        )
+                        .padding(.horizontal, 18)
+                        .padding(.top, 6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else {
-                        AtlasPostcardDrawerBackground(colorScheme: colorScheme)
+                        VStack(spacing: 0) {
+                            expandedHeader
+                            Divider()
+                                .overlay(Color.black.opacity(0.06))
+                                .padding(.horizontal, 18)
+                            expandedContent
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .background(Color.white.ignoresSafeArea())
+                        .preferredColorScheme(.light)
+                        .environment(\.colorScheme, .light)
                     }
                 }
-                .preferredColorScheme((usesBrandSearchResultStyle || usesBrandCaptureStyle) ? .light : nil)
-                .environment(\.colorScheme, (usesBrandSearchResultStyle || usesBrandCaptureStyle) ? .light : colorScheme)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("place.detail.root")
     }
 
-    @Environment(\.colorScheme) private var colorScheme
-
     @ViewBuilder
     private var expandedHeader: some View {
         switch item {
-        case .savedPlace(let place):
-            liftedPostcardHeader(place)
-        case .reviewCandidate(let candidate):
-            if useBrandDetailStyle { brandCaptureHeader }
-            else { reviewPostcardHeader(candidate) }
+        case .savedPlace:
+            EmptyView()
+        case .reviewCandidate:
+            brandCaptureHeader
         case .unsavedCandidate, .socialPlace:
-            if usesBrandSearchResultStyle { brandSearchResultHeader }
-            else { compactHeader }
+            brandSearchResultHeader
         }
-    }
-
-    private func liftedPostcardHeader(_ place: Place) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            HStack(spacing: 10) {
-                SavePostcardPerforatedMedallion(
-                    systemName: "star.fill",
-                    tint: SaveAtlasPalette.mint,
-                    edge: SaveAtlasPalette.forest
-                )
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(languageSettings.localized(
-                        english: "Map Stamp · Confirmed",
-                        traditionalChinese: "地圖章 · 已確認"
-                    ))
-                    .font(SaveAtlasType.strong(10))
-                    .tracking(0.65)
-                    .foregroundStyle(SaveAtlasPalette.forest)
-
-                    Text(place.name)
-                        .font(SaveAtlasType.strong(19, relativeTo: .headline))
-                        .foregroundStyle(SaveAtlasPalette.forest)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-
-                    Text(savedPlaceLocation(place))
-                        .font(SaveAtlasType.body(12))
-                        .foregroundStyle(SaveAtlasPalette.muted)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("place.detail.postcardChrome")
-                }
-
-                Spacer(minLength: 4)
-
-                shareAction
-                    .frame(width: 38, height: 38)
-
-                Button(action: onClose) {
-                    SelectedPlaceCapsuleIcon(systemImage: "xmark")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(languageSettings.localized(
-                    english: "Close place detail",
-                    traditionalChinese: "關閉地點詳情"
-                ))
-                .accessibilityIdentifier("drawer.place.close")
-                .frame(width: 38, height: 38)
-            }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 82)
-            .background(SaveAtlasPalette.paper.opacity(0.98))
-            .padding(5)
-            .background {
-                SavePostcardScallopedRectangle(depth: 3, pitch: 10)
-                    .fill(SaveAtlasPalette.mint.opacity(0.56))
-            }
-            .overlay {
-                SavePostcardScallopedRectangle(depth: 3, pitch: 10)
-                    .stroke(
-                        SaveAtlasPalette.forest.opacity(0.66),
-                        style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5])
-                    )
-            }
-
-            SavvyBrandMark(size: 72, framed: false)
-                .offset(x: -20, y: 31)
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 9)
-        .padding(.bottom, 27)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("drawer.saved.liftedPostcard")
-    }
-
-    private func reviewPostcardHeader(_ candidate: PlaceReviewCandidate) -> some View {
-        let isSkyTicket = candidate.hasSavableLocation
-        let fill = isSkyTicket ? SaveAtlasPalette.sky : SaveAtlasPalette.coral
-        let edge = isSkyTicket ? SaveAtlasPalette.forest.opacity(0.46) : SaveAtlasPalette.coral
-
-        return ZStack(alignment: .bottomTrailing) {
-            HStack(spacing: 10) {
-                SavePostcardPerforatedMedallion(
-                    systemName: isSkyTicket ? "camera.fill" : "questionmark",
-                    tint: isSkyTicket ? SaveAtlasPalette.sky : SaveAtlasPalette.coral.opacity(0.42),
-                    edge: edge
-                )
-                .accessibilityIdentifier("drawer.review.seal")
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(isSkyTicket
-                        ? languageSettings.localized(english: "Review Candidate", traditionalChinese: "待確認地點")
-                        : languageSettings.localized(english: "Source Clue", traditionalChinese: "來源線索")
-                    )
-                    .font(SaveAtlasType.strong(10))
-                    .tracking(0.65)
-                    .foregroundStyle(isSkyTicket ? SaveAtlasPalette.forest : SaveAtlasPalette.coral)
-
-                    Text(candidate.name)
-                        .font(SaveAtlasType.strong(19, relativeTo: .headline))
-                        .foregroundStyle(SaveAtlasPalette.forest)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-                        .accessibilityIdentifier("drawer.review.title")
-
-                    Text(reviewHeaderDetail(candidate))
-                        .font(SaveAtlasType.body(12))
-                        .foregroundStyle(SaveAtlasPalette.muted)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("drawer.review.sourceLine")
-                }
-
-                Spacer(minLength: 4)
-
-                shareAction
-                    .frame(width: 38, height: 38)
-
-                Button(action: onClose) {
-                    SelectedPlaceCapsuleIcon(systemImage: "xmark")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(languageSettings.localized(
-                    english: "Close place detail",
-                    traditionalChinese: "關閉地點詳情"
-                ))
-                .accessibilityIdentifier("drawer.place.close")
-                .frame(width: 38, height: 38)
-            }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 82)
-            .background(SaveAtlasPalette.paper.opacity(0.98))
-            .padding(5)
-            .background {
-                SavePostcardScallopedRectangle(depth: 3, pitch: 10)
-                    .fill(fill.opacity(isSkyTicket ? 0.56 : 0.28))
-            }
-            .overlay {
-                SavePostcardScallopedRectangle(depth: 3, pitch: 10)
-                    .stroke(
-                        edge,
-                        style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5])
-                    )
-            }
-
-            SavvyBrandMark(size: 72, framed: false)
-                .offset(x: -20, y: 31)
-                .accessibilityIdentifier("drawer.review.memoPeek")
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 9)
-        .padding(.bottom, 27)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(useBrandDetailStyle ? "drawer.review.header" : "drawer.postcard.ticketHeader")
-    }
-
-    private func reviewHeaderDetail(_ candidate: PlaceReviewCandidate) -> String {
-        let address = candidate.address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !address.isEmpty { return address }
-        if let handle = candidate.sourceHandle, !handle.isEmpty {
-            return handle.hasPrefix("@") ? handle : "@\(handle)"
-        }
-        if let city = candidate.city, !city.isEmpty { return city }
-        return languageSettings.localized(english: "Needs your review", traditionalChinese: "需要你確認")
-    }
-
-    private func savedPlaceLocation(_ place: Place) -> String {
-        let area = place.shareAreaLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !area.isEmpty { return area }
-        let address = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
-        return address.isEmpty
-            ? languageSettings.localized(english: "Saved in your Savvy", traditionalChinese: "已收藏到 Savvy")
-            : address
-    }
-
-    private var usesBrandCaptureStyle: Bool {
-        guard useBrandDetailStyle else { return false }
-        if case .reviewCandidate = item { return true }
-        return false
     }
 
     private var brandCaptureHeader: some View {
@@ -764,14 +642,15 @@ struct MapDetailDrawerView: View {
         .accessibilityIdentifier("capture.place.header")
     }
 
-    private var usesBrandSearchResultStyle: Bool {
-        guard useBrandDetailStyle else { return false }
-        if case .unsavedCandidate = item { return true }
-        return false
+    private var isSearchResultItem: Bool {
+        switch item {
+        case .unsavedCandidate, .socialPlace: return true
+        case .savedPlace, .reviewCandidate: return false
+        }
     }
 
     private var scrollsBrandSearchIdentity: Bool {
-        usesBrandSearchResultStyle && dynamicTypeSize.isAccessibilitySize
+        isSearchResultItem && dynamicTypeSize.isAccessibilitySize
     }
 
     private var brandSearchResultState: some View {
@@ -827,93 +706,10 @@ struct MapDetailDrawerView: View {
         .accessibilityIdentifier("drawer.unsaved.header")
     }
 
-    private var compactHeader: some View {
-        HStack(spacing: 9) {
-            PostcardDrawerSeal(
-                systemImage: item.postcardSystemImage,
-                tint: item.postcardTint
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.presentation.title)
-                    .font(SaveAtlasType.strong(18, relativeTo: .headline))
-                    .foregroundStyle(SaveAtlasPalette.forest)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-
-                Text(itemEyebrow)
-                    .font(SaveAtlasType.display(10))
-                    .tracking(0.45)
-                    .foregroundStyle(SaveAtlasPalette.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                    .accessibilityIdentifier("place.detail.postcardChrome")
-            }
-            .frame(maxWidth: .infinity)
-
-            shareAction
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-
-            if let onOpenInbox {
-                Button(action: onOpenInbox) {
-                    SelectedPlaceCapsuleIcon(systemImage: "tray.full.fill")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(languageSettings.localized(english: "Open Review", traditionalChinese: "打開待確認"))
-                .accessibilityIdentifier("drawer.openReview")
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            }
-
-            Button(action: onClose) {
-                SelectedPlaceCapsuleIcon(systemImage: "xmark")
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(languageSettings.localized(english: "Close place detail", traditionalChinese: "關閉地點詳情"))
-            .accessibilityIdentifier("drawer.place.close")
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: 76)
-        .background(SaveAtlasPalette.paper.opacity(0.98))
-        .padding(5)
-        .background {
-            SavePostcardScallopedRectangle(depth: 3, pitch: 10)
-                .fill(item.postcardTint.opacity(0.58))
-        }
-        .overlay {
-            SavePostcardScallopedRectangle(depth: 3, pitch: 10)
-                .stroke(
-                    SaveAtlasPalette.forest.opacity(0.58),
-                    style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5])
-                )
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 9)
-        .padding(.bottom, 10)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("drawer.postcard.ticketHeader")
-    }
-
-
-    @ViewBuilder
-    private var shareAction: some View {
-        SavePlaceShareButton(content: item.shareContent) {
-            SelectedPlaceCapsuleIcon(systemImage: "square.and.arrow.up")
-        }
-        .accessibilityLabel(languageSettings.localized(english: "Share \(item.presentation.title)", traditionalChinese: "分享 \(item.presentation.title)"))
-    }
-
     private func expandDetail() {
         withAnimation(SaveTheme.Motion.standardSpring) {
             detent = .medium
         }
-    }
-
-    private var itemEyebrow: String {
-        localizedEyebrow(for: item, language: languageSettings.language)
     }
 
     private var expandedContent: some View {
@@ -927,38 +723,8 @@ struct MapDetailDrawerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 switch item {
-                case .savedPlace(let place):
-                    SavedMapDetailDrawerContent(
-                        place: place,
-                        onRecommendOrder: { onRecommendOrder(place) },
-                        onPlanAroundPlace: { onPlanAroundPlace(place) },
-                        onShowOnMap: { onShowPlaceOnMap(place) },
-                        onAddToTrip: { onAddPlaceToTrip(place) },
-                        onDeletePlace: {
-                            try await onDeletePlace(place)
-                        },
-                        onUpdatePlace: { updatedPlace in
-                            try await onUpdatePlace(updatedPlace)
-                        },
-                        onFindRelatedSources: { selectedPlace, forceRefresh in
-                            try await onFindRelatedSources(selectedPlace, forceRefresh)
-                        }
-                    )
-                    .id(place.id)
-
-                    AddToListPanel(
-                        title: languageSettings.localized(english: "Add this Map Stamp to a list", traditionalChinese: "將這個地圖章加入清單"),
-                        lists: editableLists,
-                        onCreateList: onCreateList,
-                        onAddToList: { listID in
-                            do {
-                                try onAddPlaceToList(place, listID)
-                                statusMessage = languageSettings.localized(english: "Added \(place.name) to list.", traditionalChinese: "已將 \(place.name) 加入清單。")
-                            } catch {
-                                statusMessage = error.localizedDescription
-                            }
-                        }
-                    )
+                case .savedPlace:
+                    EmptyView()
 
                 case .reviewCandidate(let candidate):
                     ReviewCandidateDetailCard(
@@ -1021,23 +787,22 @@ private struct SelectedPlaceCapsule: View {
             Button(action: onExpand) {
                 VStack(spacing: 2) {
                     Text(item.presentation.title)
-                        .font(SaveAtlasType.strong(17, relativeTo: .headline))
-                        .foregroundStyle(SaveAtlasPalette.forest)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Color(hex: "111111"))
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                         .frame(maxWidth: .infinity)
 
                     Text(itemEyebrow)
-                        .font(SaveAtlasType.display(10))
-                        .foregroundStyle(SaveAtlasPalette.muted)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color(hex: "66666B"))
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)
                         .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("place.detail.postcardChrome")
 
                     Text(itemContextLine)
-                        .font(SaveAtlasType.body(10))
-                        .foregroundStyle(SaveAtlasPalette.muted.opacity(0.86))
+                        .font(.caption2)
+                        .foregroundStyle(Color(hex: "66666B"))
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)
                         .frame(maxWidth: .infinity)
@@ -1069,14 +834,14 @@ private struct SelectedPlaceCapsule: View {
         .padding(.horizontal, 10)
         .frame(height: 74)
         .background(
-            SaveAtlasPalette.paper.opacity(0.98),
+            Color.white,
             in: RoundedRectangle(cornerRadius: 22, style: .continuous)
         )
         .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(SaveAtlasPalette.line.opacity(0.32), lineWidth: 1)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
         }
-        .shadow(color: SaveAtlasPalette.ink.opacity(0.07), radius: 7, y: 3)
+        .shadow(color: Color.black.opacity(0.08), radius: 7, y: 3)
         .gesture(
             DragGesture(minimumDistance: 8)
                 .onEnded { value in
@@ -1148,159 +913,19 @@ private func localizedEyebrow(for item: MapDetailDrawerItem, language: AppLangua
 
 private struct SelectedPlaceCapsuleIcon: View {
     let systemImage: String
-    var fill: Color = SaveAtlasPalette.paper
-    var foreground: Color = SaveAtlasPalette.forest
+    var fill: Color = Color(hex: "F2F2F5")
+    var foreground: Color = Color(hex: "111111")
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 15, weight: .bold))
-            .foregroundColor(foreground)
-            .frame(width: 38, height: 38)
-            .background(fill)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(SaveAtlasPalette.line.opacity(0.38), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
-private struct PostcardDrawerSeal: View {
-    let systemImage: String
-    let tint: Color
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.system(size: 17, weight: .bold))
-            .foregroundStyle(SaveAtlasPalette.forest)
-            .frame(width: 42, height: 42)
-            .background(tint, in: Circle())
-            .overlay {
-                Circle()
-                    .stroke(
-                        SaveAtlasPalette.line.opacity(0.34),
-                        style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5])
-                    )
-                    .padding(2)
-            }
-            .accessibilityHidden(true)
-    }
-}
-
-private struct PostcardDetailPaper<Content: View>: View {
-    let tint: Color
-    let accessibilityIdentifier: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            content()
-        }
-        .padding(14)
-        .background {
-            SavePostcardScallopedRectangle(depth: 3, pitch: 11)
-                .fill(SaveAtlasPalette.paper)
-        }
-        .overlay {
-            SavePostcardScallopedRectangle(depth: 3, pitch: 11)
-                .stroke(
-                    tint.opacity(0.88),
-                    style: StrokeStyle(lineWidth: 1.15, dash: [2.5, 2.5])
-                )
-        }
-        .overlay(alignment: .topTrailing) {
-            Circle()
-                .stroke(tint.opacity(0.56), lineWidth: 1.2)
-                .frame(width: 46, height: 46)
-                .overlay {
-                    Circle()
-                        .stroke(tint.opacity(0.32), lineWidth: 1)
-                        .frame(width: 34, height: 34)
-                }
-                .offset(x: -12, y: 10)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .shadow(color: SaveAtlasPalette.ink.opacity(0.055), radius: 5, y: 2)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-}
-
-private struct PostcardReceiptSection<Content: View>: View {
-    let title: String
-    let systemImage: String
-    var tint: Color = SaveAtlasPalette.line
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Image(systemName: systemImage)
-                    .font(SaveAtlasType.strong(12))
-                Text(title.uppercased())
-                    .font(SaveAtlasType.strong(11))
-                    .tracking(0.55)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(SaveAtlasPalette.forest)
-
-            content()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
-        .background {
-            SaveAtlasPalette.paper
-                .overlay {
-                    VStack(spacing: 18) {
-                        ForEach(0..<4, id: \.self) { _ in
-                            Rectangle()
-                                .fill(SaveAtlasPalette.line.opacity(0.13))
-                                .frame(height: 1)
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                }
-        }
-        .overlay {
-            Rectangle()
-                .stroke(
-                    tint.opacity(0.54),
-                    style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-                )
-        }
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: 36, height: 36)
+            .background(fill, in: Circle())
     }
 }
 
 private extension MapDetailDrawerItem {
-    var postcardSystemImage: String {
-        switch self {
-        case .savedPlace:
-            return "star.fill"
-        case .reviewCandidate(let candidate):
-            return candidate.hasReliableCoordinates ? "camera.fill" : "magnifyingglass"
-        case .unsavedCandidate:
-            return "mappin.and.ellipse"
-        case .socialPlace:
-            return "person.2.fill"
-        }
-    }
-
-    var postcardTint: Color {
-        switch self {
-        case .savedPlace:
-            return SaveAtlasPalette.mint
-        case .reviewCandidate(let candidate):
-            return candidate.hasReliableCoordinates
-                ? SaveAtlasPalette.sky
-                : SaveAtlasPalette.coral.opacity(0.34)
-        case .unsavedCandidate:
-            return SaveAtlasPalette.lavender
-        case .socialPlace:
-            return SaveAtlasPalette.honey.opacity(0.72)
-        }
-    }
-
     var presentation: SavePlaceDrawerPresentation {
         switch self {
         case .savedPlace(let place):
@@ -1379,830 +1004,70 @@ private extension MapDetailDrawerItem {
     }
 }
 
-private struct AtlasPostcardDrawerBackground: View {
-    let colorScheme: ColorScheme
-
-    var body: some View {
-        SaveAtlasPalette.canvas
-            .overlay {
-                Image("PaperTexture")
-                    .resizable(resizingMode: .tile)
-                    .opacity(colorScheme == .dark ? 0.02 : 0.045)
-            }
-            .overlay {
-                LinearGradient(
-                    colors: [
-                        SaveAtlasPalette.paper.opacity(colorScheme == .dark ? 0.40 : 0.86),
-                        SaveAtlasPalette.canvas.opacity(0.96)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
-            .overlay {
-                Canvas { context, size in
-                    let spacing: CGFloat = 18
-                    for x in stride(from: CGFloat(9), through: size.width, by: spacing) {
-                        for y in stride(from: CGFloat(9), through: size.height, by: spacing) {
-                            context.fill(
-                                Path(ellipseIn: CGRect(x: x, y: y, width: 2, height: 2)),
-                                with: .color(SaveAtlasPalette.line.opacity(0.07))
-                            )
-                        }
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-            .overlay(alignment: .top) {
-                HStack(spacing: 7) {
-                    ForEach(0..<24, id: \.self) { _ in
-                        Circle()
-                            .fill(SaveAtlasPalette.line.opacity(0.18))
-                            .frame(width: 3, height: 3)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 8)
-            }
-            .ignoresSafeArea()
-    }
-}
-
-private struct SavedMapDetailDrawerContent: View {
-    @Environment(\.appLanguageSettings) private var languageSettings
-    let place: Place
-    let onRecommendOrder: () -> Void
-    let onPlanAroundPlace: () -> Void
-    var onShowOnMap: () -> Void = {}
-    let onAddToTrip: () -> Void
-    let onDeletePlace: () async throws -> Void
-    let onUpdatePlace: (Place) async throws -> Void
-    let onFindRelatedSources: (Place, Bool) async throws -> RelatedPlaceSourcePack
-    @Environment(\.openURL) private var openURL
-    @State private var enrichedPlace: Place?
-    @State private var showDeleteConfirmation = false
-    @State private var isDeleting = false
-    @State private var deleteError: String?
-    @State private var isEditingPlace = false
-    @State private var isSavingPlaceEdit = false
-    @State private var editName = ""
-    @State private var editAddress = ""
-    @State private var editError: String?
-    @State private var isEnrichingBusinessDetails = false
-    @State private var localStatus: PlaceStatus?
-    @State private var isUpdatingVisitIntent = false
-    @State private var visitIntentError: String?
-
-    private var detailPlace: Place {
-        var value = place
-        if let enrichedPlace, enrichedPlace.id == place.id {
-            value = enrichedPlace
-        }
-        if let localStatus {
-            value.status = localStatus
-        }
-        return value
-    }
-
-    private var showsBusinessPhotoCarousel: Bool {
-        if isEnrichingBusinessDetails { return true }
-        let urls = detailPlace.businessPhotoURLStrings
-        if urls.count > 1 { return true }
-        if let first = urls.first, let url = URL(string: first) {
-            return GooglePlacesPhotoURL.isGooglePlacesPhotoURL(url)
-        }
-        return false
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            postcardIdentity
-
-            Button(action: onShowOnMap) {
-                Text(languageSettings.localized(english: "View on map", traditionalChinese: "在地圖上查看"))
-                    .font(SaveAtlasType.strong(15))
-                    .foregroundStyle(SaveAtlasPalette.ink)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("home.row.showOnMap")
-
-            // Business photo gallery: the postcard corner shows one shot, but
-            // enrichment fetches several — surface them all as a swipeable
-            // carousel once there is more than the header photo. A single
-            // Google photo still needs the large attributed surface.
-            if showsBusinessPhotoCarousel {
-                PlaceBusinessPhotoCarousel(
-                    imageURLs: detailPlace.businessPhotoURLStrings,
-                    isSearching: isEnrichingBusinessDetails,
-                    googlePlaceId: detailPlace.googlePlaceId
-                )
-                .accessibilityIdentifier("drawer.saved.photoCarousel")
-            }
-
-            FlowLayout(spacing: 8) {
-                CategoryPill(category: detailPlace.category, isSelected: true)
-                if let rating = detailPlace.googleRating ?? detailPlace.rating {
-                    MapDetailChip(icon: "star.fill", text: String(format: "%.1f", rating))
-                }
-                if let priceRange = detailPlace.priceRange {
-                    MapDetailChip(icon: "tag.fill", text: priceRange)
-                }
-                ForEach(detailPlace.verificationChips(language: languageSettings.language, sourceLabel: detailPlace.sourceConfirmationLabel(language: languageSettings.language)), id: \.text) { chip in
-                    MapDetailChip(icon: chip.icon, text: chip.text)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button(action: onAddToTrip) {
-                    Label(
-                        languageSettings.localized(english: "Add to Trip", traditionalChinese: "加入行程"),
-                        systemImage: "suitcase.rolling.fill"
-                    )
-                    .font(SaveAtlasType.strong(13))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(SaveAtlasPalette.coral, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(SaveAtlasPalette.ink.opacity(0.18), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("drawer.saved.addToTrip")
-
-                Button(action: onPlanAroundPlace) {
-                    Label(
-                        languageSettings.localized(english: "Plan around this", traditionalChinese: "用這裡規劃"),
-                        systemImage: "point.topleft.down.curvedto.point.bottomright.up"
-                    )
-                    .font(SaveAtlasType.strong(13))
-                    .foregroundStyle(SaveAtlasPalette.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(SaveAtlasPalette.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(SaveAtlasPalette.line.opacity(0.54), lineWidth: 1.4)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("drawer.saved.planAround")
-            }
-
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.seal.fill")
-                    .foregroundStyle(SaveAtlasPalette.forest)
-                Text(detailPlace.sourceConfirmationLabel(language: languageSettings.language))
-                Spacer(minLength: 8)
-                Text(savedDateLabel)
-            }
-            .font(SaveAtlasType.body(11))
-            .foregroundStyle(SaveAtlasPalette.muted)
-            .padding(.vertical, 8)
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(SaveAtlasPalette.line.opacity(0.28))
-                    .frame(height: 1)
-            }
-
-            HStack(spacing: 8) {
-                SavePlaceShareButton(content: .place(detailPlace)) {
-                    PlaceDetailActionLabel(
-                        title: languageSettings.localized(english: "Share", traditionalChinese: "分享"),
-                        systemImage: "square.and.arrow.up",
-                        fill: SaveAtlasPalette.paper
-                    )
-                }
-
-                Button {
-                    if let providerURL = detailPlace.providerMapDestinationURL {
-                        openURL(providerURL)
-                    } else {
-                        NavigationService.navigate(to: detailPlace.coordinate, name: detailPlace.name)
-                    }
-                } label: {
-                    PlaceDetailActionLabel(
-                        title: detailPlace.providerMapDestinationURL == nil
-                            ? languageSettings.localized(english: "Maps", traditionalChinese: "地圖")
-                            : languageSettings.localized(english: "Amap", traditionalChinese: "高德地圖"),
-                        systemImage: "map.fill",
-                        fill: SaveAtlasPalette.paper
-                    )
-                }
-
-                if let sourceURL = detailPlace.primarySourceURL {
-                    Button {
-                        openURL(sourceURL)
-                    } label: {
-                        PlaceDetailActionLabel(
-                            title: languageSettings.localized(english: "Source", traditionalChinese: "來源"),
-                            systemImage: "link",
-                            fill: SaveAtlasPalette.paper
-                        )
-                    }
-                }
-            }
-
-            // One fact, one home: rating/price live in the chips row, hours in
-            // Basic info, the note in "Your saved memory", the source in the
-            // confirmation line — the old Memory summary panel repeated all
-            // four and is gone.
-            PlaceBasicInfoPanel(place: detailPlace)
-
-            if isEditingPlace {
-                placeEditor
-            }
-
-            HStack(spacing: 12) {
-                Button(action: beginPlaceEdit) {
-                    Label(languageSettings.text(.edit), systemImage: "pencil")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .accessibilityIdentifier("drawer.saved.edit")
-                Button(role: .destructive) {
-                    showDeleteConfirmation = true
-                } label: {
-                    Label(languageSettings.localized(english: "Delete", traditionalChinese: "刪除"), systemImage: "trash")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .accessibilityIdentifier("drawer.saved.delete")
-            }
-            .font(SaveAtlasType.body(13))
-            .buttonStyle(.plain)
-            .disabled(isSavingPlaceEdit || isDeleting)
-
-            RelatedPlaceSourcesPanel(
-                place: detailPlace,
-                discover: onFindRelatedSources
-            )
-
-            if let deleteError {
-                Text(deleteError)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.red)
-            }
-            if let editError {
-                Text(editError)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.red)
-            }
-        }
-        .padding(14)
-        .background {
-            SavePostcardScallopedRectangle(depth: 3, pitch: 11)
-                .fill(SaveAtlasPalette.paper)
-        }
-        .overlay {
-            SavePostcardScallopedRectangle(depth: 3, pitch: 11)
-                .stroke(
-                    SaveAtlasPalette.line.opacity(0.46),
-                    style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5])
-                )
-        }
-        .shadow(color: SaveAtlasPalette.ink.opacity(0.055), radius: 5, y: 2)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("drawer.saved.postcardBody")
-        .onChange(of: place.status) { _, status in
-            localStatus = status
-        }
-        .confirmationDialog(
-            languageSettings.localized(english: "Delete \(place.name)?", traditionalChinese: "刪除「\(place.name)」？"),
-            isPresented: $showDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(languageSettings.localized(english: "Delete Place", traditionalChinese: "刪除地點"), role: .destructive) {
-                Task { await deletePlace() }
-            }
-            Button(languageSettings.text(.cancel), role: .cancel) {}
-        } message: {
-            Text(languageSettings.localized(english: "This removes the Map Stamp from Savvy.", traditionalChinese: "這會從 Savvy 移除這個地圖章。"))
-        }
-        .task(id: place.id) {
-            await enrichBusinessDetails()
-        }
-    }
-
-    private var postcardIdentity: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                SavedPostcardPhoto(
-                    imageURLs: detailPlace.businessPhotoURLStrings,
-                    isSearching: isEnrichingBusinessDetails
-                )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(languageSettings.localized(
-                        english: "TO YOUR Savvy",
-                        traditionalChinese: "寄給你的 Savvy"
-                    ))
-                    .font(SaveAtlasType.strong(10))
-                    .tracking(0.75)
-                    .foregroundStyle(SaveAtlasPalette.muted)
-
-                    Text(detailPlace.name)
-                        .font(SaveAtlasType.strong(20, relativeTo: .headline))
-                        .foregroundStyle(SaveAtlasPalette.forest)
-                        .lineLimit(2)
-
-                    Text(postcardLocation)
-                        .font(SaveAtlasType.body(13))
-                        .foregroundStyle(SaveAtlasPalette.ink)
-                        .lineLimit(2)
-
-                    Text(detailPlace.category.displayName(language: languageSettings.language))
-                        .font(SaveAtlasType.body(12))
-                        .foregroundStyle(SaveAtlasPalette.muted)
-
-                    Label(
-                        languageSettings.localized(
-                            english: "Confirmed Map Stamp",
-                            traditionalChinese: "已確認地圖章"
-                        ),
-                        systemImage: "checkmark.seal.fill"
-                    )
-                    .font(SaveAtlasType.display(11))
-                    .foregroundStyle(SaveAtlasPalette.forest)
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 24)
-                    .background(SaveAtlasPalette.mint, in: Capsule())
-                }
-
-                Spacer(minLength: 0)
-
-                VStack(spacing: 11) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        Rectangle()
-                            .fill(SaveAtlasPalette.line.opacity(0.36))
-                            .frame(width: 36, height: 1)
-                    }
-                }
-                .padding(.top, 5)
-            }
-
-            SaveVisitIntentChooser(
-                status: detailPlace.status,
-                language: languageSettings.language,
-                isDisabled: isUpdatingVisitIntent || isSavingPlaceEdit
-            ) { intent in
-                Task { await updateVisitIntent(intent) }
-            }
-
-            if let visitIntentError {
-                Text(visitIntentError)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.saveError)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(languageSettings.localized(
-                    english: "Your saved memory",
-                    traditionalChinese: "你的收藏記憶"
-                ))
-                .font(SaveAtlasType.strong(12))
-                .foregroundStyle(SaveAtlasPalette.forest)
-
-                Text(memorySummary)
-                    .font(SaveAtlasType.body(13))
-                    .foregroundStyle(SaveAtlasPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                VStack(spacing: 18) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        Rectangle()
-                            .fill(SaveAtlasPalette.line.opacity(0.18))
-                            .frame(height: 1)
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("drawer.saved.postalIdentity")
-    }
-
-    private var postcardLocation: String {
-        let area = detailPlace.shareAreaLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !area.isEmpty { return area }
-        let address = detailPlace.address.trimmingCharacters(in: .whitespacesAndNewlines)
-        return address.isEmpty
-            ? languageSettings.localized(english: "Saved place", traditionalChinese: "已收藏地點")
-            : address
-    }
-
-    private var savedDateLabel: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: languageSettings.language == .traditionalChinese
-            ? "zh_Hant_TW"
-            : "en_US_POSIX")
-        formatter.setLocalizedDateFormatFromTemplate("MMM d")
-        return formatter.string(from: detailPlace.createdAt)
-    }
-
-    private var memorySummary: String {
-        detailPlace.memorySummary(language: languageSettings.language)
-    }
-
-    private func enrichBusinessDetails() async {
-        isEnrichingBusinessDetails = true
-        defer { isEnrichingBusinessDetails = false }
-        guard let updatedPlace = await PlaceBusinessEnricher.enrich(detailPlace) else { return }
-        guard place.id == updatedPlace.id else { return }
-        enrichedPlace = updatedPlace
-        // Persist so enriched photos/hours survive relaunch and sync across
-        // devices; previously they lived only in this view's state. Demo and
-        // offline sessions simply skip the write.
-        try? await SupabaseService.shared.updatePlace(updatedPlace, previous: detailPlace)
-    }
-
-    private var placeEditor: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField(languageSettings.localized(english: "Place name", traditionalChinese: "地點名稱"), text: $editName)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(SaveAtlasPalette.paper.opacity(0.5))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            TextField(languageSettings.localized(english: "Address", traditionalChinese: "地址"), text: $editAddress)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(SaveAtlasPalette.paper.opacity(0.5))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            HStack(spacing: 8) {
-                Button {
-                    isEditingPlace = false
-                    editError = nil
-                } label: {
-                    PlaceDetailActionLabel(title: languageSettings.text(.cancel), systemImage: "xmark", fill: SaveAtlasPalette.paper)
-                }
-                .disabled(isSavingPlaceEdit)
-
-                Button {
-                    savePlaceEdit()
-                } label: {
-                    PlaceDetailActionLabel(
-                        title: isSavingPlaceEdit ? languageSettings.text(.saving) : languageSettings.text(.save),
-                        systemImage: "checkmark",
-                        fill: SaveAtlasPalette.kraft.opacity(0.8)
-                    )
-                }
-                .disabled(isSavingPlaceEdit)
-            }
-        }
-        .padding(10)
-        .background(SaveAtlasPalette.paper.opacity(0.4))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(SaveAtlasPalette.line.opacity(0.35), lineWidth: 1)
-        )
-    }
-
-    private func beginPlaceEdit() {
-        editName = detailPlace.name
-        editAddress = detailPlace.address
-        editError = nil
-        isEditingPlace = true
-    }
-
-    private func updateVisitIntent(_ status: PlaceStatus) async {
-        guard status != detailPlace.status else { return }
-        let previousStatus = localStatus
-        isUpdatingVisitIntent = true
-        visitIntentError = nil
-        localStatus = status
-        defer { isUpdatingVisitIntent = false }
-
-        var updatedPlace = detailPlace
-        updatedPlace.status = status
-        do {
-            try await onUpdatePlace(updatedPlace)
-            enrichedPlace = updatedPlace
-        } catch {
-            localStatus = previousStatus
-            visitIntentError = error.localizedDescription
-        }
-    }
-
-    private func savePlaceEdit() {
-        let trimmedName = editName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedAddress = editAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else {
-            editError = languageSettings.localized(english: "Place name cannot be empty.", traditionalChinese: "地點名稱不能空白。")
-            return
-        }
-
-        isSavingPlaceEdit = true
-        editError = nil
-
-        var updatedPlace = detailPlace
-        updatedPlace.name = trimmedName
-        updatedPlace.address = trimmedAddress.isEmpty ? detailPlace.address : trimmedAddress
-
-        Task {
-            do {
-                try await onUpdatePlace(updatedPlace)
-                await MainActor.run {
-                    enrichedPlace = updatedPlace
-                    isEditingPlace = false
-                    isSavingPlaceEdit = false
-                }
-            } catch {
-                await MainActor.run {
-                    editError = error.localizedDescription
-                    isSavingPlaceEdit = false
-                }
-            }
-        }
-    }
-
-    private func deletePlace() async {
-        guard !isDeleting else { return }
-        isDeleting = true
-        deleteError = nil
-        defer { isDeleting = false }
-
-        do {
-            try await onDeletePlace()
-        } catch {
-            deleteError = error.localizedDescription
-        }
-    }
-}
-
-/// Drawer saved-place postcard (104pt). G2: mark Google session photos
-/// only. Own / friend URLs stay unmarked. Sources are
-/// `Place.businessPhotoURLStrings` — live enricher Places URLs (Google),
-/// in-memory `businessPhotoUrls`, and `sourceImageUrl` (social / import /
-/// leftover Google until G9). Persist no longer writes photo URLs.
-struct SavedPostcardPhoto: View {
-    let imageURLs: [String]
-    let isSearching: Bool
-    @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: GooglePlacesPhotoSourceMarkMetrics.gapAbove) {
-            photo
-            if showsGooglePhoto {
-                GooglePlacesPhotoSourceMark(style: .footer)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(postcardAccessibilityLabel)
-    }
-
-    private var photoURL: URL? {
-        imageURLs.first.flatMap(URL.init(string:))
-    }
-
-    private var showsGooglePhoto: Bool {
-        GooglePlacesPhotoSourceMarkMetrics.displaysGooglePhoto(
-            photoURL,
-            availableWidth: 104,
-            dynamicType: dynamicTypeSize
-        )
-    }
-
-    private var postcardAccessibilityLabel: String {
-        if showsGooglePhoto {
-            return "\(isSearching ? "Finding business photo" : "Saved place photo"), \(GooglePlacesPhotoSourceMarkMetrics.voiceOverLabel(language: languageSettings.language))"
-        }
-        return isSearching ? "Finding business photo" : "Saved place photo"
-    }
-
-    private var photo: some View {
-        Group {
-            if let url = photoURL,
-               !GooglePlacesPhotoURL.isGooglePlacesPhotoURL(url) || showsGooglePhoto {
-                CachedAsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    case .empty:
-                        ProgressView()
-                            .tint(SaveAtlasPalette.forest)
-                    case .failure:
-                        fallback
-                    @unknown default:
-                        fallback
-                    }
-                }
-            } else {
-                fallback
-            }
-        }
-        .frame(width: 104, height: 104)
-        .background(SaveAtlasPalette.mint.opacity(0.46))
-        .clipped()
-        .padding(4)
-        .background(SaveAtlasPalette.paper)
-        .overlay {
-            Rectangle()
-                .stroke(SaveAtlasPalette.line.opacity(0.52), lineWidth: 1)
-        }
-        .rotationEffect(.degrees(-1.2))
-        .shadow(color: SaveAtlasPalette.ink.opacity(0.06), radius: 3, y: 2)
-    }
-
-    private var fallback: some View {
-        Rectangle()
-            .fill(SaveAtlasPalette.mint.opacity(0.48))
-            .overlay {
-                Image(systemName: isSearching ? "hourglass" : "photo.on.rectangle.angled")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(SaveAtlasPalette.forest.opacity(0.72))
-            }
-    }
-}
-
 private struct SocialPlaceDetailCard: View {
     @Environment(\.appLanguageSettings) private var languageSettings
     let place: Place
     let onSave: () -> Void
 
     var body: some View {
-        PostcardDetailPaper(
-            tint: SaveAtlasPalette.honey,
-            accessibilityIdentifier: "drawer.social.postcardBody"
-        ) {
+        VStack(alignment: .leading, spacing: 18) {
             PlaceBusinessPhotoCarousel(
                 imageURLs: place.businessPhotoURLStrings,
                 googlePlaceId: place.googlePlaceId
             )
 
-            HStack(spacing: 8) {
-                CategoryPill(category: place.category, isSelected: true)
-                if let rating = place.googleRating ?? place.rating {
-                    MapDetailChip(icon: "star.fill", text: String(format: "%.1f", rating))
-                }
-                Spacer(minLength: 0)
-            }
-
-            if let signal = place.socialSignal {
-                PostcardReceiptSection(
-                    title: languageSettings.localized(english: "Social signal", traditionalChinese: "社群訊號"),
-                    systemImage: signal.kind.pinSystemImage,
-                    tint: SaveAtlasPalette.honey
-                ) {
-                    Label(signal.displayText, systemImage: signal.kind.pinSystemImage)
-                        .font(SaveAtlasType.strong(13))
-                        .foregroundStyle(SaveAtlasPalette.ink)
-                    Text(signal.detailText)
-                        .font(SaveAtlasType.body(12))
-                        .foregroundStyle(SaveAtlasPalette.muted)
-                }
-            }
-
-            PostcardReceiptSection(
-                title: languageSettings.localized(english: "Place receipt", traditionalChinese: "地點憑證"),
-                systemImage: "mappin.and.ellipse",
-                tint: SaveAtlasPalette.honey
-            ) {
-                VStack(spacing: 8) {
-                    UnsavedCandidateInfoRow(
-                        title: languageSettings.localized(english: "Category", traditionalChinese: "類別"),
-                        value: place.category.displayName(language: languageSettings.language)
-                    )
-                    UnsavedCandidateInfoRow(
-                        title: languageSettings.localized(english: "Address", traditionalChinese: "地址"),
-                        value: place.address.isEmpty
-                            ? languageSettings.localized(english: "Address not confirmed", traditionalChinese: "地址尚未確認")
-                            : place.address
-                    )
-                    UnsavedCandidateInfoRow(
-                        title: languageSettings.localized(english: "Source", traditionalChinese: "來源"),
-                        value: place.sourceConfirmationLabel(language: languageSettings.language)
+            VStack(alignment: .leading, spacing: 12) {
+                detailRow(
+                    languageSettings.localized(english: "Category", traditionalChinese: "分類"),
+                    place.category.displayName(language: languageSettings.language)
+                )
+                detailRow(
+                    languageSettings.localized(english: "Address", traditionalChinese: "地址"),
+                    place.address.isEmpty
+                        ? languageSettings.localized(english: "Address unavailable", traditionalChinese: "尚無地址")
+                        : place.address
+                )
+                if let signal = place.socialSignal {
+                    detailRow(
+                        languageSettings.localized(english: "Social signal", traditionalChinese: "社群訊號"),
+                        signal.displayText
                     )
                 }
-
-                Text(place.memorySummary(language: languageSettings.language))
-                    .font(SaveAtlasType.body(12))
-                    .foregroundStyle(SaveAtlasPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                detailRow(
+                    languageSettings.localized(english: "Source", traditionalChinese: "來源"),
+                    place.sourceConfirmationLabel(language: languageSettings.language)
+                )
             }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
             Button(action: onSave) {
-                Label(languageSettings.localized(english: "Save to my Savvy", traditionalChinese: "保存到我的 Savvy"), systemImage: "plus.circle.fill")
-                    .font(SaveAtlasType.strong(14))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(SaveAtlasPalette.coral)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(SaveAtlasPalette.ink.opacity(0.18), lineWidth: 1)
-                    )
+                Label(
+                    languageSettings.localized(english: "Save", traditionalChinese: "收藏"),
+                    systemImage: "bookmark"
+                )
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Color(hex: "111111"), in: Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("drawer.social.primaryAction")
         }
+        .foregroundStyle(Color(hex: "111111"))
     }
-}
 
-private struct MapDetailChip: View {
-    let icon: String
-    let text: String
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.caption2.weight(.bold))
-            Text(text)
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
                 .font(.caption.weight(.semibold))
-                .lineLimit(1)
+                .foregroundStyle(Color(hex: "66666B"))
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(Color(hex: "111111"))
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundColor(.saveCocoa)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(SaveAtlasPalette.paper.opacity(0.38))
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(SaveAtlasPalette.line.opacity(0.30), lineWidth: 1))
-    }
-}
-
-private struct AddToListPanel: View {
-    @Environment(\.appLanguageSettings) private var languageSettings
-    let title: String
-    let lists: [SaveCollaborativeList]
-    let onCreateList: () -> SaveCollaborativeList
-    let onAddToList: (UUID) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(title, systemImage: "person.2.wave.2.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundColor(.saveInk)
-                Spacer()
-            }
-
-            if lists.isEmpty {
-                Button(action: {
-                    let list = onCreateList()
-                    onAddToList(list.id)
-                }) {
-                    Label(languageSettings.localized(english: "Create list and add", traditionalChinese: "建立清單並加入"), systemImage: "plus")
-                        .font(.caption.weight(.bold))
-                        .foregroundColor(.saveInk)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(SaveAtlasPalette.kraft.opacity(0.72))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(SaveAtlasPalette.line, lineWidth: 1.4)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            } else {
-                Menu {
-                    ForEach(lists) { list in
-                        Button(list.title) {
-                            onAddToList(list.id)
-                        }
-                    }
-                    Divider()
-                    Button(languageSettings.localized(english: "New list", traditionalChinese: "新清單")) {
-                        let list = onCreateList()
-                        onAddToList(list.id)
-                    }
-                } label: {
-                    Label(languageSettings.localized(english: "Choose list", traditionalChinese: "選擇清單"), systemImage: "list.bullet.rectangle")
-                        .font(.caption.weight(.bold))
-                        .foregroundColor(.saveInk)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(SaveAtlasPalette.kraft.opacity(0.72))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(SaveAtlasPalette.line, lineWidth: 1.4)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                }
-            }
-        }
-        .padding(12)
-        .background(SaveAtlasPalette.canvas.opacity(0.32))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(SaveAtlasPalette.line.opacity(0.26), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -2252,10 +1117,9 @@ private struct ReviewCandidateDetailCard: View {
         _displayNameDraft = State(initialValue: candidate.name)
     }
 
-    @ViewBuilder
     var body: some View {
-        if useBrandDetailStyle { capturePlaceCard }
-        else { legacyReviewCard }
+        capturePlaceCard
+            .opacity(isWorking ? 0.65 : 1)
     }
 
     private var capturePlaceCard: some View {
@@ -2375,6 +1239,29 @@ private struct ReviewCandidateDetailCard: View {
                 .disabled(isWorking)
                 .accessibilityIdentifier("capture.place.change")
             }
+            if candidate.hasReliableCoordinates {
+                Button {
+                    (onFocusOnMap ?? onFindExactPlace)()
+                } label: {
+                    Text(languageSettings.localized(english: "View on map", traditionalChinese: "在地圖上查看"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(hex: "111111"))
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Color(hex: "F2F2F5"), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+            } else if !primaryAction.confirmsMapStamp {
+                Button(action: onInvestigateMore) {
+                    Text(languageSettings.localized(english: "Investigate", traditionalChinese: "繼續調查"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(hex: "111111"))
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Color(hex: "F2F2F5"), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+            }
         }
         .foregroundStyle(Color(hex: "111111"))
         .preferredColorScheme(.light)
@@ -2422,136 +1309,6 @@ private struct ReviewCandidateDetailCard: View {
             sourcePlatform: providerPlatform,
             evidence: candidate.evidence + ["Resolved via \(match.provider.rawValue)"]
         )
-    }
-
-    private var legacyReviewCard: some View {
-        PostcardDetailPaper(
-            tint: candidate.hasSavableLocation ? SaveAtlasPalette.sky : SaveAtlasPalette.coral,
-            accessibilityIdentifier: "drawer.review.postcardBody"
-        ) {
-            VStack(alignment: .leading, spacing: 12) {
-                ReviewCandidateContextHero(
-                    candidate: candidate,
-                    captureTripName: captureTripName,
-                    eyebrow: presentationEyebrow,
-                    title: presentation.title,
-                    contextLine: presentationContextLine,
-                    // Reliable coordinates focus this candidate. Source-only
-                    // or missing coords still run Find exact place.
-                    onOpenOnMap: {
-                        if candidate.hasReliableCoordinates {
-                            (onFocusOnMap ?? onFindExactPlace)()
-                        } else {
-                            onFindExactPlace()
-                        }
-                    }
-                )
-
-                Text(languageSettings.localized(english: candidate.reviewNextStep.english,
-                    traditionalChinese: candidate.reviewNextStep.traditionalChinese))
-                    .font(SaveAtlasType.body(13))
-                    .foregroundStyle(SaveAtlasPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("drawer.review.missingClue")
-
-                VStack(alignment: .leading, spacing: 10) {
-                    CandidateActionButton(
-                        title: primaryActionTitle,
-                        systemImage: primaryAction.systemImage,
-                        fill: SaveAtlasPalette.coral,
-                        foreground: .white,
-                        disabled: isWorking,
-                        action: performPrimaryAction
-                    )
-                    .accessibilityIdentifier("drawer.review.primaryAction")
-
-                    if primaryAction.confirmsMapStamp {
-                        CandidateActionButton(
-                            title: languageSettings.localized(english: "Choose another place", traditionalChinese: "改選其他地點"),
-                            systemImage: "location.magnifyingglass", fill: SaveAtlasPalette.paper,
-                            disabled: isWorking, action: onFindExactPlace)
-                            .accessibilityIdentifier("drawer.review.changePlace")
-                    } else if let onAddClue {
-                        CandidateActionButton(
-                            title: languageSettings.localized(english: "Search for this place", traditionalChinese: "搜尋這個地點"),
-                            systemImage: "location.magnifyingglass", fill: SaveAtlasPalette.paper,
-                            disabled: isWorking, action: onAddClue)
-                            .accessibilityIdentifier("drawer.review.addClue")
-                    }
-
-                    Button(role: .destructive, action: onReject) {
-                        Label(languageSettings.localized(english: "Not this place", traditionalChinese: "不是這間"), systemImage: "xmark")
-                            .font(SaveAtlasType.strong(14))
-                            .foregroundStyle(SaveAtlasPalette.ink)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(SaveAtlasPalette.paper, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .stroke(SaveAtlasPalette.line.opacity(0.42), lineWidth: 1)
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isWorking)
-                    .accessibilityIdentifier("drawer.review.reject")
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("drawer.review.firstViewport")
-
-                VStack(alignment: .leading, spacing: 12) {
-                    ReviewCandidateNextStepPanel(candidate: candidate)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(languageSettings.localized(english: "Place name", traditionalChinese: "地點名稱"))
-                            .font(SaveAtlasType.strong(10))
-                            .tracking(0.45)
-                            .foregroundStyle(SaveAtlasPalette.muted)
-                        TextField(candidate.name, text: $displayNameDraft)
-                            .textFieldStyle(.plain)
-                            .font(SaveAtlasType.body(15))
-                            .foregroundStyle(SaveAtlasPalette.ink)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .background(SaveAtlasPalette.paper)
-                            .overlay(
-                                Rectangle()
-                                    .stroke(SaveAtlasPalette.line.opacity(0.42), lineWidth: 1)
-                            )
-                    }
-
-                    CandidateActionButton(
-                        title: candidate.captureId == nil
-                            ? languageSettings.localized(english: "Investigate", traditionalChinese: "繼續調查")
-                            : languageSettings.localized(english: "Reanalyze source", traditionalChinese: "重新解析來源"),
-                        systemImage: "sparkle.magnifyingglass",
-                        fill: SaveAtlasPalette.paper,
-                        disabled: isWorking,
-                        action: onInvestigateMore
-                    )
-                    .accessibilityIdentifier("drawer.review.reanalyze")
-
-                    Menu {
-                        Button(action: onSaveSourceOnly) {
-                            Label(languageSettings.localized(english: "Keep source only", traditionalChinese: "只留來源"), systemImage: "tray.and.arrow.down")
-                        }
-                    } label: {
-                        Label(languageSettings.localized(english: "More review actions", traditionalChinese: "更多確認動作"), systemImage: "ellipsis.circle")
-                            .font(SaveAtlasType.strong(12))
-                            .foregroundStyle(SaveAtlasPalette.muted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(SaveAtlasPalette.paper)
-                            .overlay(
-                                Rectangle()
-                                    .stroke(SaveAtlasPalette.line.opacity(0.42), lineWidth: 1)
-                            )
-                    }
-                    .disabled(isWorking)
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("drawer.review.belowFold")
-            }
-        }
-        .opacity(isWorking ? 0.65 : 1)
     }
 
     private var presentation: SavePlaceDrawerPresentation {
@@ -2674,341 +1431,6 @@ struct ReviewSourceReceiptPresentation: Equatable {
     }
 }
 
-private struct ReviewCandidateContextHero: View {
-    @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let candidate: PlaceReviewCandidate
-    let captureTripName: String?
-    let eyebrow: String
-    let title: String
-    let contextLine: String
-    var onOpenOnMap: (() -> Void)? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let captureTripName = normalizedCaptureTripName {
-                Text(languageSettings.localized(
-                    english: "Collecting for \(captureTripName)",
-                    traditionalChinese: "為「\(captureTripName)」收集"
-                ))
-                .font(SaveAtlasType.strong(10))
-                .tracking(0.45)
-                .foregroundStyle(SaveAtlasPalette.forest)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(SaveAtlasPalette.kraft.opacity(0.58), in: Capsule())
-            }
-
-            Text(eyebrow)
-                .font(SaveAtlasType.strong(10))
-                .tracking(0.55)
-                .foregroundStyle(SaveAtlasPalette.muted)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-
-            Text(title)
-                .font(SaveAtlasType.strong(20, relativeTo: .headline))
-                .foregroundStyle(SaveAtlasPalette.forest)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-
-            Text(contextLine)
-                .font(SaveAtlasType.body(12))
-                .foregroundStyle(SaveAtlasPalette.muted)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-
-            sourceReceiptCanvas
-
-            if let onOpenOnMap, coordinate != nil {
-                Button(action: onOpenOnMap) {
-                    Text(languageSettings.localized(
-                        english: "Open on the map",
-                        traditionalChinese: "在地圖上打開"
-                    ))
-                    .font(SaveAtlasType.strong(12))
-                    .foregroundStyle(SaveAtlasPalette.forest)
-                    .frame(maxWidth: .infinity, minHeight: 36)
-                    .background(SaveAtlasPalette.paper)
-                    .overlay {
-                        Rectangle()
-                            .stroke(SaveAtlasPalette.line.opacity(0.42), lineWidth: 1)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("drawer.review.heroMap")
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SaveAtlasPalette.paper)
-        .overlay {
-            Rectangle()
-                .stroke(SaveAtlasPalette.line.opacity(0.28), lineWidth: 1)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("drawer.review.contextHero")
-        .accessibilityLabel(accessibilityLabel)
-    }
-
-    private var sourceReceiptCanvas: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(sourcePlatformLabel, systemImage: sourcePlatformSymbol)
-                .font(SaveAtlasType.strong(11))
-                .foregroundStyle(SaveAtlasPalette.forest)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(SaveAtlasPalette.sky.opacity(0.62), in: Capsule())
-
-            if let handle = sourceReceipt.handle {
-                Text(languageSettings.localized(
-                    english: "Source account \(handle)",
-                    traditionalChinese: "來源帳號 \(handle)"
-                ))
-                .font(SaveAtlasType.strong(15, relativeTo: .headline))
-                .foregroundStyle(SaveAtlasPalette.ink)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-            } else if let domain = sourceReceipt.domain {
-                Text(domain)
-                    .font(SaveAtlasType.strong(15, relativeTo: .headline))
-                    .foregroundStyle(SaveAtlasPalette.ink)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-            }
-
-            Text(sourceReceipt.summary ?? languageSettings.localized(
-                english: "Source preserved. Add an address, map link, or clearer caption to identify the exact place.",
-                traditionalChinese: "來源已保留。補上地址、地圖連結或更清楚的貼文說明，才能找到精確地點。"
-            ))
-            .font(SaveAtlasType.body(12))
-            .foregroundStyle(SaveAtlasPalette.muted)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(SaveAtlasPalette.canvas.opacity(0.72))
-        .overlay {
-            Rectangle()
-                .stroke(SaveAtlasPalette.line.opacity(0.22), lineWidth: 1)
-        }
-    }
-
-    private var sourceReceipt: ReviewSourceReceiptPresentation {
-        ReviewSourceReceiptPresentation(candidate: candidate)
-    }
-
-    private var sourcePlatformLabel: String {
-        switch sourceReceipt.sourcePlatform {
-        case .instagram:
-            return "Instagram"
-        case .threads:
-            return "Threads"
-        case .xiaohongshu:
-            return languageSettings.localized(english: "Xiaohongshu", traditionalChinese: "小紅書")
-        case .douyin:
-            return languageSettings.localized(english: "Douyin", traditionalChinese: "抖音")
-        case .dianping:
-            return languageSettings.localized(english: "Dianping", traditionalChinese: "大眾點評")
-        case .meituan:
-            return languageSettings.localized(english: "Meituan", traditionalChinese: "美團")
-        case .taobaoInstantCommerce:
-            return languageSettings.localized(english: "Taobao Instant Commerce", traditionalChinese: "淘寶閃購")
-        case .googleMaps:
-            return "Google Maps"
-        case .appleMaps:
-            return languageSettings.localized(english: "Apple Maps", traditionalChinese: "Apple 地圖")
-        case .amap:
-            return languageSettings.localized(english: "Amap", traditionalChinese: "高德地圖")
-        case .baidu:
-            return languageSettings.localized(english: "Baidu Maps", traditionalChinese: "百度地圖")
-        case .other:
-            return languageSettings.localized(english: "Web source", traditionalChinese: "網頁來源")
-        }
-    }
-
-    private var sourcePlatformSymbol: String {
-        switch sourceReceipt.sourcePlatform {
-        case .instagram: return "camera.fill"
-        case .threads: return "text.bubble.fill"
-        case .xiaohongshu: return "book.closed.fill"
-        case .douyin: return "music.note"
-        case .dianping, .meituan, .taobaoInstantCommerce: return "fork.knife"
-        case .googleMaps, .appleMaps, .amap, .baidu: return "map.fill"
-        case .other: return "link"
-        }
-    }
-
-    private var coordinate: CLLocationCoordinate2D? {
-        guard candidate.hasReliableCoordinates,
-              let latitude = candidate.latitude,
-              let longitude = candidate.longitude,
-              (-90...90).contains(latitude),
-              (-180...180).contains(longitude)
-        else { return nil }
-        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-    }
-
-    private var normalizedCaptureTripName: String? {
-        guard let captureTripName else { return nil }
-        let trimmed = captureTripName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private var accessibilityLabel: String {
-        var parts = [eyebrow, title, contextLine, sourcePlatformLabel]
-        if let handle = sourceReceipt.handle {
-            parts.append(handle)
-        } else if let domain = sourceReceipt.domain {
-            parts.append(domain)
-        }
-        if let summary = sourceReceipt.summary {
-            parts.append(summary)
-        }
-        if let normalizedCaptureTripName {
-            parts.append(languageSettings.localized(
-                english: "Collecting for trip \(normalizedCaptureTripName)",
-                traditionalChinese: "正在為行程「\(normalizedCaptureTripName)」收集"
-            ))
-        }
-        return parts.joined(separator: ", ")
-    }
-}
-
-private struct ReviewCandidateNextStepPanel: View {
-    @Environment(\.appLanguageSettings) private var languageSettings
-    @Environment(\.openURL) private var openURL
-    var candidate: PlaceReviewCandidate
-
-    var body: some View {
-        PostcardReceiptSection(
-            title: languageSettings.localized(english: "Next step", traditionalChinese: "下一步"),
-            systemImage: candidate.hasReliableCoordinates || candidate.hasProviderMap ? "checkmark.seal.fill" : "sparkle.magnifyingglass",
-            tint: candidate.hasReliableCoordinates || candidate.hasProviderMap ? SaveAtlasPalette.sky : SaveAtlasPalette.coral
-        ) {
-            Text(nextStepText)
-                .font(SaveAtlasType.strong(13))
-                .foregroundStyle(SaveAtlasPalette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(summaryText)
-                .font(SaveAtlasType.body(12))
-                .foregroundStyle(SaveAtlasPalette.muted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let actionURL {
-                Button {
-                    openURL(actionURL)
-                } label: {
-                    Label(actionTitle, systemImage: candidate.hasProviderMap ? "map.fill" : "link")
-                        .font(SaveAtlasType.strong(11))
-                        .foregroundStyle(SaveAtlasPalette.forest)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(SaveAtlasPalette.sky.opacity(0.52))
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(SaveAtlasPalette.forest.opacity(0.32), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(languageSettings.localized(english: "Open review candidate source", traditionalChinese: "打開待確認地點來源"))
-            }
-        }
-    }
-
-    private var nextStepText: String {
-        if candidate.isAnalysisPending {
-            return languageSettings.localized(english: "Source saved; analysis pending", traditionalChinese: "來源已保存，分析待完成")
-        }
-        if candidate.hasReliableCoordinates {
-            return languageSettings.localized(
-                english: "Check the name/address. If it is correct, tap Confirm and save.",
-                traditionalChinese: "確認名稱和地址正確後，點「確認並儲存」。"
-            )
-        }
-        if candidate.hasProviderMap {
-            return languageSettings.localized(
-                english: "Open the exact Amap place to verify it, then confirm to save this Map Stamp.",
-                traditionalChinese: "先開啟精確的高德地點確認，正確後即可確認並保存這個地圖章。"
-            )
-        }
-        return languageSettings.localized(
-            english: "Tap Find exact place. If no match appears, add one more clue.",
-            traditionalChinese: "先點「找精確地點」。找不到時，再補一個線索。"
-        )
-    }
-
-    private var summaryText: String {
-        if candidate.isAnalysisPending {
-            return languageSettings.localized(
-                english: "The original source is preserved. Use Reanalyze source later; no place has been saved to your map.",
-                traditionalChinese: "原始來源已保留，稍後可點「重新解析來源」；尚未存入任何地圖地點。"
-            )
-        }
-        if candidate.hasReliableCoordinates {
-            let address = candidate.address.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !address.isEmpty {
-                return languageSettings.localized(
-                    english: "Savvy found \(candidate.name) at \(address).",
-                    traditionalChinese: "Savvy 找到「\(candidate.name)」：\(address)。"
-                )
-            }
-            return languageSettings.localized(
-                english: "Savvy found a likely map match for \(candidate.name).",
-                traditionalChinese: "Savvy 找到「\(candidate.name)」的可能地圖結果。"
-            )
-        }
-        if candidate.hasProviderMap {
-            return languageSettings.localized(
-                english: "The exact Amap location is ready to save without being mislabeled as an Apple Map pin.",
-                traditionalChinese: "精確高德位置已可保存；Savvy 不會把它錯標成 Apple 地圖座標。"
-            )
-        }
-
-        if let failure = candidate.sourceFailureReason {
-            return languageSettings.localized(english: failure.englishMessage, traditionalChinese: failure.traditionalChineseMessage)
-        }
-        let missing = candidate.missingInfo
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .prefix(2)
-            .joined(separator: "、")
-        if !missing.isEmpty {
-            return languageSettings.localized(
-                english: "Still missing: \(missing).",
-                traditionalChinese: "還缺：\(missing)。"
-            )
-        }
-        return languageSettings.localized(
-            english: "Savvy saved the source clue, but still needs an exact place before saving.",
-            traditionalChinese: "Savvy 已保存來源線索，但保存前仍需要精確地點。"
-        )
-    }
-
-    private var sourceURL: URL? {
-        candidate.evidence.compactMap(Self.firstURL(in:)).first
-    }
-
-    private var actionURL: URL? {
-        candidate.providerMapURL ?? sourceURL
-    }
-
-    private var actionTitle: String {
-        if candidate.hasProviderMap {
-            return languageSettings.localized(english: "Open in Amap", traditionalChinese: "用高德地圖開啟")
-        }
-        return languageSettings.localized(english: "Open source", traditionalChinese: "打開來源")
-    }
-
-    private static func firstURL(in line: String) -> URL? {
-        line
-            .split(whereSeparator: \.isWhitespace)
-            .compactMap { rawToken -> URL? in
-                let token = rawToken.trimmingCharacters(in: CharacterSet(charactersIn: "<>()[]{}.,;\"'"))
-                if token.hasPrefix("http://") || token.hasPrefix("https://") {
-                    return URL(string: token)
-                }
-                return nil
-            }
-            .first
-    }
-}
-
 private struct UnsavedMapCandidateCard: View {
     @Environment(\.appLanguageSettings) private var languageSettings
     @Environment(\.useSaveBrandDetailStyle) private var useBrandDetailStyle
@@ -3034,99 +1456,9 @@ private struct UnsavedMapCandidateCard: View {
     }
 
     var body: some View {
-        Group {
-            if useBrandDetailStyle { brandContent }
-            else { legacyContent }
-        }
-        .opacity(isWorking ? 0.65 : 1)
-        .task(id: candidate.id) { await enrichCandidatePhotos() }
-    }
-
-    private var legacyContent: some View {
-        PostcardDetailPaper(
-            tint: SaveAtlasPalette.lavender,
-            accessibilityIdentifier: "drawer.unsaved.postcardBody"
-        ) {
-            HStack(alignment: .top, spacing: 8) {
-                UnsavedCandidateFact(title: languageSettings.localized(english: "Rating", traditionalChinese: "評分"), value: ratingText)
-                UnsavedCandidateFact(title: languageSettings.localized(english: "Reviews", traditionalChinese: "評論"), value: reviewText ?? "—")
-                UnsavedCandidateFact(
-                    title: languageSettings.localized(english: "Distance", traditionalChinese: "距離"),
-                    value: displayCandidate.distanceLabel ?? languageSettings.localized(english: "On map", traditionalChinese: "在地圖上"),
-                    valueColor: displayCandidate.distanceLabel == nil ? .saveCocoa.opacity(0.68) : .saveInk
-                )
-            }
-            .padding(.vertical, 2)
-
-            PlaceBusinessPhotoCarousel(
-                imageURLs: displayPhotoURLStrings,
-                isSearching: isEnrichingPhoto,
-                googlePlaceId: UUID(uuidString: displayCandidate.id) == nil ? displayCandidate.id : nil
-            )
-
-            PostcardReceiptSection(
-                title: languageSettings.localized(english: "Place receipt", traditionalChinese: "地點憑證"),
-                systemImage: "info.circle.fill",
-                tint: SaveAtlasPalette.lavender
-            ) {
-                VStack(spacing: 8) {
-                    UnsavedCandidateInfoRow(title: languageSettings.localized(english: "Rating", traditionalChinese: "評分"), value: ratingText)
-                    if let reviewText {
-                        UnsavedCandidateInfoRow(
-                            title: languageSettings.localized(english: "Reviews", traditionalChinese: "評論"),
-                            value: languageSettings.localized(english: "\(reviewText) reviews", traditionalChinese: "\(reviewText) 則評論")
-                        )
-                    }
-                    if let hoursText {
-                        UnsavedCandidateInfoRow(title: languageSettings.localized(english: "Hours", traditionalChinese: "營業時間"), value: hoursText)
-                    }
-                    if let distanceLabel = displayCandidate.distanceLabel {
-                        UnsavedCandidateInfoRow(title: languageSettings.localized(english: "Distance", traditionalChinese: "距離"), value: distanceLabel)
-                    }
-                    UnsavedCandidateInfoRow(title: languageSettings.localized(english: "Category", traditionalChinese: "類別"), value: categoryText)
-                    UnsavedCandidateInfoRow(title: languageSettings.localized(english: "Address", traditionalChinese: "地址"), value: displayCandidate.subtitle)
-                    UnsavedCandidateInfoRow(title: languageSettings.localized(english: "State", traditionalChinese: "狀態"), value: unsavedStateText)
-                    UnsavedCandidateInfoRow(title: languageSettings.localized(english: "Source", traditionalChinese: "來源"), value: sourceSummary)
-                }
-            }
-
-            PostcardReceiptSection(
-                title: languageSettings.localized(english: "Quick take", traditionalChinese: "快速判斷"),
-                systemImage: "text.alignleft",
-                tint: SaveAtlasPalette.lavender
-            ) {
-                VStack(alignment: .leading, spacing: 8) {
-                    UnsavedCandidateQuickLine(text: quickTakeSummary)
-                    if let ratingSummary {
-                        UnsavedCandidateQuickLine(text: ratingSummary)
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                CandidateActionButton(
-                    title: isWorking
-                        ? languageSettings.localized(english: "Saving", traditionalChinese: "保存中")
-                        : SaveSearchPrimaryAction.savePlace.displayName(language: languageSettings.language),
-                    systemImage: presentation.primaryActionSystemImage,
-                    fill: SaveAtlasPalette.coral,
-                    foreground: .white,
-                    disabled: isWorking,
-                    action: { onSave(displayCandidate) }
-                )
-                .accessibilityIdentifier("drawer.unsaved.primaryAction")
-
-                if let sourceURL = candidate.sourceURL, let url = URL(string: sourceURL) {
-                    Link(destination: url) {
-                        CandidateActionLabel(
-                            title: languageSettings.localized(english: "Maps", traditionalChinese: "地圖"),
-                            systemImage: "map",
-                            fill: SaveAtlasPalette.paper
-                        )
-                    }
-                }
-            }
-        }
+        brandContent
+            .opacity(isWorking ? 0.65 : 1)
+            .task(id: candidate.id) { await enrichCandidatePhotos() }
     }
 
     private var brandContent: some View {
@@ -3268,122 +1600,3 @@ private struct UnsavedMapCandidateCard: View {
         languageSettings.localized(english: "Public discovery · Not saved yet", traditionalChinese: "公開探索 · 尚未保存")
     }
 }
-
-private struct UnsavedCandidateInfoRow: View {
-    var title: String
-    var value: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-                .font(.caption2.weight(.bold))
-                .foregroundColor(.saveCocoa.opacity(0.72))
-                .frame(width: 58, alignment: .leading)
-
-            Text(value)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.saveInk)
-                .lineLimit(2)
-                .minimumScaleFactor(0.78)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-private struct UnsavedCandidateQuickLine: View {
-    var text: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(Color.saveCocoa.opacity(0.64))
-                .frame(width: 4, height: 4)
-                .padding(.top, 7)
-
-            Text(text)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.saveInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-private struct UnsavedCandidateFact: View {
-    var title: String
-    var value: String
-    var valueColor: Color = .saveInk
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundColor(.saveCocoa.opacity(0.70))
-                .lineLimit(1)
-
-            Text(value)
-                .font(.caption.weight(.bold))
-                .foregroundColor(valueColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.70)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private extension PlaceCategory {
-    var outlineIconName: String {
-        switch self {
-        case .food: return "fork.knife"
-        case .cafe: return "cup.and.saucer"
-        case .bar: return "wineglass"
-        case .attraction: return "star"
-        case .stay: return "bed.double"
-        case .shopping: return "bag"
-        }
-    }
-}
-
-private struct CandidateActionButton: View {
-    var title: String
-    var systemImage: String
-    var fill: Color = SaveAtlasPalette.paper
-    var foreground: Color = .saveInk
-    var disabled: Bool
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            CandidateActionLabel(
-                title: title,
-                systemImage: systemImage,
-                fill: fill,
-                foreground: foreground
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-    }
-}
-
-private struct CandidateActionLabel: View {
-    var title: String
-    var systemImage: String
-    var fill: Color = SaveAtlasPalette.paper
-    var foreground: Color = .saveInk
-
-    var body: some View {
-        Label(title, systemImage: systemImage)
-            .font(.caption.weight(.bold))
-            .foregroundColor(foreground)
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(fill)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(SaveAtlasPalette.line, lineWidth: 1.4)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-

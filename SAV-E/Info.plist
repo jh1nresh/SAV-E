@@ -58,7 +58,6 @@
 	<array>
 		<string>DisplayFont/Caveat-SemiBold.ttf</string>
 		<string>DisplayFont/Iansui-SavvySubset.ttf</string>
-		<string>DisplayFont/Iansui-Ink.ttf</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

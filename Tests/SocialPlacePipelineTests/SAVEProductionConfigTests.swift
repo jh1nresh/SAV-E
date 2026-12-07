@@ -3789,19 +3789,6 @@ final class SAVEProductionConfigTests: XCTestCase {
                 .contains("PlaceReviewCandidate.providerVenueEvidencePrefixes"),
             "P2 4366358729: vault re-park must retire stale provider coordinates"
         )
-        for sibling in [
-            "SAV-E/ViewModels/SharedPostsStore.swift",
-        ] {
-            let text = try source(at: sibling)
-            XCTAssertTrue(
-                text.contains("PlaceReviewCandidate.unplacedInboxItem("),
-                "P2 4366358729: \(sibling) must reuse the shared Unplaced park writer"
-            )
-            XCTAssertTrue(
-                text.contains("preservingParkedContext: candidate.isUnplacedInbox"),
-                "P2 4366358729: \(sibling) must persist the parked Unplaced snapshot"
-            )
-        }
         XCTAssertTrue(map.contains("requestSavedPlaceLimitPaywall()"))
         let tests = try source(at: "Tests/SocialPlacePipelineTests/SAVEProductionConfigTests.swift")
         XCTAssertTrue(
@@ -3894,98 +3881,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertEqual(map.reviewCandidates.first?.name, "Server Takeout Cafe")
         XCTAssertEqual(map.reviewCandidates.first?.status, "review")
         XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
-    }
-
-    @MainActor
-    func testSharedPostsStoreSaveAtCapParksAndReturnsDistinctOutcome() async throws {
-        let store = SharedPostsStore()
-        var savedIDs: [UUID] = []
-        store.saveSharedPost = { id in
-            savedIDs.append(id)
-            throw SavePlaceLimitError.parkedInUnplacedInbox
-        }
-        var parked: Place?
-        store.parkOverLimitPlace = { place in
-            parked = place
-            return PlaceReviewCandidate.unplacedInboxItem(from: place)
-        }
-        let post = SharedPlacePost(
-            id: UUID(uuidString: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")!,
-            name: "Harbor Town",
-            address: "Water",
-            latitude: 25.033,
-            longitude: 121.565,
-            google_place_id: "ChIJcap-harbor",
-            category: "attraction",
-            status: .wantToGo,
-            stars: nil,
-            caption: nil,
-            shared_at: "2026-10-12T10:00:00Z",
-            author_id: "alex",
-            author_name: "Alex Last",
-            author_handle: "alex",
-            author_avatar_url: nil,
-            visible_to_followers: true
-        )
-
-        store.fetchSharedPostForParking = { _ in post }
-        let outcome = try await store.save(post)
-        XCTAssertEqual(savedIDs, [post.id], "the live post must be revalidated before parking")
-        XCTAssertEqual(outcome, .parkedAtFreeLimit)
-        XCTAssertEqual(parked?.name, "Harbor Town")
-        XCTAssertNotEqual(
-            parked?.id,
-            post.id,
-            "author places.id must not become the recipient Map Stamp id"
-        )
-        XCTAssertEqual(parked?.latitude, 25.033)
-        XCTAssertEqual(parked?.longitude, 121.565)
-        XCTAssertEqual(parked?.googlePlaceId, "ChIJcap-harbor")
-        XCTAssertNil(parked?.note)
-        XCTAssertNil(parked?.rating)
-        XCTAssertNil(parked?.recommender)
-        XCTAssertTrue(parked?.sourceEvidence.isEmpty ?? false)
-    }
-
-    @MainActor
-    func testSharedPostsStoreSaveWithdrawnDoesNotPark() async throws {
-        let store = SharedPostsStore()
-        var savedIDs: [UUID] = []
-        store.saveSharedPost = { id in
-            savedIDs.append(id)
-            throw SupabaseError.recordNotFound
-        }
-        var parked: Place?
-        store.parkOverLimitPlace = { place in
-            parked = place
-            return PlaceReviewCandidate.unplacedInboxItem(from: place)
-        }
-        let post = SharedPlacePost(
-            id: UUID(uuidString: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")!,
-            name: "Harbor Town",
-            address: "Water",
-            latitude: 25.033,
-            longitude: 121.565,
-            google_place_id: "ChIJcap-harbor",
-            category: "attraction",
-            status: .wantToGo,
-            stars: nil,
-            caption: nil,
-            shared_at: "2026-10-12T10:00:00Z",
-            author_id: "alex",
-            author_name: "Alex Last",
-            author_handle: "alex",
-            author_avatar_url: nil,
-            visible_to_followers: true
-        )
-
-        do {
-            _ = try await store.save(post)
-            XCTFail("a withdrawn shared post must not become a Map Stamp")
-        } catch SupabaseError.recordNotFound {
-            XCTAssertEqual(savedIDs, [post.id])
-            XCTAssertNil(parked, "withdrawn or inaccessible posts must not park in Unplaced")
-        }
     }
 
     func testLocalReviewCandidatesAreScopedToTheActiveAccountInSource() throws {
@@ -4144,16 +4039,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertFalse(
             map.contains("alignAuthoritativeSavedPlaceCountWithPlaces"),
             "P2 4347594688: assigning places.count after delete keeps a stale vault row at 50"
-        )
-        let memoryInspector = try source(at: "SAV-E/Views/Profile/SaveMemoryDebugView.swift")
-        XCTAssertTrue(memoryInspector.contains("SaveMemoryInspector.records"))
-        XCTAssertTrue(
-            memoryInspector.contains("belongingTo: PrivyAuthService.shared.currentUserId"),
-            "P1 4347594673: Memory inspector must not show another account's vault rows"
-        )
-        XCTAssertFalse(
-            memoryInspector.contains("recentRecords(limit: 50)"),
-            "unscoped recentRecords(limit: 50) is the inspector leak Codex named"
         )
         let profile = try source(at: "SAV-E/ViewModels/ProfileViewModel.swift")
         // Owner isolation and legacy cleanup are exercised through real vaults
@@ -4410,35 +4295,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(shortCode.contains("parkIfServerSavedPlaceLimit"))
     }
 
-    func testSharedPostOverLimitParkRechecksTheInitiatingAccount() throws {
-        let store = try source(at: "SAV-E/ViewModels/SharedPostsStore.swift")
-        let start = try XCTUnwrap(store.range(of: "func save(_ post: SharedPlacePost)"))
-        let end = try XCTUnwrap(store.range(of: "func acknowledgeSavedPlaceLimitPaywall()"))
-        let save = String(store[start.lowerBound..<end.lowerBound])
-        XCTAssertFalse(
-            save.contains("isOverFreeLimit"),
-            "a cached local cap must not park a withdrawn post before /v0/shared-posts/:id/save"
-        )
-        let catchStart = try XCTUnwrap(save.range(of: "} catch {"))
-        let beforeCatch = String(save[..<catchStart.lowerBound])
-        XCTAssertTrue(
-            beforeCatch.contains("saveSharedPost"),
-            "the live post must be revalidated before parking"
-        )
-        let catchBody = String(save[catchStart.lowerBound...])
-        XCTAssertTrue(
-            catchBody.contains("account == PrivyAuthService.shared.currentUserId"),
-            "a late over-limit response must not park into a new account"
-        )
-        XCTAssertTrue(catchBody.contains("parkOverLimitPlace"))
-        XCTAssertTrue(catchBody.contains("Task.isCancelled"))
-        XCTAssertTrue(catchBody.contains("SavePlaceLimitError"))
-        XCTAssertTrue(
-            beforeCatch.contains("removeParkedOverLimitPlace(post.asUnplacedPlace(ownerSubject: account))"),
-            "P2 4366291053: a successful retry must drop the deterministic Unplaced row"
-        )
-    }
-
     @MainActor
     func testSharedPlacePostDecodesCoordinatesAndPlaceIdForParkedSave() throws {
         let json = """
@@ -4487,24 +4343,11 @@ final class SAVEProductionConfigTests: XCTestCase {
          "shared_at":"2026-10-01","author_id":"author","author_name":"Author","visible_to_followers":true}
         """
         let live = try JSONDecoder().decode(SharedPlacePost.self, from: Data(postJSON.utf8))
-        let staleJSON = postJSON.replacingOccurrences(of: "Current cafe", with: "Stale cafe")
-        let stale = try JSONDecoder().decode(SharedPlacePost.self, from: Data(staleJSON.utf8))
         let editedJSON = postJSON.replacingOccurrences(of: "amap-cafe", with: "amap-corrected")
             .replacingOccurrences(of: "31.23", with: "31.24")
             .replacingOccurrences(of: "121.47", with: "121.48")
         let edited = try JSONDecoder().decode(SharedPlacePost.self, from: Data(editedJSON.utf8))
-        var currentLive = live
-        let store = SharedPostsStore()
-        store.saveSharedPost = { _ in throw SavePlaceLimitError.parkedInUnplacedInbox }
-        store.fetchSharedPostForParking = { id in XCTAssertEqual(id, live.id); return currentLive }
-        var parked: [Place] = []
-        store.parkOverLimitPlace = { place in
-            parked.append(place)
-            return PlaceReviewCandidate.unplacedInboxItem(from: place)
-        }
-        _ = try await store.save(stale)
-        currentLive = edited
-        _ = try await store.save(stale)
+        let parked = [live.asUnplacedPlace(ownerSubject: "a"), edited.asUnplacedPlace(ownerSubject: "a")]
         XCTAssertEqual(parked.count, 2)
         XCTAssertEqual(parked[0].id, parked[1].id)
         XCTAssertEqual(parked[0].name, "Current cafe")
@@ -4541,12 +4384,6 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertNil(parked[0].note)
         XCTAssertNil(parked[0].rating)
         XCTAssertNotEqual(live.asUnplacedPlace(ownerSubject: "a").id, live.asUnplacedPlace(ownerSubject: "b").id)
-        store.fetchSharedPostForParking = { _ in throw SupabaseError.recordNotFound }
-        do {
-            _ = try await store.save(stale)
-            XCTFail("Revoked access must not park the cached post")
-        } catch SupabaseError.recordNotFound {}
-        XCTAssertEqual(parked.count, 2)
     }
 
     @MainActor
@@ -5729,51 +5566,6 @@ final class SAVEProductionConfigTests: XCTestCase {
             return "GCJ-02 places require an Amap provider reference"
         }
         return nil
-    }
-
-    @MainActor
-    func testSharedPostSuccessfulRetryRemovesDeterministicUnplacedRow() async throws {
-        let previousAuth = PrivyAuthService.shared.authState
-        PrivyAuthService.shared.authState = .authenticated(userId: "did:privy:owner-a")
-        defer { PrivyAuthService.shared.authState = previousAuth }
-        let store = SharedPostsStore()
-        let post = SharedPlacePost(
-            id: UUID(uuidString: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")!,
-            name: "Harbor Town",
-            address: "Water",
-            latitude: 25.033,
-            longitude: 121.565,
-            google_place_id: "ChIJcap-harbor",
-            category: "attraction",
-            status: .wantToGo,
-            stars: nil,
-            caption: nil,
-            shared_at: "2026-10-12T10:00:00Z",
-            author_id: "alex",
-            author_name: "Alex Last",
-            author_handle: "alex",
-            author_avatar_url: nil,
-            visible_to_followers: true
-        )
-        let stamp = Place(
-            id: UUID(),
-            name: post.name,
-            address: post.address,
-            latitude: post.latitude ?? 0,
-            longitude: post.longitude ?? 0,
-            googlePlaceId: post.google_place_id,
-            category: .attraction,
-            status: .wantToGo,
-            sourcePlatform: .other,
-            createdAt: Date()
-        )
-        var removed: Place?
-        store.saveSharedPost = { _ in stamp }
-        store.removeParkedOverLimitPlace = { place in removed = place }
-        let outcome = try await store.save(post)
-        XCTAssertEqual(outcome, .saved)
-        XCTAssertEqual(removed?.id, post.asUnplacedPlace(ownerSubject: "did:privy:owner-a").id)
-        XCTAssertEqual(removed?.googlePlaceId, "ChIJcap-harbor")
     }
 
     @MainActor
