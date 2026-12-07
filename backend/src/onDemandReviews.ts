@@ -477,6 +477,121 @@ export async function fetchYoutubeRecentReviews(input: {
 }
 
 /**
+ * 2b. Reddit Live Search (strictly 2025-2026, English & international travelers, zero API key).
+ */
+export async function fetchRedditRecentReviews(input: {
+  savvyPlaceId: string;
+  placeName: string;
+  englishName?: string | null;
+  city: string;
+  fetchImpl: FetchLike;
+}): Promise<DiscoveredReviewLink[]> {
+  const enName = (input.englishName ?? "").trim();
+  const baseZh = stripBranchSuffix(input.placeName) || input.placeName;
+  const searchTerm = enName.length >= 3 ? enName : baseZh;
+  if (searchTerm.trim().length < 2) return [];
+
+  const cityEn = input.city.replace(/_/g, " ");
+  const query = `"${searchTerm}" ${cityEn}`.trim();
+  const searchUrl = `https://www.reddit.com/search.json?q=${encodeURIComponent(query)}&t=year&sort=relevance&limit=8`;
+
+  let payload: { data?: { children?: Array<{ data?: Record<string, unknown> }> } };
+  try {
+    const res = await fetchWithTimeout(
+      input.fetchImpl,
+      searchUrl,
+      {
+        headers: {
+          "User-Agent": "SavvyTravelMap/1.0 (+https://savvy.jeezlabs.io)",
+          Accept: "application/json",
+        },
+      },
+      6000,
+    );
+    if (!res.ok) return [];
+    payload = (await res.json()) as typeof payload;
+  } catch {
+    return [];
+  }
+
+  const children = payload?.data?.children ?? [];
+  const out: DiscoveredReviewLink[] = [];
+  const seen = new Set<string>();
+
+  for (const child of children) {
+    const post = child?.data;
+    if (!post || typeof post !== "object") continue;
+    const createdUtc = Number(post.created_utc ?? 0);
+    if (!Number.isFinite(createdUtc) || createdUtc < MIN_REVIEW_UNIX_TS) continue;
+    const permalink = typeof post.permalink === "string" ? post.permalink : "";
+    if (!/^\/r\/[A-Za-z0-9_]+\/comments\/[a-z0-9]{5,8}(?:\/|$)/.test(permalink)) continue;
+
+    const title = typeof post.title === "string" ? post.title.trim() : "";
+    const selftext = typeof post.selftext === "string" ? post.selftext.trim() : "";
+    const subreddit = typeof post.subreddit === "string" ? post.subreddit : "travel";
+    const author = typeof post.author === "string" ? post.author : "redditor";
+    const ups = typeof post.ups === "number" ? post.ups : 0;
+    const numComments = typeof post.num_comments === "number" ? post.num_comments : 0;
+
+    if (author === "[deleted]" || author === "AutoModerator") continue;
+    if (ups < 5 && numComments < 3) continue;
+    const combined = `${title} ${selftext}`;
+    if (isShillText(combined)) continue;
+    const matched =
+      placeMatchesText(input.placeName, combined) ||
+      (enName.length >= 3 && placeMatchesText(enName, combined));
+    if (!matched) continue;
+
+    const canonicalUrl = `https://www.reddit.com${permalink.replace(/\/+$/, "")}`;
+    if (seen.has(canonicalUrl)) continue;
+    seen.add(canonicalUrl);
+
+    const safeAuthor = author.toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 24) || "redditor";
+    const publishedAt = new Date(createdUtc * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const excerptSrc = selftext.length >= 24 ? `${title} — ${selftext}` : `r/${subreddit}: ${title}`;
+
+    out.push({
+      link_id: makeCanonicalLinkId(input.savvyPlaceId, canonicalUrl),
+      savvy_place_id: input.savvyPlaceId,
+      canonical_url: canonicalUrl,
+      platform: "reddit",
+      creator_id: `u_${safeAuthor}`,
+      creator_handle: `@u_${safeAuthor}`,
+      creator_display_name: `r/${subreddit} · u/${author}`.slice(0, 60),
+      ownership: "external_viral",
+      trust_tier: "verified_viral",
+      relation: "mentions_place",
+      anti_shill_flags: [],
+      virality_signals: {
+        likes: ups,
+        replies: numComments,
+        reposts: null,
+        views: null,
+        saves: null,
+        engagement_score: Math.min(100, Math.round(25 + ups * 1.2 + numComments * 2)),
+        is_viral_threshold_met: true,
+      },
+      evidence_quote: sanitizeExcerpt(excerptSrc, 155),
+      extracted_facts: {
+        signature_items: [],
+        price_note: null,
+        hours_note: null,
+        transit_note: null,
+        caveat_notes: extractCaveatsFromText(combined),
+      },
+      source_title: title.slice(0, 160),
+      published_at: publishedAt,
+      freshness_weight: 0.94,
+      attribution_required: true,
+      media_rehosted: false,
+    });
+    if (out.length >= 3) break;
+  }
+
+  return out;
+}
+
+/**
  * 3. Optional Serper Live Search for Threads / Instagram / Xiaohongshu (2025-2026 ONLY).
  */
 export async function fetchSerperRecentSocialReviews(input: {
@@ -793,20 +908,22 @@ export function createOnDemandReviewRefresher(options: {
           }
         }
 
-        const sourcesChecked = ["ptt_food_2025_2026", "youtube_2025_2026"];
+        const sourcesChecked = ["youtube_2025_2026", "reddit_2025_2026", "ptt_food_2025_2026"];
         const serperKey = (options.serperApiKey ?? process.env.SERPER_API_KEY ?? "").trim();
         if (serperKey) sourcesChecked.push("serper_threads_ig_xhs_2025_2026");
 
-        const [pttLinks, ytLinks, serperLinks] = await Promise.all([
-          fetchPttRecentReviews({
+        const englishName = place.localized_names?.en ?? null;
+        const [ytLinks, redditLinks, serperLinks, pttLinks] = await Promise.all([
+          fetchYoutubeRecentReviews({
             savvyPlaceId,
             placeName: place.canonical_name,
             city: place.city,
             fetchImpl,
           }),
-          fetchYoutubeRecentReviews({
+          fetchRedditRecentReviews({
             savvyPlaceId,
             placeName: place.canonical_name,
+            englishName,
             city: place.city,
             fetchImpl,
           }),
@@ -820,10 +937,18 @@ export function createOnDemandReviewRefresher(options: {
                 fetchImpl,
               })
             : Promise.resolve([]),
+          place.region_jurisdiction === "TW"
+            ? fetchPttRecentReviews({
+                savvyPlaceId,
+                placeName: place.canonical_name,
+                city: place.city,
+                fetchImpl,
+              })
+            : Promise.resolve([]),
         ]);
 
         const dedup = new Map<string, DiscoveredReviewLink>();
-        for (const l of [...pttLinks, ...ytLinks, ...serperLinks]) {
+        for (const l of [...ytLinks, ...redditLinks, ...serperLinks, ...pttLinks]) {
           if (!dedup.has(l.canonical_url)) dedup.set(l.canonical_url, l);
         }
         const discovered = [...dedup.values()];
