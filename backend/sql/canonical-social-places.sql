@@ -100,6 +100,17 @@ create index if not exists idx_canonical_places_wgs84_rank
     wgs84_lng,
     (coalesce((unbiased_consensus ->> 'source_count')::int, 0)) desc
   );
+create index if not exists idx_canonical_places_rank_wgs84
+  on canonical_places(
+    (coalesce((unbiased_consensus ->> 'creator_count')::int, 0)) desc,
+    (coalesce((unbiased_consensus ->> 'source_count')::int, 0)) desc,
+    updated_at desc,
+    savvy_place_id asc
+  )
+  include (wgs84_lat, wgs84_lng);
+create index if not exists idx_canonical_places_social_wgs84
+  on canonical_places(wgs84_lat, wgs84_lng)
+  where coalesce((unbiased_consensus ->> 'source_count')::int, 0) > 0;
 create index if not exists idx_canonical_places_google_ref
   on canonical_places((external_refs ->> 'google_place_id'))
   where external_refs ->> 'google_place_id' is not null;
