@@ -112,8 +112,12 @@ test("fetchPttRecentReviews keeps 2025-2026 non-ad reviews and rejects pre-2025 
   });
 
   assert.equal(links.length, 1);
+  assert.match(links[0].link_id, /^psl_[a-z0-9]{12,32}$/);
   assert.equal(links[0].canonical_url, `https://www.ptt.cc/bbs/Food/M.${recentTs}.A.OK1.html`);
   assert.equal(links[0].creator_handle, "@ptt_foodie99");
+  assert.match(links[0].creator_id, /^[a-z0-9._-]+$/);
+  assert.match(links[0].creator_handle, /^@[A-Za-z0-9._-]+$/);
+  assert.ok(links[0].evidence_quote.length >= 1 && links[0].evidence_quote.length <= 160);
   assert.match(links[0].evidence_quote, /雞白湯/);
   assert.ok(links[0].extracted_facts.caveat_notes.some((c) => c.includes("排隊")));
 });
