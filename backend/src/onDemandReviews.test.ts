@@ -9,6 +9,7 @@ import {
   BoundedRateLimiter,
   MIN_REVIEW_UNIX_TS,
   createOnDemandReviewRefresher,
+  distillEnglishConsensusWithGemini,
   fetchPttRecentReviews,
   fetchRedditRecentReviews,
   fetchYoutubeRecentReviews,
@@ -267,6 +268,71 @@ test("fetchRedditRecentReviews keeps 2025-2026 English community reviews and ski
   assert.equal(links[0].canonical_url, "https://www.reddit.com/r/taipei/comments/ok9876/best_ramen_in_taipei_2025");
   assert.equal(links[0].creator_handle, "@u_euro_foodie");
   assert.equal(links[0].virality_signals.likes, 34);
+});
+
+test("distillEnglishConsensusWithGemini produces natural English consensus, point-and-order dishes, and scrubs vendor mentions", async () => {
+  const sample = makeSamplePlaceDetail().place;
+  const mockGeminiResponse = {
+    candidates: [
+      {
+        content: {
+          parts: [
+            {
+              text: JSON.stringify({
+                en_name: "Katsuo Ramen Taipei",
+                summary_en: "Locals on Threads rave about the rich chicken paitan broth; rated higher than most Google Maps picks.",
+                highlights_en: ["Creamy chicken broth", "Tender pork chashu"],
+                caveats_en: ["Expect a 40-min queue", "Cash only"],
+                must_order: [{ en: "Chicken paitan ramen", local: "雞白湯拉麵" }],
+              }),
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const mockFetch: FetchLike = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify(mockGeminiResponse),
+    json: async () => mockGeminiResponse,
+  });
+
+  const out = await distillEnglishConsensusWithGemini({
+    place: sample,
+    links: [
+      {
+        link_id: "psl_0123456789abcdef",
+        savvy_place_id: sample.savvy_place_id,
+        canonical_url: "https://www.threads.com/@foodie/post/DRabc12345",
+        platform: "threads",
+        creator_id: "foodie",
+        creator_handle: "@foodie",
+        creator_display_name: "@foodie",
+        ownership: "external_viral",
+        trust_tier: "verified_viral",
+        relation: "mentions_place",
+        anti_shill_flags: [],
+        virality_signals: { likes: 120, replies: 10, reposts: null, views: null, saves: null, engagement_score: 60, is_viral_threshold_met: true },
+        evidence_quote: "排隊40分鐘但雞白湯拉麵超濃郁，只收現金",
+        extracted_facts: { signature_items: [], price_note: null, hours_note: null, transit_note: null, caveat_notes: [] },
+        source_title: null,
+        published_at: "2026-05-01T00:00:00Z",
+        freshness_weight: 0.95,
+        attribution_required: true,
+        media_rehosted: false,
+      },
+    ],
+    geminiApiKey: "test-key",
+    fetchImpl: mockFetch,
+  });
+
+  assert.ok(out);
+  assert.equal(out.en_name, "Katsuo Ramen Taipei");
+  assert.equal(out.summary_en.toLowerCase().includes("google"), false);
+  assert.deepEqual(out.must_order, [{ en: "Chicken paitan ramen", local: "雞白湯拉麵" }]);
+  assert.equal(out.caveats_en.length, 2);
 });
 
 test("BoundedRateLimiter caps per-IP requests and evicts oldest keys when full", () => {

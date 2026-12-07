@@ -139,10 +139,19 @@ export type AntiAdBadge = {
   verified_source_count: number;
 };
 
+export type MustOrderItem = {
+  en: string;
+  local: string;
+};
+
 export type UnbiasedConsensus = {
   summary: string;
+  summary_en?: string | null;
   highlights: string[];
+  highlights_en?: string[];
   caveats: string[];
+  caveats_en?: string[];
+  must_order?: MustOrderItem[];
   anti_ad_badge: AntiAdBadge;
   source_count: number;
   creator_count: number;
@@ -2360,10 +2369,44 @@ function parseUnbiasedConsensus(raw: unknown): UnbiasedConsensus {
       ? obj.freshness_score
       : 1;
 
+  const readTrimmed = (v: unknown, maxLen: number): string | null => {
+    if (typeof v !== "string") return null;
+    const t = v.trim();
+    return t ? t.slice(0, maxLen) : null;
+  };
+  const summaryEn = readTrimmed(obj.summary_en, 500);
+  const highlightsEn = uniqueNonEmptyStrings(
+    Array.isArray(obj.highlights_en) ? obj.highlights_en : [],
+    200,
+  );
+  const caveatsEn = uniqueNonEmptyStrings(
+    Array.isArray(obj.caveats_en) ? obj.caveats_en : [],
+    200,
+  );
+  const mustOrder: MustOrderItem[] = [];
+  if (Array.isArray(obj.must_order)) {
+    const seenLocal = new Set<string>();
+    for (const item of obj.must_order) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const en = readTrimmed(rec.en, 80);
+      const local = readTrimmed(rec.local, 60);
+      if (en && local && !seenLocal.has(local)) {
+        seenLocal.add(local);
+        mustOrder.push({ en, local });
+      }
+      if (mustOrder.length >= 6) break;
+    }
+  }
+
   return {
     summary,
+    ...(summaryEn ? { summary_en: summaryEn } : {}),
     highlights,
+    ...(highlightsEn.length > 0 ? { highlights_en: highlightsEn } : {}),
     caveats,
+    ...(caveatsEn.length > 0 ? { caveats_en: caveatsEn } : {}),
+    ...(mustOrder.length > 0 ? { must_order: mustOrder } : {}),
     anti_ad_badge: antiAdBadge,
     source_count: sourceCount,
     creator_count: creatorCount,
