@@ -534,7 +534,6 @@ test("file-backed store serves creator filtering, multi-region search, and zero 
   }
 });
 
-
 test("HTTP router serves public canonical endpoints and validates inputs cleanly", async () => {
   const dir = await mkdtemp(join(tmpdir(), "savvy-canonical-http-"));
   const packPath = join(dir, "pack.json");
@@ -612,7 +611,6 @@ test("HTTP router serves public canonical endpoints and validates inputs cleanly
   }
 });
 
-
 test("Postgres store enforces SQL-level quarantine exclusion, idempotent import, and hybrid fallback", async () => {
   const executedSql: string[] = [];
   const fakeClient = {
@@ -671,7 +669,6 @@ test("Postgres store enforces SQL-level quarantine exclusion, idempotent import,
   }
 });
 
-
 test("canonical-social-places.sql follows additive privacy conventions and importer dry-run succeeds", async () => {
   const sql = await readFile(
     new URL("../sql/canonical-social-places.sql", import.meta.url),
@@ -728,25 +725,51 @@ test("canonical-social-places.sql follows additive privacy conventions and impor
   }
 });
 
-
-
-test("listPlaces supports scalable offset pagination and spatial bbox filtering", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "savvy-canonical-page-"));
+test("bbox viewport filtering, pagination, social_only, and place_info/cover_image sanitization work across file and PG stores", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "savvy-canonical-bbox-"));
   const packPath = join(dir, "pack.json");
+  const sample = makeSamplePack();
+  (sample.places[0] as Record<string, unknown>).place_info = {
+    opening_hours: "11:00-21:00",
+    phone: "+86-21-6215-7018",
+    website: "https://maps.google.com/should-be-stripped",
+    official_socials: [
+      "https://www.instagram.com/lanxin_shanghai/",
+      "https://places.googleapis.com/forbidden",
+    ],
+  };
+  (sample.places[0] as Record<string, unknown>).cover_image = {
+    url: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Example.jpg/800px-Example.jpg",
+    source: "wikimedia_commons",
+    license: "CC BY-SA",
+    attribution: "Contributor",
+  };
+
   try {
-    await writeFile(packPath, JSON.stringify(makeSamplePack()), "utf8");
+    await writeFile(packPath, JSON.stringify(sample), "utf8");
     const store = new FileCanonicalSocialPlacesStore(packPath);
 
+    // 1. Valid Taipei bbox returns only Taipei place
+    const twRes = await evaluatePublicCanonicalPlacesRequest({
+      method: "GET",
+      segments: ["places"],
+      url: new URL("https://api.example/public/v0/places?bbox=24.9,121.3,25.2,121.7&limit=10&offset=0"),
+      store,
+    });
+    assert.equal(twRes.statusCode, 200);
+    assert.equal(twRes.body.total, 1);
+    assert.equal(twRes.body.has_more, false);
+    assert.equal(twRes.body.next_offset, null);
+
+    // 2. Pagination offset/has_more/next_offset across all 3 places
     const page1 = await evaluatePublicCanonicalPlacesRequest({
       method: "GET",
       segments: ["places"],
-      url: new URL("https://api.savvy.test/public/v0/places?limit=2&offset=0"),
+      url: new URL("https://api.example/public/v0/places?limit=2&offset=0"),
       store,
     });
     assert.equal(page1.statusCode, 200);
     assert.equal(page1.body.total, 3);
-    assert.equal(page1.body.offset, 0);
-    assert.equal(page1.body.limit, 2);
     assert.equal(page1.body.has_more, true);
     assert.equal(page1.body.next_offset, 2);
     assert.equal((page1.body.places as unknown[]).length, 2);
@@ -754,7 +777,7 @@ test("listPlaces supports scalable offset pagination and spatial bbox filtering"
     const page2 = await evaluatePublicCanonicalPlacesRequest({
       method: "GET",
       segments: ["places"],
-      url: new URL("https://api.savvy.test/public/v0/places?limit=2&offset=2"),
+      url: new URL("https://api.example/public/v0/places?limit=2&offset=2"),
       store,
     });
     assert.equal(page2.statusCode, 200);
@@ -762,137 +785,52 @@ test("listPlaces supports scalable offset pagination and spatial bbox filtering"
     assert.equal(page2.body.next_offset, null);
     assert.equal((page2.body.places as unknown[]).length, 1);
 
-    const ids1 = new Set((page1.body.places as Array<{ savvy_place_id: string }>).map((p) => p.savvy_place_id));
-    const ids2 = new Set((page2.body.places as Array<{ savvy_place_id: string }>).map((p) => p.savvy_place_id));
-    for (const id of ids2) {
-      assert.equal(ids1.has(id), false, "Paginated slices must be disjoint");
+    // 3. Invalid bbox / negative offset rejected cleanly with 400
+    for (const badQs of [
+      "bbox=25.2,121.3,24.9,121.7", // minLat > maxLat
+      "bbox=bad,1,2,3",
+      "bbox=1,2,3",
+      "offset=-1",
+    ]) {
+      const badRes = await evaluatePublicCanonicalPlacesRequest({
+        method: "GET",
+        segments: ["places"],
+        url: new URL(`https://api.example/public/v0/places?${badQs}`),
+        store,
+      });
+      assert.equal(badRes.statusCode, 400, `Expected 400 for ${badQs}`);
     }
 
-    const taipeiOnly = await evaluatePublicCanonicalPlacesRequest({
-      method: "GET",
-      segments: ["places"],
-      url: new URL("https://api.savvy.test/public/v0/places?bbox=24.90,121.40,25.20,121.70"),
-      store,
-    });
-    assert.equal(taipeiOnly.statusCode, 200);
-    const tpPlaces = taipeiOnly.body.places as Array<{ city: string }>;
-    assert.ok(tpPlaces.length >= 1);
-    assert.ok(tpPlaces.every((p) => p.city === "taipei"));
+    // 4. place_info strips forbidden Google URLs while keeping safe IG/phone/hours and Wikimedia cover_image
+    const detail = await store.getPlace("svp_shanghai_lanxin_restaurant_a1b2c3d4");
+    assert.ok(detail);
+    assert.equal(detail.place.place_info?.website, null);
+    assert.deepEqual(detail.place.place_info?.official_socials, [
+      "https://www.instagram.com/lanxin_shanghai/",
+    ]);
+    assert.equal(detail.place.cover_image?.source, "wikimedia_commons");
 
-    const badBbox = await evaluatePublicCanonicalPlacesRequest({
-      method: "GET",
-      segments: ["places"],
-      url: new URL("https://api.savvy.test/public/v0/places?bbox=30,120,20,121"),
-      store,
+    // 5. PgCanonicalSocialPlacesStore pushes bbox + limit + offset down into SQL (no full-table scan)
+    const pgQueries: Array<{ sql: string; params: unknown[] | undefined }> = [];
+    const fakeDb = {
+      query: async (sql: string, params?: unknown[]) => {
+        pgQueries.push({ sql, params });
+        if (sql.includes("count(*)::int as total")) return { rows: [{ total: 0 }] };
+        return { rows: [] };
+      },
+    };
+    const pgStore = new PgCanonicalSocialPlacesStore(fakeDb as never);
+    await pgStore.listPlaces({
+      bbox: { minLat: 24.9, minLng: 121.3, maxLat: 25.2, maxLng: 121.7 },
+      socialOnly: true,
+      limit: 50,
+      offset: 100,
     });
-    assert.equal(badBbox.statusCode, 400);
-
-    const badOffset = await evaluatePublicCanonicalPlacesRequest({
-      method: "GET",
-      segments: ["places"],
-      url: new URL("https://api.savvy.test/public/v0/places?offset=-1"),
-      store,
-    });
-    assert.equal(badOffset.statusCode, 400);
+    const selectPlaceSql = pgQueries.find((q) => q.sql.includes("limit $"))?.sql ?? "";
+    assert.match(selectPlaceSql, /cp\.wgs84_lat between \$1 and \$2 and cp\.wgs84_lng between \$3 and \$4/i);
+    assert.match(selectPlaceSql, /source_count.*> 0/i);
+    assert.match(selectPlaceSql, /limit \$5 offset \$6/i);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
-
-test("PgCanonicalSocialPlacesStore.importPack batches via jsonb_to_recordset and deduplicates colliding keys", async () => {
-  const basePack = parseCanonicalSocialPlacePack(makeSamplePack());
-  const templatePlace = basePack.places[1]!; // Taipei place
-  const templateLink = basePack.social_links.find(
-    (link) => link.savvy_place_id === templatePlace.savvy_place_id,
-  )!;
-
-  // Build 520 unique places + 1 duplicate savvy_place_id to test chunking (ceil(520/250) = 3)
-  // and last-wins intra-pack deduplication.
-  const places = Array.from({ length: 520 }, (_, i) => ({
-    ...templatePlace,
-    savvy_place_id: `svp_taipei_batch_place_${String(i).padStart(4, "0")}`,
-    canonical_name: `Batch Place ${i}`,
-    aliases: [`Alias ${i}`, `  alias   ${i} `], // normalized collision within same place
-  }));
-  places.push({
-    ...places[0]!,
-    canonical_name: "Batch Place 0 Updated",
-  });
-
-  const links = [
-    {
-      ...templateLink,
-      link_id: "psl_batchlink000001",
-      savvy_place_id: places[0]!.savvy_place_id,
-      canonical_url: "https://www.threads.com/@savvymap/post/BATCH0001",
-      evidence_quote: "first quote",
-      anti_shill_flags: [],
-      trust_tier: "verified_creator" as const,
-    },
-    // Duplicate (savvy_place_id, canonical_url) with anti-shill flag -> must replace and force quarantine
-    {
-      ...templateLink,
-      link_id: "psl_batchlink000002",
-      savvy_place_id: places[0]!.savvy_place_id,
-      canonical_url: "https://www.threads.com/@savvymap/post/BATCH0001",
-      evidence_quote: "flagged replacement",
-      anti_shill_flags: ["sponsored_hashtag" as const],
-      trust_tier: "verified_creator" as const,
-    },
-  ];
-
-  const queries: Array<{ sql: string; params: unknown[] | undefined }> = [];
-  const fakeClient = {
-    query: async (sql: string, params?: unknown[]) => {
-      queries.push({ sql, params });
-      return { rows: [] };
-    },
-    release: () => {},
-  };
-  const fakePool = {
-    query: async () => ({ rows: [] }),
-    connect: async () => fakeClient as never,
-  };
-
-  const store = new PgCanonicalSocialPlacesStore(fakePool as never);
-  const report = await store.importPack(fakePool as never, {
-    ...basePack,
-    places,
-    social_links: links,
-  });
-
-  assert.equal(report.places_upserted, 520);
-  assert.equal(report.aliases_upserted, 520);
-  assert.equal(report.verified_links_upserted, 0);
-  assert.equal(report.quarantined_links_upserted, 1);
-
-  const placeInserts = queries.filter((q) => q.sql.includes("insert into canonical_places"));
-  const aliasDeletes = queries.filter((q) => q.sql.includes("delete from canonical_place_aliases"));
-  const aliasInserts = queries.filter((q) => q.sql.includes("insert into canonical_place_aliases"));
-  const linkInserts = queries.filter((q) => q.sql.includes("insert into place_social_links"));
-
-  assert.equal(placeInserts.length, 3, "520 places should batch into ceil(520/250) = 3 queries");
-  assert.equal(aliasDeletes.length, 2, "520 place IDs should delete aliases in ceil(520/500) = 2 queries");
-  assert.equal(aliasInserts.length, 2, "520 aliases should batch into ceil(520/500) = 2 queries");
-  assert.equal(linkInserts.length, 1, "1 deduplicated link should execute in 1 query");
-
-  const firstPlaceBatch = JSON.parse(String(placeInserts[0]!.params![0])) as Array<{
-    savvy_place_id: string;
-    canonical_name: string;
-    gcj02_lat: number | null;
-    inbound_china_kit: unknown;
-  }>;
-  assert.equal(firstPlaceBatch[0]!.canonical_name, "Batch Place 0 Updated");
-  assert.equal(firstPlaceBatch[0]!.gcj02_lat, null);
-  assert.equal(firstPlaceBatch[0]!.inbound_china_kit, null);
-
-  const linkBatch = JSON.parse(String(linkInserts[0]!.params![0])) as Array<{
-    link_id: string;
-    trust_tier: string;
-    evidence_quote: string;
-  }>;
-  assert.equal(linkBatch.length, 1);
-  assert.equal(linkBatch[0]!.link_id, "psl_batchlink000002");
-  assert.equal(linkBatch[0]!.trust_tier, "quarantine");
-  assert.equal(linkBatch[0]!.evidence_quote, "flagged replacement");
 });

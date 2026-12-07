@@ -49,6 +49,10 @@ create table if not exists canonical_places (
     check (inbound_china_kit is null or jsonb_typeof(inbound_china_kit) = 'object'),
   unbiased_consensus jsonb not null
     check (jsonb_typeof(unbiased_consensus) = 'object'),
+  place_info jsonb
+    check (place_info is null or jsonb_typeof(place_info) = 'object'),
+  cover_image jsonb
+    check (cover_image is null or jsonb_typeof(cover_image) = 'object'),
   pack_version text not null
     check (btrim(pack_version) <> ''),
   created_at timestamptz not null default now(),
@@ -72,12 +76,28 @@ create table if not exists canonical_places (
 alter table canonical_places enable row level security;
 revoke all privileges on table canonical_places from public;
 
+alter table canonical_places add column if not exists place_info jsonb;
+alter table canonical_places add column if not exists cover_image jsonb;
+
 create index if not exists idx_canonical_places_city_jurisdiction
   on canonical_places(city, region_jurisdiction);
+create index if not exists idx_canonical_places_city_rank
+  on canonical_places(
+    city,
+    (coalesce((unbiased_consensus ->> 'creator_count')::int, 0)) desc,
+    (coalesce((unbiased_consensus ->> 'source_count')::int, 0)) desc,
+    savvy_place_id asc
+  );
 create index if not exists idx_canonical_places_category
   on canonical_places(category);
 create index if not exists idx_canonical_places_wgs84
   on canonical_places(wgs84_lat, wgs84_lng);
+create index if not exists idx_canonical_places_wgs84_rank
+  on canonical_places(
+    wgs84_lat,
+    wgs84_lng,
+    (coalesce((unbiased_consensus ->> 'source_count')::int, 0)) desc
+  );
 create index if not exists idx_canonical_places_google_ref
   on canonical_places((external_refs ->> 'google_place_id'))
   where external_refs ->> 'google_place_id' is not null;
