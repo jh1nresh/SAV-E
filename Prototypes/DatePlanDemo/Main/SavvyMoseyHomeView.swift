@@ -585,12 +585,16 @@ struct SavvyMoseyHomeView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(copy("Your walk", "你的散步"))
+                    Text(copy("Check-ins", "到店打卡"))
                         .font(.system(size: 26, weight: .bold))
                         .tracking(-0.4)
                         .foregroundStyle(EditsPalette.ink)
                         .lineLimit(1)
-                    Text("\(allMemories.count) " + copy("footprints", "個足跡"))
+                    Text(allMemories.isEmpty
+                         ? copy("Check in at places you’ve saved", "去過收藏的好店，就在這裡打卡")
+                         : (allMemories.count == 1
+                            ? copy("1 place visited", "已造訪 1 個地點")
+                            : "\(allMemories.count) " + copy("places visited", "個造訪地點")))
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(EditsPalette.muted)
@@ -618,7 +622,7 @@ struct SavvyMoseyHomeView: View {
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
-                .accessibilityLabel(copy("Walk streak", "連續散步"))
+                .accessibilityLabel(copy("Check-in streak", "連續打卡"))
                 .accessibilityIdentifier("live.mosey.streakPill")
 
                 Text(rangePill)
@@ -647,7 +651,7 @@ struct SavvyMoseyHomeView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "chevron.left")
                                 .font(.caption.weight(.bold))
-                            Text(copy("Back to Walk", "返回散步牆"))
+                            Text(copy("Back to Check-ins", "返回打卡牆"))
                                 .font(.caption.weight(.semibold))
                         }
                         .foregroundStyle(EditsPalette.ink)
@@ -1128,12 +1132,12 @@ struct SavvyMoseyHomeView: View {
                                 Text(checkedInToday
                                      ? copy("Log another stop", "再記一站")
                                      : (isEmptyWalk
-                                        ? copy("Start your walk", "今天去哪了？")
+                                        ? copy("Check in at a spot", "記錄去過的好店")
                                         : copy("Check in today", "今天去哪了？")))
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(EditsPalette.ink)
                                     .multilineTextAlignment(.center)
-                                Text(copy("Pick from Saved places", "從想去清單打卡"))
+                                Text(copy("Mark a saved place as visited", "從已收藏的地點打卡"))
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(EditsPalette.muted)
                                     .multilineTextAlignment(.center)

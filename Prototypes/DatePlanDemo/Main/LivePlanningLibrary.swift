@@ -1294,8 +1294,8 @@ struct LivePlanningLibraryView: View {
         if places.isEmpty {
             LiveStarterEmptyStateCard(
                 title: copy("Your collection starts here", "從第一個收藏開始"),
-                subtitle: copy("Paste a social post or Google Maps link to extract places, or load a curated Taipei & Shanghai starter pack.",
-                               "貼上社群貼文或 Google Maps 連結快速存店，或一鍵匯入台北／上海精選新手包，立即體驗地圖。"),
+                subtitle: copy("Paste a social post or Google Maps link to extract places, or get a starter bundle for where you are.",
+                               "貼上社群貼文或 Google Maps 連結快速存店，或依目前所在城市領取在地精選新手包，立即體驗地圖。"),
                 onCapture: onCapture,
                 onImportStarterPack: onImportStarterPack,
                 isImportingStarterPack: isImportingStarterPack
@@ -2269,12 +2269,12 @@ struct LiveStarterEmptyStateCard: View {
                                     .controlSize(.small)
                                     .tint(EditsPalette.ink)
                             } else {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 14, weight: .semibold))
+                                Image(systemName: "location.fill")
+                                    .font(.system(size: 13, weight: .semibold))
                             }
                             Text(isImportingStarterPack
-                                 ? copy("Importing starter spots…", "正在匯入精選新手包…")
-                                 : copy("Import Taipei & Shanghai starter pack", "匯入台北／上海精選新手包"))
+                                 ? copy("Adding starter spots…", "正在加入精選地點…")
+                                 : copy("Get a starter bundle near you", "領取所在城市精選新手包"))
                                 .font(.subheadline.weight(.semibold))
                         }
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -2293,6 +2293,473 @@ struct LiveStarterEmptyStateCard: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(LiveLibraryCard())
+    }
+}
+
+/// Pure Edits Monochrome sheet that locates the user's current city (or lets them pick/search any city)
+/// and lets them explicitly select which local starter places to save to their map.
+@MainActor
+struct LiveStarterBundleSheet: View {
+    let isImporting: Bool
+    let onImport: ([SaveMapCandidate]) -> Void
+    let onClose: () -> Void
+
+    @Environment(\.appLanguageSettings) private var language
+
+    @State private var locator = StarterBundleCityLocator()
+    @State private var cityQuery = ""
+    @State private var bundle: StarterBundle?
+    @State private var selectedIDs: Set<String> = []
+    @State private var isLoading = false
+    @State private var notice: String?
+    @State private var loadGeneration = 0
+    @State private var loadTask: Task<Void, Never>?
+
+    private func copy(_ en: String, _ zh: String) -> String {
+        language.localized(english: en, traditionalChinese: zh)
+    }
+
+    private var selectedPlaces: [StarterBundlePlace] {
+        guard let bundle else { return [] }
+        return bundle.places.filter { selectedIDs.contains($0.id) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(copy(
+                        "Locate where you are — or pick any city — to add a bundle of local spots to your map. Nothing is saved until you confirm.",
+                        "定位你現在的城市（或任選城市），挑選在地好店一次加入地圖。確認之前不會加入任何地點。"
+                    ))
+                    .font(.subheadline)
+                    .foregroundStyle(EditsPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    locateButton
+                    citySearchBar
+                    presetRow
+
+                    if let notice {
+                        Text(notice)
+                            .font(.caption)
+                            .foregroundStyle(EditsPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if isLoading {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(EditsPalette.ink)
+                            Text(copy("Finding local spots…", "正在整理在地精選…"))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                        )
+                    } else if let bundle {
+                        resultsSection(bundle)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+            }
+            .scrollDismissesKeyboard(.interactively)
+
+            if let bundle, !bundle.places.isEmpty {
+                confirmDock
+            }
+        }
+        .background(EditsPalette.canvas.ignoresSafeArea())
+        .foregroundStyle(EditsPalette.ink)
+        .preferredColorScheme(.light)
+        .task {
+            // Auto-locate immediately if the user already granted location permission.
+            if locator.isAuthorized, bundle == nil, !isLoading {
+                startLoadForCurrentLocation()
+            }
+        }
+        .onDisappear {
+            loadTask?.cancel()
+            loadTask = nil
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Text(copy("Local starter bundle", "所在城市精選包"))
+                .font(.title3.weight(.bold))
+                .foregroundStyle(EditsPalette.ink)
+            Spacer(minLength: 0)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 34, height: 34)
+                    .background(EditsPalette.activePill, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copy("Close", "關閉"))
+            .accessibilityIdentifier("live.starterBundle.close")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 6)
+    }
+
+    private var locateButton: some View {
+        Button {
+            SaveHaptics.tap()
+            startLoadForCurrentLocation()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "location.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(copy("Use my current city", "定位我現在的城市"))
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Color.white)
+                }
+            }
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(EditsPalette.ink, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isLoading || isImporting)
+        .savvyPressFeedback(prominent: true)
+        .accessibilityIdentifier("live.starterBundle.locate")
+    }
+
+    private var citySearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(EditsPalette.muted)
+                .accessibilityHidden(true)
+
+            TextField(
+                "",
+                text: $cityQuery,
+                prompt: Text(copy("Or type a city (e.g. Austin, Tokyo)…", "或輸入城市（例如 Austin、東京）…"))
+                    .foregroundStyle(EditsPalette.muted)
+            )
+            .font(.subheadline)
+            .foregroundStyle(EditsPalette.ink)
+            .submitLabel(.search)
+            .onSubmit {
+                startLoadForSearchedCity()
+            }
+            .accessibilityIdentifier("live.starterBundle.cityField")
+
+            if !cityQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(copy("Go", "搜尋")) {
+                    SaveHaptics.tap()
+                    startLoadForSearchedCity()
+                }
+                .font(.caption.weight(.bold))
+                .foregroundStyle(EditsPalette.ink)
+                .frame(minWidth: 44, minHeight: 36)
+                .disabled(isLoading || isImporting)
+                .accessibilityIdentifier("live.starterBundle.search")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+        )
+    }
+
+    private var presetRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(StarterBundleCityPreset.defaults) { preset in
+                    Button {
+                        SaveHaptics.select()
+                        cityQuery = preset.queryCity
+                        startLoadBundle(
+                            city: preset.label(language: language.language),
+                            latitude: preset.latitude,
+                            longitude: preset.longitude
+                        )
+                    } label: {
+                        Text(preset.label(language: language.language))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .background(EditsPalette.card, in: Capsule())
+                            .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoading || isImporting)
+                    .accessibilityIdentifier("live.starterBundle.preset.\(preset.id)")
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func resultsSection(_ bundle: StarterBundle) -> some View {
+        if bundle.places.isEmpty {
+            Text(copy(
+                "No local bundle found for \(bundle.cityLabel) right now. Try another city or paste a link to save your own.",
+                "暫時找不到「\(bundle.cityLabel)」的精選包，換個城市試試或直接貼連結收藏。"
+            ))
+            .font(.subheadline)
+            .foregroundStyle(EditsPalette.muted)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(EditsPalette.hairline, lineWidth: 0.75)
+            )
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(bundle.cityLabel)
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        HStack(spacing: 4) {
+                            Image(systemName: bundle.source.isZeroAdConsensus ? "checkmark.shield.fill" : "mappin.and.ellipse")
+                                .font(.system(size: 10, weight: .semibold))
+                                .accessibilityHidden(true)
+                            Text(bundle.source.badgeTitle(language: language.language))
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(EditsPalette.muted)
+                    }
+                    Spacer(minLength: 8)
+                    let allSelected = selectedIDs.count == bundle.places.count
+                    Button(allSelected ? copy("Clear", "取消全選") : copy("Select all", "全選")) {
+                        SaveHaptics.select()
+                        if allSelected {
+                            selectedIDs.removeAll()
+                        } else {
+                            selectedIDs = Set(bundle.places.map(\.id))
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(minHeight: 44)
+                }
+
+                ForEach(bundle.places) { place in
+                    placeRow(place)
+                }
+            }
+        }
+    }
+
+    private func placeRow(_ place: StarterBundlePlace) -> some View {
+        let isSelected = selectedIDs.contains(place.id)
+        return Button {
+            SaveHaptics.select()
+            if isSelected {
+                selectedIDs.remove(place.id)
+            } else {
+                selectedIDs.insert(place.id)
+            }
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(place.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        Text(place.placeCategory.rawValue)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(EditsPalette.muted)
+                        if let rating = place.rating {
+                            Text(String(format: "★ %.1f", rating))
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(EditsPalette.muted)
+                        }
+                    }
+                    Text(place.address)
+                        .font(.caption)
+                        .foregroundStyle(EditsPalette.muted)
+                        .lineLimit(2)
+                    if let summary = place.summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(EditsPalette.ink.opacity(0.8))
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isSelected ? EditsPalette.ink : EditsPalette.muted.opacity(0.45))
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(
+                        isSelected ? EditsPalette.ink : EditsPalette.hairline,
+                        lineWidth: isSelected ? 1.5 : 0.75
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel("\(place.name), \(place.address)")
+    }
+
+    private var confirmDock: some View {
+        let count = selectedPlaces.count
+        let label = count == 1
+            ? copy("Add 1 place to Saved", "加入這 1 個地點到收藏")
+            : copy("Add \(count) places to Saved", "加入這 \(count) 個地點到收藏")
+        return VStack(spacing: 0) {
+            Rectangle()
+                .fill(EditsPalette.hairline)
+                .frame(height: 0.5)
+            Button {
+                guard !selectedPlaces.isEmpty, !isImporting else { return }
+                SaveHaptics.stamp()
+                onImport(selectedPlaces.map { $0.toMapCandidate() })
+            } label: {
+                HStack(spacing: 8) {
+                    if isImporting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Color.white)
+                    }
+                    Text(isImporting ? copy("Adding…", "加入中…") : label)
+                        .font(.subheadline.weight(.bold))
+                }
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(EditsPalette.ink, in: Capsule())
+                .opacity(selectedPlaces.isEmpty ? 0.4 : 1)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(selectedPlaces.isEmpty || isImporting)
+            .savvyPressFeedback(prominent: true)
+            .accessibilityIdentifier("live.starterBundle.confirm")
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .background(EditsPalette.canvas)
+    }
+
+    private func beginLoadGeneration() -> Int {
+        loadTask?.cancel()
+        loadGeneration &+= 1
+        isLoading = true
+        notice = nil
+        return loadGeneration
+    }
+
+    private func startLoadForCurrentLocation() {
+        let generation = beginLoadGeneration()
+        loadTask = Task {
+            let resolved = await locator.resolveCurrentCity()
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            switch resolved {
+            case .success(let city):
+                cityQuery = city.cityLabel
+                await finishLoadBundle(
+                    generation: generation,
+                    city: city.cityLabel,
+                    latitude: city.latitude,
+                    longitude: city.longitude
+                )
+            case .failure(.permissionDenied):
+                isLoading = false
+                notice = copy(
+                    "Location access is off — type your city above or pick a preset.",
+                    "尚未開啟定位權限，請在上方輸入城市或點選預設城市。"
+                )
+            case .failure:
+                isLoading = false
+                notice = copy(
+                    "Couldn’t locate your city right now. Type any city name above.",
+                    "暫時無法取得定位，請直接在上方輸入城市名稱。"
+                )
+            }
+        }
+    }
+
+    private func startLoadForSearchedCity() {
+        let trimmed = cityQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let generation = beginLoadGeneration()
+        loadTask = Task {
+            let resolved = await locator.resolveCityQuery(trimmed)
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            switch resolved {
+            case .success(let city):
+                await finishLoadBundle(
+                    generation: generation,
+                    city: city.cityLabel,
+                    latitude: city.latitude,
+                    longitude: city.longitude
+                )
+            case .failure:
+                await finishLoadBundle(
+                    generation: generation,
+                    city: trimmed,
+                    latitude: nil,
+                    longitude: nil
+                )
+            }
+        }
+    }
+
+    private func startLoadBundle(city: String, latitude: Double?, longitude: Double?) {
+        let generation = beginLoadGeneration()
+        loadTask = Task {
+            await finishLoadBundle(
+                generation: generation,
+                city: city,
+                latitude: latitude,
+                longitude: longitude
+            )
+        }
+    }
+
+    private func finishLoadBundle(generation: Int, city: String, latitude: Double?, longitude: Double?) async {
+        let result = await SavvyStarterBundleService.shared.fetchStarterBundle(
+            city: city,
+            latitude: latitude,
+            longitude: longitude,
+            limit: 6,
+            language: language.language
+        )
+        guard !Task.isCancelled, loadGeneration == generation else { return }
+        bundle = result
+        selectedIDs = Set(result.places.map(\.id))
+        isLoading = false
     }
 }
 

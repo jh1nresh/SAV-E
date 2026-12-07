@@ -327,6 +327,31 @@ class AgentContractLintTests(unittest.TestCase):
                 "backend/AGENTS.md contains stale Node 18 note conflicting with package.json engines >= 20",
             )
 
+    def test_location_starter_bundle_and_checkins_contracts(self):
+        library = (ROOT / "Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift").read_text(encoding="utf-8")
+        self.assertNotIn(
+            "Import Taipei & Shanghai starter pack",
+            library,
+            "Empty-state starter pack CTA must be location-aware, not hardcoded to Taipei & Shanghai",
+        )
+        sheet_start = library.find("struct LiveStarterBundleSheet")
+        self.assertGreater(sheet_start, -1, "LiveStarterBundleSheet must exist in LivePlanningLibrary.swift")
+        sheet_body = library[sheet_start : sheet_start + 14_000]
+        self.assertNotIn(
+            "design: .rounded",
+            sheet_body,
+            "LiveStarterBundleSheet must obey DESIGN.md SF Pro Everywhere rule (no SF Rounded)",
+        )
+        self.assertNotIn(
+            "SaveBrandUI",
+            sheet_body,
+            "LiveStarterBundleSheet must use monochrome EditsPalette, never legacy SaveBrandUI",
+        )
+
+        mosey = (ROOT / "Prototypes/DatePlanDemo/Main/SavvyMoseyHomeView.swift").read_text(encoding="utf-8")
+        self.assertNotIn('"Your walk"', mosey, "Confusing 'Your walk' header must stay replaced by 'Check-ins'")
+        self.assertNotIn('"Start your walk"', mosey, "Confusing 'Start your walk' CTA must stay replaced")
+
 
 if __name__ == "__main__":
     unittest.main()

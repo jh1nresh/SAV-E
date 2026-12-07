@@ -76,6 +76,10 @@ import {
 } from "./canonicalSocialPlaces.js";
 import { createOnDemandReviewRefresher } from "./onDemandReviews.js";
 import {
+  createStarterPackService,
+  evaluatePublicStarterPackRequest,
+} from "./starterPack.js";
+import {
   executeRelatedPlaceSourcesEndpoint,
   hasAccountBearerAuthorization,
   RelatedPlaceSourcesOwnerRateLimiter,
@@ -350,6 +354,9 @@ const canonicalSocialPlacesStore = createCanonicalSocialPlacesStore({
 const onDemandReviewRefresher = createOnDemandReviewRefresher({
   pool,
   getPlace: (id) => canonicalSocialPlacesStore.getPlace(id),
+});
+const starterPackService = createStarterPackService({
+  canonicalStore: canonicalSocialPlacesStore,
 });
 
 let verificationKeyPromise: Promise<KeyLike> | undefined;
@@ -1884,6 +1891,15 @@ async function handlePublicV0(
       segments,
       url,
       store: canonicalSocialPlacesStore,
+    });
+    return sendJson(response, result.body, result.statusCode);
+  }
+  if (resource === "starter-pack" && !id) {
+    response.setHeader("Cache-Control", "public, max-age=300, stale-while-revalidate=3600");
+    const result = await evaluatePublicStarterPackRequest({
+      method: request.method,
+      url,
+      service: starterPackService,
     });
     return sendJson(response, result.body, result.statusCode);
   }
