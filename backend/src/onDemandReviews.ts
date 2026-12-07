@@ -755,7 +755,8 @@ export async function distillEnglishConsensusWithGemini(input: {
     reviews: quotes,
   };
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(input.geminiApiKey)}`;
+  const model = process.env.SAVE_GEMINI_DISTILL_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(input.geminiApiKey)}`;
   try {
     const res = await fetchWithTimeout(
       input.fetchImpl,
