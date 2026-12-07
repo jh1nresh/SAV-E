@@ -298,6 +298,7 @@
 		F4575AD325C5CEC013D2DFA8 /* StateServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D44203E2121A511CC30F877 /* StateServer.swift */; };
 		F4DC296DB9E306442582AC4C /* SavePlaceCorrectionEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D50D8F2711C9E3010A9DDA9 /* SavePlaceCorrectionEvent.swift */; };
 		F53F17B082DBB81DCC487486 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A0F64C102747295852D0AA /* OnboardingView.swift */; };
+		A1C05E501122334455667789 /* CanonicalSocialConsensusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C05E501122334455667788 /* CanonicalSocialConsensusTests.swift */; };
 		F76F55A4F1A7E575CFA53F97 /* LivePublicDiscoveryData.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF974BC774C5C44AC3642905 /* LivePublicDiscoveryData.swift */; };
 		F7BD41AE9368769E22D71E33 /* SocialOCRCandidateHeuristics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14A521AFF2E80927A76DDB7A /* SocialOCRCandidateHeuristics.swift */; };
 		F7D03B8834E81784780161B9 /* LiveBusinessPhotoSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FA5C60EE5ED79EF8833A967 /* LiveBusinessPhotoSourceTests.swift */; };
@@ -709,6 +710,7 @@
 		EFA0C8D8324DF32424B5147A /* SocialLinkReviewCandidateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocialLinkReviewCandidateService.swift; sourceTree = "<group>"; };
 		F1974222FBD914DA6249A96E /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
 		F2A0F64C102747295852D0AA /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		A1C05E501122334455667788 /* CanonicalSocialConsensusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanonicalSocialConsensusTests.swift; sourceTree = "<group>"; };
 		F3083E3F2DD0B3D0CF399C75 /* progress.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = progress.js; sourceTree = "<group>"; };
 		F3135221D36FECA7C8473668 /* SAVEGooglePhotoAttributionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SAVEGooglePhotoAttributionTests.swift; sourceTree = "<group>"; };
 		F32313D7425E554355EEDF42 /* UserProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfile.swift; sourceTree = "<group>"; };
@@ -1344,6 +1346,7 @@
 				93FE31F89294CD1807DE99B3 /* LivePublicGuideModelTests.swift */,
 				09DA7A6269C85BE62A167E60 /* LiveRoutePlanTests.swift */,
 				3DB9B8A72DFC94DADBF96113 /* LiveSourcePostTests.swift */,
+				A1C05E501122334455667788 /* CanonicalSocialConsensusTests.swift */,
 			);
 			name = SAVETests;
 			path = Tests/SAVETests;
@@ -1950,6 +1953,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D21F69AA0C15E4242F4AB549 /* AccountSessionGateTests.swift in Sources */,
+				A1C05E501122334455667789 /* CanonicalSocialConsensusTests.swift in Sources */,
 				F9C08228C620B32B7E4BD547 /* AppLanguageSettingsTests.swift in Sources */,
 				3D477A002A189FE30CCD528C /* AtlasFiveTabBarTests.swift in Sources */,
 				1C753DEBFAB2D59B79856E1C /* AtlasHomeHeroPresentationTests.swift in Sources */,

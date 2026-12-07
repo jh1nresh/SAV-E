@@ -718,6 +718,10 @@ struct SaveInkLiveMap: View {
     var focusPlaceID: String?
     var showsRoute: Bool
     var onSelect: (String) -> Void
+    var discoveryPlaces: [ResolvedPlaceConsensus] = []
+    var discoveryPlacesAreDeduplicated: Bool = false
+    var onDiscoveryViewport: ((MKCoordinateRegion) -> Void)? = nil
+    var onDiscoverySelect: ((ResolvedPlaceConsensus) -> Void)? = nil
 
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
     var publicVenues: [LivePublicDiscoveryVenue]?
@@ -728,6 +732,12 @@ struct SaveInkLiveMap: View {
     @State private var cameraPosition: MapCameraPosition = .automatic
     @State private var hasFittedInitialCamera = false
     @StateObject private var routeState = SaveInkMapRouteState()
+
+    private static let maxDiscoveryPins = 55
+    private static let defaultDiscoverySeedRegion = MKCoordinateRegion(
+        center: CLLocationCoordinate2D(latitude: 25.0394, longitude: 121.5482),
+        span: MKCoordinateSpan(latitudeDelta: 0.028, longitudeDelta: 0.034)
+    )
 
     private var focused: SaveInkPlace? {
         guard let focusPlaceID else { return nil }
@@ -745,6 +755,20 @@ struct SaveInkLiveMap: View {
                 coordinate: coordinate
             )
         }
+    }
+
+    private var visibleDiscoveryPins: [ResolvedPlaceConsensus] {
+        guard focusPlaceID == nil, !showsRoute, !discoveryPlaces.isEmpty else { return [] }
+        if discoveryPlacesAreDeduplicated {
+            return discoveryPlaces.count <= Self.maxDiscoveryPins
+                ? discoveryPlaces
+                : Array(discoveryPlaces.prefix(Self.maxDiscoveryPins))
+        }
+        return SaveInkDiscoveryMatcher.deduplicated(
+            discoveryPlaces,
+            against: places,
+            limit: Self.maxDiscoveryPins
+        )
     }
 
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
@@ -804,6 +828,29 @@ struct SaveInkLiveMap: View {
             }
 #endif
 
+            if !visibleDiscoveryPins.isEmpty {
+                let isChinese = languageSettings.language == .traditionalChinese
+                ForEach(visibleDiscoveryPins) { resolved in
+                    if let coordinate = SaveInkDiscoveryMatcher.mapCoordinate(for: resolved.place) {
+                        let title = resolved.place.displayName(chinese: isChinese)
+                        Annotation(title, coordinate: coordinate, anchor: .bottom) {
+                            Button {
+                                onDiscoverySelect?(resolved)
+                            } label: {
+                                SaveInkDiscoveryPin(
+                                    sourceCount: resolved.effectiveSourceCount,
+                                    hasEnglishConsensus: resolved.consensus.hasEnglishConsensus
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(title)
+                            .accessibilityIdentifier("ink.map.discovery.\(resolved.place.savvyPlaceId)")
+                        }
+                        .annotationTitles(.hidden)
+                    }
+                }
+            }
+
             ForEach(pins) { pin in
                 Annotation(pin.name, coordinate: pin.coordinate, anchor: .bottom) {
                     Button {
@@ -829,6 +876,7 @@ struct SaveInkLiveMap: View {
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .all, showsTraffic: false))
         .onMapCameraChange(frequency: .onEnd) { context in
+            onDiscoveryViewport?(context.region)
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
             reportPublicViewport(context.region)
 #endif
@@ -908,12 +956,16 @@ struct SaveInkLiveMap: View {
             around: pins.map(\.coordinate), user: userCoordinate,
             focused: focused.flatMap(Self.coordinate(of:))
         )
+        if region == nil, onDiscoveryViewport != nil {
+            region = Self.defaultDiscoverySeedRegion
+        }
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
         if region == nil, onPublicViewport != nil { region = publicMapSeedRegion }
 #endif
         if let region {
             cameraPosition = .region(region)
             hasFittedInitialCamera = true
+            onDiscoveryViewport?(region)
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
             reportPublicViewport(region)
 #endif
@@ -958,8 +1010,14 @@ enum SaveInkAppleMaps {
 
     static func open(_ place: SaveInkPlace) {
         guard let coordinate = coordinate(of: place) else { return }
+        open(coordinate: coordinate, name: place.name)
+    }
+
+    static func open(coordinate: CLLocationCoordinate2D, name: String) {
+        guard CLLocationCoordinate2DIsValid(coordinate),
+              coordinate.latitude != 0 || coordinate.longitude != 0 else { return }
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
-        item.name = place.name
+        item.name = name
         item.openInMaps(launchOptions: [
             MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking
         ])
@@ -995,5 +1053,318 @@ private struct SaveInkMapPin: View {
                 .stroke(SaveInkPalette.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
+    }
+}
+
+/// Monochrome ink-notebook marker for Savvy Explore discovery places, visually distinct from saved pins.
+struct SaveInkDiscoveryPin: View {
+    let sourceCount: Int
+    let hasEnglishConsensus: Bool
+
+    private var isReviewed: Bool {
+        sourceCount > 0 || hasEnglishConsensus
+    }
+
+    var body: some View {
+        Group {
+            if isReviewed {
+                VStack(spacing: 0) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9, weight: .bold))
+                        if sourceCount > 0 {
+                            Text("\(sourceCount)")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                        }
+                    }
+                    .foregroundStyle(SaveInkPalette.paper)
+                    .padding(.horizontal, sourceCount > 0 ? 7 : 6)
+                    .frame(height: 22)
+                    .background(SaveInkPalette.ink, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(SaveInkPalette.paper, lineWidth: 1.5)
+                    )
+                    Circle()
+                        .fill(SaveInkPalette.ink)
+                        .frame(width: 4, height: 4)
+                        .overlay(Circle().stroke(SaveInkPalette.paper, lineWidth: 0.8))
+                }
+                .shadow(color: SaveInkPalette.ink.opacity(0.18), radius: 2, y: 1)
+            } else {
+                ZStack {
+                    Circle()
+                        .fill(SaveInkPalette.paper)
+                        .frame(width: 16, height: 16)
+                    Circle()
+                        .stroke(
+                            SaveInkPalette.inkSub,
+                            style: StrokeStyle(lineWidth: 1.4, dash: [3, 2])
+                        )
+                        .frame(width: 16, height: 16)
+                    Circle()
+                        .fill(SaveInkPalette.ink)
+                        .frame(width: 5, height: 5)
+                }
+                .shadow(color: SaveInkPalette.ink.opacity(0.14), radius: 1.5, y: 1)
+            }
+        }
+        .frame(minWidth: 32, minHeight: 32)
+        .contentShape(Rectangle())
+    }
+}
+
+/// O(S + D) deduplication and coordinate-invariant guards for Savvy Explore map discovery.
+///
+/// Invariants:
+/// 1. **MapKit coordinate invariant**: Apple MapKit (`Map` / `MKMapItem`) ALWAYS receives WGS-84
+///    (`canonicalWgs84`) globally (TW, HK_MO, GLOBAL, and CN_MAINLAND; Apple Maps applies GCJ-02
+///    shifting internally on CN tiles — passing `displayGcj02` to MapKit double-shifts pins ~500 m).
+/// 2. **Amap coordinate invariant**: Only `CN_MAINLAND` places may expose `displayGcj02` for Amap
+///    deep links (`TW`/`HK_MO`/`GLOBAL` strictly never use GCJ-02).
+/// 3. **Saved-pin precedence**: Any discovery place matching a saved notebook place by case-insensitive
+///    stable UUID / `savvyPlaceId` / `aliasIDs`, normalized multilingual name (within 3 km when located),
+///    or 45 m proximity + overlapping name is excluded via O(1) hash + antimeridian/high-latitude-safe
+///    0.001° spatial grid lookups (zero O(N²) scan).
+@MainActor
+enum SaveInkDiscoveryMatcher {
+    private static let lngCellMin: Int64 = -180_000
+    private static let lngCellSpan: Int64 = 360_000
+
+    private struct SavedEntry {
+        let place: SaveInkPlace
+        let normalizedName: String
+        let coord: (lat: Double, lng: Double)?
+    }
+
+    /// Reusable O(1) lookup index over saved notebook places: lowercased ID map, normalized-name map,
+    /// and 0.001° (~111 m lat) spatial grid. Cached across pan/zoom frames while `savedPlaces` is unchanged.
+    struct SavedIndex {
+        private let byID: [String: SaveInkPlace]
+        private let byName: [String: [SavedEntry]]
+        private let byCell: [Int64: [SavedEntry]]
+
+        init(_ savedPlaces: [SaveInkPlace]) {
+            var idMap: [String: SaveInkPlace] = [:]
+            var nameMap: [String: [SavedEntry]] = [:]
+            var cellMap: [Int64: [SavedEntry]] = [:]
+            idMap.reserveCapacity(savedPlaces.count * 2)
+            nameMap.reserveCapacity(savedPlaces.count)
+
+            for place in savedPlaces {
+                idMap[place.id.lowercased()] = place
+                for alias in place.aliasIDs { idMap[alias.lowercased()] = place }
+
+                let normalized = CanonicalSocialConsensusStore.normalizedMatchKey(place.name)
+                let coord = SaveInkDiscoveryMatcher.validCoord(lat: place.shopLatitude, lng: place.shopLongitude)
+                let entry = SavedEntry(place: place, normalizedName: normalized, coord: coord)
+                if !normalized.isEmpty {
+                    nameMap[normalized, default: []].append(entry)
+                }
+                if let coord {
+                    cellMap[SaveInkDiscoveryMatcher.cellKey(lat: coord.lat, lng: coord.lng), default: []].append(entry)
+                }
+            }
+
+            self.byID = idMap
+            self.byName = nameMap
+            self.byCell = cellMap
+        }
+
+        func match(for record: CanonicalPlaceRecord) -> SaveInkPlace? {
+            if let hit = byID[SaveInkDiscoveryMatcher.stableSavedID(for: record.savvyPlaceId).lowercased()]
+                ?? byID[record.savvyPlaceId.lowercased()] {
+                return hit
+            }
+
+            let recordKeys = SaveInkDiscoveryMatcher.candidateNameKeys(for: record)
+            let recCoord = record.canonicalWgs84
+            let hasValidCoord = recCoord.isValid
+
+            // 1. O(1) normalized-name lookup
+            for key in recordKeys {
+                guard let bucket = byName[key] else { continue }
+                for entry in bucket {
+                    guard let savedCoord = entry.coord, hasValidCoord else { return entry.place }
+                    if SaveInkDiscoveryMatcher.approxMetersSquared(
+                        lat1: savedCoord.lat, lng1: savedCoord.lng,
+                        lat2: recCoord.lat, lng2: recCoord.lng
+                    ) <= 3_000 * 3_000 {
+                        return entry.place
+                    }
+                }
+            }
+
+            // 2. O(1) spatial grid neighborhood lookup (<= 45 m with name overlap; wraps ±180° & scales for high lat)
+            guard hasValidCoord, !byCell.isEmpty else { return nil }
+            let baseLatCell = Int64(floor(recCoord.lat * 1_000))
+            let baseLngCell = SaveInkDiscoveryMatcher.wrapLngCell(Int64(floor(recCoord.lng * 1_000)))
+            let metersPerLngCell = max(111.32 * cos(recCoord.lat * (.pi / 180.0)), 1.0)
+            let lngRadius = min(max(Int64(1), Int64(ceil(45.0 / metersPerLngCell))), 12)
+
+            for dLat in Int64(-1)...Int64(1) {
+                for dLng in -lngRadius...lngRadius {
+                    let key = SaveInkDiscoveryMatcher.packCell(
+                        latCell: baseLatCell &+ dLat,
+                        lngCell: SaveInkDiscoveryMatcher.wrapLngCell(baseLngCell &+ dLng)
+                    )
+                    guard let bucket = byCell[key] else { continue }
+                    for entry in bucket {
+                        guard let savedCoord = entry.coord else { continue }
+                        guard SaveInkDiscoveryMatcher.approxMetersSquared(
+                            lat1: savedCoord.lat, lng1: savedCoord.lng,
+                            lat2: recCoord.lat, lng2: recCoord.lng
+                        ) <= 45 * 45 else { continue }
+                        if SaveInkDiscoveryMatcher.namesOverlap(entry.normalizedName, recordKeys) {
+                            return entry.place
+                        }
+                    }
+                }
+            }
+            return nil
+        }
+    }
+
+    static func stableSavedID(for savvyPlaceId: String) -> String {
+        CanonicalSocialConsensusStore.stableSavedPlaceID(for: savvyPlaceId)
+    }
+
+    /// Validated WGS-84 coordinate for Apple MapKit rendering and directions.
+    static func mapCoordinate(for record: CanonicalPlaceRecord) -> CLLocationCoordinate2D? {
+        guard record.canonicalWgs84.isValid else { return nil }
+        let coord = record.canonicalWgs84.clCoordinate
+        guard CLLocationCoordinate2DIsValid(coord) else { return nil }
+        return coord
+    }
+
+    /// Validated GCJ-02 coordinate strictly for Mainland China Amap deep links (nil outside CN_MAINLAND).
+    static func amapCoordinate(for record: CanonicalPlaceRecord) -> CanonicalCoordinate? {
+        guard record.isMainlandChina, let gcj = record.displayGcj02, gcj.isValid else { return nil }
+        return gcj
+    }
+
+    /// Single-record lookup without constructing hash/grid dictionaries (fast path for detail sheet).
+    static func matchingSavedPlace(
+        for record: CanonicalPlaceRecord,
+        in savedPlaces: [SaveInkPlace]
+    ) -> SaveInkPlace? {
+        guard !savedPlaces.isEmpty else { return nil }
+        let targetIDs: Set<String> = [
+            stableSavedID(for: record.savvyPlaceId).lowercased(),
+            record.savvyPlaceId.lowercased()
+        ]
+        for place in savedPlaces {
+            if targetIDs.contains(place.id.lowercased())
+                || place.aliasIDs.contains(where: { targetIDs.contains($0.lowercased()) }) {
+                return place
+            }
+        }
+        let recordKeys = candidateNameKeys(for: record)
+        let recCoord = record.canonicalWgs84
+        let hasValidCoord = recCoord.isValid
+        for place in savedPlaces {
+            let savedKey = CanonicalSocialConsensusStore.normalizedMatchKey(place.name)
+            let savedCoord = validCoord(lat: place.shopLatitude, lng: place.shopLongitude)
+            if !savedKey.isEmpty, recordKeys.contains(savedKey) {
+                guard let savedCoord, hasValidCoord else { return place }
+                if approxMetersSquared(lat1: savedCoord.lat, lng1: savedCoord.lng, lat2: recCoord.lat, lng2: recCoord.lng) <= 3_000 * 3_000 {
+                    return place
+                }
+            }
+            if let savedCoord, hasValidCoord,
+               approxMetersSquared(lat1: savedCoord.lat, lng1: savedCoord.lng, lat2: recCoord.lat, lng2: recCoord.lng) <= 45 * 45,
+               namesOverlap(savedKey, recordKeys) {
+                return place
+            }
+        }
+        return nil
+    }
+
+    static func deduplicated(
+        _ discovery: [ResolvedPlaceConsensus],
+        against savedPlaces: [SaveInkPlace],
+        limit: Int
+    ) -> [ResolvedPlaceConsensus] {
+        let index = savedPlaces.isEmpty ? nil : SavedIndex(savedPlaces)
+        return deduplicated(discovery, using: index, limit: limit)
+    }
+
+    static func deduplicated(
+        _ discovery: [ResolvedPlaceConsensus],
+        using savedIndex: SavedIndex?,
+        limit: Int
+    ) -> [ResolvedPlaceConsensus] {
+        guard limit > 0, !discovery.isEmpty else { return [] }
+        var seenIDs = Set<String>()
+        seenIDs.reserveCapacity(min(limit, discovery.count))
+        var result: [ResolvedPlaceConsensus] = []
+        result.reserveCapacity(min(limit, discovery.count))
+
+        for item in discovery {
+            let record = item.place
+            guard mapCoordinate(for: record) != nil else { continue }
+            guard seenIDs.insert(record.savvyPlaceId).inserted else { continue }
+            if let savedIndex, savedIndex.match(for: record) != nil { continue }
+            result.append(item)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
+    private static func validCoord(lat: Double?, lng: Double?) -> (lat: Double, lng: Double)? {
+        guard let lat, let lng,
+              lat.isFinite, lng.isFinite,
+              (-90...90).contains(lat), (-180...180).contains(lng),
+              lat != 0 || lng != 0 else { return nil }
+        return (lat, lng)
+    }
+
+    private static func namesOverlap(_ savedKey: String, _ recordKeys: Set<String>) -> Bool {
+        if savedKey.isEmpty || recordKeys.isEmpty { return true }
+        return recordKeys.contains { key in
+            key.count >= 2 && (savedKey.contains(key) || key.contains(savedKey))
+        }
+    }
+
+    private static func cellKey(lat: Double, lng: Double) -> Int64 {
+        packCell(latCell: Int64(floor(lat * 1_000)), lngCell: wrapLngCell(Int64(floor(lng * 1_000))))
+    }
+
+    private static func wrapLngCell(_ raw: Int64) -> Int64 {
+        let offset = (raw &- lngCellMin) % lngCellSpan
+        return (offset < 0 ? offset &+ lngCellSpan : offset) &+ lngCellMin
+    }
+
+    private static func packCell(latCell: Int64, lngCell: Int64) -> Int64 {
+        (latCell &<< 32) ^ (lngCell & 0xFFFF_FFFF)
+    }
+
+    /// Allocation-free antimeridian-safe equirectangular squared distance in m².
+    private static func approxMetersSquared(lat1: Double, lng1: Double, lat2: Double, lng2: Double) -> Double {
+        let dLat = (lat2 - lat1) * 111_320.0
+        var rawDLng = lng2 - lng1
+        if rawDLng > 180.0 { rawDLng -= 360.0 }
+        else if rawDLng < -180.0 { rawDLng += 360.0 }
+        let midLatRad = ((lat1 + lat2) * 0.5) * (.pi / 180.0)
+        let dLng = rawDLng * 111_320.0 * cos(midLatRad)
+        return dLat * dLat + dLng * dLng
+    }
+
+    private static func candidateNameKeys(for record: CanonicalPlaceRecord) -> Set<String> {
+        var keys = Set<String>()
+        let add: (String?) -> Void = { raw in
+            guard let raw else { return }
+            let key = CanonicalSocialConsensusStore.normalizedMatchKey(raw)
+            if !key.isEmpty { keys.insert(key) }
+        }
+        add(record.canonicalName)
+        add(record.localizedNames?.zhHant)
+        add(record.localizedNames?.zhHans)
+        add(record.localizedNames?.en)
+        if let aliases = record.aliases {
+            for alias in aliases { add(alias) }
+        }
+        return keys
     }
 }

@@ -1,11 +1,22 @@
 import CoreLocation
 import Foundation
 
+nonisolated private func trimmedNonEmpty(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+        return nil
+    }
+    return trimmed
+}
+
+nonisolated private func trimmedNonEmpty(_ items: [String]?) -> [String] {
+    (items ?? []).compactMap(trimmedNonEmpty)
+}
+
 // MARK: - Canonical Social Pack & Place Models
 
 /// Top-level canonical social-to-place pack matching `studio/schemas/canonical_place.schema.json`
 /// and `studio/schemas/place_social_link.schema.json`.
-struct CanonicalSocialPack: Codable, Equatable {
+nonisolated struct CanonicalSocialPack: Codable, Equatable, Sendable {
     let schemaVersion: String
     let packVersion: String
     let generatedAt: String
@@ -18,14 +29,12 @@ struct CanonicalSocialPack: Codable, Equatable {
         case schemaVersion = "schema_version"
         case packVersion = "pack_version"
         case generatedAt = "generated_at"
-        case policy
-        case creators
-        case places
+        case policy, creators, places
         case socialLinks = "social_links"
     }
 }
 
-struct CanonicalPackPolicy: Codable, Equatable {
+nonisolated struct CanonicalPackPolicy: Codable, Equatable, Sendable {
     let zeroPaidAds: Bool
     let quarantineExcludedFromPublic: Bool
     let externalCopyrightMode: String?
@@ -39,7 +48,7 @@ struct CanonicalPackPolicy: Codable, Equatable {
     }
 }
 
-struct CanonicalCreatorSummary: Codable, Equatable, Identifiable {
+nonisolated struct CanonicalCreatorSummary: Codable, Equatable, Identifiable, Sendable {
     var id: String { creatorId }
     let creatorId: String
     let creatorHandle: String
@@ -55,19 +64,18 @@ struct CanonicalCreatorSummary: Codable, Equatable, Identifiable {
         case displayName = "display_name"
         case ownership
         case defaultTrustTier = "default_trust_tier"
-        case platforms
-        case cities
+        case platforms, cities
     }
 }
 
-enum CanonicalJurisdiction: String, Codable, Equatable {
+nonisolated enum CanonicalJurisdiction: String, Codable, Equatable, Sendable {
     case cnMainland = "CN_MAINLAND"
     case tw = "TW"
     case hkMo = "HK_MO"
     case global = "GLOBAL"
 }
 
-struct CanonicalCoordinate: Codable, Equatable {
+nonisolated struct CanonicalCoordinate: Codable, Equatable, Sendable {
     let lat: Double
     let lng: Double
 
@@ -81,7 +89,7 @@ struct CanonicalCoordinate: Codable, Equatable {
     }
 }
 
-struct CanonicalLocalizedNames: Codable, Equatable {
+nonisolated struct CanonicalLocalizedNames: Codable, Equatable, Sendable {
     let zhHant: String?
     let zhHans: String?
     let en: String?
@@ -93,7 +101,7 @@ struct CanonicalLocalizedNames: Codable, Equatable {
     }
 }
 
-struct CanonicalExternalRefs: Codable, Equatable {
+nonisolated struct CanonicalExternalRefs: Codable, Equatable, Sendable {
     let amapId: String?
     let googlePlaceId: String?
     let appleMuid: String?
@@ -111,7 +119,7 @@ struct CanonicalExternalRefs: Codable, Equatable {
 
 // MARK: - Unbiased Consensus
 
-struct CanonicalAntiAdBadge: Codable, Equatable {
+nonisolated struct CanonicalAntiAdBadge: Codable, Equatable, Sendable {
     let zeroPaidAds: Bool
     let labelZh: String
     let labelEn: String
@@ -127,7 +135,50 @@ struct CanonicalAntiAdBadge: Codable, Equatable {
     }
 }
 
-struct CanonicalSocialConsensus: Codable, Equatable {
+nonisolated struct CanonicalMustOrderDish: Codable, Equatable, Hashable, Identifiable, Sendable {
+    var id: String { "\(en)|\(local)" }
+    let en: String
+    let local: String
+
+    enum CodingKeys: String, CodingKey {
+        case en, local
+    }
+
+    init(en: String, local: String) {
+        self.en = en
+        self.local = local
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.en = try container.decodeIfPresent(String.self, forKey: .en) ?? ""
+        self.local = try container.decodeIfPresent(String.self, forKey: .local) ?? ""
+    }
+
+    func displayLabel(chinese: Bool) -> String {
+        displayLabel(chinese: chinese, isEnglishSpeakingCity: false)
+    }
+
+    func displayLabel(chinese: Bool, isEnglishSpeakingCity: Bool) -> String {
+        let e = trimmedNonEmpty(en) ?? ""
+        let l = trimmedNonEmpty(local) ?? ""
+        let showBilingual = isEnglishSpeakingCity ? chinese : !chinese
+        if showBilingual, !e.isEmpty, !l.isEmpty, e.caseInsensitiveCompare(l) != .orderedSame {
+            return "\(e) · \(l)"
+        }
+        let preferred = (chinese && !isEnglishSpeakingCity) ? l : (isEnglishSpeakingCity && !chinese ? e : (chinese ? l : e))
+        return preferred.isEmpty ? (e.isEmpty ? l : e) : preferred
+    }
+
+    /// Best dish name to copy onto the clipboard for showing staff or searching menus locally.
+    func copyableMenuName(isEnglishSpeakingCity: Bool) -> String {
+        let e = trimmedNonEmpty(en) ?? ""
+        let l = trimmedNonEmpty(local) ?? ""
+        return isEnglishSpeakingCity ? (e.isEmpty ? l : e) : (l.isEmpty ? e : l)
+    }
+}
+
+nonisolated struct CanonicalSocialConsensus: Codable, Equatable, Sendable {
     let summary: String
     let highlights: [String]
     let caveats: [String]
@@ -137,29 +188,115 @@ struct CanonicalSocialConsensus: Codable, Equatable {
     let platformBreakdown: [String: Int]?
     let freshnessUpdatedAt: String
     let freshnessScore: Double?
+    let summaryEn: String?
+    let highlightsEn: [String]?
+    let caveatsEn: [String]?
+    let mustOrder: [CanonicalMustOrderDish]?
 
     enum CodingKeys: String, CodingKey {
-        case summary
-        case highlights
-        case caveats
+        case summary, highlights, caveats
         case antiAdBadge = "anti_ad_badge"
         case sourceCount = "source_count"
         case creatorCount = "creator_count"
         case platformBreakdown = "platform_breakdown"
         case freshnessUpdatedAt = "freshness_updated_at"
         case freshnessScore = "freshness_score"
+        case summaryEn = "summary_en"
+        case highlightsEn = "highlights_en"
+        case caveatsEn = "caveats_en"
+        case mustOrder = "must_order"
+    }
+
+    init(
+        summary: String,
+        highlights: [String],
+        caveats: [String],
+        antiAdBadge: CanonicalAntiAdBadge,
+        sourceCount: Int,
+        creatorCount: Int,
+        platformBreakdown: [String: Int]? = nil,
+        freshnessUpdatedAt: String,
+        freshnessScore: Double? = nil,
+        summaryEn: String? = nil,
+        highlightsEn: [String]? = nil,
+        caveatsEn: [String]? = nil,
+        mustOrder: [CanonicalMustOrderDish]? = nil
+    ) {
+        self.summary = summary
+        self.highlights = highlights
+        self.caveats = caveats
+        self.antiAdBadge = antiAdBadge
+        self.sourceCount = sourceCount
+        self.creatorCount = creatorCount
+        self.platformBreakdown = platformBreakdown
+        self.freshnessUpdatedAt = freshnessUpdatedAt
+        self.freshnessScore = freshnessScore
+        self.summaryEn = summaryEn
+        self.highlightsEn = highlightsEn
+        self.caveatsEn = caveatsEn
+        self.mustOrder = mustOrder
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.highlights = try container.decodeIfPresent([String].self, forKey: .highlights) ?? []
+        self.caveats = try container.decodeIfPresent([String].self, forKey: .caveats) ?? []
+        self.antiAdBadge = try container.decode(CanonicalAntiAdBadge.self, forKey: .antiAdBadge)
+        self.sourceCount = try container.decodeIfPresent(Int.self, forKey: .sourceCount) ?? 0
+        self.creatorCount = try container.decodeIfPresent(Int.self, forKey: .creatorCount) ?? 0
+        self.platformBreakdown = try container.decodeIfPresent([String: Int].self, forKey: .platformBreakdown)
+        self.freshnessUpdatedAt = try container.decodeIfPresent(String.self, forKey: .freshnessUpdatedAt) ?? ""
+        self.freshnessScore = try container.decodeIfPresent(Double.self, forKey: .freshnessScore)
+        self.summaryEn = try container.decodeIfPresent(String.self, forKey: .summaryEn)
+        self.highlightsEn = try container.decodeIfPresent([String].self, forKey: .highlightsEn)
+        self.caveatsEn = try container.decodeIfPresent([String].self, forKey: .caveatsEn)
+        self.mustOrder = try container.decodeIfPresent([CanonicalMustOrderDish].self, forKey: .mustOrder)
+    }
+
+    var validMustOrder: [CanonicalMustOrderDish] {
+        (mustOrder ?? []).filter { trimmedNonEmpty($0.en) != nil || trimmedNonEmpty($0.local) != nil }
+    }
+
+    var hasEnglishConsensus: Bool {
+        trimmedNonEmpty(summaryEn) != nil
+            || !trimmedNonEmpty(highlightsEn).isEmpty
+            || !trimmedNonEmpty(caveatsEn).isEmpty
+    }
+
+    func displaySummary(chinese: Bool) -> String {
+        if !chinese, let en = trimmedNonEmpty(summaryEn) { return en }
+        return trimmedNonEmpty(summary) ?? ""
+    }
+
+    func displayHighlights(chinese: Bool) -> [String] {
+        if !chinese {
+            let en = trimmedNonEmpty(highlightsEn)
+            if !en.isEmpty { return en }
+        }
+        return trimmedNonEmpty(highlights)
+    }
+
+    func displayCaveats(chinese: Bool) -> [String] {
+        if !chinese {
+            let en = trimmedNonEmpty(caveatsEn)
+            if !en.isEmpty { return en }
+        }
+        return trimmedNonEmpty(caveats)
     }
 
     var hasSubstantiveContent: Bool {
-        !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !highlights.isEmpty
-            || !caveats.isEmpty
+        !displaySummary(chinese: true).isEmpty
+            || hasEnglishConsensus
+            || !trimmedNonEmpty(highlights).isEmpty
+            || !trimmedNonEmpty(caveats).isEmpty
+            || !validMustOrder.isEmpty
     }
 }
 
 // MARK: - Inbound China Survival Kit
 
-struct InboundChinaKit: Codable, Equatable {
+nonisolated struct InboundChinaKit: Codable, Equatable, Sendable {
     let zhTaxiCard: String
     let nearestMetroExit: String
     let paymentSupport: [String]
@@ -177,9 +314,7 @@ struct InboundChinaKit: Codable, Equatable {
     }
 
     static func isVerifiedValue(_ raw: String?) -> Bool {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty,
-              trimmed.lowercased() != "unknown" else {
+        guard let trimmed = trimmedNonEmpty(raw), trimmed.lowercased() != "unknown" else {
             return false
         }
         return true
@@ -241,7 +376,7 @@ struct InboundChinaKit: Codable, Equatable {
 
 // MARK: - Social Source Link
 
-struct PlaceSocialViralitySignals: Codable, Equatable {
+nonisolated struct PlaceSocialViralitySignals: Codable, Equatable, Sendable {
     let likes: Int?
     let replies: Int?
     let reposts: Int?
@@ -257,7 +392,7 @@ struct PlaceSocialViralitySignals: Codable, Equatable {
     }
 }
 
-struct PlaceSocialExtractedFacts: Codable, Equatable {
+nonisolated struct PlaceSocialExtractedFacts: Codable, Equatable, Sendable {
     let signatureItems: [String]?
     let priceNote: String?
     let hoursNote: String?
@@ -273,7 +408,7 @@ struct PlaceSocialExtractedFacts: Codable, Equatable {
     }
 }
 
-struct PlaceSocialSource: Codable, Equatable, Identifiable {
+nonisolated struct PlaceSocialSource: Codable, Equatable, Identifiable, Sendable {
     var id: String { linkId }
 
     let linkId: String
@@ -300,13 +435,11 @@ struct PlaceSocialSource: Codable, Equatable, Identifiable {
         case linkId = "link_id"
         case savvyPlaceId = "savvy_place_id"
         case canonicalUrl = "canonical_url"
-        case platform
+        case platform, ownership, relation
         case creatorId = "creator_id"
         case creatorHandle = "creator_handle"
         case creatorDisplayName = "creator_display_name"
-        case ownership
         case trustTier = "trust_tier"
-        case relation
         case antiShillFlags = "anti_shill_flags"
         case viralitySignals = "virality_signals"
         case evidenceQuote = "evidence_quote"
@@ -342,6 +475,7 @@ struct PlaceSocialSource: Codable, Equatable, Identifiable {
         case "instagram": return "Instagram"
         case "youtube": return "YouTube"
         case "xiaohongshu": return "小紅書"
+        case "ptt": return "PTT"
         case "reddit": return "Reddit"
         case "blog": return "Blog"
         default: return platform.capitalized
@@ -354,6 +488,7 @@ struct PlaceSocialSource: Codable, Equatable, Identifiable {
         case "instagram": return "camera"
         case "youtube": return "play.rectangle.fill"
         case "xiaohongshu": return "book.pages"
+        case "ptt": return "text.bubble"
         case "reddit": return "bubble.left.and.bubble.right"
         default: return "link"
         }
@@ -368,7 +503,20 @@ struct PlaceSocialSource: Codable, Equatable, Identifiable {
 
 // MARK: - Canonical Place Record
 
-struct CanonicalPlaceRecord: Codable, Equatable, Identifiable {
+nonisolated struct CanonicalPlaceInfo: Codable, Equatable, Sendable {
+    let openingHours: String?
+    let phone: String?
+    let website: String?
+    let officialSocials: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case openingHours = "opening_hours"
+        case phone, website
+        case officialSocials = "official_socials"
+    }
+}
+
+nonisolated struct CanonicalPlaceRecord: Codable, Equatable, Identifiable, Sendable {
     var id: String { savvyPlaceId }
 
     let savvyPlaceId: String
@@ -388,6 +536,7 @@ struct CanonicalPlaceRecord: Codable, Equatable, Identifiable {
     let externalRefs: CanonicalExternalRefs
     let inboundChinaKit: InboundChinaKit?
     let unbiasedConsensus: CanonicalSocialConsensus
+    let placeInfo: CanonicalPlaceInfo?
     let packVersion: String
     let updatedAt: String
 
@@ -398,12 +547,8 @@ struct CanonicalPlaceRecord: Codable, Equatable, Identifiable {
         case savvyPlaceId = "savvy_place_id"
         case canonicalName = "canonical_name"
         case localizedNames = "localized_names"
-        case aliases
-        case category
+        case aliases, category, city, district, address
         case amapTypeCode = "amap_type_code"
-        case city
-        case district
-        case address
         case nearestTransit = "nearest_transit"
         case regionJurisdiction = "region_jurisdiction"
         case canonicalWgs84 = "canonical_wgs84"
@@ -412,18 +557,79 @@ struct CanonicalPlaceRecord: Codable, Equatable, Identifiable {
         case externalRefs = "external_refs"
         case inboundChinaKit = "inbound_china_kit"
         case unbiasedConsensus = "unbiased_consensus"
+        case placeInfo = "place_info"
         case packVersion = "pack_version"
         case updatedAt = "updated_at"
         case socialLinks = "social_links"
     }
 
+    private static let englishSpeakingCitySlugs: Set<String> = [
+        // Australia
+        "sydney", "melbourne", "brisbane", "gold_coast", "cairns", "perth",
+        // United States (25 metros)
+        "new_york", "los_angeles", "san_francisco", "chicago", "seattle",
+        "las_vegas", "miami", "austin", "boston", "honolulu",
+        "washington_dc", "san_diego", "portland", "denver", "new_orleans",
+        "philadelphia", "atlanta", "dallas", "houston", "nashville",
+        "phoenix", "orlando", "san_jose", "minneapolis", "salt_lake_city"
+    ]
+
     var isMainlandChina: Bool {
         regionJurisdiction == .cnMainland
     }
 
+    var isEnglishSpeakingCity: Bool {
+        regionJurisdiction == .global
+            && Self.englishSpeakingCitySlugs.contains(city.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// Human-readable city display name across all 73 slugs (e.g. `new_york` -> `New York`, `washington_dc` -> `Washington, D.C.`).
+    var formattedCityName: String {
+        let slug = city.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch slug {
+        case "washington_dc": return "Washington, D.C."
+        case "xian", "xi_an": return "Xi'an"
+        case "hong_kong": return "Hong Kong"
+        case "": return ""
+        default:
+            return slug
+                .split(separator: "_")
+                .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                .joined(separator: " ")
+        }
+    }
+
+    /// Preferred display title respecting user language.
+    func displayName(chinese: Bool) -> String {
+        let preferred = chinese ? localizedNames?.zhHant : localizedNames?.en
+        return trimmedNonEmpty(preferred) ?? canonicalName
+    }
+
+    /// Secondary subtitle name (local signage / Chinese name in English mode; English / local signage in Chinese mode).
+    func secondaryDisplayName(chinese: Bool) -> String? {
+        let primary = displayName(chinese: chinese)
+        let candidate: String?
+        if chinese {
+            if regionJurisdiction == .global,
+               canonicalName.caseInsensitiveCompare(primary) != .orderedSame {
+                candidate = canonicalName
+            } else {
+                candidate = trimmedNonEmpty(localizedNames?.en)
+            }
+        } else {
+            candidate = regionJurisdiction == .global
+                ? trimmedNonEmpty(canonicalName)
+                : (trimmedNonEmpty(localizedNames?.zhHant) ?? canonicalName)
+        }
+        guard let candidate, candidate.caseInsensitiveCompare(primary) != .orderedSame else {
+            return nil
+        }
+        return candidate
+    }
+
     /// Best display name for the taxi card (prefers Simplified Chinese for CN drivers).
     var simplifiedChineseName: String {
-        if let hans = localizedNames?.zhHans?.trimmingCharacters(in: .whitespacesAndNewlines), !hans.isEmpty {
+        if let hans = trimmedNonEmpty(localizedNames?.zhHans) {
             return hans
         }
         return canonicalName.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? canonicalName
@@ -432,21 +638,27 @@ struct CanonicalPlaceRecord: Codable, Equatable, Identifiable {
 
 // MARK: - Resolved Presentation Bundle
 
-struct ResolvedPlaceConsensus: Equatable {
+nonisolated struct ResolvedPlaceConsensus: Equatable, Identifiable, Sendable {
+    var id: String { place.savvyPlaceId }
     let place: CanonicalPlaceRecord
     let verifiedSources: [PlaceSocialSource]
+    let effectiveSourceCount: Int
+    let effectiveCreatorCount: Int
+    let hasEnglishConsensus: Bool
+    let hasMustOrder: Bool
+
+    init(place: CanonicalPlaceRecord, verifiedSources: [PlaceSocialSource]) {
+        self.place = place
+        self.verifiedSources = verifiedSources
+        self.effectiveSourceCount = max(place.unbiasedConsensus.sourceCount, verifiedSources.count)
+        let handles = Set(verifiedSources.map { $0.creatorHandle.lowercased() })
+        self.effectiveCreatorCount = max(place.unbiasedConsensus.creatorCount, handles.count)
+        self.hasEnglishConsensus = place.unbiasedConsensus.hasEnglishConsensus
+        self.hasMustOrder = !place.unbiasedConsensus.validMustOrder.isEmpty
+    }
 
     var consensus: CanonicalSocialConsensus { place.unbiasedConsensus }
     var chinaKit: InboundChinaKit? { place.isMainlandChina ? place.inboundChinaKit : nil }
-
-    var effectiveSourceCount: Int {
-        max(consensus.sourceCount, verifiedSources.count)
-    }
-
-    var effectiveCreatorCount: Int {
-        let handles = Set(verifiedSources.map { $0.creatorHandle.lowercased() })
-        return max(consensus.creatorCount, handles.count)
-    }
 
     /// Compact badge copy for Saved cards, e.g. "無業配 · 2 則"
     func compactBadgeLabel(chinese: Bool) -> String {
@@ -462,30 +674,32 @@ struct ResolvedPlaceConsensus: Equatable {
 // MARK: - Backend API Response Envelopes
 
 /// Envelope matching `GET /public/v0/places` from `ios/backend/src/canonicalSocialPlaces.ts`.
-struct CanonicalPlacesListEnvelope: Codable {
+nonisolated struct CanonicalPlacesListEnvelope: Codable, Sendable {
     let schemaVersion: String?
     let packVersion: String?
     let source: String?
     let policy: CanonicalPackPolicy?
     let creators: [CanonicalCreatorSummary]?
     let total: Int?
+    let offset: Int?
+    let limit: Int?
+    let hasMore: Bool?
+    let nextOffset: Int?
     let places: [CanonicalPlaceRecord]
     let socialLinks: [PlaceSocialSource]?
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
         case packVersion = "pack_version"
-        case source
-        case policy
-        case creators
-        case total
-        case places
+        case source, policy, creators, total, offset, limit, places
+        case hasMore = "has_more"
+        case nextOffset = "next_offset"
         case socialLinks = "social_links"
     }
 }
 
 /// Envelope matching `GET /public/v0/places/:savvy_place_id` and `GET /public/v0/places/match`.
-struct CanonicalPlaceDetailEnvelope: Codable {
+nonisolated struct CanonicalPlaceDetailEnvelope: Codable, Sendable {
     let schemaVersion: String?
     let packVersion: String?
     let source: String?
@@ -496,9 +710,34 @@ struct CanonicalPlaceDetailEnvelope: Codable {
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
         case packVersion = "pack_version"
-        case source
-        case policy
-        case place
+        case source, policy, place
         case socialLinks = "social_links"
     }
+}
+
+/// Envelope matching `POST /public/v0/places/:savvy_place_id/reviews/refresh`.
+nonisolated struct PlaceReviewRefreshEnvelope: Codable, Sendable {
+    let refreshed: Bool?
+    let cached: Bool?
+    let reason: String?
+    let addedLinks: Int?
+    let place: CanonicalPlaceRecord?
+    let socialLinks: [PlaceSocialSource]?
+    let packVersion: String?
+
+    enum CodingKeys: String, CodingKey {
+        case refreshed, cached, reason, place
+        case addedLinks = "added_links"
+        case socialLinks = "social_links"
+        case packVersion = "pack_version"
+    }
+}
+
+/// Result status returned by `CanonicalSocialConsensusStore.refreshPlaceReviews(savvyPlaceID:)`.
+nonisolated enum PlaceReviewRefreshStatus: Equatable, Sendable {
+    case updated(addedLinks: Int)
+    case cached24h
+    case noneFound
+    case rateLimited
+    case failed(message: String?)
 }

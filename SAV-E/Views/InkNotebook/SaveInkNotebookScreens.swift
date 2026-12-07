@@ -1,3 +1,5 @@
+import CoreLocation
+import MapKit
 import SwiftUI
 
 struct SaveInkHomeScreen: View {
@@ -24,13 +26,7 @@ struct SaveInkHomeScreen: View {
 #if SAVVY_MAIN_APP && SAVVY_PUBLIC_DISCOVERY_BACKEND
                             SaveInkExploreMapEntry(store: store, places: picks)
 #else
-                            SaveInkLiveMap(
-                                places: picks,
-                                userCoordinate: store.userCoordinate,
-                                focusPlaceID: nil,
-                                showsRoute: false,
-                                onSelect: { store.openPlace($0) }
-                            )
+                            SaveInkDiscoveryMapSection(store: store, places: picks)
 #endif
                         }
                         friendsEntry
@@ -805,6 +801,10 @@ struct SaveInkPlaceScreen: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ink.place")
+        .task(id: place?.id) {
+            guard showsLiveMap, let place else { return }
+            await consensusStore.fetchMatchIfNeeded(for: place)
+        }
     }
 
     @ViewBuilder
@@ -959,10 +959,14 @@ private struct SaveInkExploreMap: View {
     let generation: Int
     let isCurrent: @MainActor () -> Bool
     @StateObject private var discovery: LivePublicDiscoveryModel
+    @StateObject private var discoveryViewport = SaveInkDiscoveryViewportCoordinator()
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @State private var showsPublic = true
+    @State private var showsDiscovery = true
     @State private var viewport: LivePublicDiscoveryViewport?
     @State private var refreshID = 0
     @State private var selected: LivePublicDiscoveryPinGroup?
+    @State private var selectedDiscovery: ResolvedPlaceConsensus?
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.scenePhase) private var scenePhase
 
@@ -983,17 +987,37 @@ private struct SaveInkExploreMap: View {
     }
 
     var body: some View {
+        let savedPins = store.canShowLivePlaces(owner: owner) ? places : []
+        let discoveryPins = showsDiscovery
+            ? discoveryViewport.pins(from: consensusStore, excluding: savedPins)
+            : []
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 lens(copy("Explore", "探索"), showsPosts: true)
                 lens(copy("Saved", "收藏"), showsPosts: false)
+                Spacer(minLength: 4)
+                SaveInkDiscoveryTogglePill(
+                    isOn: $showsDiscovery,
+                    count: discoveryPins.count,
+                    isRefreshing: consensusStore.isRefreshing
+                )
             }
             SaveInkLiveMap(
-                places: store.canShowLivePlaces(owner: owner) ? places : [],
+                places: savedPins,
                 userCoordinate: store.userCoordinate, focusPlaceID: nil, showsRoute: false,
                 onSelect: {
                     if isCurrent(), store.canShowLivePlaces(owner: owner) { store.openPlace($0) }
                 },
+                discoveryPlaces: discoveryPins,
+                discoveryPlacesAreDeduplicated: true,
+                onDiscoveryViewport: { region in
+                    discoveryViewport.update(
+                        region: region,
+                        enabled: showsDiscovery && scenePhase == .active,
+                        store: consensusStore
+                    )
+                },
+                onDiscoverySelect: { selectedDiscovery = $0 },
                 publicVenues: showsPublic ? (active ? discovery.page?.venues ?? [] : []) : nil,
                 onPublicViewport: { viewport = $0 },
                 onPublicSelect: { group in
@@ -1031,6 +1055,14 @@ private struct SaveInkExploreMap: View {
             else { dismissPublic() }
         }
         .onDisappear(perform: dismissPublic)
+        .onChange(of: showsDiscovery) { _, enabled in
+            discoveryViewport.setEnabled(enabled && scenePhase == .active, store: consensusStore)
+        }
+        .sheet(item: $selectedDiscovery) { resolved in
+            SaveInkDiscoveryPlaceSheet(store: store, resolved: resolved) {
+                selectedDiscovery = nil
+            }
+        }
         .sheet(item: $selected) { group in
             NavigationStack {
                 Group {
@@ -1114,6 +1146,8 @@ private struct SaveInkExploreMap: View {
 
     private func dismissPublic() {
         selected = nil
+        selectedDiscovery = nil
+        discoveryViewport.cancel()
         discovery.clear()
     }
 
@@ -1767,3 +1801,753 @@ struct SaveInkWelcomeScreen: View {
         }
     }
 }
+
+// MARK: - Savvy Explore Map Discovery
+
+/// Normalized, clamped WGS-84 viewport bounding box with finite/antimeridian/non-inverted invariants.
+private struct SaveInkDiscoveryViewportBox: Equatable, Sendable {
+    let minLat: Double
+    let minLng: Double
+    let maxLat: Double
+    let maxLng: Double
+
+    private static func normalizedLongitude(_ raw: Double) -> Double {
+        var lng = raw.truncatingRemainder(dividingBy: 360.0)
+        if lng > 180.0 { lng -= 360.0 }
+        else if lng < -180.0 { lng += 360.0 }
+        return lng
+    }
+
+    static func shouldFetchRemote(for region: MKCoordinateRegion) -> Bool {
+        region.center.latitude.isFinite
+            && region.center.longitude.isFinite
+            && (-90...90).contains(region.center.latitude)
+            && region.span.latitudeDelta.isFinite
+            && region.span.longitudeDelta.isFinite
+            && region.span.latitudeDelta > 0
+            && region.span.longitudeDelta > 0
+            && region.span.latitudeDelta <= 12
+            && region.span.longitudeDelta <= 12
+    }
+
+    static func from(region: MKCoordinateRegion) -> SaveInkDiscoveryViewportBox? {
+        guard region.center.latitude.isFinite,
+              region.center.longitude.isFinite,
+              (-90...90).contains(region.center.latitude),
+              region.span.latitudeDelta.isFinite,
+              region.span.longitudeDelta.isFinite else { return nil }
+        let centerLng = normalizedLongitude(region.center.longitude)
+        let halfLat = min(max(abs(region.span.latitudeDelta) * 0.6, 0.004), 6.0)
+        let halfLng = min(max(abs(region.span.longitudeDelta) * 0.6, 0.004), 6.0)
+        let loLat = max(-85.0, min(85.0, region.center.latitude - halfLat))
+        let hiLat = max(loLat, min(85.0, region.center.latitude + halfLat))
+        let loLng = max(-180.0, min(180.0, centerLng - halfLng))
+        let hiLng = max(loLng, min(180.0, centerLng + halfLng))
+        return SaveInkDiscoveryViewportBox(
+            minLat: (loLat * 1_000).rounded() / 1_000,
+            minLng: (loLng * 1_000).rounded() / 1_000,
+            maxLat: (hiLat * 1_000).rounded() / 1_000,
+            maxLng: (hiLng * 1_000).rounded() / 1_000
+        )
+    }
+}
+
+/// Race-safe viewport debouncer + cached `SavedIndex` shared by `SaveInkDiscoveryMapSection` and `SaveInkExploreMap`.
+/// Rapid pans cancel prior tasks and advance `refreshGeneration` so stale fetches never overwrite state.
+@MainActor
+private final class SaveInkDiscoveryViewportCoordinator: ObservableObject {
+    @Published private(set) var activeBox: SaveInkDiscoveryViewportBox?
+
+    private var currentRegion: MKCoordinateRegion?
+    private var lastFetchedBox: SaveInkDiscoveryViewportBox?
+    private var refreshTask: Task<Void, Never>?
+    private var refreshGeneration = 0
+    private var cachedSavedFingerprint: Int?
+    private var cachedSavedIndex: SaveInkDiscoveryMatcher.SavedIndex?
+
+    func pins(
+        from store: CanonicalSocialConsensusStore,
+        excluding savedPlaces: [SaveInkPlace],
+        limit: Int = 55
+    ) -> [ResolvedPlaceConsensus] {
+        guard let box = activeBox else { return [] }
+        // Request enough headroom above `limit` so dense saved neighborhoods never starve discovery pins.
+        let fetchLimit = min(limit + max(savedPlaces.count, 10), 200)
+        let candidates = store.discoveryPlaces(
+            in: (minLat: box.minLat, minLng: box.minLng, maxLat: box.maxLat, maxLng: box.maxLng),
+            limit: fetchLimit
+        )
+        let savedIndex = savedPlaces.isEmpty ? nil : resolvedSavedIndex(for: savedPlaces)
+        return SaveInkDiscoveryMatcher.deduplicated(candidates, using: savedIndex, limit: limit)
+    }
+
+    func update(region: MKCoordinateRegion, enabled: Bool, store: CanonicalSocialConsensusStore) {
+        currentRegion = region
+        let nextBox = SaveInkDiscoveryViewportBox.from(region: region)
+        if nextBox != activeBox {
+            activeBox = nextBox
+        }
+        scheduleRefresh(for: region, enabled: enabled, store: store)
+    }
+
+    func setEnabled(_ enabled: Bool, store: CanonicalSocialConsensusStore) {
+        guard enabled, let region = currentRegion else {
+            lastFetchedBox = nil
+            cancel()
+            return
+        }
+        scheduleRefresh(for: region, enabled: true, store: store)
+    }
+
+    func cancel() {
+        refreshGeneration &+= 1
+        refreshTask?.cancel()
+        refreshTask = nil
+    }
+
+    private func resolvedSavedIndex(for savedPlaces: [SaveInkPlace]) -> SaveInkDiscoveryMatcher.SavedIndex {
+        var hasher = Hasher()
+        hasher.combine(savedPlaces.count)
+        for place in savedPlaces {
+            hasher.combine(place.id)
+            hasher.combine(place.name)
+            hasher.combine(place.shopLatitude?.bitPattern)
+            hasher.combine(place.shopLongitude?.bitPattern)
+            hasher.combine(place.aliasIDs)
+        }
+        let fingerprint = hasher.finalize()
+        if fingerprint == cachedSavedFingerprint, let cachedSavedIndex {
+            return cachedSavedIndex
+        }
+        let built = SaveInkDiscoveryMatcher.SavedIndex(savedPlaces)
+        cachedSavedFingerprint = fingerprint
+        cachedSavedIndex = built
+        return built
+    }
+
+    private func scheduleRefresh(
+        for region: MKCoordinateRegion,
+        enabled: Bool,
+        store: CanonicalSocialConsensusStore
+    ) {
+        refreshGeneration &+= 1
+        let generation = refreshGeneration
+        refreshTask?.cancel()
+        refreshTask = nil
+        guard enabled,
+              SaveInkDiscoveryViewportBox.shouldFetchRemote(for: region),
+              let box = SaveInkDiscoveryViewportBox.from(region: region),
+              box != lastFetchedBox else { return }
+
+        refreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, !Task.isCancelled, self.refreshGeneration == generation else { return }
+            await store.refreshViewport(
+                minLat: box.minLat,
+                minLng: box.minLng,
+                maxLat: box.maxLat,
+                maxLng: box.maxLng
+            )
+            if !Task.isCancelled, self.refreshGeneration == generation {
+                self.lastFetchedBox = box
+            }
+        }
+    }
+}
+
+@MainActor
+private struct SaveInkDiscoveryTogglePill: View {
+    @Environment(\.appLanguageSettings) private var languageSettings
+    @Binding var isOn: Bool
+    let count: Int
+    let isRefreshing: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                isOn.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isOn ? "sparkles" : "sparkle")
+                        .font(.caption.weight(.semibold))
+                    Text(languageSettings.localized(
+                        english: "Nearby Finds",
+                        traditionalChinese: "探索附近口碑"
+                    ))
+                    .font(SaveInkType.aux)
+                    if isOn, count > 0 {
+                        Text("· \(count)")
+                            .font(SaveInkType.minimum)
+                            .monospacedDigit()
+                            .opacity(0.85)
+                    }
+                }
+                .foregroundStyle(isOn ? SaveInkPalette.paper : SaveInkPalette.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .background(
+                    Capsule()
+                        .fill(isOn ? SaveInkPalette.ink : SaveInkPalette.card)
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(SaveInkPalette.ink, lineWidth: 1.5)
+                )
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ink.map.discovery.toggle")
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+            .accessibilityLabel(languageSettings.localized(
+                english: isOn ? "Nearby Finds on" : "Nearby Finds off",
+                traditionalChinese: isOn ? "探索附近口碑已開啟" : "探索附近口碑已關閉"
+            ))
+
+            if isOn, isRefreshing {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(SaveInkPalette.ink)
+                    .accessibilityLabel(languageSettings.localized(
+                        english: "Loading nearby finds",
+                        traditionalChinese: "載入附近口碑中"
+                    ))
+            }
+        }
+    }
+}
+
+@MainActor
+private struct SaveInkDiscoveryMapSection: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject var store: SaveInkNotebookStore
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
+    @StateObject private var viewport = SaveInkDiscoveryViewportCoordinator()
+    let places: [SaveInkPlace]
+
+    @State private var showsDiscovery = true
+    @State private var selectedDiscovery: ResolvedPlaceConsensus?
+
+    var body: some View {
+        let discoveryPins = showsDiscovery
+            ? viewport.pins(from: consensusStore, excluding: places)
+            : []
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                SaveInkDiscoveryTogglePill(
+                    isOn: $showsDiscovery,
+                    count: discoveryPins.count,
+                    isRefreshing: consensusStore.isRefreshing
+                )
+                Spacer(minLength: 0)
+            }
+
+            SaveInkLiveMap(
+                places: places,
+                userCoordinate: store.userCoordinate,
+                focusPlaceID: nil,
+                showsRoute: false,
+                onSelect: { store.openPlace($0) },
+                discoveryPlaces: discoveryPins,
+                discoveryPlacesAreDeduplicated: true,
+                onDiscoveryViewport: { region in
+                    viewport.update(
+                        region: region,
+                        enabled: showsDiscovery && scenePhase == .active,
+                        store: consensusStore
+                    )
+                },
+                onDiscoverySelect: { resolved in
+                    selectedDiscovery = resolved
+                }
+            )
+        }
+        .onChange(of: showsDiscovery) { _, enabled in
+            viewport.setEnabled(enabled && scenePhase == .active, store: consensusStore)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { viewport.cancel() }
+        }
+        .onDisappear { viewport.cancel() }
+        .sheet(item: $selectedDiscovery) { resolved in
+            SaveInkDiscoveryPlaceSheet(store: store, resolved: resolved) {
+                selectedDiscovery = nil
+            }
+        }
+    }
+}
+
+@MainActor
+private struct SaveInkDiscoveryPlaceSheet: View {
+    @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.openURL) private var openURL
+    @ObservedObject var store: SaveInkNotebookStore
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
+    let resolved: ResolvedPlaceConsensus
+    let onClose: () -> Void
+
+    @State private var isSaving = false
+    @State private var savedConfirmation = false
+    @State private var saveNotice: String?
+    @State private var showFallbackTaxiCard = false
+
+    private var isChinese: Bool {
+        languageSettings.language == .traditionalChinese
+    }
+
+    private var liveResolved: ResolvedPlaceConsensus {
+        consensusStore.resolvedPlace(bySavvyID: resolved.place.savvyPlaceId) ?? resolved
+    }
+
+    private var record: CanonicalPlaceRecord {
+        liveResolved.place
+    }
+
+    private var existingSavedPlace: SaveInkPlace? {
+        SaveInkDiscoveryMatcher.matchingSavedPlace(for: record, in: store.places)
+    }
+
+    private var primaryName: String {
+        record.displayName(chinese: isChinese)
+    }
+
+    private var secondaryName: String? {
+        record.secondaryDisplayName(chinese: isChinese)
+    }
+
+    private var distanceText: String? {
+        guard let user = store.userCoordinate,
+              CLLocationCoordinate2DIsValid(user),
+              record.canonicalWgs84.isValid else { return nil }
+        let meters = CanonicalSocialConsensusStore.metersDistance(
+            lat1: user.latitude,
+            lng1: user.longitude,
+            lat2: record.canonicalWgs84.lat,
+            lng2: record.canonicalWgs84.lng
+        )
+        guard meters.isFinite, meters >= 0 else { return nil }
+        return SaveInkClock.distance(meters)
+    }
+
+    private var fallbackChinaKit: InboundChinaKit? {
+        guard record.isMainlandChina, liveResolved.chinaKit == nil else { return nil }
+        let amapURL = SaveInkDiscoveryMatcher.amapCoordinate(for: record).flatMap { gcj in
+            Place.synthesizedAmapMarkerURL(
+                name: record.simplifiedChineseName,
+                latitude: gcj.lat,
+                longitude: gcj.lng
+            )?.absoluteString
+        }
+        return InboundChinaKit(
+            zhTaxiCard: trimmed(record.address) ?? record.simplifiedChineseName,
+            nearestMetroExit: trimmed(record.nearestTransit) ?? "",
+            paymentSupport: [],
+            orderingMode: "unknown",
+            bookingFriction: "unknown",
+            amapMapUrl: amapURL
+        )
+    }
+
+    var body: some View {
+        ZStack {
+            SaveInkPalette.paper.ignoresSafeArea()
+            VStack(spacing: 0) {
+                Capsule()
+                    .fill(SaveInkPalette.ink.opacity(0.3))
+                    .frame(width: 42, height: 5)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        headerBlock
+                        metadataPills
+                        if hasPlaceDetails {
+                            placeInfoCard
+                        }
+                        actionButtons
+                        if let saveNotice {
+                            Text(saveNotice)
+                                .font(SaveInkType.aux)
+                                .foregroundStyle(SaveInkPalette.inkSub)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("ink.discovery.saveNotice")
+                        }
+                        UnbiasedConsensusSection(
+                            resolved: liveResolved,
+                            style: .inkNotebook,
+                            clientSurface: .iosMap
+                        )
+                        if let fallbackKit = fallbackChinaKit {
+                            InboundChinaSurvivalStrip(
+                                place: record,
+                                kit: fallbackKit,
+                                isChinese: isChinese,
+                                style: .inkNotebook,
+                                onOpenTaxiCard: { showFallbackTaxiCard = true }
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 4)
+                    .padding(.bottom, 32)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ink.discovery.sheet")
+        .fullScreenCover(isPresented: $showFallbackTaxiCard) {
+            if let fallbackKit = fallbackChinaKit {
+                ChinaTaxiCardSheet(
+                    place: record,
+                    kit: fallbackKit,
+                    isChinese: isChinese,
+                    onClose: { showFallbackTaxiCard = false }
+                )
+            }
+        }
+    }
+
+    private var headerBlock: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(primaryName)
+                    .font(SaveInkType.sheetTitle)
+                    .foregroundStyle(SaveInkPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+
+                if let secondaryName {
+                    Text(secondaryName)
+                        .font(SaveInkType.aux)
+                        .foregroundStyle(SaveInkPalette.inkSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            SaveInkCircleButton(
+                label: "×",
+                identifier: "ink.discovery.close",
+                spoken: copy("Close", "關閉"),
+                action: onClose
+            )
+        }
+    }
+
+    private var metadataPills: some View {
+        HStack(spacing: 8) {
+            pill(PlaceCategory.fromClipSnapshot(record.category).displayName(language: languageSettings.language))
+            if let locationLabel = compactLocationLabel {
+                pill(locationLabel)
+            }
+            if let distanceText {
+                pill(distanceText)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var compactLocationLabel: String? {
+        let district = trimmed(record.district)
+        let city = trimmed(record.formattedCityName)
+        switch (district, city) {
+        case let (d?, c?) where !d.lowercased().contains(c.lowercased()):
+            return "\(c) · \(d)"
+        case let (d?, _):
+            return d
+        case let (nil, c?):
+            return c
+        default:
+            return nil
+        }
+    }
+
+    private func pill(_ text: String) -> some View {
+        Text(text)
+            .font(SaveInkType.minimum)
+            .foregroundStyle(SaveInkPalette.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 26)
+            .background(Capsule().fill(SaveInkPalette.card))
+            .overlay(Capsule().stroke(SaveInkPalette.ink.opacity(0.45), lineWidth: 1.2))
+    }
+
+    private var hasPlaceDetails: Bool {
+        trimmed(record.address) != nil
+            || trimmed(record.nearestTransit) != nil
+            || trimmed(record.placeInfo?.openingHours) != nil
+            || trimmed(record.placeInfo?.phone) != nil
+            || validWebsiteURL != nil
+    }
+
+    private var validWebsiteURL: URL? {
+        guard let raw = trimmed(record.placeInfo?.website),
+              let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
+
+    private var validPhoneURL: URL? {
+        guard let raw = trimmed(record.placeInfo?.phone) else { return nil }
+        let allowed = CharacterSet(charactersIn: "+0123456789")
+        let cleaned = String(raw.unicodeScalars.filter { allowed.contains($0) })
+        guard cleaned.count >= 6 else { return nil }
+        return URL(string: "tel://\(cleaned)")
+    }
+
+    private var placeInfoCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let address = trimmed(record.address) {
+                infoRow(icon: "mappin.and.ellipse", text: address)
+            }
+            if let transit = trimmed(record.nearestTransit) {
+                infoRow(icon: "tram.fill", text: transit)
+            }
+            if let hours = trimmed(record.placeInfo?.openingHours) {
+                infoRow(icon: "clock", text: hours)
+            }
+            if let phone = trimmed(record.placeInfo?.phone) {
+                if let phoneURL = validPhoneURL {
+                    Button {
+                        openURL(phoneURL)
+                    } label: {
+                        infoRow(icon: "phone", text: phone, isLink: true)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    infoRow(icon: "phone", text: phone)
+                }
+            }
+            if let websiteURL = validWebsiteURL {
+                Button {
+                    openURL(websiteURL)
+                } label: {
+                    infoRow(
+                        icon: "globe",
+                        text: websiteURL.host ?? websiteURL.absoluteString,
+                        isLink: true
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            SaveInkRoughRoundedRect(cornerRadius: 18, seed: SaveInkSeed.of("info-\(record.savvyPlaceId)"))
+                .fill(SaveInkPalette.card)
+        )
+        .overlay(
+            SaveInkRoughRoundedRect(cornerRadius: 18, seed: SaveInkSeed.of("info-\(record.savvyPlaceId)"))
+                .stroke(SaveInkPalette.ink, lineWidth: 1.6)
+        )
+    }
+
+    private func infoRow(icon: String, text: String, isLink: Bool = false) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SaveInkPalette.inkSub)
+                .frame(width: 16, alignment: .center)
+                .padding(.top, 3)
+            Text(text)
+                .font(SaveInkType.aux)
+                .foregroundStyle(SaveInkPalette.ink)
+                .underline(isLink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if isLink {
+                Image(systemName: "arrow.up.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(SaveInkPalette.inkSub)
+                    .padding(.top, 3)
+            }
+        }
+    }
+
+    private var actionButtons: some View {
+        VStack(spacing: 10) {
+            if let saved = existingSavedPlace {
+                SaveInkOutlineButton(
+                    title: copy("Saved in Notebook ✓ · Open", "已在筆記本中 ✓・開啟"),
+                    identifier: "ink.discovery.openSaved",
+                    compact: true
+                ) {
+                    onClose()
+                    store.openPlace(saved.id)
+                }
+            } else {
+                Button {
+                    Task { await saveToNotebook() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(SaveInkPalette.paper)
+                        } else {
+                            Image(systemName: savedConfirmation ? "checkmark" : "bookmark.fill")
+                                .font(.body.weight(.semibold))
+                        }
+                        Text(
+                            savedConfirmation
+                                ? copy("Saved to Notebook ✓", "已存進筆記本 ✓")
+                                : copy("Save to Notebook", "存進筆記本")
+                        )
+                        .font(SaveInkType.secondaryButton)
+                    }
+                    .foregroundStyle(SaveInkPalette.paper)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(
+                        SaveInkRoughRoundedRect(cornerRadius: 22, seed: SaveInkSeed.of("save-\(record.savvyPlaceId)"))
+                            .fill(SaveInkPalette.ink)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(isSaving || savedConfirmation)
+                .accessibilityIdentifier("ink.discovery.save")
+            }
+
+            if let mapCoord = SaveInkDiscoveryMatcher.mapCoordinate(for: record) {
+                SaveInkOutlineButton(
+                    title: copy("Open in Apple Maps", "用 Apple 地圖打開"),
+                    identifier: "ink.discovery.openMaps",
+                    compact: true
+                ) {
+                    SaveInkAppleMaps.open(coordinate: mapCoord, name: primaryName)
+                }
+            }
+        }
+    }
+
+    private func saveToNotebook() async {
+        guard !isSaving, existingSavedPlace == nil else { return }
+        isSaving = true
+        saveNotice = nil
+        defer { isSaving = false }
+
+        let auth = PrivyAuthService.shared
+        let owner = SaveInkNotebookStore.resolvedLiveOwner(
+            authUnknown: auth.authState == .unknown,
+            currentUserId: auth.currentUserId,
+            cachedOwner: SavePlaceLimitHandoff.cachedActiveOwner()
+        )
+        let incoming = makePlaceModel()
+
+        if !store.usesLivePlaces {
+            store.saveQuery = primaryName
+            store.commitSave()
+            savedConfirmation = true
+            return
+        }
+
+        let saveFailureCopy = copy("Could not save right now. Please try again.", "暫時無法儲存，請稍後再試。")
+
+        if SaveEntitlementStore.shared.hasAuthoritativeSavedPlaceTier,
+           SavePlaceLimitGate.decide(
+               tier: SaveEntitlementStore.shared.tier,
+               savedPlaceCount: store.places.count
+           ) == .overFreeLimit {
+            let candidate = PlaceReviewCandidate.unplacedInboxItem(from: incoming, ownerSubject: owner)
+            do {
+                _ = try SaveLocalVaultService.shared.saveReviewCandidate(candidate, preservingParkedContext: true)
+                saveNotice = copy(
+                    "50-place map limit reached — parked in your inbox.",
+                    "已存滿 50 個地圖地點，已先暫存到收件匣。"
+                )
+            } catch {
+                saveNotice = saveFailureCopy
+            }
+            return
+        }
+
+        do {
+            _ = try SaveLocalVaultService.shared.saveConfirmedPlace(incoming, ownerSubject: owner)
+            savedConfirmation = true
+            await store.refreshLivePlaces()
+        } catch {
+            saveNotice = saveFailureCopy
+        }
+    }
+
+    private func makePlaceModel() -> Place {
+        let summary = trimmed(liveResolved.consensus.displaySummary(chinese: isChinese))
+        let highlights = liveResolved.consensus.displayHighlights(chinese: isChinese)
+        let dishes = liveResolved.consensus.validMustOrder.map { dish in
+            dish.displayLabel(chinese: isChinese, isEnglishSpeakingCity: record.isEnglishSpeakingCity)
+        }
+        let firstSource = liveResolved.verifiedSources.first
+        let address = trimmed(record.address)
+            ?? [trimmed(record.district), trimmed(record.formattedCityName)]
+                .compactMap { $0 }
+                .joined(separator: ", ")
+        // Invariant: saved Places store WGS-84 (`isMapKitMappable == true`) and never pair `.amap`
+        // with `.wgs84` (backend provider validation reserves `.amap` strictly for GCJ-02 records).
+        let provider: PlaceMatchProvider?
+        let providerID: String?
+        if let googleId = trimmed(record.externalRefs.googlePlaceId) {
+            provider = .googlePlaces
+            providerID = googleId
+        } else if let appleMuid = trimmed(record.externalRefs.appleMuid) {
+            provider = .appleMaps
+            providerID = appleMuid
+        } else {
+            provider = nil
+            providerID = nil
+        }
+
+        return Place(
+            id: SaveInkPlaceCatalog.stablePlaceID(for: "savvy:\(record.savvyPlaceId)"),
+            name: primaryName,
+            address: address.isEmpty ? primaryName : address,
+            latitude: record.canonicalWgs84.lat,
+            longitude: record.canonicalWgs84.lng,
+            googlePlaceId: trimmed(record.externalRefs.googlePlaceId),
+            category: PlaceCategory.fromClipSnapshot(record.category),
+            status: .wantToGo,
+            rating: nil,
+            note: summary,
+            sourceUrl: trimmed(firstSource?.canonicalUrl),
+            sourcePlatform: firstSource.flatMap { SourcePlatform(rawValue: $0.platform.lowercased()) } ?? .other,
+            coordinateSystem: .wgs84,
+            locationProvider: provider,
+            providerPlaceId: providerID,
+            providerMapUrl: record.isMainlandChina ? Place.validAmapMapURL(from: record.inboundChinaKit?.amapMapUrl)?.absoluteString : nil,
+            sourceImageUrl: nil,
+            businessPhotoUrls: nil,
+            extractedDishes: dishes.isEmpty ? nil : dishes,
+            priceRange: nil,
+            recommender: firstSource?.attributionHandleLabel,
+            googleRating: nil,
+            googlePriceLevel: nil,
+            openingHours: trimmed(record.placeInfo?.openingHours),
+            createdAt: Date(),
+            visibility: nil,
+            socialSignal: nil,
+            placeHighlights: highlights.isEmpty ? nil : highlights,
+            recommendedItems: nil,
+            vibeTags: nil,
+            accessNotes: trimmed(record.nearestTransit).map { [$0] },
+            sourceHandle: trimmed(firstSource?.creatorHandle)
+        )
+    }
+
+    private func trimmed(_ value: String?) -> String? {
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private func copy(_ english: String, _ chinese: String) -> String {
+        languageSettings.localized(english: english, traditionalChinese: chinese)
+    }
+}
+
