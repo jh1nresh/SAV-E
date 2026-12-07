@@ -91,7 +91,7 @@ export interface DiscoveredReviewLink {
   creator_display_name: string | null;
   ownership: "external_viral";
   trust_tier: "verified_viral";
-  relation: "mentions_place" | "featured_in_list";
+  relation: "same_place" | "mentions_place";
   anti_shill_flags: string[];
   virality_signals: {
     likes: number | null;
@@ -150,8 +150,8 @@ export function makeCanonicalLinkId(savvyPlaceId: string, canonicalUrl: string):
   const digest = createHash("sha256")
     .update(`${savvyPlaceId}|${canonicalUrl}`)
     .digest("hex")
-    .slice(0, 12);
-  return `lnk_${digest}`;
+    .slice(0, 16);
+  return `psl_${digest}`;
 }
 
 export function isShillText(text: string): boolean {
@@ -633,18 +633,21 @@ export function createOnDemandReviewRefresher(options: {
            link_id, savvy_place_id, canonical_url, platform, creator_id,
            creator_handle, creator_display_name, ownership, trust_tier, relation,
            anti_shill_flags, virality_signals, evidence_quote, extracted_facts,
-           source_title, published_at, freshness_weight, attribution_required, media_rehosted
+           source_title, published_at, freshness_weight, attribution_required,
+           media_rehosted, pack_version
          ) values (
            $1, $2, $3, $4, $5,
            $6, $7, $8, $9, $10,
            $11::text[], $12::jsonb, $13, $14::jsonb,
-           $15, $16::timestamptz, $17, $18, $19
+           $15, $16::timestamptz, $17, $18,
+           $19, $20
          )
          on conflict (savvy_place_id, canonical_url) do update set
            evidence_quote = excluded.evidence_quote,
            virality_signals = excluded.virality_signals,
            extracted_facts = excluded.extracted_facts,
            freshness_weight = excluded.freshness_weight,
+           pack_version = excluded.pack_version,
            updated_at = now()`,
         [
           lnk.link_id,
@@ -666,6 +669,7 @@ export function createOnDemandReviewRefresher(options: {
           lnk.freshness_weight,
           lnk.attribution_required,
           lnk.media_rehosted,
+          place.pack_version || "ondemand-2026",
         ],
       );
       if (res.rowCount && res.rowCount > 0) inserted += 1;
