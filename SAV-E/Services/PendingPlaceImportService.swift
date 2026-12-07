@@ -1660,8 +1660,12 @@ private func sourceURL(from evidence: [String]) -> String? {
     return nil
 }
 
+private let sharedHTTPLinkDetector: NSDataDetector? = try? NSDataDetector(
+    types: NSTextCheckingResult.CheckingType.link.rawValue
+)
+
 private func firstHTTPURL(in text: String) -> String? {
-    guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+    guard let detector = sharedHTTPLinkDetector else { return nil }
     let range = NSRange(text.startIndex..<text.endIndex, in: text)
     return detector
         .matches(in: text, options: [], range: range)

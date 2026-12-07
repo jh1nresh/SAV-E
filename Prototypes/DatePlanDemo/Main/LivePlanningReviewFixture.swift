@@ -262,7 +262,7 @@ private struct LiveNativeCreatorSourceProbe: View {
         Group {
             if let pin {
                 LivePlaceDetail(pin: pin, isSaving: false, saveError: nil,
-                    onSave: nil, onOpenSaved: nil, onDirections: {}, onAddToOuting: nil,
+                    onSave: nil, onDirections: {}, onAddToOuting: nil,
                     canAddToOuting: false, onClose: {})
                     .environment(\.openURL, OpenURLAction { openedURL = $0.absoluteString; return .handled })
             } else if let error { Text(error).accessibilityIdentifier("probe.lookupError") }

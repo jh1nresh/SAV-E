@@ -26,8 +26,8 @@ struct LivePlanningMapRoot: View {
     @ObservedObject private var authService = PrivyAuthService.shared
     let ownerSubject: String
     let sessionGeneration: Int
-    let onOpenSaved: (Place) -> Void
     let onOpenAccount: () -> Void
+    let onSignOut: (() -> Void)?
     let onCapture: () -> Void
     let onCaptureLink: ((String) -> Void)?
     private let usesCustomDependencies: Bool
@@ -102,7 +102,7 @@ struct LivePlanningMapRoot: View {
     @State private var searchDetent: PresentationDetent = .medium
     @State private var pendingSearchSelection: LiveMapPlace?
     @State private var selected: LiveMapPlace?
-    @State private var pendingSavedDetail: UUID?
+    @State private var showSignOutConfirmation = false
     @State private var pendingGuideDestination: LivePublicGuideDestination?
     @State private var guideListToOpen: UUID?
     @State private var savingPinID: String?
@@ -128,12 +128,13 @@ struct LivePlanningMapRoot: View {
     @Environment(\.scenePhase) private var scenePhase
 
     init(mapVM: MapViewModel, ownerSubject: String, sessionGeneration: Int,
-         onOpenSaved: @escaping (Place) -> Void, onOpenAccount: @escaping () -> Void,
+         onOpenAccount: @escaping () -> Void,
+         onSignOut: (() -> Void)? = nil,
          onCapture: @escaping () -> Void,
          onCaptureLink: ((String) -> Void)? = nil,
          dependencies: LivePlanningDependencies? = nil) {
         self.mapVM = mapVM; self.ownerSubject = ownerSubject; self.sessionGeneration = sessionGeneration
-        self.onOpenSaved = onOpenSaved; self.onOpenAccount = onOpenAccount
+        self.onOpenAccount = onOpenAccount; self.onSignOut = onSignOut
         self.onCapture = onCapture; self.onCaptureLink = onCaptureLink
         self.usesCustomDependencies = (dependencies != nil)
         _mapSearch = StateObject(wrappedValue: dependencies?.mapSearch ?? LiveMapSearchModel())
@@ -392,7 +393,9 @@ struct LivePlanningMapRoot: View {
                                     presentProPaywall(trigger: .passport)
                                 },
                                 onOpenReviewInbox: { reviewInboxPresented = true },
+                                onSignOut: onSignOut != nil ? { showSignOutConfirmation = true } : nil,
                                 onBeforeExpand: {
+                                    showSignOutConfirmation = false
                                     dismissUnifiedSearchAndKeyboard()
                                 }
                             )
@@ -400,6 +403,18 @@ struct LivePlanningMapRoot: View {
                         Spacer(minLength: 0)
                     }
                     .ignoresSafeArea(edges: .top)
+                }
+
+                if showSignOutConfirmation {
+                    SavvySignOutConfirmationOverlay(
+                        onConfirm: {
+                            showSignOutConfirmation = false
+                            onSignOut?()
+                        },
+                        onCancel: {
+                            showSignOutConfirmation = false
+                        }
+                    )
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -485,6 +500,7 @@ struct LivePlanningMapRoot: View {
                 tripsQuery = ""
             }
             settingsEarExpanded = false
+            showSignOutConfirmation = false
             unifiedSearchFocused = false
             cancelUnifiedAI()
             bottomDockMode.dismiss()
@@ -734,11 +750,7 @@ struct LivePlanningMapRoot: View {
         pendingAssistantPlaceID = nil
         guard sessionIsCurrent, scenePhase == .active,
               let place = mapVM.places.first(where: { $0.id == id }) else { return }
-        if let pin = LiveMapPlace.saved(place) {
-            selected = pin
-        } else {
-            onOpenSaved(place)
-        }
+        selected = LiveMapPlace.savedDetail(place)
     }
 
     private func selectCityFilter(_ value: LiveCityFilter) {
@@ -997,7 +1009,8 @@ struct LivePlanningMapRoot: View {
         cancelUnifiedAI()
         discovery.clear()
         settingsEarExpanded = false
-        selected = nil; pendingSavedDetail = nil
+        showSignOutConfirmation = false
+        selected = nil
         pendingGuideDestination = nil; guideListToOpen = nil
         pendingProPaywallTrigger = nil
         reviewInboxPresented = false; pendingReviewCandidateID = nil; pendingOpenCaptureFromInbox = false
@@ -1534,8 +1547,7 @@ struct LivePlanningMapRoot: View {
                     places: mapVM.places,
                     isActive: (destination == .trips || destination == .mosey) && journeySubmode == .mosey && scenePhase == .active,
                     onOpen: { place in
-                        if let pin = LiveMapPlace.saved(place) { selected = pin }
-                        else { onOpenSaved(place) }
+                        selected = LiveMapPlace.savedDetail(place)
                     },
                     onCapture: onCapture,
                     ownerSubject: ownerSubject,
@@ -1585,8 +1597,7 @@ struct LivePlanningMapRoot: View {
             onOpenReviewInbox: { reviewInboxPresented = true },
             onCapture: onCapture,
             onOpenPlace: { place in
-                if let pin = LiveMapPlace.saved(place) { selected = pin }
-                else { onOpenSaved(place) }
+                selected = LiveMapPlace.savedDetail(place)
             },
             onImportStarterPack: importStarterPack,
             isImportingStarterPack: isImportingStarterPack,
@@ -1599,8 +1610,7 @@ struct LivePlanningMapRoot: View {
                 places: mapVM.places,
                 onOpenPlace: { place in
                     tripsLaunchPlan = nil
-                    if let pin = LiveMapPlace.saved(place) { selected = pin }
-                    else { onOpenSaved(place) }
+                    selected = LiveMapPlace.savedDetail(place)
                 },
                 onClose: { tripsLaunchPlan = nil },
                 onCaptureURL: onCaptureLink,
@@ -1617,8 +1627,7 @@ struct LivePlanningMapRoot: View {
             places: mapVM.places,
             isLoading: placesStillBootstrapping,
             onOpen: { place in
-                if let pin = LiveMapPlace.saved(place) { selected = pin }
-                else { onOpenSaved(place) }
+                selected = LiveMapPlace.savedDetail(place)
             },
             onCapture: onCapture,
             sharedQuery: $savedQuery,
@@ -1641,8 +1650,7 @@ struct LivePlanningMapRoot: View {
                 places: mapVM.places,
                 onOpenPlace: { place in
                     tripsLaunchPlan = nil
-                    if let pin = LiveMapPlace.saved(place) { selected = pin }
-                    else { onOpenSaved(place) }
+                    selected = LiveMapPlace.savedDetail(place)
                 },
                 onClose: { tripsLaunchPlan = nil },
                 onCaptureURL: onCaptureLink,
@@ -1914,8 +1922,7 @@ struct LivePlanningMapRoot: View {
         }
         if let place = pendingUnifiedPlace {
             pendingUnifiedPlace = nil
-            if let pin = LiveMapPlace.saved(place) { selected = pin }
-            else { onOpenSaved(place) }
+            selected = LiveMapPlace.savedDetail(place)
             return
         }
         if let city = pendingUnifiedCityPlanner {
@@ -2223,8 +2230,7 @@ struct LivePlanningMapRoot: View {
                             },
                             onOpenPlace: { place in
                                 dismissUnifiedSearchAndKeyboard()
-                                if let pin = LiveMapPlace.saved(place) { selected = pin }
-                                else { onOpenSaved(place) }
+                                selected = LiveMapPlace.savedDetail(place)
                             },
                             onCaptureURL: { url in
                                 dismissUnifiedSearchAndKeyboard()
@@ -2277,8 +2283,7 @@ struct LivePlanningMapRoot: View {
                             },
                             onOpenPlace: { place in
                                 dismissUnifiedSearchAndKeyboard()
-                                if let pin = LiveMapPlace.saved(place) { selected = pin }
-                                else { onOpenSaved(place) }
+                                selected = LiveMapPlace.savedDetail(place)
                             },
                             onOpenCityPlanner: { city in
                                 dismissUnifiedSearchAndKeyboard()
@@ -2574,7 +2579,8 @@ struct LivePlanningMapRoot: View {
             mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
         }
         let detailPin: LiveMapPlace = {
-            guard pin.origin == .saved, let owned, var current = LiveMapPlace.saved(owned) else { return pin }
+            guard pin.origin != .publicPost, let owned else { return pin }
+            var current = LiveMapPlace.savedDetail(owned)
             current.nativeMapItem = pin.nativeMapItem
             return current
         }()
@@ -2609,12 +2615,6 @@ struct LivePlanningMapRoot: View {
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
             publicVenue: matchedPublicVenue,
             onSave: owned != nil || pin.confirmationCandidate == nil ? nil : { save(pin) },
-            onOpenSaved: owned.map { savedPlace in
-                {
-                    pendingSavedDetail = savedPlace.id
-                    selected = nil
-                }
-            },
             onShowOnMap: destination == .map ? nil : {
                 guard sessionIsCurrent else { return }
                 selected = nil
@@ -2632,13 +2632,100 @@ struct LivePlanningMapRoot: View {
             onAddToOuting: nil,
             canAddToOuting: false,
             onClose: { selected = nil },
-            onChangeVisitStatus: pin.origin == .saved ? owned.map { place in
+            onChangeVisitStatus: owned.map { place in
                 { status in updateVisitStatus(status, placeID: place.id) }
-            } : nil,
-            onSaveNote: pin.origin == .saved ? owned.map { place in
+            },
+            onSaveNote: owned.map { place in
                 { note in try await updatePlaceNote(note, placeID: place.id) }
-            } : nil
+            },
+            onUpdatePlace: owned != nil ? { updated in
+                try await updateSavedPlace(updated)
+            } : nil,
+            onDeletePlace: owned.map { savedPlace in
+                { try await deleteSavedPlace(savedPlace) }
+            },
+            editableLists: mapVM.collaborativeLists.filter(\.canEdit),
+            onCreateList: owned != nil ? { title in
+                mapVM.createCollaborativeList(title: title, note: nil)
+            } : nil,
+            onAddPlaceToList: owned.map { savedPlace in
+                { listID in try mapVM.addPlace(savedPlace, toListID: listID) }
+            }
         )
+        }
+    }
+
+    private func updateSavedPlace(_ updated: Place) async throws {
+        guard sessionIsCurrent, scenePhase == .active else {
+            throw ReviewCandidateError.signInRequired
+        }
+        while let pending = saveOperation {
+            _ = await pending.value
+        }
+        guard sessionIsCurrent, scenePhase == .active else {
+            throw ReviewCandidateError.signInRequired
+        }
+        let pinID = "saved:\(updated.id.uuidString)"
+        savingPinID = pinID
+        saveError = nil
+        var capturedError: Error?
+        let operation = Task { @MainActor in
+            defer { savingPinID = nil; saveOperation = nil }
+            do {
+                try Task.checkCancellation()
+                guard sessionIsCurrent else { throw ReviewCandidateError.signInRequired }
+                try await mapVM.updatePlace(updated)
+                guard !Task.isCancelled, sessionIsCurrent,
+                      let currentSelected = selected,
+                      currentSelected.place.id == updated.id || currentSelected.place.matches(updated),
+                      let saved = mapVM.places.first(where: { $0.id == updated.id }) else { return }
+                var projection = LiveMapPlace.savedDetail(saved)
+                projection.nativeMapItem = currentSelected.nativeMapItem
+                selected = projection
+            } catch {
+                capturedError = error
+            }
+        }
+        saveOperation = operation
+        await operation.value
+        if let capturedError {
+            throw capturedError
+        }
+    }
+
+    private func deleteSavedPlace(_ place: Place) async throws {
+        guard sessionIsCurrent, scenePhase == .active else {
+            throw ReviewCandidateError.signInRequired
+        }
+        while let pending = saveOperation {
+            _ = await pending.value
+        }
+        guard sessionIsCurrent, scenePhase == .active else {
+            throw ReviewCandidateError.signInRequired
+        }
+        let pinID = "saved:\(place.id.uuidString)"
+        savingPinID = pinID
+        saveError = nil
+        var capturedError: Error?
+        let operation = Task { @MainActor in
+            defer { savingPinID = nil; saveOperation = nil }
+            do {
+                try Task.checkCancellation()
+                guard sessionIsCurrent else { throw ReviewCandidateError.signInRequired }
+                try await mapVM.deletePlace(place)
+                guard !Task.isCancelled, sessionIsCurrent else { return }
+                if let currentSelected = selected,
+                   currentSelected.place.id == place.id || currentSelected.place.matches(place) {
+                    selected = nil
+                }
+            } catch {
+                capturedError = error
+            }
+        }
+        saveOperation = operation
+        await operation.value
+        if let capturedError {
+            throw capturedError
         }
     }
 
@@ -2669,8 +2756,8 @@ struct LivePlanningMapRoot: View {
                 guard sessionIsCurrent else { throw ReviewCandidateError.signInRequired }
                 try await mapVM.updatePlace(place)
                 guard !Task.isCancelled, sessionIsCurrent, selected?.id == pinID,
-                      let saved = mapVM.places.first(where: { $0.id == placeID }),
-                      var projection = LiveMapPlace.saved(saved) else { return }
+                      let saved = mapVM.places.first(where: { $0.id == placeID }) else { return }
+                var projection = LiveMapPlace.savedDetail(saved)
                 projection.nativeMapItem = selected?.nativeMapItem
                 selected = projection
             } catch {
@@ -2745,8 +2832,8 @@ struct LivePlanningMapRoot: View {
                     SaveVisitDateStore.shared.recordVisit(for: placeID, at: Date(), ownerSubject: ownerSubject)
                 }
                 guard !Task.isCancelled, sessionIsCurrent, selected?.id == pin.id,
-                      let saved = mapVM.places.first(where: { $0.id == placeID }),
-                      var projection = LiveMapPlace.saved(saved) else { return }
+                      let saved = mapVM.places.first(where: { $0.id == placeID }) else { return }
+                var projection = LiveMapPlace.savedDetail(saved)
                 projection.nativeMapItem = pin.nativeMapItem
                 selected = projection
             } catch {
@@ -2803,11 +2890,6 @@ struct LivePlanningMapRoot: View {
             }
             return
         }
-        guard let id = pendingSavedDetail else { return }
-        pendingSavedDetail = nil
-        guard sessionIsCurrent, scenePhase == .active,
-              let place = mapVM.places.first(where: { $0.id == id }) else { return }
-        onOpenSaved(place)
     }
 
     private var teamSheet: some View {

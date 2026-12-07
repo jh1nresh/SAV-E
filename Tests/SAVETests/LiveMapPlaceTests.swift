@@ -374,6 +374,145 @@ final class LiveMapPlaceTests: XCTestCase {
         let encoded = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
         XCTAssertFalse(encoded.contains("PRIVATE_"), file: file, line: line)
     }
+
+    func testSavedDetailSupportsMappedAndUnmappedPlacesWithoutLeakingMapPins() throws {
+        let cases: [(name: String, lat: Double, lon: Double, status: PlaceStatus, note: String?, expectsMapPin: Bool)] = [
+            ("鼎泰豐 新生店", 25.0339, 121.5324, .wantToGo, "Starter pack curated spot", true),
+            ("Source-only ramen", 0.0, 0.0, .visited, "No coordinates yet", false),
+            ("NaN coord cafe", .nan, 121.54, .wantToGo, nil, false),
+        ]
+
+        for entry in cases {
+            var place = savedFixture()
+            place.name = entry.name
+            place.latitude = entry.lat
+            place.longitude = entry.lon
+            place.status = entry.status
+            place.note = entry.note
+
+            if entry.expectsMapPin {
+                XCTAssertNotNil(LiveMapPlace.saved(place), "\(entry.name) should produce a map pin")
+            } else {
+                XCTAssertNil(LiveMapPlace.saved(place), "\(entry.name) must not become a map pin")
+            }
+
+            let detail = LiveMapPlace.savedDetail(place)
+            XCTAssertEqual(detail.id, "saved:\(place.id.uuidString)")
+            XCTAssertEqual(detail.origin, LiveMapOrigin.saved)
+            XCTAssertEqual(detail.place.id, place.id)
+            XCTAssertEqual(detail.place.status, entry.status)
+            XCTAssertEqual(detail.place.note, entry.note)
+            XCTAssertTrue(detail.listPayload.latitude.isFinite)
+            XCTAssertTrue(detail.listPayload.longitude.isFinite)
+            _ = try JSONEncoder().encode(detail.listPayload)
+        }
+    }
+
+    func testSavedDetailPayloadAlwaysJSONEncodableForExtremeCoordinates() throws {
+        let extremeCoords: [(Double, Double, Bool)] = [
+            (.nan, .nan, false),
+            (.nan, 121.54, false),
+            (25.04, .infinity, false),
+            (-.infinity, 121.54, false),
+            (0.0, 0.0, false),
+            (95.0, 121.54, false),
+            (25.04, 185.0, false),
+            (25.0339, 121.5324, true),
+        ]
+        for (lat, lon, expectsMapPin) in extremeCoords {
+            var place = savedFixture()
+            place.latitude = lat
+            place.longitude = lon
+            XCTAssertEqual(LiveMapPlace.saved(place) != nil, expectsMapPin)
+            let detail = LiveMapPlace.savedDetail(place)
+            XCTAssertTrue(detail.listPayload.latitude.isFinite)
+            XCTAssertTrue(detail.listPayload.longitude.isFinite)
+            let encoded = try JSONEncoder().encode(detail.listPayload)
+            XCTAssertFalse(encoded.isEmpty)
+        }
+    }
+
+    func testLivePlaceMatchIndexFormalEquivalenceAcrossFuzzedPlaces() {
+        var state: UInt64 = 0x5A77_CAFE_1234_5678
+        func nextInt(_ upper: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(upper))
+        }
+
+        let names = ["", "鼎泰豐 新生店", "Simple Kaffa", "Simple  Kaffa", "Ｓｉｍｐｌｅ　Ｋａｆｆａ", "Cafe Foo", "Ramen Bar", "Noodle House"]
+        let addresses = ["", "台北市中正區信義路二段277號", "No. 27 Zhongxiao E Rd", "Da'an District"]
+        let providers: [PlaceMatchProvider?] = [nil, .googlePlaces, .appleMaps, .amap]
+        let providerIDs: [String?] = [nil, "", "  ", "pid_1", "pid_2", "pid_3"]
+        let googleIDs: [String?] = [nil, "", "gid_1", "gid_2", "gid_3"]
+        let sharedUUIDs = (0..<12).map { _ in UUID() }
+
+        func makePlace(useSharedID: Bool) -> Place {
+            let lat: Double
+            let lon: Double
+            switch nextInt(5) {
+            case 0: lat = 25.0339; lon = 121.5324
+            case 1: lat = 25.0342; lon = 121.5325 // ~35m away (<120m)
+            case 2: lat = 25.0500; lon = 121.5600 // >3km away (>120m)
+            case 3: lat = 0.0; lon = 0.0
+            default: lat = .nan; lon = .nan
+            }
+            return Place(
+                id: useSharedID ? sharedUUIDs[nextInt(sharedUUIDs.count)] : UUID(),
+                name: names[nextInt(names.count)],
+                address: addresses[nextInt(addresses.count)],
+                latitude: lat,
+                longitude: lon,
+                googlePlaceId: googleIDs[nextInt(googleIDs.count)],
+                category: .food,
+                status: .wantToGo,
+                sourcePlatform: .other,
+                coordinateSystem: .wgs84,
+                locationProvider: providers[nextInt(providers.count)],
+                providerPlaceId: providerIDs[nextInt(providerIDs.count)],
+                createdAt: timestamp
+            )
+        }
+
+        let corpus = (0..<120).map { i in makePlace(useSharedID: i % 4 == 0) }
+        let index = LivePlaceMatchIndex(corpus)
+
+        for trial in 0..<160 {
+            let query = makePlace(useSharedID: trial % 5 == 0)
+            let expected = corpus.contains { $0.matches(query) }
+            let actual = index.containsMatch(for: query)
+            XCTAssertEqual(actual, expected, "Formal equivalence failed on trial \(trial)")
+        }
+    }
+
+    func testExploreSourceFilterFastHostExtractionMatchesEveryPlatformAndRejectsSpoofs() {
+        let cases: [(url: String?, filter: LiveExploreSourceFilter, expected: Bool)] = [
+            ("https://www.threads.com/@savvysave_/post/abc", .threads, true),
+            ("HTTPS://M.THREADS.NET:443/post/1?foo=bar#top", .threads, true),
+            ("https://evilthreads.com/post/1", .threads, false),
+            ("https://user:pass@instagram.com/p/123/", .instagram, true),
+            ("https://www.xiaohongshu.com/explore/123", .xiaohongshu, true),
+            ("https://xhslink.com/o/abc", .xiaohongshu, true),
+            ("https://youtu.be/dQw4w9WgXcQ", .youtube, true),
+            ("https://www.tiktok.com/@chef/video/1", .tiktok, true),
+            ("https://v.douyin.com/xyz/", .douyin, true),
+            ("https://x.com/user/status/1", .x, true),
+            ("https://twitter.com/user/status/1", .x, true),
+            ("not a url", .threads, false),
+            ("", .threads, false),
+            (nil, .threads, false),
+        ]
+
+        for entry in cases {
+            var place = savedFixture()
+            place.sourceUrl = entry.url
+            let pin = LiveMapPlace.savedDetail(place)
+            XCTAssertEqual(
+                entry.filter.matches(pin: pin),
+                entry.expected,
+                "URL \(entry.url ?? "nil") for \(entry.filter.rawValue)"
+            )
+        }
+    }
 }
 
 #endif

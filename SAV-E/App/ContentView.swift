@@ -341,10 +341,12 @@ struct ContentView: View {
             ZStack(alignment: .bottom) {
                 LivePlanningMapRoot(
                     mapVM: mapVM, ownerSubject: owner, sessionGeneration: rootAuthGeneration,
-                    onOpenSaved: { openMapDetail(.savedPlace($0)) },
                     onOpenAccount: {
                         guard !usesLiveReviewFixture else { return }
                         isPassportPresented = true
+                    },
+                    onSignOut: usesLiveReviewFixture ? nil : {
+                        Task { await PrivyAuthService.shared.signOut() }
                     },
                     onCapture: {
                         openDrawer(.addLink, tripID: nil)
@@ -919,9 +921,12 @@ struct ContentView: View {
                     try await mapVM.discoverRelatedSources(for: place, forceRefresh: forceRefresh)
                 },
                 onAddPlaceToTrip: requestTripAssignment,
-                onCreateList: {
-                    mapVM.createCollaborativeList(
-                        title: languageSettings.localized(english: "New list", traditionalChinese: "新清單"),
+                onCreateList: { title in
+                    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return mapVM.createCollaborativeList(
+                        title: trimmed.isEmpty
+                            ? languageSettings.localized(english: "New list", traditionalChinese: "新清單")
+                            : trimmed,
                         note: nil
                     )
                 },
@@ -933,7 +938,7 @@ struct ContentView: View {
 #if SAVVY_MAIN_APP
             .environment(\.useSaveBrandDetailStyle, usesLivePlanningPreview)
 #endif
-            .background(SaveDottedBackground().ignoresSafeArea())
+            .background(Color.white.ignoresSafeArea())
             .safeAreaInset(edge: .top, spacing: 0) {
                 if case .reviewCandidate(let candidate) = item {
                     if usesLivePlanningPreview {

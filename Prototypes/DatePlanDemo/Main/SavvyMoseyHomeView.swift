@@ -3197,6 +3197,7 @@ struct LiveTopRightSettingsEar: View {
     let onOpenAccount: () -> Void
     let onOpenPaywall: () -> Void
     let onOpenReviewInbox: () -> Void
+    var onSignOut: (() -> Void)? = nil
     var onBeforeExpand: () -> Void = {}
 
     @Environment(\.appLanguageSettings) private var language
@@ -3258,7 +3259,7 @@ struct LiveTopRightSettingsEar: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     earRow(
-                        title: copy("Profile & Share", "個人檔案與分享"),
+                        title: copy("Profile", "個人檔案"),
                         id: "live.settingsEar.profile",
                         staggerIndex: 0
                     ) {
@@ -3273,19 +3274,11 @@ struct LiveTopRightSettingsEar: View {
                         collapseAndRun(onOpenPaywall)
                     }
 
-                    earRow(
-                        title: copy("Offline Vault", "離線旅遊包"),
-                        id: "live.settingsEar.vault",
-                        staggerIndex: 2
-                    ) {
-                        collapseAndRun(onOpenAccount)
-                    }
-
                     if pendingReviewCount > 0 {
                         earRow(
                             title: copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"),
                             id: "live.settingsEar.review",
-                            staggerIndex: 3
+                            staggerIndex: 2
                         ) {
                             collapseAndRun(onOpenReviewInbox)
                         }
@@ -3296,7 +3289,7 @@ struct LiveTopRightSettingsEar: View {
                             ? "語言：繁體中文"
                             : "Language: EN",
                         id: "live.settingsEar.language",
-                        staggerIndex: pendingReviewCount > 0 ? 4 : 3
+                        staggerIndex: pendingReviewCount > 0 ? 3 : 2
                     ) {
                         SaveHaptics.tap()
                         language.language = language.language == .traditionalChinese
@@ -3304,12 +3297,14 @@ struct LiveTopRightSettingsEar: View {
                             : .traditionalChinese
                     }
 
-                    earRow(
-                        title: copy("Account & Sign Out", "帳號與登出"),
-                        id: "live.settingsEar.account",
-                        staggerIndex: pendingReviewCount > 0 ? 5 : 4
-                    ) {
-                        collapseAndRun(onOpenAccount)
+                    if let onSignOut {
+                        earRow(
+                            title: copy("Sign Out", "登出"),
+                            id: "live.settingsEar.signOut",
+                            staggerIndex: pendingReviewCount > 0 ? 4 : 3
+                        ) {
+                            collapseAndRun(onSignOut)
+                        }
                     }
                 }
                 .padding(.bottom, 22)

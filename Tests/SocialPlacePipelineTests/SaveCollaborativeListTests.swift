@@ -335,12 +335,9 @@ final class SaveCollaborativeListTests: XCTestCase {
             "Persist DTO must not reuse the TripStopRow view name"
         )
 
-        let postcard = try source(at: "SAV-E/Views/Drawer/AIDrawerView.swift")
-        XCTAssertTrue(postcard.contains("struct SavedPostcardPhoto"))
-        XCTAssertTrue(postcard.contains("GooglePlacesPhotoSourceMark(style: .footer)"))
-        XCTAssertTrue(postcard.contains("displaysGooglePhoto("))
-        XCTAssertTrue(postcard.contains("availableWidth: 104"))
-        XCTAssertTrue(postcard.contains("detailPlace.businessPhotoURLStrings"))
+        let liveDetail = try source(at: "Prototypes/DatePlanDemo/Main/LivePlaceDetail.swift")
+        XCTAssertTrue(liveDetail.contains("GooglePlacesPhotoSourceMark(style: .footer)"))
+        XCTAssertTrue(liveDetail.contains("canShowGooglePhoto("))
 
         let carousel = try source(at: "SAV-E/Views/Detail/PlaceDetailComponents.swift")
         XCTAssertTrue(
@@ -378,28 +375,12 @@ final class SaveCollaborativeListTests: XCTestCase {
 
         XCTAssertNil(GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(google))
         XCTAssertEqual(GooglePlacesPhotoSourceMarkMetrics.mapSafePhotoURL(own), own)
-
-        let postcardGoogle = hostedTexts(
-            of: SavedPostcardPhoto(imageURLs: [google.absoluteString], isSearching: false)
-        )
-        XCTAssertTrue(
-            postcardGoogle.contains(where: { $0.contains("Photo: Google Maps") }),
-            "Detail postcard production view marks a Google URL. saw=\(postcardGoogle)"
-        )
         XCTAssertTrue(
             GooglePlacesPhotoSourceMarkMetrics.canShowGooglePhoto(in: 104, dynamicType: .large)
         )
         XCTAssertTrue(
             GooglePlacesPhotoSourceMarkMetrics.canShowGooglePhoto(in: 104, dynamicType: .xxxLarge),
-            "16sp clamp still fits the 104pt postcard container at .xxxLarge"
-        )
-
-        let postcardOwn = hostedTexts(
-            of: SavedPostcardPhoto(imageURLs: [own.absoluteString], isSearching: false)
-        )
-        XCTAssertFalse(
-            postcardOwn.contains(where: { $0.contains("Photo: Google Maps") }),
-            "Detail postcard must not mark an own photo. saw=\(postcardOwn)"
+            "16sp clamp still fits the 104pt container at .xxxLarge"
         )
 
         // The carousel correctly rejects Google photos without author metadata.

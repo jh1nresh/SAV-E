@@ -16,6 +16,22 @@ RETIRED_LEGACY_VIEWS = (
     "SaveKraftStampFaceView",
     "SaveAtlasProductionBridge",
     "LanguageSettingsView",
+    "liftedPostcardHeader",
+    "reviewPostcardHeader",
+    "SavedMapDetailDrawerContent",
+    "AtlasPostcardDrawerBackground",
+    "PostcardDetailPaper",
+    "SavedPostcardPhoto",
+    "SaveVisitIntentChooser",
+    "CategoryPill",
+    "PlaceBasicInfoPanel",
+    "PlaceDetailActionLabel",
+    "SaveInkType",
+    "SaveInkPalette",
+    "SaveMemoryDebugView",
+    "SharedPostsStore",
+    "TripKMLExportService",
+    "EvidenceLinkList",
 )
 
 
@@ -142,9 +158,11 @@ class AgentContractLintTests(unittest.TestCase):
     def test_ink_notebook_does_not_instantiate_retired_legacy_views(self):
         scan_roots = [
             ROOT / "SAV-E/Services/SaveInkLegacyStorage.swift",
+            ROOT / "SAV-E/Views/Drawer",
             ROOT / "Prototypes/DatePlanDemo/Main",
             ROOT / "SAV-E/Views/Profile",
             ROOT / "SAV-E/App/SaveApp.swift",
+            ROOT / "SAV-E/App/ContentView.swift",
             ROOT / "SAV-EClip",
             ROOT / "SAV-EShareExtension",
         ]
@@ -308,6 +326,34 @@ class AgentContractLintTests(unittest.TestCase):
                 if not (base_dir / target).exists() and not (ROOT / target).exists():
                     violations.append(f"{rel}: broken path reference `{target}`")
         self.assertEqual(violations, [], f"AGENTS.md hygiene violations: {violations}")
+
+    def test_settings_ear_has_no_duplicate_account_rows(self):
+        path = ROOT / "Prototypes/DatePlanDemo/Main/SavvyMoseyHomeView.swift"
+        text = path.read_text(encoding="utf-8")
+        match = re.search(
+            r"struct LiveTopRightSettingsEar\b[\s\S]*?(?=\n(?:struct|private struct|fileprivate struct|extension)\b|\Z)",
+            text,
+        )
+        self.assertIsNotNone(match, "LiveTopRightSettingsEar not found")
+        ear = match.group(0)
+        self.assertEqual(
+            ear.count("collapseAndRun(onOpenAccount)"),
+            1,
+            "LiveTopRightSettingsEar must only map one row to onOpenAccount (no duplicate Profile/Vault/Account rows)",
+        )
+        self.assertIn("live.settingsEar.signOut", ear)
+        self.assertNotIn("live.settingsEar.vault", ear)
+        self.assertNotIn("live.settingsEar.account", ear)
+
+    def test_saved_detail_and_signout_overlay_invariants(self):
+        root = (ROOT / "Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift").read_text(encoding="utf-8")
+        self.assertIn("guard pin.origin != .publicPost, let owned else { return pin }", root)
+        self.assertIn("var current = LiveMapPlace.savedDetail(owned)", root)
+        self.assertGreaterEqual(
+            root.count("showSignOutConfirmation = false"),
+            4,
+            "showSignOutConfirmation must be cleared on cancel, confirm, tab switch, settings-ear open, and suspend",
+        )
 
     def test_readme_matches_non_trip_planning_product_boundary(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
