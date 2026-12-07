@@ -73,6 +73,7 @@ import {
   PUBLIC_PACK_POLICY,
   resolveDefaultCanonicalPackPath,
 } from "./canonicalSocialPlaces.js";
+import { createOnDemandReviewRefresher } from "./onDemandReviews.js";
 import {
   executeRelatedPlaceSourcesEndpoint,
   hasAccountBearerAuthorization,
@@ -344,6 +345,10 @@ const relatedPlaceSourcesStore = new PgRelatedPlaceSourcesStore(
 const canonicalSocialPlacesStore = createCanonicalSocialPlacesStore({
   pool,
   packFilePath: resolveDefaultCanonicalPackPath(process.env),
+});
+const onDemandReviewRefresher = createOnDemandReviewRefresher({
+  pool,
+  getPlace: (id) => canonicalSocialPlacesStore.getPlace(id),
 });
 
 let verificationKeyPromise: Promise<KeyLike> | undefined;
@@ -1837,6 +1842,39 @@ async function handlePublicV0(
   url: URL,
 ): Promise<void> {
   const [resource, id] = segments;
+
+  if (
+    resource === "places" &&
+    request.method === "POST" &&
+    segments.length === 4 &&
+    segments[2] === "reviews" &&
+    segments[3] === "refresh"
+  ) {
+    response.setHeader("Cache-Control", "no-store");
+    let placeId = "";
+    try {
+      placeId = decodeURIComponent(segments[1] ?? "");
+    } catch {
+      return sendJson(response, { error: "Invalid savvy_place_id format" }, 400);
+    }
+    if (!/^svp_[a-z0-9]+(?:_[a-z0-9]+)+$/.test(placeId)) {
+      return sendJson(response, { error: "Invalid savvy_place_id format" }, 400);
+    }
+    const forwarded = String(request.headers["x-forwarded-for"] ?? "").split(",")[0]?.trim();
+    const clientIp = forwarded || request.socket.remoteAddress || "unknown";
+    if (!onDemandReviewRefresher.allowIp(clientIp)) {
+      return sendJson(
+        response,
+        { error: "Too many review refresh requests; please retry shortly" },
+        429,
+      );
+    }
+    const refreshed = await onDemandReviewRefresher.refreshPlaceReviews(placeId);
+    if (!refreshed) {
+      return sendJson(response, { error: "Canonical place not found" }, 404);
+    }
+    return sendJson(response, refreshed, 200);
+  }
 
   if (resource === "places" || resource === "creators") {
     response.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
