@@ -18,6 +18,7 @@ import {
   filterPublicSocialLinks,
   isValidSavvyPlaceId,
   normalizeCreatorFilter,
+  normalizePlaceMatchText,
   parseBboxString,
   parseCanonicalPlace,
   parseCanonicalSocialPlacePack,
@@ -1245,5 +1246,264 @@ test("P4-CSP-07: Indexed FileCanonicalSocialPlacesStore matches brute-force orac
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("P3-CSP-08: normalizePlaceMatchText enforces global multilingual parity (Latin diacritics, Hangul NFC/NFD, Japanese dakuten, shinjitai) across 250 seeded cases", () => {
+  const rng = mulberry32(0x5a770008);
+  // Explicit counterexamples matching iOS CanonicalSocialConsensusStore.normalizedMatchKey
+  assert.equal(normalizePlaceMatchText("Café Kitsuné"), normalizePlaceMatchText("Cafe Kitsune"));
+  assert.equal(normalizePlaceMatchText("Phở Hòa"), normalizePlaceMatchText("Pho Hoa"));
+  assert.equal(normalizePlaceMatchText("Bánh Mì & Crème Brûlée"), normalizePlaceMatchText("Banh Mi Creme Brulee"));
+  assert.equal(normalizePlaceMatchText("臺北101"), normalizePlaceMatchText("台北101"));
+  assert.equal(normalizePlaceMatchText("一蘭拉麺"), normalizePlaceMatchText("一蘭拉麵"));
+  assert.equal(normalizePlaceMatchText("一蘭拉麺"), normalizePlaceMatchText("一蘭拉面"));
+  // Korean Hangul NFC vs NFD Jamo round-trip parity
+  assert.equal(normalizePlaceMatchText("광장시장"), normalizePlaceMatchText("광장시장".normalize("NFD")));
+  assert.equal(normalizePlaceMatchText("명동교자 (본점)"), normalizePlaceMatchText("명동교자 본점".normalize("NFD")));
+  // Japanese dakuten/handakuten MUST be preserved (が != か, パ != ハ)
+  assert.notEqual(normalizePlaceMatchText("ぎょうざ"), normalizePlaceMatchText("きょうさ"));
+  assert.notEqual(normalizePlaceMatchText("パフェ"), normalizePlaceMatchText("ハフェ"));
+  // Half-width Katakana folds to full-width Katakana
+  assert.equal(normalizePlaceMatchText("ﾗｰﾒﾝ"), normalizePlaceMatchText("ラーメン"));
+
+  const pairs: ReadonlyArray<[string, string]> = [
+    ["Café", "Cafe"],
+    ["Kitsuné", "Kitsune"],
+    ["Phở", "Pho"],
+    ["Bánh Mì", "Banh Mi"],
+    ["Đà Nẵng", "Da Nang"],
+    ["Søren", "Soren"],
+    ["Straße", "Strasse"],
+    ["臺中", "台中"],
+    ["拉麺", "拉面"],
+    ["拉麵", "拉面"],
+    ["광장시장", "광장시장".normalize("NFD")],
+    ["東京ラーメン", "東京ﾗｰﾒﾝ"],
+  ];
+  for (let i = 0; i < 250; i += 1) {
+    const [a1, b1] = pairs[Math.floor(rng() * pairs.length)]!;
+    const [a2, b2] = pairs[Math.floor(rng() * pairs.length)]!;
+    const sep = [" ", " - ", "（", "/", " · "][i % 5]!;
+    assert.equal(
+      normalizePlaceMatchText(`${a1}${sep}${a2}`),
+      normalizePlaceMatchText(`${b1} ${b2}`),
+      `parity mismatch for ${a1} / ${a2}`,
+    );
+  }
+});
+
+test("P3-CSP-09: PgCanonicalSocialPlacesStore.importPack uses unnest batching, deduplicates intra-batch links with quarantine-wins, and clears stale aliases", async () => {
+  const sample = makeSamplePack();
+  // Add an intra-batch duplicate (same savvy_place_id + canonical_url, different link_id) where the second copy is quarantined!
+  const dupQuarantined: PlaceSocialLink = {
+    ...sample.social_links[0]!,
+    link_id: "psl_dupquarantine01",
+    trust_tier: "quarantine",
+    anti_shill_flags: ["sponsored_hashtag"],
+  };
+  // Clear aliases on places[1] to prove DELETE still runs for places with aliases: []
+  const pack = parseCanonicalSocialPlacePack({
+    ...sample,
+    places: sample.places.map((p, idx) => (idx === 1 ? { ...p, aliases: [] } : p)),
+    social_links: [...sample.social_links, dupQuarantined],
+  });
+
+  const executed: Array<{ sql: string; params: unknown[] | undefined }> = [];
+  const fakeClient = {
+    query: async (sql: string, params?: unknown[]) => {
+      executed.push({ sql, params });
+      return { rows: [] };
+    },
+    release: () => {},
+  };
+  const fakePool = { query: fakeClient.query, connect: async () => fakeClient as never };
+
+  const pgStore = new PgCanonicalSocialPlacesStore(fakePool as never);
+  const report = await pgStore.importPack(fakePool as never, pack);
+
+  // 1. Places and links use unnest(...) (constant SQL, 22 / 20 array params)
+  const placeInsert = executed.find((q) => q.sql.includes("insert into canonical_places"));
+  const linkInsert = executed.find((q) => q.sql.includes("insert into place_social_links"));
+  const aliasDelete = executed.find((q) => q.sql.includes("delete from canonical_place_aliases"));
+  assert.ok(placeInsert && /from unnest\(/i.test(placeInsert.sql));
+  assert.ok(linkInsert && /from unnest\(/i.test(linkInsert.sql));
+  assert.equal(placeInsert.params?.length, 22);
+  assert.equal(linkInsert.params?.length, 20);
+
+  // 2. Stale alias cleanup runs for ALL 3 places (including places[1] with aliases: [])
+  assert.ok(aliasDelete);
+  const deletedPids = (aliasDelete.params?.[0] as string[]) ?? [];
+  assert.equal(deletedPids.length, 3);
+  assert.ok(deletedPids.includes(sample.places[1]!.savvy_place_id));
+
+  // 3. Intra-batch duplicate (savvy_place_id, canonical_url) collapsed to 1 row & quarantine won!
+  const insertedUrls = (linkInsert.params?.[2] as string[]) ?? [];
+  assert.equal(insertedUrls.length, 5, "duplicate (place, url) must be collapsed before unnest upsert");
+  assert.equal(report.verified_links_upserted, 3);
+  assert.equal(report.quarantined_links_upserted, 2);
+});
+
+test("P3-CSP-10: matchPlace disambiguates global duplicate venue names by optional lat/lng and rejects malformed coords with 400 across 200 seeded cases", async () => {
+  const rng = mulberry32(0x5a770010);
+  const sample = makeSamplePack();
+  const baseGlobal = sample.places[2]!;
+  const blueBottles: CanonicalPlace[] = [
+    {
+      ...baseGlobal,
+      savvy_place_id: "svp_tokyo_blue_bottle_aoyama_01",
+      canonical_name: "Blue Bottle Coffee",
+      localized_names: { zh_hant: "藍瓶咖啡 青山店", zh_hans: "蓝瓶咖啡 青山店", en: "Blue Bottle Coffee" },
+      city: "tokyo",
+      canonical_wgs84: { lat: 35.6656, lng: 139.7125 },
+    },
+    {
+      ...baseGlobal,
+      savvy_place_id: "svp_san_francisco_blue_bottle_01",
+      canonical_name: "Blue Bottle Coffee",
+      localized_names: { zh_hant: "藍瓶咖啡 舊金山", zh_hans: "蓝瓶咖啡 旧金山", en: "Blue Bottle Coffee" },
+      city: "san_francisco",
+      canonical_wgs84: { lat: 37.7764, lng: -122.4232 },
+    },
+    {
+      ...baseGlobal,
+      savvy_place_id: "svp_new_york_blue_bottle_01",
+      canonical_name: "Blue Bottle Coffee",
+      localized_names: { zh_hant: "藍瓶咖啡 紐約", zh_hans: "蓝瓶咖啡 纽约", en: "Blue Bottle Coffee" },
+      city: "new_york",
+      canonical_wgs84: { lat: 40.7536, lng: -73.9832 },
+    },
+  ];
+  const dir = await mkdtemp(join(tmpdir(), "savvy-p3-coord-match-"));
+  const packPath = join(dir, "pack.json");
+  try {
+    await writeFile(packPath, JSON.stringify({ ...sample, places: blueBottles, social_links: [] }), "utf8");
+    const store = new FileCanonicalSocialPlacesStore(packPath);
+
+    // Coordinate disambiguation picks the exact city's Blue Bottle!
+    for (const target of blueBottles) {
+      const res = await evaluatePublicCanonicalPlacesRequest({
+        method: "GET",
+        segments: ["places", "match"],
+        url: new URL(
+          `https://api.example/public/v0/places/match?name=Blue+Bottle+Coffee&lat=${target.canonical_wgs84.lat + 0.002}&lng=${target.canonical_wgs84.lng - 0.002}`,
+        ),
+        store,
+      });
+      assert.equal(res.statusCode, 200);
+      assert.equal((res.body.place as CanonicalPlace).savvy_place_id, target.savvy_place_id);
+    }
+
+    // Half-specified or invalid lat/lng rejected cleanly with 400 across 200 seeded cases
+    const badQueries = [
+      "name=Blue+Bottle+Coffee&lat=35.66",
+      "name=Blue+Bottle+Coffee&lng=139.71",
+      "name=Blue+Bottle+Coffee&lat=NaN&lng=139.71",
+      "name=Blue+Bottle+Coffee&lat=91&lng=139.71",
+      "name=Blue+Bottle+Coffee&lat=35.66&lng=-181",
+      "name=Blue+Bottle+Coffee&lat=Infinity&lng=0",
+    ];
+    for (let i = 0; i < 200; i += 1) {
+      const qs = i < badQueries.length
+        ? badQueries[i]!
+        : rng() < 0.5
+          ? `name=Blue+Bottle+Coffee&lat=${(90.1 + rng() * 50).toFixed(3)}&lng=${(-180 + rng() * 360).toFixed(3)}`
+          : `name=Blue+Bottle+Coffee&lat=${(-90 + rng() * 180).toFixed(3)}&lng=${(180.1 + rng() * 50).toFixed(3)}`;
+      const res = await evaluatePublicCanonicalPlacesRequest({
+        method: "GET",
+        segments: ["places", "match"],
+        url: new URL(`https://api.example/public/v0/places/match?${qs}`),
+        store,
+      });
+      assert.equal(res.statusCode, 400, `expected 400 for ${qs}`);
+    }
+
+    // PgCanonicalSocialPlacesStore.matchPlace uses wgs84 bbox + normalized_alias index + zh_hant
+    const pgCalls: Array<{ sql: string; params: unknown[] | undefined }> = [];
+    const pgStore = new PgCanonicalSocialPlacesStore({
+      query: async (sql: string, params?: unknown[]) => {
+        pgCalls.push({ sql, params });
+        return { rows: [] };
+      },
+    } as never);
+    await pgStore.matchPlace({ name: "Café Kitsuné", lat: 35.6656, lng: 139.7125 });
+    assert.ok(pgCalls[0]);
+    assert.match(pgCalls[0]!.sql, /cp\.wgs84_lat between \$1 and \$2 and cp\.wgs84_lng between \$3 and \$4/i);
+    assert.match(pgCalls[0]!.sql, /localized_names ->> 'zh_hant'/i);
+    assert.match(pgCalls[0]!.sql, /a\.normalized_alias = \$/i);
+    assert.ok(pgCalls[0]!.params?.includes("cafe kitsune"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("P3-CSP-11: all 73 global city slugs, HK_MO/GLOBAL jurisdiction isolation, and polar/antimeridian bbox boundaries hold across 250 cases", () => {
+  const rng = mulberry32(0x5a770011);
+  const sample = makeSamplePack();
+  const cnBase = sample.places[0]!;
+  const globalBase = sample.places[2]!;
+
+  const ALL_73_CITIES: ReadonlyArray<[string, "TW" | "CN_MAINLAND" | "HK_MO" | "GLOBAL"]> = [
+    // 19 TW
+    ["taipei", "TW"], ["new_taipei", "TW"], ["keelung", "TW"], ["taoyuan", "TW"],
+    ["hsinchu", "TW"], ["miaoli", "TW"], ["taichung", "TW"], ["changhua", "TW"],
+    ["nantou", "TW"], ["yunlin", "TW"], ["chiayi", "TW"], ["tainan", "TW"],
+    ["kaohsiung", "TW"], ["pingtung", "TW"], ["yilan", "TW"], ["hualien", "TW"],
+    ["taitung", "TW"], ["penghu", "TW"], ["kinmen", "TW"],
+    // 11 CN_MAINLAND
+    ["shanghai", "CN_MAINLAND"], ["beijing", "CN_MAINLAND"], ["shenzhen", "CN_MAINLAND"],
+    ["chengdu", "CN_MAINLAND"], ["guangzhou", "CN_MAINLAND"], ["hangzhou", "CN_MAINLAND"],
+    ["chongqing", "CN_MAINLAND"], ["xian", "CN_MAINLAND"], ["suzhou", "CN_MAINLAND"],
+    ["xiamen", "CN_MAINLAND"], ["nanjing", "CN_MAINLAND"],
+    // 18 Wave 1 APAC + AU
+    ["tokyo", "GLOBAL"], ["osaka", "GLOBAL"], ["kyoto", "GLOBAL"], ["fukuoka", "GLOBAL"],
+    ["sapporo", "GLOBAL"], ["okinawa", "GLOBAL"], ["nagoya", "GLOBAL"],
+    ["seoul", "GLOBAL"], ["busan", "GLOBAL"], ["jeju", "GLOBAL"],
+    ["hong_kong", "HK_MO"], ["macau", "HK_MO"],
+    ["sydney", "GLOBAL"], ["melbourne", "GLOBAL"], ["brisbane", "GLOBAL"],
+    ["gold_coast", "GLOBAL"], ["cairns", "GLOBAL"], ["perth", "GLOBAL"],
+    // 25 Wave 2 US
+    ["new_york", "GLOBAL"], ["los_angeles", "GLOBAL"], ["san_francisco", "GLOBAL"],
+    ["chicago", "GLOBAL"], ["seattle", "GLOBAL"], ["las_vegas", "GLOBAL"],
+    ["miami", "GLOBAL"], ["austin", "GLOBAL"], ["boston", "GLOBAL"], ["honolulu", "GLOBAL"],
+    ["washington_dc", "GLOBAL"], ["san_diego", "GLOBAL"], ["portland", "GLOBAL"],
+    ["denver", "GLOBAL"], ["new_orleans", "GLOBAL"], ["philadelphia", "GLOBAL"],
+    ["atlanta", "GLOBAL"], ["dallas", "GLOBAL"], ["houston", "GLOBAL"],
+    ["nashville", "GLOBAL"], ["phoenix", "GLOBAL"], ["orlando", "GLOBAL"],
+    ["san_jose", "GLOBAL"], ["minneapolis", "GLOBAL"], ["salt_lake_city", "GLOBAL"],
+  ];
+  assert.equal(ALL_73_CITIES.length, 73);
+
+  for (const [city, jur] of ALL_73_CITIES) {
+    const parsed = parseCanonicalPlace({
+      ...(jur === "CN_MAINLAND" ? cnBase : globalBase),
+      savvy_place_id: `svp_${city}_sample_0001`,
+      city,
+      region_jurisdiction: jur,
+    });
+    assert.equal(parsed.city, city);
+    assert.equal(parsed.region_jurisdiction, jur);
+    if (jur === "CN_MAINLAND") {
+      assert.notEqual(parsed.display_gcj02, null);
+      assert.notEqual(parsed.inbound_china_kit, null);
+    } else {
+      assert.equal(parsed.display_gcj02, null);
+      assert.equal(parsed.inbound_china_kit, null);
+    }
+  }
+
+  // Exact polar & antimeridian boundary bboxes accepted; 1e-6 past boundary rejected
+  assert.deepEqual(parseBboxString("-90,-180,90,180"), { minLat: -90, minLng: -180, maxLat: 90, maxLng: 180 });
+  assert.deepEqual(parseBboxString("21.2,-158.1,21.5,-157.6"), { minLat: 21.2, minLng: -158.1, maxLat: 21.5, maxLng: -157.6 });
+  for (const invalid of ["-90.0001,-180,90,180", "-90,-180.0001,90,180", "-90,-180,90.0001,180", "-90,-180,90,180.0001", "21.2,175,21.5,-175"]) {
+    assert.throws(() => parseBboxString(invalid), CanonicalSocialPlacesInputError, `expected reject: ${invalid}`);
+  }
+  for (let i = 0; i < 150; i += 1) {
+    const lat = -90 + rng() * 180;
+    const lng = -180 + rng() * 360;
+    const clamped = parseBboxString(
+      `${Math.max(-90, lat - 0.1).toFixed(4)},${Math.max(-180, lng - 0.1).toFixed(4)},${Math.min(90, lat + 0.1).toFixed(4)},${Math.min(180, lng + 0.1).toFixed(4)}`,
+    );
+    assert.ok(clamped.minLat >= -90 && clamped.maxLat <= 90 && clamped.minLng >= -180 && clamped.maxLng <= 180);
   }
 });

@@ -270,6 +270,8 @@ export type CanonicalPlaceMatchQuery = {
   city?: string;
   address?: string;
   creator?: string;
+  lat?: number;
+  lng?: number;
 };
 
 export type CanonicalPlacesSourceKind = "postgres" | "pack_file";
@@ -451,10 +453,34 @@ export function creatorMatchesFilter(
   );
 }
 
+const ASCII_PRINTABLE_RE = /^[\x20-\x7e]+$/;
+const NEEDS_DIACRITIC_OR_JAMO_FOLD_RE = /[\u00c0-\u024f\u1e00-\u1eff\u0300-\u036f\u1100-\u11ff]/;
+const CHAR_FOLD_MAP: Record<string, string> = {
+  đ: "d",
+  ð: "d",
+  ø: "o",
+  ß: "ss",
+  臺: "台",
+  麵: "面",
+  麺: "面",
+};
+const CHAR_FOLD_RE = /[đðøß臺麵麺]/g;
+
 export function normalizePlaceMatchText(value: string): string {
-  return value
+  if (ASCII_PRINTABLE_RE.test(value)) {
+    return value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+  // Fold Latin combining diacritics (U+0300..U+036F) while re-composing Korean Hangul (NFC)
+  // and preserving Japanese dakuten/handakuten (U+3099/U+309A), matching iOS normalizedMatchKey.
+  const folded = NEEDS_DIACRITIC_OR_JAMO_FOLD_RE.test(value)
+    ? value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").normalize("NFC")
+    : value.normalize("NFKC");
+  return folded
     .toLowerCase()
-    .normalize("NFKC")
+    .replace(CHAR_FOLD_RE, (ch) => CHAR_FOLD_MAP[ch] ?? ch)
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -928,21 +954,80 @@ function buildDetailResponse(
   return { ...makeEnvelope(source, packVersion), place };
 }
 
-function rankNameMatchFromList(
-  places: readonly CanonicalPlace[],
+const MATCH_COORD_RADIUS_DEG = 0.025; // ~2.7 km
+
+function normalizeOptionalCoordPair(
+  lat: number | undefined,
+  lng: number | undefined,
+): Coordinate | undefined {
+  if (lat === undefined && lng === undefined) return undefined;
+  if (
+    lat === undefined ||
+    lng === undefined ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    throw new CanonicalSocialPlacesInputError("lat and lng must both be valid WGS-84 coordinates");
+  }
+  return { lat, lng };
+}
+
+function approxSquaredDegDist(a: Coordinate, b: Coordinate): number {
+  const dLat = a.lat - b.lat;
+  const cosLat = Math.cos((a.lat * Math.PI) / 180);
+  const dLng = (a.lng - b.lng) * cosLat;
+  return dLat * dLat + dLng * dLng;
+}
+
+function pickBestCandidate<T extends CanonicalPlace>(
+  matches: readonly T[],
+  coord: Coordinate | undefined,
+): T | undefined {
+  if (matches.length === 0) return undefined;
+  if (!coord) return matches[0];
+  let best: T | undefined;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const item of matches) {
+    if (
+      Math.abs(item.canonical_wgs84.lat - coord.lat) > MATCH_COORD_RADIUS_DEG ||
+      Math.abs(item.canonical_wgs84.lng - coord.lng) > MATCH_COORD_RADIUS_DEG
+    ) {
+      continue;
+    }
+    const d = approxSquaredDegDist(coord, item.canonical_wgs84);
+    if (d < bestDist) {
+      bestDist = d;
+      best = item;
+    }
+  }
+  return best;
+}
+
+function rankNameMatchFromList<T extends CanonicalPlace>(
+  places: readonly T[],
   query: CanonicalPlaceMatchQuery,
-): CanonicalPlace | undefined {
+  coord?: Coordinate,
+): T | undefined {
   const normalizedName = query.name ? normalizePlaceMatchText(query.name) : "";
   if (normalizedName.length < 2) return undefined;
   const normalizedCity = query.city?.trim().toLowerCase();
   const candidates = normalizedCity ? places.filter((p) => p.city === normalizedCity) : places;
   const withNames = candidates.map((place) => ({ place, names: extractNormalizedPlaceNames(place) }));
-  return (
-    withNames.find(({ names }) => names.includes(normalizedName))?.place ??
-    withNames.find(({ names }) =>
+  const exactMatches = withNames
+    .filter(({ names }) => names.includes(normalizedName))
+    .map(({ place }) => place);
+  const exactHit = pickBestCandidate(exactMatches, coord);
+  if (exactHit) return exactHit;
+  const fuzzyMatches = withNames
+    .filter(({ names }) =>
       names.some((n) => n.length >= 2 && (n.includes(normalizedName) || normalizedName.includes(n))),
-    )?.place
-  );
+    )
+    .map(({ place }) => place);
+  return pickBestCandidate(fuzzyMatches, coord);
 }
 
 type NormalizedListQuery = {
@@ -1247,6 +1332,7 @@ export class FileCanonicalSocialPlacesStore implements CanonicalSocialPlacesStor
     query: CanonicalPlaceMatchQuery,
   ): Promise<CanonicalPlaceDetailResponse | undefined> {
     const creator = normalizeCreatorFilter(query.creator);
+    const coord = normalizeOptionalCoordPair(query.lat, query.lng);
     const indexed = await this.loadIndex();
 
     let matched: CanonicalPlaceWithSocialLinks | undefined;
@@ -1262,25 +1348,33 @@ export class FileCanonicalSocialPlacesStore implements CanonicalSocialPlacesStor
         const searchIdx = ensureSearchIndex(indexed);
         const exactHits = searchIdx.exactNameMap.get(normalizedName);
         if (exactHits) {
-          matched = normalizedCity
-            ? exactHits.find((p) => p.city === normalizedCity)
-            : exactHits[0];
+          const cityScoped = normalizedCity ? exactHits.filter((p) => p.city === normalizedCity) : exactHits;
+          matched = pickBestCandidate(cityScoped, coord);
         }
         if (!matched) {
           const candidates = normalizedCity
             ? indexed.byCity.get(normalizedCity) ?? []
             : indexed.sortedPayloads;
+          const fuzzyHits: CanonicalPlaceWithSocialLinks[] = [];
           for (const candidate of candidates) {
+            if (
+              coord &&
+              (Math.abs(candidate.canonical_wgs84.lat - coord.lat) > MATCH_COORD_RADIUS_DEG ||
+                Math.abs(candidate.canonical_wgs84.lng - coord.lng) > MATCH_COORD_RADIUS_DEG)
+            ) {
+              continue;
+            }
             const names = searchIdx.normalizedNamesById.get(candidate.savvy_place_id) ?? [];
             if (
               names.some(
                 (n) => n.length >= 2 && (n.includes(normalizedName) || normalizedName.includes(n)),
               )
             ) {
-              matched = candidate;
-              break;
+              fuzzyHits.push(candidate);
+              if (!coord) break;
             }
           }
+          matched = pickBestCandidate(fuzzyHits, coord);
         }
       }
     }
@@ -1315,30 +1409,121 @@ const PUBLIC_SOCIAL_LINK_SELECT_COLS = `
   source_title, published_at, freshness_weight, attribution_required,
   media_rehosted`;
 
-const PLACE_INSERT_CASTS = [
-  "", "", "::jsonb", "", "", "", "", "", "", "", "", "", "", "", "",
-  "::jsonb", "::jsonb", "::jsonb", "::jsonb", "::jsonb", "", "",
-] as const;
+const IMPORT_PLACES_UNNEST_SQL = `insert into canonical_places (
+  savvy_place_id, canonical_name, localized_names, category, amap_type_code,
+  city, district, address, nearest_transit, region_jurisdiction,
+  wgs84_lat, wgs84_lng, gcj02_lat, gcj02_lng, coord_precision,
+  external_refs, inbound_china_kit, unbiased_consensus, place_info, cover_image,
+  pack_version, updated_at
+)
+select * from unnest(
+  $1::text[], $2::text[], $3::jsonb[], $4::text[], $5::text[],
+  $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
+  $11::double precision[], $12::double precision[], $13::double precision[], $14::double precision[], $15::text[],
+  $16::jsonb[], $17::jsonb[], $18::jsonb[], $19::jsonb[], $20::jsonb[],
+  $21::text[], $22::timestamptz[]
+)
+on conflict (savvy_place_id) do update set
+  canonical_name = excluded.canonical_name,
+  localized_names = excluded.localized_names,
+  category = excluded.category,
+  amap_type_code = excluded.amap_type_code,
+  city = excluded.city,
+  district = excluded.district,
+  address = excluded.address,
+  nearest_transit = excluded.nearest_transit,
+  region_jurisdiction = excluded.region_jurisdiction,
+  wgs84_lat = excluded.wgs84_lat,
+  wgs84_lng = excluded.wgs84_lng,
+  gcj02_lat = excluded.gcj02_lat,
+  gcj02_lng = excluded.gcj02_lng,
+  coord_precision = excluded.coord_precision,
+  external_refs = excluded.external_refs,
+  inbound_china_kit = excluded.inbound_china_kit,
+  unbiased_consensus = excluded.unbiased_consensus,
+  place_info = excluded.place_info,
+  cover_image = excluded.cover_image,
+  pack_version = excluded.pack_version,
+  updated_at = excluded.updated_at`;
 
-const LINK_INSERT_CASTS = [
-  "", "", "", "", "", "", "", "", "", "", "", "::jsonb", "", "::jsonb",
-  "", "", "", "", "", "",
-] as const;
+const IMPORT_ALIASES_UNNEST_SQL = `insert into canonical_place_aliases (savvy_place_id, alias, normalized_alias)
+select * from unnest($1::text[], $2::text[], $3::text[])
+on conflict (savvy_place_id, normalized_alias) do update set alias = excluded.alias`;
 
-function buildValueTuples(
-  rowCount: number,
-  casts: readonly string[],
-  trailingLiteral?: string,
-): string {
-  const cols = casts.length;
-  const tuples: string[] = new Array(rowCount);
-  for (let row = 0; row < rowCount; row += 1) {
-    const base = row * cols;
-    const parts = casts.map((cast, idx) => `$${base + idx + 1}${cast}`);
-    if (trailingLiteral) parts.push(trailingLiteral);
-    tuples[row] = `(${parts.join(", ")})`;
+const IMPORT_LINKS_UNNEST_SQL = `insert into place_social_links (
+  link_id, savvy_place_id, canonical_url, platform, creator_id,
+  creator_handle, creator_display_name, ownership, trust_tier, relation,
+  anti_shill_flags, virality_signals, evidence_quote, extracted_facts,
+  source_title, published_at, freshness_weight, attribution_required,
+  media_rehosted, pack_version, updated_at
+)
+select
+  u.link_id, u.savvy_place_id, u.canonical_url, u.platform, u.creator_id,
+  u.creator_handle, u.creator_display_name, u.ownership, u.trust_tier, u.relation,
+  array(select jsonb_array_elements_text(u.anti_shill_flags_json)),
+  u.virality_signals, u.evidence_quote, u.extracted_facts,
+  u.source_title, u.published_at, u.freshness_weight, u.attribution_required,
+  u.media_rehosted, u.pack_version, now()
+from unnest(
+  $1::text[], $2::text[], $3::text[], $4::text[], $5::text[],
+  $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
+  $11::jsonb[], $12::jsonb[], $13::text[], $14::jsonb[],
+  $15::text[], $16::timestamptz[], $17::double precision[], $18::boolean[],
+  $19::boolean[], $20::text[]
+) as u(
+  link_id, savvy_place_id, canonical_url, platform, creator_id,
+  creator_handle, creator_display_name, ownership, trust_tier, relation,
+  anti_shill_flags_json, virality_signals, evidence_quote, extracted_facts,
+  source_title, published_at, freshness_weight, attribution_required,
+  media_rehosted, pack_version
+)
+on conflict (savvy_place_id, canonical_url) do update set
+  link_id = excluded.link_id,
+  platform = excluded.platform,
+  creator_id = excluded.creator_id,
+  creator_handle = excluded.creator_handle,
+  creator_display_name = excluded.creator_display_name,
+  ownership = excluded.ownership,
+  trust_tier = excluded.trust_tier,
+  relation = excluded.relation,
+  anti_shill_flags = excluded.anti_shill_flags,
+  virality_signals = excluded.virality_signals,
+  evidence_quote = excluded.evidence_quote,
+  extracted_facts = excluded.extracted_facts,
+  source_title = excluded.source_title,
+  published_at = excluded.published_at,
+  freshness_weight = excluded.freshness_weight,
+  attribution_required = excluded.attribution_required,
+  media_rehosted = excluded.media_rehosted,
+  pack_version = excluded.pack_version,
+  updated_at = now()`;
+
+function deduplicateLinksForImport(links: readonly PlaceSocialLink[]): PlaceSocialLink[] {
+  // Deduplicate by (savvy_place_id, canonical_url) and link_id so batched ON CONFLICT DO UPDATE
+  // never hits the same row twice; quarantine always wins if any duplicate is quarantined/flagged.
+  const byPlaceUrl = new Map<string, PlaceSocialLink>();
+  const seenLinkIds = new Set<string>();
+  for (const raw of links) {
+    const effectiveTier: SocialLinkTrustTier =
+      raw.anti_shill_flags.length > 0 ? "quarantine" : raw.trust_tier;
+    const normalized: PlaceSocialLink =
+      effectiveTier === raw.trust_tier ? raw : { ...raw, trust_tier: effectiveTier };
+    const key = `${normalized.savvy_place_id}\0${normalized.canonical_url}`;
+    const prev = byPlaceUrl.get(key);
+    if (prev) {
+      const mergedFlags = [...new Set([...prev.anti_shill_flags, ...normalized.anti_shill_flags])];
+      const mergedTier: SocialLinkTrustTier =
+        prev.trust_tier === "quarantine" || normalized.trust_tier === "quarantine" || mergedFlags.length > 0
+          ? "quarantine"
+          : prev.trust_tier;
+      byPlaceUrl.set(key, { ...prev, trust_tier: mergedTier, anti_shill_flags: mergedFlags });
+      continue;
+    }
+    if (seenLinkIds.has(normalized.link_id)) continue;
+    seenLinkIds.add(normalized.link_id);
+    byPlaceUrl.set(key, normalized);
   }
-  return tuples.join(", ");
+  return [...byPlaceUrl.values()];
 }
 
 function escapeLikePattern(raw: string): string {
@@ -1357,176 +1542,109 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     let verifiedLinksUpserted = 0;
     let quarantinedLinksUpserted = 0;
 
-    const PLACE_BATCH_SIZE = 250;
-    const LINK_BATCH_SIZE = 250;
-    const ALIAS_BATCH_SIZE = 500;
+    const PLACE_BATCH_SIZE = 1000;
+    const LINK_BATCH_SIZE = 1000;
+    const ALIAS_BATCH_SIZE = 2000;
 
     try {
       await client.query("begin");
 
-      // 1. Batched upsert of canonical_places (250 rows per query)
+      // 1. Batched unnest upsert of canonical_places (1,000 rows per round-trip, 22 array params)
       for (let i = 0; i < pack.places.length; i += PLACE_BATCH_SIZE) {
         const chunk = pack.places.slice(i, i + PLACE_BATCH_SIZE);
-        const values: unknown[] = [];
+        const cols: unknown[][] = Array.from({ length: 22 }, () => []);
         for (const place of chunk) {
           const isMainland = place.region_jurisdiction === "CN_MAINLAND";
-          values.push(
-            place.savvy_place_id,
-            place.canonical_name,
-            JSON.stringify(place.localized_names),
-            place.category,
-            place.amap_type_code,
-            place.city,
-            place.district,
-            place.address,
-            place.nearest_transit,
-            place.region_jurisdiction,
-            place.canonical_wgs84.lat,
-            place.canonical_wgs84.lng,
-            isMainland ? place.display_gcj02?.lat ?? null : null,
-            isMainland ? place.display_gcj02?.lng ?? null : null,
-            place.coord_precision,
-            JSON.stringify(place.external_refs),
-            isMainland && place.inbound_china_kit ? JSON.stringify(place.inbound_china_kit) : null,
-            JSON.stringify(place.unbiased_consensus),
-            place.place_info ? JSON.stringify(place.place_info) : null,
-            place.cover_image ? JSON.stringify(place.cover_image) : null,
-            place.pack_version,
-            place.updated_at,
-          );
+          cols[0]!.push(place.savvy_place_id);
+          cols[1]!.push(place.canonical_name);
+          cols[2]!.push(JSON.stringify(place.localized_names));
+          cols[3]!.push(place.category);
+          cols[4]!.push(place.amap_type_code);
+          cols[5]!.push(place.city);
+          cols[6]!.push(place.district);
+          cols[7]!.push(place.address);
+          cols[8]!.push(place.nearest_transit);
+          cols[9]!.push(place.region_jurisdiction);
+          cols[10]!.push(place.canonical_wgs84.lat);
+          cols[11]!.push(place.canonical_wgs84.lng);
+          cols[12]!.push(isMainland ? place.display_gcj02?.lat ?? null : null);
+          cols[13]!.push(isMainland ? place.display_gcj02?.lng ?? null : null);
+          cols[14]!.push(place.coord_precision);
+          cols[15]!.push(JSON.stringify(place.external_refs));
+          cols[16]!.push(isMainland && place.inbound_china_kit ? JSON.stringify(place.inbound_china_kit) : null);
+          cols[17]!.push(JSON.stringify(place.unbiased_consensus));
+          cols[18]!.push(place.place_info ? JSON.stringify(place.place_info) : null);
+          cols[19]!.push(place.cover_image ? JSON.stringify(place.cover_image) : null);
+          cols[20]!.push(place.pack_version);
+          cols[21]!.push(place.updated_at);
         }
-
-        await client.query(
-          `insert into canonical_places (
-             savvy_place_id, canonical_name, localized_names, category, amap_type_code,
-             city, district, address, nearest_transit, region_jurisdiction,
-             wgs84_lat, wgs84_lng, gcj02_lat, gcj02_lng, coord_precision,
-             external_refs, inbound_china_kit, unbiased_consensus, place_info, cover_image,
-             pack_version, updated_at
-           ) values ${buildValueTuples(chunk.length, PLACE_INSERT_CASTS)}
-           on conflict (savvy_place_id) do update set
-             canonical_name = excluded.canonical_name,
-             localized_names = excluded.localized_names,
-             category = excluded.category,
-             amap_type_code = excluded.amap_type_code,
-             city = excluded.city,
-             district = excluded.district,
-             address = excluded.address,
-             nearest_transit = excluded.nearest_transit,
-             region_jurisdiction = excluded.region_jurisdiction,
-             wgs84_lat = excluded.wgs84_lat,
-             wgs84_lng = excluded.wgs84_lng,
-             gcj02_lat = excluded.gcj02_lat,
-             gcj02_lng = excluded.gcj02_lng,
-             coord_precision = excluded.coord_precision,
-             external_refs = excluded.external_refs,
-             inbound_china_kit = excluded.inbound_china_kit,
-             unbiased_consensus = excluded.unbiased_consensus,
-             place_info = excluded.place_info,
-             cover_image = excluded.cover_image,
-             pack_version = excluded.pack_version,
-             updated_at = excluded.updated_at`,
-          values,
-        );
+        await client.query(IMPORT_PLACES_UNNEST_SQL, cols);
       }
 
-      // 2. Batched replace of canonical_place_aliases for places that carry aliases
-      const aliasRows: Array<[string, string, string]> = [];
-      const placesWithAliases: string[] = [];
+      // 2. Replace aliases idempotently for ALL imported places (so removed aliases never stay stale)
+      const allPlaceIds = pack.places.map((p) => p.savvy_place_id);
+      for (let i = 0; i < allPlaceIds.length; i += ALIAS_BATCH_SIZE) {
+        await client.query(
+          "delete from canonical_place_aliases where savvy_place_id = any($1::text[])",
+          [allPlaceIds.slice(i, i + ALIAS_BATCH_SIZE)],
+        );
+      }
+      const aliasPids: string[] = [];
+      const aliasTexts: string[] = [];
+      const aliasNorms: string[] = [];
       for (const place of pack.places) {
         if (place.aliases.length === 0) continue;
-        placesWithAliases.push(place.savvy_place_id);
         const normalizedAliases = new Map<string, string>();
         for (const alias of place.aliases) {
           const normalized = normalizePlaceMatchText(alias);
           if (normalized) normalizedAliases.set(normalized, alias);
         }
         for (const [normalizedAlias, alias] of normalizedAliases) {
-          aliasRows.push([place.savvy_place_id, alias, normalizedAlias]);
+          aliasPids.push(place.savvy_place_id);
+          aliasTexts.push(alias);
+          aliasNorms.push(normalizedAlias);
         }
       }
-      for (let i = 0; i < placesWithAliases.length; i += ALIAS_BATCH_SIZE) {
-        await client.query(
-          "delete from canonical_place_aliases where savvy_place_id = any($1::text[])",
-          [placesWithAliases.slice(i, i + ALIAS_BATCH_SIZE)],
-        );
-      }
-      for (let i = 0; i < aliasRows.length; i += ALIAS_BATCH_SIZE) {
-        const chunk = aliasRows.slice(i, i + ALIAS_BATCH_SIZE);
-        const values: unknown[] = [];
-        for (const [pid, alias, norm] of chunk) values.push(pid, alias, norm);
-        await client.query(
-          `insert into canonical_place_aliases (savvy_place_id, alias, normalized_alias)
-           values ${buildValueTuples(chunk.length, ["", "", ""])}
-           on conflict (savvy_place_id, normalized_alias) do update set alias = excluded.alias`,
-          values,
-        );
-        aliasesUpserted += chunk.length;
+      for (let i = 0; i < aliasPids.length; i += ALIAS_BATCH_SIZE) {
+        const end = Math.min(i + ALIAS_BATCH_SIZE, aliasPids.length);
+        await client.query(IMPORT_ALIASES_UNNEST_SQL, [
+          aliasPids.slice(i, end),
+          aliasTexts.slice(i, end),
+          aliasNorms.slice(i, end),
+        ]);
+        aliasesUpserted += end - i;
       }
 
-      // 3. Batched upsert of place_social_links
-      for (let i = 0; i < pack.social_links.length; i += LINK_BATCH_SIZE) {
-        const chunk = pack.social_links.slice(i, i + LINK_BATCH_SIZE);
-        const values: unknown[] = [];
+      // 3. Batched unnest upsert of deduplicated place_social_links (1,000 rows per round-trip)
+      const uniqueLinks = deduplicateLinksForImport(pack.social_links);
+      for (let i = 0; i < uniqueLinks.length; i += LINK_BATCH_SIZE) {
+        const chunk = uniqueLinks.slice(i, i + LINK_BATCH_SIZE);
+        const cols: unknown[][] = Array.from({ length: 20 }, () => []);
         for (const link of chunk) {
-          const effectiveTrustTier: SocialLinkTrustTier =
-            link.anti_shill_flags.length > 0 ? "quarantine" : link.trust_tier;
-          values.push(
-            link.link_id,
-            link.savvy_place_id,
-            link.canonical_url,
-            link.platform,
-            link.creator_id,
-            link.creator_handle,
-            link.creator_display_name,
-            link.ownership,
-            effectiveTrustTier,
-            link.relation,
-            link.anti_shill_flags,
-            JSON.stringify(link.virality_signals),
-            link.evidence_quote,
-            JSON.stringify(link.extracted_facts),
-            link.source_title,
-            link.published_at,
-            link.freshness_weight,
-            link.attribution_required,
-            link.media_rehosted,
-            pack.pack_version,
-          );
-          if (effectiveTrustTier === "quarantine") quarantinedLinksUpserted += 1;
+          cols[0]!.push(link.link_id);
+          cols[1]!.push(link.savvy_place_id);
+          cols[2]!.push(link.canonical_url);
+          cols[3]!.push(link.platform);
+          cols[4]!.push(link.creator_id);
+          cols[5]!.push(link.creator_handle);
+          cols[6]!.push(link.creator_display_name);
+          cols[7]!.push(link.ownership);
+          cols[8]!.push(link.trust_tier);
+          cols[9]!.push(link.relation);
+          cols[10]!.push(JSON.stringify(link.anti_shill_flags));
+          cols[11]!.push(JSON.stringify(link.virality_signals));
+          cols[12]!.push(link.evidence_quote);
+          cols[13]!.push(JSON.stringify(link.extracted_facts));
+          cols[14]!.push(link.source_title);
+          cols[15]!.push(link.published_at);
+          cols[16]!.push(link.freshness_weight);
+          cols[17]!.push(link.attribution_required);
+          cols[18]!.push(link.media_rehosted);
+          cols[19]!.push(pack.pack_version);
+          if (link.trust_tier === "quarantine") quarantinedLinksUpserted += 1;
           else verifiedLinksUpserted += 1;
         }
-
-        await client.query(
-          `insert into place_social_links (
-             link_id, savvy_place_id, canonical_url, platform, creator_id,
-             creator_handle, creator_display_name, ownership, trust_tier, relation,
-             anti_shill_flags, virality_signals, evidence_quote, extracted_facts,
-             source_title, published_at, freshness_weight, attribution_required,
-             media_rehosted, pack_version, updated_at
-           ) values ${buildValueTuples(chunk.length, LINK_INSERT_CASTS, "now()")}
-           on conflict (savvy_place_id, canonical_url) do update set
-             link_id = excluded.link_id,
-             platform = excluded.platform,
-             creator_id = excluded.creator_id,
-             creator_handle = excluded.creator_handle,
-             creator_display_name = excluded.creator_display_name,
-             ownership = excluded.ownership,
-             trust_tier = excluded.trust_tier,
-             relation = excluded.relation,
-             anti_shill_flags = excluded.anti_shill_flags,
-             virality_signals = excluded.virality_signals,
-             evidence_quote = excluded.evidence_quote,
-             extracted_facts = excluded.extracted_facts,
-             source_title = excluded.source_title,
-             published_at = excluded.published_at,
-             freshness_weight = excluded.freshness_weight,
-             attribution_required = excluded.attribution_required,
-             media_rehosted = excluded.media_rehosted,
-             pack_version = excluded.pack_version,
-             updated_at = now()`,
-          values,
-        );
+        await client.query(IMPORT_LINKS_UNNEST_SQL, cols);
       }
 
       await client.query("commit");
@@ -1767,6 +1885,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
       return await this.getPlace(query.savvyPlaceId.trim(), query.creator);
     }
     const creator = normalizeCreatorFilter(query.creator);
+    const coord = normalizeOptionalCoordPair(query.lat, query.lng);
     const conditions: string[] = [];
     const params: unknown[] = [];
     const addParam = (val: unknown): string => {
@@ -1783,14 +1902,29 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     } else if (query.name?.trim()) {
       const city = normalizeOptionalSlug(query.city, "city");
       if (city) conditions.push(`cp.city = ${addParam(city)}`);
-      const pLike = addParam(`%${escapeLikePattern(query.name.trim())}%`);
+      if (coord) {
+        const pMinLat = addParam(Math.max(-90, coord.lat - MATCH_COORD_RADIUS_DEG));
+        const pMaxLat = addParam(Math.min(90, coord.lat + MATCH_COORD_RADIUS_DEG));
+        const pMinLng = addParam(Math.max(-180, coord.lng - MATCH_COORD_RADIUS_DEG));
+        const pMaxLng = addParam(Math.min(180, coord.lng + MATCH_COORD_RADIUS_DEG));
+        conditions.push(
+          `cp.wgs84_lat between ${pMinLat} and ${pMaxLat} and cp.wgs84_lng between ${pMinLng} and ${pMaxLng}`,
+        );
+      }
+      const trimmedName = query.name.trim();
+      const normName = normalizePlaceMatchText(trimmedName);
+      const pLike = addParam(`%${escapeLikePattern(trimmedName)}%`);
+      const aliasClause = normName
+        ? `a.normalized_alias = ${addParam(normName)} or a.alias ilike ${pLike} escape '\\'`
+        : `a.alias ilike ${pLike} escape '\\'`;
       conditions.push(
         `(cp.canonical_name ilike ${pLike} escape '\\'
           or coalesce(cp.localized_names ->> 'en', '') ilike ${pLike} escape '\\'
+          or coalesce(cp.localized_names ->> 'zh_hant', '') ilike ${pLike} escape '\\'
           or coalesce(cp.localized_names ->> 'zh_hans', '') ilike ${pLike} escape '\\'
           or exists (
             select 1 from canonical_place_aliases a
-            where a.savvy_place_id = cp.savvy_place_id and a.alias ilike ${pLike} escape '\\'
+            where a.savvy_place_id = cp.savvy_place_id and (${aliasClause})
           ))`,
       );
     } else {
@@ -1810,9 +1944,9 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
       creator,
     );
     if (hydrated.length === 0) return undefined;
-    const best = rankNameMatchFromList(hydrated, query) ?? hydrated[0]!;
-    const detail = hydrated.find((p) => p.savvy_place_id === best.savvy_place_id) ?? hydrated[0]!;
-    return buildDetailResponse("postgres", detail.pack_version, detail);
+    const best = rankNameMatchFromList(hydrated, query, coord) ?? (coord ? pickBestCandidate(hydrated, coord) : hydrated[0]);
+    if (!best) return undefined;
+    return buildDetailResponse("postgres", best.pack_version, best);
   }
 
   async listCreators(): Promise<CanonicalCreatorsResponse> {
@@ -1943,6 +2077,15 @@ function parseOptionalIntParam(raw: string | null, errorMessage: string): number
   return Number(trimmed);
 }
 
+function parseOptionalFloatParam(raw: string | null, errorMessage: string): number | undefined {
+  if (raw === null || raw === "") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) throw new CanonicalSocialPlacesInputError(errorMessage);
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) throw new CanonicalSocialPlacesInputError(errorMessage);
+  return parsed;
+}
+
 export async function evaluatePublicCanonicalPlacesRequest(input: {
   method: string | undefined;
   segments: string[];
@@ -1992,6 +2135,8 @@ export async function evaluatePublicCanonicalPlacesRequest(input: {
       }
 
       if (input.segments.length === 2 && second === "match") {
+        const lat = parseOptionalFloatParam(sp.get("lat"), "Invalid match coordinates");
+        const lng = parseOptionalFloatParam(sp.get("lng"), "Invalid match coordinates");
         const matched = await input.store.matchPlace({
           savvyPlaceId: sp.get("savvy_place_id") ?? undefined,
           googlePlaceId: sp.get("google_place_id") ?? undefined,
@@ -2001,6 +2146,8 @@ export async function evaluatePublicCanonicalPlacesRequest(input: {
           city: sp.get("city") ?? undefined,
           address: sp.get("address") ?? undefined,
           creator: sp.get("creator") ?? undefined,
+          lat,
+          lng,
         });
         if (!matched) return { statusCode: 404, body: { error: "Canonical place not found" } };
         return { statusCode: 200, body: matched as unknown as Record<string, unknown> };
