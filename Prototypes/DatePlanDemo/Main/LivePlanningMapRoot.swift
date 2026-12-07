@@ -84,6 +84,7 @@ struct LivePlanningMapRoot: View {
     @State private var appliedWeatherArea: PocketCityForecast.Area?
     @State private var mapForecast: PocketCityForecast.Result?
     @State private var reviewInboxPresented = false
+    @State private var starterBundlePresented = false
     @State private var pendingReviewCandidateID: UUID?
     @State private var pendingOpenCaptureFromInbox = false
     @State private var assistantPresented = false
@@ -540,6 +541,8 @@ struct LivePlanningMapRoot: View {
         .onDisappear {
             clearMapSearch()
             reviewInboxPresented = false; pendingReviewCandidateID = nil; pendingOpenCaptureFromInbox = false
+        starterPackTask?.cancel(); starterPackTask = nil; isImportingStarterPack = false
+        starterBundlePresented = false
             assistantPresented = false; pendingAssistantPlaceID = nil; pendingOpenCaptureFromAssistant = false
             isMounted = false; suspendPlanning(); saveOperation?.cancel()
             starterPackTask?.cancel(); starterPackTask = nil; isImportingStarterPack = false
@@ -592,6 +595,19 @@ struct LivePlanningMapRoot: View {
         }
         .onChange(of: selected?.id) { _, _ in saveError = nil }
         .sheet(isPresented: $teamPresented, onDismiss: finishSiblingSheetDismissal) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
+        .sheet(isPresented: $starterBundlePresented, onDismiss: finishSiblingSheetDismissal) {
+            LiveStarterBundleSheet(
+                isImporting: isImportingStarterPack,
+                onImport: { candidates in
+                    importStarterCandidates(candidates)
+                },
+                onClose: {
+                    starterBundlePresented = false
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
         .fullScreenCover(isPresented: $showProPaywall) {
             SavvyPaywallView(trigger: paywallTrigger)
                 .environment(\.appLanguageSettings, language)
@@ -956,7 +972,7 @@ struct LivePlanningMapRoot: View {
             unifiedAISheetPresented: isUnifiedAISheetPresented,
             assistantPresented: assistantPresented,
             hasTripsLaunchPlan: tripsLaunchPlan != nil
-        )
+        ) || starterBundlePresented
     }
 
     private func presentProPaywall(trigger: SavvyPaywallTrigger) {
@@ -984,6 +1000,7 @@ struct LivePlanningMapRoot: View {
             isUnifiedAISheetPresented = false
             assistantPresented = false
             tripsLaunchPlan = nil
+            starterBundlePresented = false
         }
     }
 
@@ -1014,6 +1031,8 @@ struct LivePlanningMapRoot: View {
         pendingGuideDestination = nil; guideListToOpen = nil
         pendingProPaywallTrigger = nil
         reviewInboxPresented = false; pendingReviewCandidateID = nil; pendingOpenCaptureFromInbox = false
+        starterPackTask?.cancel(); starterPackTask = nil; isImportingStarterPack = false
+        starterBundlePresented = false
         assistantPresented = false; pendingAssistantPlaceID = nil; pendingOpenCaptureFromAssistant = false
     }
 
@@ -1631,7 +1650,7 @@ struct LivePlanningMapRoot: View {
             },
             onCapture: onCapture,
             sharedQuery: $savedQuery,
-            isActive: destination == .saved && !reviewInboxPresented && !assistantPresented && !teamPresented && selected == nil && !isUnifiedAISheetPresented && !showProPaywall,
+            isActive: destination == .saved && !reviewInboxPresented && !starterBundlePresented && !assistantPresented && !teamPresented && selected == nil && !isUnifiedAISheetPresented && !showProPaywall,
             isSearchBarVisible: savedSearchVisible,
             onDismissSearch: { savedSearchVisible = false },
             category: savedCategory,
@@ -1664,6 +1683,17 @@ struct LivePlanningMapRoot: View {
 
     private func importStarterPack() {
         guard sessionIsCurrent, !isImportingStarterPack else { return }
+        dismissUnifiedSearchAndKeyboard()
+        if bottomDockMode != .collapsed {
+            withAnimation(moseyGlassAnimation) {
+                bottomDockMode.dismiss()
+            }
+        }
+        starterBundlePresented = true
+    }
+
+    private func importStarterCandidates(_ candidates: [SaveMapCandidate]) {
+        guard sessionIsCurrent, !isImportingStarterPack, !candidates.isEmpty else { return }
         isImportingStarterPack = true
         let activeOwner = ownerSubject
         let activeGen = sessionGeneration
@@ -1671,8 +1701,9 @@ struct LivePlanningMapRoot: View {
             defer {
                 isImportingStarterPack = false
                 starterPackTask = nil
+                starterBundlePresented = false
             }
-            for candidate in LiveStarterPackCatalog.candidates {
+            for candidate in candidates {
                 guard !Task.isCancelled, sessionIsCurrent else { break }
                 do {
                     _ = try await LiveMapConfirmation.save(
