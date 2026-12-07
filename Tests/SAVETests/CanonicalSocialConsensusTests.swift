@@ -1,0 +1,1025 @@
+import Foundation
+import XCTest
+@testable import SAVE
+
+@MainActor
+final class CanonicalSocialConsensusTests: XCTestCase {
+
+    // MARK: - Deterministic Seeded PRNG (SplitMix64)
+
+    private struct SeededRNG {
+        private var state: UInt64
+
+        init(seed: UInt64) {
+            self.state = seed
+        }
+
+        mutating func nextUInt64() -> UInt64 {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return z ^ (z >> 31)
+        }
+
+        mutating func nextInt(in range: ClosedRange<Int>) -> Int {
+            let span = UInt64(range.upperBound - range.lowerBound + 1)
+            return range.lowerBound + Int(nextUInt64() % span)
+        }
+
+        mutating func nextDouble(in range: ClosedRange<Double>) -> Double {
+            let unit = Double(nextUInt64() >> 11) / Double(1 << 53)
+            return range.lowerBound + unit * (range.upperBound - range.lowerBound)
+        }
+
+        mutating func nextBool(probability: Double = 0.5) -> Bool {
+            nextDouble(in: 0...1) < probability
+        }
+
+        mutating func pick<T>(_ items: [T]) -> T {
+            items[nextInt(in: 0...(items.count - 1))]
+        }
+    }
+
+    // MARK: - Test Factories
+
+    private func makeStore(
+        apiBaseURL: String? = nil,
+        session: URLSession = .shared
+    ) -> CanonicalSocialConsensusStore {
+        let suiteName = "savvy.consensus.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defaults.removePersistentDomain(forName: suiteName)
+        return CanonicalSocialConsensusStore(
+            bundle: Bundle(for: Self.self),
+            apiBaseURL: apiBaseURL,
+            session: session,
+            feedbackDefaults: defaults,
+            loadBundledSynchronously: true
+        )
+    }
+
+    private func makePlace(
+        id: String,
+        name: String = "測試店",
+        enName: String? = "Test Shop",
+        city: String = "taipei",
+        jurisdiction: CanonicalJurisdiction = .tw,
+        lat: Double = 25.033,
+        lng: Double = 121.565,
+        sourceCount: Int = 2,
+        creatorCount: Int = 2,
+        summary: String = "中文摘要",
+        summaryEn: String? = "English summary",
+        highlightsEn: [String]? = ["Great broth"],
+        caveatsEn: [String]? = ["Cash only"],
+        mustOrder: [CanonicalMustOrderDish]? = [CanonicalMustOrderDish(en: "Beef Noodles", local: "牛肉麵")],
+        freshnessScore: Double? = 0.9,
+        updatedAt: String = "2026-12-07T12:00:00Z",
+        chinaKit: InboundChinaKit? = nil,
+        placeInfo: CanonicalPlaceInfo? = nil,
+        socialLinks: [PlaceSocialSource]? = nil
+    ) -> CanonicalPlaceRecord {
+        CanonicalPlaceRecord(
+            savvyPlaceId: id,
+            canonicalName: name,
+            localizedNames: CanonicalLocalizedNames(zhHant: name, zhHans: name, en: enName),
+            aliases: nil,
+            category: "restaurant",
+            amapTypeCode: nil,
+            city: city,
+            district: "大安區",
+            address: "台北市大安區測試路1號",
+            nearestTransit: "忠孝復興站",
+            regionJurisdiction: jurisdiction,
+            canonicalWgs84: CanonicalCoordinate(lat: lat, lng: lng),
+            displayGcj02: jurisdiction == .cnMainland ? CanonicalCoordinate(lat: lat + 0.002, lng: lng + 0.004) : nil,
+            coordPrecision: "rooftop",
+            externalRefs: CanonicalExternalRefs(amapId: nil, googlePlaceId: nil, appleMuid: nil, overtureId: nil, osmId: nil),
+            inboundChinaKit: chinaKit,
+            unbiasedConsensus: CanonicalSocialConsensus(
+                summary: summary,
+                highlights: ["亮點"],
+                caveats: ["提醒"],
+                antiAdBadge: CanonicalAntiAdBadge(
+                    zeroPaidAds: true,
+                    labelZh: "無業配共識",
+                    labelEn: "Ad-free",
+                    quarantinedCount: 0,
+                    verifiedSourceCount: sourceCount
+                ),
+                sourceCount: sourceCount,
+                creatorCount: creatorCount,
+                platformBreakdown: ["threads": sourceCount],
+                freshnessUpdatedAt: updatedAt,
+                freshnessScore: freshnessScore,
+                summaryEn: summaryEn,
+                highlightsEn: highlightsEn,
+                caveatsEn: caveatsEn,
+                mustOrder: mustOrder
+            ),
+            placeInfo: placeInfo,
+            packVersion: "test-v1",
+            updatedAt: updatedAt,
+            socialLinks: socialLinks
+        )
+    }
+
+    private func makeLink(
+        id: String,
+        placeId: String,
+        url: String = "https://www.threads.net/@local/post/123",
+        platform: String = "threads",
+        handle: String = "@local",
+        trustTier: String = "verified_creator",
+        antiShillFlags: [String] = [],
+        freshnessWeight: Double = 0.9,
+        publishedAt: String = "2026-11-01T00:00:00Z"
+    ) -> PlaceSocialSource {
+        PlaceSocialSource(
+            linkId: id,
+            savvyPlaceId: placeId,
+            canonicalUrl: url,
+            platform: platform,
+            creatorId: "creator_\(handle)",
+            creatorHandle: handle,
+            creatorDisplayName: handle,
+            ownership: "external_public",
+            trustTier: trustTier,
+            relation: "same_place",
+            antiShillFlags: antiShillFlags,
+            viralitySignals: nil,
+            evidenceQuote: "Great noodles",
+            extractedFacts: nil,
+            sourceTitle: nil,
+            publishedAt: publishedAt,
+            freshnessWeight: freshnessWeight,
+            attributionRequired: true,
+            mediaRehosted: false
+        )
+    }
+
+    private func makeChinaKit() -> InboundChinaKit {
+        InboundChinaKit(
+            zhTaxiCard: "上海市黄浦区南京东路1号",
+            nearestMetroExit: "南京东路站2号口",
+            paymentSupport: ["alipay_foreign_card", "wechat_pay_foreign_card"],
+            orderingMode: "qr_table_order",
+            bookingFriction: "walk_in_ok",
+            amapMapUrl: "https://uri.amap.com/marker?position=121.49,31.24"
+        )
+    }
+
+    // MARK: - Property Test 1: Quarantine & Anti-Shill Zero-Leak Invariant
+
+    func testProperty_QuarantineAndAntiShillNeverLeak() {
+        var rng = SeededRNG(seed: 0x5A771_0001)
+        let store = makeStore()
+
+        let tiers = ["verified_creator", "verified_viral", "quarantine", "Quarantine", "spam", ""]
+        let flagPools: [[String]] = [
+            [],
+            ["sponsored_hashtag"],
+            ["promo_code_or_affiliate_shill"],
+            ["brand_self_promo", "opening_promo_burst"],
+            [""]
+        ]
+        let urls = [
+            "https://www.threads.net/@food/post/1",
+            "http://example.com/review",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://user:pass@evil.example/post",
+            "https://",
+            "",
+            "not a url"
+        ]
+
+        for trial in 0..<200 {
+            let placeID = "prop_q_\(trial)"
+            var links: [PlaceSocialSource] = []
+            for j in 0..<6 {
+                links.append(makeLink(
+                    id: "lnk_\(trial)_\(j)",
+                    placeId: placeID,
+                    url: rng.pick(urls),
+                    trustTier: rng.pick(tiers),
+                    antiShillFlags: rng.pick(flagPools)
+                ))
+            }
+            let place = makePlace(id: placeID, sourceCount: 0, creatorCount: 0, socialLinks: nil)
+            store.ingest(places: [place], links: links, version: "v1", overwrite: false)
+
+            guard let resolved = store.resolvedPlace(bySavvyID: placeID) else {
+                XCTFail("Missing ingested place \(placeID)")
+                continue
+            }
+            for source in resolved.verifiedSources {
+                XCTAssertTrue(source.trustTier == "verified_creator" || source.trustTier == "verified_viral")
+                XCTAssertTrue(source.antiShillFlags.isEmpty)
+                XCTAssertNotNil(source.externalURL)
+                XCTAssertNil(source.externalURL?.user)
+                XCTAssertNil(source.externalURL?.password)
+                XCTAssertTrue(["http", "https"].contains(source.externalURL?.scheme?.lowercased() ?? ""))
+            }
+        }
+
+        // Regression test (Counterexample #1): overwrite=true with explicit empty/all-quarantined socialLinks
+        // MUST evict previously stored links instead of keeping stale links!
+        let evictionID = "evict_quarantined_place"
+        let validLink = makeLink(id: "lnk_good", placeId: evictionID)
+        store.ingest(
+            places: [makePlace(id: evictionID, socialLinks: [validLink])],
+            links: [],
+            version: "v1",
+            overwrite: false
+        )
+        XCTAssertEqual(store.resolvedPlace(bySavvyID: evictionID)?.verifiedSources.count, 1)
+
+        let quarantinedReplacement = makeLink(id: "lnk_bad", placeId: evictionID, trustTier: "quarantine")
+        store.ingest(
+            places: [makePlace(id: evictionID, sourceCount: 0, socialLinks: [quarantinedReplacement])],
+            links: [],
+            version: "v2",
+            overwrite: true
+        )
+        XCTAssertTrue(
+            store.resolvedPlace(bySavvyID: evictionID)?.verifiedSources.isEmpty == true,
+            "Explicit overwrite with only quarantined links must evict previously cached links"
+        )
+    }
+
+    // MARK: - Property Test 2: Jurisdiction & Coordinate Safety Invariants
+
+    func testProperty_JurisdictionAndCoordinateInvariants() {
+        var rng = SeededRNG(seed: 0x5A771_0002)
+        let store = makeStore()
+        let jurisdictions: [CanonicalJurisdiction] = [.tw, .hkMo, .global, .cnMainland]
+        let badCoords: [(Double, Double)] = [
+            (0, 0), (.nan, 121.5), (25.0, .nan), (.infinity, 121.5),
+            (25.0, -.infinity), (90.001, 121.5), (-90.1, 121.5),
+            (25.0, 180.001), (25.0, -180.1), (1e20, -1e20)
+        ]
+
+        var badIDs = Set<String>()
+        for trial in 0..<150 {
+            let jur = rng.pick(jurisdictions)
+            let isBad = trial % 3 == 0
+            let (lat, lng): (Double, Double) = isBad
+                ? rng.pick(badCoords)
+                : (rng.nextDouble(in: 21.8...40.5), rng.nextDouble(in: 103.0...122.0))
+            let id = "jur_\(trial)"
+            if isBad { badIDs.insert(id) }
+
+            let place = makePlace(
+                id: id,
+                jurisdiction: jur,
+                lat: lat,
+                lng: lng,
+                chinaKit: makeChinaKit()
+            )
+            XCTAssertEqual(place.canonicalWgs84.isValid, !isBad)
+            store.ingest(places: [place], links: [], version: "v1", overwrite: true)
+
+            let resolved = store.resolvedPlace(bySavvyID: id)
+            if jur == .cnMainland {
+                XCTAssertNotNil(resolved?.chinaKit, "CN_MAINLAND place should expose chinaKit")
+            } else {
+                XCTAssertNil(resolved?.chinaKit, "Non-mainland jurisdiction \(jur) must NEVER expose chinaKit")
+            }
+        }
+
+        // Invalid-coordinate places must never crash discoveryPlaces and must never appear in results.
+        let worldHits = store.discoveryPlaces(in: (minLat: -90, minLng: -180, maxLat: 90, maxLng: 180), limit: 500)
+        for hit in worldHits {
+            XCTAssertFalse(badIDs.contains(hit.place.savvyPlaceId))
+            XCTAssertTrue(hit.place.canonicalWgs84.isValid)
+        }
+    }
+
+    // MARK: - Property Test 3: Spatial Grid Parity vs Independent Brute-Force Oracle
+
+    func testProperty_SpatialGridParityAgainstBruteForceOracle() {
+        var rng = SeededRNG(seed: 0x5A771_0003)
+        let store = makeStore()
+
+        // Generate 220 diverse places including exact 0.05° grid boundaries, antimeridian, and poison NaN coords.
+        var seededPlaces: [CanonicalPlaceRecord] = []
+        let boundaryCoords: [(Double, Double)] = [
+            (25.00, 121.50), (25.05, 121.55), (25.10, 121.60),
+            (31.20, 121.45), (31.25, 121.50),
+            (24.5, 179.98), (24.5, -179.98),
+            (.nan, 121.5), (0, 0), (95.0, 121.5)
+        ]
+        for (idx, coord) in boundaryCoords.enumerated() {
+            seededPlaces.append(makePlace(
+                id: "bnd_\(idx)",
+                lat: coord.0,
+                lng: coord.1,
+                sourceCount: rng.nextInt(in: 0...15),
+                creatorCount: rng.nextInt(in: 0...10),
+                summaryEn: rng.nextBool() ? "English \(idx)" : nil,
+                highlightsEn: nil,
+                caveatsEn: nil,
+                mustOrder: rng.nextBool() ? [CanonicalMustOrderDish(en: "Dish", local: "菜")] : [],
+                freshnessScore: rng.nextDouble(in: 0...1)
+            ))
+        }
+        for i in 0..<210 {
+            seededPlaces.append(makePlace(
+                id: "syn_\(String(format: "%03d", i))",
+                lat: rng.nextDouble(in: 21.9...32.0),
+                lng: rng.nextDouble(in: 119.5...122.2),
+                sourceCount: rng.nextInt(in: 0...25),
+                creatorCount: rng.nextInt(in: 0...12),
+                summary: rng.nextBool(probability: 0.8) ? "摘要 \(i)" : "",
+                summaryEn: rng.nextBool(probability: 0.7) ? "Summary \(i)" : nil,
+                highlightsEn: nil,
+                caveatsEn: nil,
+                mustOrder: rng.nextBool(probability: 0.5) ? [CanonicalMustOrderDish(en: "Item \(i)", local: "品項\(i)")] : [],
+                freshnessScore: rng.nextDouble(in: 0...1)
+            ))
+        }
+        store.ingest(places: seededPlaces, links: [], version: "v1", overwrite: true)
+
+        func bruteForceOracle(
+            bbox: (minLat: Double, minLng: Double, maxLat: Double, maxLng: Double),
+            limit: Int,
+            reviewedOnly: Bool
+        ) -> [String] {
+            guard limit > 0,
+                  bbox.minLat.isFinite, bbox.maxLat.isFinite,
+                  bbox.minLng.isFinite, bbox.maxLng.isFinite else { return [] }
+            let lowLat = max(-90.0, min(90.0, min(bbox.minLat, bbox.maxLat)))
+            let highLat = max(-90.0, min(90.0, max(bbox.minLat, bbox.maxLat)))
+            let crosses = bbox.minLng > bbox.maxLng
+            let minLng = max(-180.0, min(180.0, bbox.minLng))
+            let maxLng = max(-180.0, min(180.0, bbox.maxLng))
+
+            let filtered = store.allResolved().filter { res in
+                let c = res.place.canonicalWgs84
+                guard c.isValid, c.lat >= lowLat, c.lat <= highLat else { return false }
+                let inLng = crosses ? (c.lng >= minLng || c.lng <= maxLng) : (c.lng >= minLng && c.lng <= maxLng)
+                guard inLng else { return false }
+                if reviewedOnly && res.effectiveSourceCount == 0 && !res.consensus.hasSubstantiveContent { return false }
+                return true
+            }.sorted { lhs, rhs in
+                let lr = lhs.effectiveSourceCount > 0
+                let rr = rhs.effectiveSourceCount > 0
+                if lr != rr { return lr }
+                if lhs.effectiveSourceCount != rhs.effectiveSourceCount { return lhs.effectiveSourceCount > rhs.effectiveSourceCount }
+                if lhs.hasEnglishConsensus != rhs.hasEnglishConsensus { return lhs.hasEnglishConsensus }
+                if lhs.hasMustOrder != rhs.hasMustOrder { return lhs.hasMustOrder }
+                if lhs.effectiveCreatorCount != rhs.effectiveCreatorCount { return lhs.effectiveCreatorCount > rhs.effectiveCreatorCount }
+                let lf = lhs.consensus.freshnessScore ?? 0
+                let rf = rhs.consensus.freshnessScore ?? 0
+                if lf != rf { return lf > rf }
+                return lhs.place.savvyPlaceId.utf8.lexicographicallyPrecedes(rhs.place.savvyPlaceId.utf8)
+            }
+            return filtered.prefix(limit).map(\.place.savvyPlaceId)
+        }
+
+        // Adversarial bboxes (including huge finite values that would overflow un-clamped Int(floor(...)), NaN, inverted, antimeridian)
+        let adversarialBBoxes: [(Double, Double, Double, Double)] = [
+            (.nan, 121.0, 25.5, 122.0),
+            (25.0, .infinity, 25.5, 122.0),
+            (-1e12, -1e12, 1e12, 1e12),
+            (25.10, 121.50, 25.00, 121.60), // inverted lat
+            (25.05, 121.55, 25.05, 121.55), // exact zero-area grid boundary point
+            (24.0, 179.9, 25.0, -179.9),    // antimeridian wrap
+            (10.0, 140.0, 11.0, 141.0),     // empty ocean
+            (-90.0, -180.0, 90.0, 180.0)    // full world
+        ]
+        for b in adversarialBBoxes {
+            for limit in [0, 1, 10, 60] {
+                for reviewedOnly in [false, true] {
+                    let bbox = (minLat: b.0, minLng: b.1, maxLat: b.2, maxLng: b.3)
+                    let actual = store.discoveryPlaces(in: bbox, limit: limit, reviewedOnly: reviewedOnly).map(\.place.savvyPlaceId)
+                    let expected = bruteForceOracle(bbox: bbox, limit: limit, reviewedOnly: reviewedOnly)
+                    XCTAssertEqual(actual, expected, "Parity mismatch on adversarial bbox \(b) limit=\(limit) reviewedOnly=\(reviewedOnly)")
+                }
+            }
+        }
+
+        // 200 randomized viewports spanning single-cell, multi-cell, and wide zooms
+        for _ in 0..<200 {
+            let lat1 = rng.nextDouble(in: 21.5...32.5)
+            let latSpan = rng.pick([0.01, 0.05, 0.2, 1.5, 8.0])
+            let lng1 = rng.nextDouble(in: 119.0...122.5)
+            let lngSpan = rng.pick([0.01, 0.05, 0.2, 1.5, 8.0])
+            let invertLat = rng.nextBool(probability: 0.15)
+            let bbox = (
+                minLat: invertLat ? lat1 + latSpan : lat1,
+                minLng: lng1,
+                maxLat: invertLat ? lat1 : lat1 + latSpan,
+                maxLng: lng1 + lngSpan
+            )
+            let limit = rng.pick([0, 1, 5, 20, 60, 300])
+            let reviewedOnly = rng.nextBool()
+            let actual = store.discoveryPlaces(in: bbox, limit: limit, reviewedOnly: reviewedOnly).map(\.place.savvyPlaceId)
+            let expected = bruteForceOracle(bbox: bbox, limit: limit, reviewedOnly: reviewedOnly)
+            XCTAssertEqual(actual, expected)
+        }
+    }
+
+    // MARK: - Property Test 4: Backward-Compatible & Malformed Optional JSON Decoding
+
+    func testProperty_OptionalAndMalformedJSONDecoding() throws {
+        var rng = SeededRNG(seed: 0x5A771_0004)
+        let hugeString = String(repeating: "🍜牛肉麵Beef", count: 2000)
+
+        for trial in 0..<100 {
+            let includeEn = rng.nextBool()
+            let blankEn = rng.nextBool()
+            let includeMustOrder = rng.nextBool()
+            let includePlaceInfo = rng.nextBool()
+
+            var uc: [String: Any] = [
+                "summary": "中文摘要 \(trial)",
+                "highlights": ["真實亮點 \(trial)", "   "],
+                "caveats": ["誠實提醒 \(trial)"],
+                "anti_ad_badge": [
+                    "zero_paid_ads": true,
+                    "label_zh": "無業配",
+                    "label_en": "Ad-free",
+                    "quarantined_count": 0,
+                    "verified_source_count": 1
+                ],
+                "source_count": 1,
+                "creator_count": 1,
+                "freshness_updated_at": "2026-12-07T00:00:00Z"
+            ]
+            if includeEn {
+                uc["summary_en"] = blankEn ? "   \n  " : (trial == 0 ? hugeString : "English \(trial)")
+                uc["highlights_en"] = blankEn ? ["  ", ""] : ["Crispy crust", ""]
+                uc["caveats_en"] = blankEn ? NSNull() : ["Long line"]
+            }
+            if includeMustOrder {
+                uc["must_order"] = [
+                    ["en": "Braised Pork Rice", "local": "滷肉飯"],
+                    ["en": NSNull(), "local": "切仔麵"],
+                    ["en": "   ", "local": ""],
+                    ["en": "Oolong", "local": "Oolong"]
+                ]
+            }
+
+            var obj: [String: Any] = [
+                "savvy_place_id": "dec_\(trial)",
+                "canonical_name": "老麵店 \(trial)",
+                "category": "restaurant",
+                "city": "taipei",
+                "region_jurisdiction": "TW",
+                "canonical_wgs84": ["lat": 25.03, "lng": 121.56],
+                "coord_precision": "rooftop",
+                "external_refs": [:],
+                "unbiased_consensus": uc,
+                "pack_version": "v1",
+                "updated_at": "2026-12-07T00:00:00Z",
+                "unknown_future_field": ["nested": true]
+            ]
+            if includePlaceInfo {
+                obj["place_info"] = [
+                    "opening_hours": trial % 2 == 0 ? "11:00-21:00" : NSNull(),
+                    "phone": "02-1234-5678",
+                    "website": NSNull(),
+                    "official_socials": ["https://instagram.com/test"]
+                ]
+            }
+
+            let data = try JSONSerialization.data(withJSONObject: obj)
+            let decoded = try JSONDecoder().decode(CanonicalPlaceRecord.self, from: data)
+            let cons = decoded.unbiasedConsensus
+
+            if includeEn && !blankEn {
+                XCTAssertTrue(cons.hasEnglishConsensus)
+                XCTAssertEqual(cons.displayHighlights(chinese: false), ["Crispy crust"])
+                XCTAssertEqual(cons.displayCaveats(chinese: false), ["Long line"])
+            } else {
+                // Must gracefully fall back to Chinese when English fields are nil/blank.
+                XCTAssertEqual(cons.displaySummary(chinese: false), "中文摘要 \(trial)")
+                XCTAssertEqual(cons.displayHighlights(chinese: false), ["真實亮點 \(trial)"])
+                XCTAssertEqual(cons.displayCaveats(chinese: false), ["誠實提醒 \(trial)"])
+            }
+
+            if includeMustOrder {
+                // Empty ["en": "   ", "local": ""] must be stripped; null-en dish survives with local name.
+                XCTAssertEqual(cons.validMustOrder.count, 3)
+                XCTAssertEqual(cons.validMustOrder[0].displayLabel(chinese: false), "Braised Pork Rice · 滷肉飯")
+                XCTAssertEqual(cons.validMustOrder[0].displayLabel(chinese: true), "滷肉飯")
+                XCTAssertEqual(cons.validMustOrder[1].displayLabel(chinese: false), "切仔麵")
+                // Identical en & local must NOT duplicate as "Oolong · Oolong"
+                XCTAssertEqual(cons.validMustOrder[2].displayLabel(chinese: false), "Oolong")
+            } else {
+                XCTAssertTrue(cons.validMustOrder.isEmpty)
+            }
+            XCTAssertEqual(decoded.placeInfo != nil, includePlaceInfo)
+        }
+    }
+
+    // MARK: - Property Test 5: Merge Monotonicity (overwrite: false vs true)
+
+    func testProperty_MergeMonotonicityAndOverwrite() {
+        var rng = SeededRNG(seed: 0x5A771_0005)
+        let store = makeStore()
+
+        for trial in 0..<100 {
+            let id = "mono_\(trial)"
+            let rich = makePlace(
+                id: id,
+                sourceCount: rng.nextInt(in: 3...12),
+                summaryEn: "Rich English consensus",
+                mustOrder: [CanonicalMustOrderDish(en: "Dumplings", local: "水餃")],
+                updatedAt: "2026-12-07T10:00:00Z"
+            )
+            store.ingest(places: [rich], links: [], version: "v1", overwrite: false)
+
+            // Counterexample #2 regression: sparse or stale payload with overwrite=false MUST NOT downgrade!
+            let sparse = makePlace(
+                id: id,
+                sourceCount: rng.nextBool() ? rich.unbiasedConsensus.sourceCount : max(0, rich.unbiasedConsensus.sourceCount - 2),
+                summaryEn: nil,
+                highlightsEn: nil,
+                caveatsEn: nil,
+                mustOrder: [],
+                updatedAt: "2026-12-08T10:00:00Z" // even with newer timestamp!
+            )
+            store.ingest(places: [sparse], links: [], version: "v1", overwrite: false)
+
+            let afterSparse = store.resolvedPlace(bySavvyID: id)
+            XCTAssertEqual(afterSparse?.place.unbiasedConsensus.summaryEn, "Rich English consensus")
+            XCTAssertGreaterThanOrEqual(afterSparse?.place.unbiasedConsensus.sourceCount ?? 0, rich.unbiasedConsensus.sourceCount)
+
+            // Non-regressing upgrade with overwrite=false MUST be accepted.
+            let upgraded = makePlace(
+                id: id,
+                sourceCount: rich.unbiasedConsensus.sourceCount + 2,
+                summaryEn: "Upgraded English consensus",
+                updatedAt: "2026-12-08T12:00:00Z"
+            )
+            store.ingest(places: [upgraded], links: [], version: "v2", overwrite: false)
+            XCTAssertEqual(store.resolvedPlace(bySavvyID: id)?.place.unbiasedConsensus.summaryEn, "Upgraded English consensus")
+
+            // Explicit overwrite=true MUST always replace (used by live refresh).
+            let forced = makePlace(
+                id: id,
+                sourceCount: 1,
+                summaryEn: "Fresh live consensus",
+                updatedAt: "2026-12-09T00:00:00Z"
+            )
+            store.ingest(places: [forced], links: [], version: "v3", overwrite: true)
+            XCTAssertEqual(store.resolvedPlace(bySavvyID: id)?.place.unbiasedConsensus.summaryEn, "Fresh live consensus")
+            XCTAssertEqual(store.resolvedPlace(bySavvyID: id)?.place.unbiasedConsensus.sourceCount, 1)
+        }
+    }
+
+    // MARK: - Test 6: On-Demand Refresh Status Transitions, Concurrent Coalescing & Path Encoding
+
+    func testRefreshPlaceReviews_StatusTransitionsCoalescingAndPathEncoding() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockRefreshURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let store = makeStore(apiBaseURL: "https://api.example.test", session: session)
+
+        // 1. Updated (+2 links) merges into store with overwrite=true
+        let refreshedPlace = makePlace(
+            id: "tw_live_1",
+            sourceCount: 4,
+            summaryEn: "Freshly distilled 2026 review",
+            socialLinks: [makeLink(id: "lnk_new_1", placeId: "tw_live_1")]
+        )
+        let updatedPayload = try JSONEncoder().encode(PlaceReviewRefreshEnvelope(
+            refreshed: true,
+            cached: false,
+            reason: nil,
+            addedLinks: 2,
+            place: refreshedPlace,
+            socialLinks: nil,
+            packVersion: "live-2026"
+        ))
+        MockRefreshURLProtocol.reset { req in
+            XCTAssertEqual(req.httpMethod, "POST")
+            XCTAssertEqual(req.url?.path, "/public/v0/places/tw_live_1/reviews/refresh")
+            return (200, updatedPayload)
+        }
+        let s1 = await store.refreshPlaceReviews(savvyPlaceID: "tw_live_1")
+        XCTAssertEqual(s1, .updated(addedLinks: 2))
+        XCTAssertEqual(store.resolvedPlace(bySavvyID: "tw_live_1")?.place.unbiasedConsensus.summaryEn, "Freshly distilled 2026 review")
+        XCTAssertEqual(store.resolvedPlace(bySavvyID: "tw_live_1")?.verifiedSources.count, 1)
+        XCTAssertTrue(store.refreshingPlaceIDs.isEmpty)
+
+        // 2. Cached 24h
+        MockRefreshURLProtocol.reset { _ in
+            (200, Data(#"{"refreshed":false,"cached":true,"added_links":0}"#.utf8))
+        }
+        let s2 = await store.refreshPlaceReviews(savvyPlaceID: "tw_live_1")
+        XCTAssertEqual(s2, .cached24h)
+
+        // 3. None found
+        MockRefreshURLProtocol.reset { _ in
+            (200, Data(#"{"refreshed":true,"cached":false,"added_links":0}"#.utf8))
+        }
+        let s3 = await store.refreshPlaceReviews(savvyPlaceID: "tw_live_1")
+        XCTAssertEqual(s3, .noneFound)
+
+        // 4. Rate limited (429)
+        MockRefreshURLProtocol.reset { _ in (429, Data(#"{"reason":"rate_limited"}"#.utf8)) }
+        let s4 = await store.refreshPlaceReviews(savvyPlaceID: "tw_live_1")
+        XCTAssertEqual(s4, .rateLimited)
+
+        // 5. Server 500 -> failed without corrupting store
+        MockRefreshURLProtocol.reset { _ in (500, Data(#"{"reason":"db_down"}"#.utf8)) }
+        let s5 = await store.refreshPlaceReviews(savvyPlaceID: "tw_live_1")
+        if case .failed = s5 {} else { XCTFail("Expected .failed, got \(s5)") }
+        XCTAssertEqual(store.resolvedPlace(bySavvyID: "tw_live_1")?.place.unbiasedConsensus.summaryEn, "Freshly distilled 2026 review")
+
+        // 6. Concurrent refresh coalescing (Counterexample #3): 5 concurrent calls -> 1 HTTP request!
+        let callCounter = LockedCounter()
+        MockRefreshURLProtocol.reset { _ in
+            callCounter.increment()
+            Thread.sleep(forTimeInterval: 0.05)
+            return (200, Data(#"{"refreshed":true,"cached":false,"added_links":3}"#.utf8))
+        }
+        let statuses = await withTaskGroup(of: PlaceReviewRefreshStatus.self) { group in
+            for _ in 0..<5 {
+                group.addTask { await store.refreshPlaceReviews(savvyPlaceID: "tw_coalesce") }
+            }
+            var out: [PlaceReviewRefreshStatus] = []
+            for await status in group { out.append(status) }
+            return out
+        }
+        XCTAssertEqual(callCounter.value, 1, "Concurrent refreshes for the same place must coalesce into 1 HTTP request")
+        XCTAssertEqual(statuses, Array(repeating: .updated(addedLinks: 3), count: 5))
+        XCTAssertTrue(store.refreshingPlaceIDs.isEmpty)
+
+        // 7. Adversarial path encoding (Counterexample #4): no double-encoding, no query/path injection, reject `..`
+        let capturedURL = LockedBox<URL?>(nil)
+        MockRefreshURLProtocol.reset { req in
+            capturedURL.set(req.url)
+            return (200, Data(#"{"refreshed":false,"cached":false,"added_links":0}"#.utf8))
+        }
+        _ = await store.refreshPlaceReviews(savvyPlaceID: "tw place/1?x=1#f")
+        let resolvedURL = capturedURL.get()
+        let absolute = resolvedURL?.absoluteString ?? ""
+        XCTAssertFalse(absolute.contains("%25"), "URL must never double-encode percent escapes: \(absolute)")
+        XCTAssertNil(resolvedURL?.query, "Query characters in place ID must stay encoded inside path segment")
+        XCTAssertNil(resolvedURL?.fragment, "Fragment characters in place ID must stay encoded inside path segment")
+
+        let traversalCalls = LockedCounter()
+        MockRefreshURLProtocol.reset { _ in
+            traversalCalls.increment()
+            return (200, Data("{}".utf8))
+        }
+        let dotDot = await store.refreshPlaceReviews(savvyPlaceID: "..")
+        if case .failed = dotDot {} else { XCTFail("Expected .failed for '..'") }
+        XCTAssertEqual(traversalCalls.value, 0, "Path traversal '..' must be rejected before networking")
+    }
+
+    // MARK: - Test 9: Property Tests for Multilingual Normalization, Nested Parens, All 73 Slugs & UUID Parity
+
+    func testProperty_MultilingualNormalizedMatchKeyInvariants() {
+        var rng = SeededRNG(seed: 0x5A771_0009)
+
+        // 1. Concrete Unicode counterexample regression suite
+        let equivalentPairs: [(String, String)] = [
+            ("광장시장 빈대떡", "광장시장 빈대떡".decomposedStringWithCanonicalMapping),
+            ("명동교자 본점", "명동교자 본점".decomposedStringWithCanonicalMapping),
+            ("ラーメンがうまい", "ラーメンがうまい".decomposedStringWithCanonicalMapping),
+            ("ﾊﾟﾝｹｰｷ", "パンケーキ"),
+            ("ﾗｰﾒﾝ", "ラーメン"),
+            ("Café Kitsuné", "Cafe\u{0301} Kitsune\u{0301}"),
+            ("Café Kitsuné", "Cafe Kitsune"),
+            ("İSTANBUL", "istanbul"),
+            ("Straße", "strasse"),
+            ("Œuvre", "oeuvre"),
+            ("Æther Café", "Aether Cafe"),
+            ("São Paulo", "Sao Paulo"),
+            ("Phở Hòa", "Pho Hoa"),
+            ("Bánh Mì", "Banh Mi"),
+            ("Phở Đệ Nhất", "Pho De Nhat"),
+            ("店名 ((台北) 分店)", "店名"),
+            ("Store (Main (2F) Branch)", "Store"),
+            ("一蘭拉麺", "一蘭拉麵"),
+            ("一蘭拉麺", "一兰拉面"),
+            ("臺北麵店", "台北面店")
+        ]
+        for (a, b) in equivalentPairs {
+            XCTAssertEqual(
+                CanonicalSocialConsensusStore.normalizedMatchKey(a),
+                CanonicalSocialConsensusStore.normalizedMatchKey(b),
+                "Normalization mismatch: '\(a)' vs '\(b)'"
+            )
+        }
+
+        // Verify NFC scalar canonicalization (5 NFC scalars for パンケーキ, 7 NFC scalars for 광장시장빈대떡)
+        let pancake = CanonicalSocialConsensusStore.normalizedMatchKey("ﾊﾟﾝｹｰｷ")
+        XCTAssertEqual(pancake, "パンケーキ")
+        XCTAssertEqual(pancake.unicodeScalars.count, 5)
+        let gwangjang = CanonicalSocialConsensusStore.normalizedMatchKey("광장시장 빈대떡".decomposedStringWithCanonicalMapping)
+        XCTAssertEqual(gwangjang, "광장시장빈대떡")
+        XCTAssertEqual(gwangjang.unicodeScalars.count, 7)
+
+        // Unclosed paren preserves trailing tokens instead of dropping rest of string
+        XCTAssertEqual(CanonicalSocialConsensusStore.normalizedMatchKey("Store (Open"), "storeopen")
+        XCTAssertEqual(CanonicalSocialConsensusStore.normalizedMatchKey("店名（台北"), "店名台北")
+
+        // 2. Seeded idempotence property across 150 randomized mixed-script strings
+        let tokens = [
+            "Café", "Kitsuné", "Phở", "Đệ", "Straße", "Œuvre", "Joe's", "Pizza",
+            "一蘭", "ラーメン", "ﾊﾟﾝｹｰｷ", "광장시장", "牛肉麵", "拉麺", "臺北",
+            "(Main (2F))", "（總店）", " - ", " & ", "101", "NYC"
+        ]
+        for _ in 0..<150 {
+            let count = rng.nextInt(in: 1...5)
+            let raw = (0..<count).map { _ in rng.pick(tokens) }.joined(separator: " ")
+            let once = CanonicalSocialConsensusStore.normalizedMatchKey(raw)
+            let twice = CanonicalSocialConsensusStore.normalizedMatchKey(once)
+            XCTAssertEqual(once, twice, "normalizedMatchKey must be idempotent for '\(raw)'")
+            // NFD input of the same string must produce the exact same key
+            let fromNFD = CanonicalSocialConsensusStore.normalizedMatchKey(raw.decomposedStringWithCanonicalMapping)
+            XCTAssertEqual(once, fromNFD, "NFD round-trip mismatch for '\(raw)'")
+        }
+    }
+
+    func testProperty_All73CitySlugsStableUUIDParityAndAliasDedup() {
+        var rng = SeededRNG(seed: 0x5A771_0010)
+        let tw20 = [
+            "taipei", "new_taipei", "taoyuan", "taichung", "tainan", "kaohsiung", "keelung", "hsinchu",
+            "miaoli", "changhua", "nantou", "yunlin", "chiayi", "pingtung", "yilan", "hualien",
+            "taitung", "penghu", "kinmen", "lienchiang"
+        ]
+        let cn10 = ["shanghai", "beijing", "chengdu", "guangzhou", "shenzhen", "hangzhou", "chongqing", "xian", "suzhou", "xiamen"]
+        let hkMo2 = ["hong_kong", "macau"]
+        let jpKr10 = ["tokyo", "osaka", "kyoto", "fukuoka", "sapporo", "okinawa", "nagoya", "seoul", "busan", "jeju"]
+        let au6 = ["sydney", "melbourne", "brisbane", "gold_coast", "cairns", "perth"]
+        let us25 = [
+            "new_york", "los_angeles", "san_francisco", "chicago", "seattle", "las_vegas", "miami", "austin",
+            "boston", "honolulu", "washington_dc", "san_diego", "portland", "denver", "new_orleans", "philadelphia",
+            "atlanta", "dallas", "houston", "nashville", "phoenix", "orlando", "san_jose", "minneapolis", "salt_lake_city"
+        ]
+        let all73 = tw20 + cn10 + hkMo2 + jpKr10 + au6 + us25
+        XCTAssertEqual(all73.count, 73)
+        XCTAssertEqual(Set(all73).count, 73)
+
+        let englishSpeaking = Set(au6 + us25)
+        var formattedNames = Set<String>()
+        for slug in all73 {
+            let jur: CanonicalJurisdiction
+            if tw20.contains(slug) { jur = .tw }
+            else if cn10.contains(slug) { jur = .cnMainland }
+            else if hkMo2.contains(slug) { jur = .hkMo }
+            else { jur = .global }
+
+            let place = makePlace(id: "svp_\(slug)_01", city: slug, jurisdiction: jur)
+            XCTAssertFalse(place.formattedCityName.isEmpty)
+            XCTAssertFalse(place.formattedCityName.contains("_"), "Underscore leaked in \(slug) -> \(place.formattedCityName)")
+            XCTAssertTrue(formattedNames.insert(place.formattedCityName).inserted, "Duplicate formattedCityName for \(slug)")
+            XCTAssertEqual(place.isEnglishSpeakingCity, englishSpeaking.contains(slug), "English-city mismatch for \(slug)")
+        }
+
+        // Byte-exact parity of fast hex `stableSavedPlaceID(for:)` vs `SaveInkPlaceCatalog.stablePlaceID(for: "savvy:...")`
+        let store = makeStore()
+        for i in 0..<200 {
+            let slug = rng.pick(all73)
+            let savvyID = "svp_\(slug)_\(rng.nextUInt64() % 1_000_000)_\(i)"
+            let expected = SaveInkPlaceCatalog.stablePlaceID(for: "savvy:\(savvyID)").uuidString
+            let actual = CanonicalSocialConsensusStore.stableSavedPlaceID(for: savvyID)
+            XCTAssertEqual(actual, expected, "Byte-exact UUID mismatch for \(savvyID)")
+        }
+
+        // Lowercase UUID + aliasIDs resolution counterexample test
+        let target = makePlace(id: "svp_tokyo_alias_99", name: "鳥貴族", enName: "Torikizoku", city: "tokyo", jurisdiction: .global)
+        store.ingest(places: [target], links: [], version: "v1", overwrite: true)
+        let lowercaseUUID = CanonicalSocialConsensusStore.stableSavedPlaceID(for: target.savvyPlaceId).lowercased()
+
+        let inkViaLowercaseID = SaveInkPlace(
+            id: lowercaseUUID, name: "Unrelated Rename", stampName: "R", street: "",
+            distanceMeters: nil, blurb: "", sourceLabel: "", badge: .unverified,
+            detailNote: "", friendUsualCount: 0, walkMinutes: nil, addressLine: nil,
+            videoTitle: nil, videoSource: nil, shopLatitude: nil, shopLongitude: nil,
+            aliasIDs: []
+        )
+        XCTAssertEqual(store.resolve(for: inkViaLowercaseID)?.place.savvyPlaceId, target.savvyPlaceId)
+
+        let inkViaAlias = SaveInkPlace(
+            id: UUID().uuidString, name: "Another Rename", stampName: "R", street: "",
+            distanceMeters: nil, blurb: "", sourceLabel: "", badge: .unverified,
+            detailNote: "", friendUsualCount: 0, walkMinutes: nil, addressLine: nil,
+            videoTitle: nil, videoSource: nil, shopLatitude: nil, shopLongitude: nil,
+            aliasIDs: ["non_matching_alias", lowercaseUUID]
+        )
+        XCTAssertEqual(store.resolve(for: inkViaAlias)?.place.savvyPlaceId, target.savvyPlaceId)
+        XCTAssertEqual(CanonicalSocialConsensusStore.maxBundledSnapshotBytes, 64_000_000)
+    }
+
+    // MARK: - Test 8: Global 73-City Alignment (HK_MO, JP, KR, AU, US + Stable Saved UUID 1:1 Match)
+
+    func testGlobal73CityAlignmentInvariants() {
+        let store = makeStore()
+
+        let tokyo = makePlace(
+            id: "svp_tokyo_ichiran01",
+            name: "一蘭 渋谷店",
+            enName: "Ichiran Shibuya",
+            city: "tokyo",
+            jurisdiction: .global,
+            lat: 35.6612,
+            lng: 139.7008,
+            mustOrder: [CanonicalMustOrderDish(en: "Tonkotsu Ramen", local: "天然とんこつラーメン")]
+        )
+        let nyc = makePlace(
+            id: "svp_new_york_lindustrie01",
+            name: "L'Industrie Pizzeria",
+            enName: "L'Industrie Pizzeria",
+            city: "new_york",
+            jurisdiction: .global,
+            lat: 40.7116,
+            lng: -73.9578,
+            mustOrder: [CanonicalMustOrderDish(en: "Burrata Slice", local: "布拉塔起司披薩")]
+        )
+        let dc = makePlace(
+            id: "svp_washington_dc_cafe01",
+            name: "Café Kitsuné",
+            enName: "Café Kitsuné",
+            city: "washington_dc",
+            jurisdiction: .global,
+            lat: 38.9072,
+            lng: -77.0369
+        )
+        let hk = makePlace(
+            id: "svp_hong_kong_dimsum01",
+            name: "添好運",
+            enName: "Tim Ho Wan",
+            city: "hong_kong",
+            jurisdiction: .hkMo,
+            lat: 22.3282,
+            lng: 114.1665
+        )
+        store.ingest(places: [tokyo, nyc, dc, hk], links: [], version: "global-73", overwrite: true)
+
+        // 1. Formatted city slugs & English-speaking region classification
+        XCTAssertEqual(tokyo.formattedCityName, "Tokyo")
+        XCTAssertFalse(tokyo.isEnglishSpeakingCity)
+        XCTAssertEqual(nyc.formattedCityName, "New York")
+        XCTAssertTrue(nyc.isEnglishSpeakingCity)
+        XCTAssertEqual(dc.formattedCityName, "Washington, D.C.")
+        XCTAssertTrue(dc.isEnglishSpeakingCity)
+        XCTAssertEqual(hk.formattedCityName, "Hong Kong")
+        XCTAssertFalse(hk.isEnglishSpeakingCity)
+
+        // 2. Display names & secondary names across JP / US / HK
+        XCTAssertEqual(tokyo.displayName(chinese: false), "Ichiran Shibuya")
+        XCTAssertEqual(tokyo.secondaryDisplayName(chinese: false), "一蘭 渋谷店")
+        XCTAssertEqual(nyc.displayName(chinese: false), "L'Industrie Pizzeria")
+        XCTAssertNil(nyc.secondaryDisplayName(chinese: false))
+
+        // 3. Must-order rendering & copy text for English-speaking vs non-English-speaking cities
+        let nycDish = nyc.unbiasedConsensus.validMustOrder[0]
+        XCTAssertEqual(nycDish.displayLabel(chinese: false, isEnglishSpeakingCity: true), "Burrata Slice")
+        XCTAssertEqual(nycDish.displayLabel(chinese: true, isEnglishSpeakingCity: true), "Burrata Slice · 布拉塔起司披薩")
+        XCTAssertEqual(nycDish.copyableMenuName(isEnglishSpeakingCity: true), "Burrata Slice")
+
+        let tokyoDish = tokyo.unbiasedConsensus.validMustOrder[0]
+        XCTAssertEqual(tokyoDish.displayLabel(chinese: false, isEnglishSpeakingCity: false), "Tonkotsu Ramen · 天然とんこつラーメン")
+        XCTAssertEqual(tokyoDish.copyableMenuName(isEnglishSpeakingCity: false), "天然とんこつラーメン")
+
+        // 4. Multilingual normalizedMatchKey (Latin diacritics, JP Kana/Shinjitai, Korean Hangul)
+        XCTAssertEqual(
+            CanonicalSocialConsensusStore.normalizedMatchKey("Café Kitsuné"),
+            CanonicalSocialConsensusStore.normalizedMatchKey("Cafe Kitsune")
+        )
+        XCTAssertEqual(
+            CanonicalSocialConsensusStore.normalizedMatchKey("一蘭拉麺"),
+            CanonicalSocialConsensusStore.normalizedMatchKey("一蘭拉麵")
+        )
+        XCTAssertEqual(
+            CanonicalSocialConsensusStore.normalizedMatchKey("一蘭拉麺"),
+            CanonicalSocialConsensusStore.normalizedMatchKey("一兰拉面")
+        )
+        XCTAssertEqual(CanonicalSocialConsensusStore.normalizedMatchKey("광장시장"), "광장시장")
+        XCTAssertEqual(CanonicalSocialConsensusStore.normalizedMatchKey("一蘭ラーメン"), "一蘭ラーメン")
+        // Accented Café Kitsuné resolves via unaccented user query "Cafe Kitsune"
+        XCTAssertEqual(store.resolve(name: "Cafe Kitsune", latitude: 38.9072, longitude: -77.0369)?.place.savvyPlaceId, dc.savvyPlaceId)
+
+        // 5. Exact 1:1 stable saved UUID parity between SaveInkPlaceCatalog and CanonicalSocialConsensusStore
+        let catalogUUID = SaveInkPlaceCatalog.stablePlaceID(for: "savvy:\(tokyo.savvyPlaceId)")
+        XCTAssertEqual(
+            CanonicalSocialConsensusStore.stableSavedPlaceID(for: tokyo.savvyPlaceId),
+            catalogUUID.uuidString
+        )
+        // Even if the user renames their saved SaveInkPlace, stableSavedID resolves 1:1 to Tokyo record!
+        let renamedInkPlace = SaveInkPlace(
+            id: catalogUUID.uuidString,
+            name: "My favorite late-night ramen",
+            stampName: "Ramen",
+            street: "Shibuya",
+            distanceMeters: nil,
+            blurb: "",
+            sourceLabel: "Savvy",
+            badge: .unverified,
+            detailNote: "",
+            friendUsualCount: 0,
+            walkMinutes: nil,
+            addressLine: nil,
+            videoTitle: nil,
+            videoSource: nil,
+            shopLatitude: nil,
+            shopLongitude: nil
+        )
+        XCTAssertEqual(store.resolve(for: renamedInkPlace)?.place.savvyPlaceId, tokyo.savvyPlaceId)
+    }
+
+    // MARK: - Test 7: Live Bundled Snapshot Integrity & Parity
+
+    func testBundledSnapshotIntegrityAndSpatialGridParity() throws {
+        guard let url = Bundle.main.url(forResource: "CanonicalSocialPackSnapshot", withExtension: "json") else {
+            throw XCTSkip("Bundled CanonicalSocialPackSnapshot.json not present in test host bundle")
+        }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        XCTAssertLessThanOrEqual(data.count, CanonicalSocialConsensusStore.maxBundledSnapshotBytes)
+
+        let store = CanonicalSocialConsensusStore(
+            bundle: .main,
+            apiBaseURL: nil,
+            loadBundledSynchronously: true
+        )
+        XCTAssertGreaterThanOrEqual(store.places.count, 3800)
+        let withEn = store.places.filter { $0.unbiasedConsensus.hasEnglishConsensus }.count
+        XCTAssertGreaterThanOrEqual(withEn, 3800)
+
+        let taipeiHits = store.discoveryPlaces(
+            in: (minLat: 24.98, minLng: 121.45, maxLat: 25.12, maxLng: 121.62),
+            limit: 60
+        )
+        XCTAssertEqual(taipeiHits.count, 60)
+        // Verify monotonically non-increasing review counts across top ranked places
+        for i in 1..<taipeiHits.count {
+            XCTAssertGreaterThanOrEqual(taipeiHits[i - 1].effectiveSourceCount, taipeiHits[i].effectiveSourceCount)
+        }
+    }
+}
+
+// MARK: - Isolated Mock URLProtocol & Thread-Safe Counter
+
+private final class LockedBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: T
+    init(_ initial: T) { self.storage = initial }
+    func set(_ newValue: T) {
+        lock.lock()
+        storage = newValue
+        lock.unlock()
+    }
+    func get() -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+}
+
+private final class MockRefreshURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) -> (Int, Data))?
+
+    static func reset(_ newHandler: @escaping @Sendable (URLRequest) -> (Int, Data)) {
+        lock.lock()
+        handler = newHandler
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        let current = Self.handler
+        Self.lock.unlock()
+
+        let (status, data) = current?(request) ?? (500, Data())
+        let response = HTTPURLResponse(
+            url: request.url ?? URL(string: "https://api.example.test")!,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
