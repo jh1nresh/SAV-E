@@ -70,6 +70,7 @@ import {
   CanonicalSocialPlacesUnavailableError,
   createCanonicalSocialPlacesStore,
   evaluatePublicCanonicalPlacesRequest,
+  isValidSavvyPlaceId,
   PUBLIC_PACK_POLICY,
   resolveDefaultCanonicalPackPath,
 } from "./canonicalSocialPlaces.js";
@@ -1857,7 +1858,7 @@ async function handlePublicV0(
     } catch {
       return sendJson(response, { error: "Invalid savvy_place_id format" }, 400);
     }
-    if (!/^svp_[a-z0-9]+(?:_[a-z0-9]+)+$/.test(placeId)) {
+    if (!isValidSavvyPlaceId(placeId)) {
       return sendJson(response, { error: "Invalid savvy_place_id format" }, 400);
     }
     const forwarded = String(request.headers["x-forwarded-for"] ?? "").split(",")[0]?.trim();

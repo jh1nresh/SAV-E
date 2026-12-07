@@ -4,59 +4,27 @@ import type { Pool, PoolClient } from "pg";
 
 export const CANONICAL_SCHEMA_VERSION = "1.0" as const;
 
-export const REGION_JURISDICTIONS = [
-  "CN_MAINLAND",
-  "TW",
-  "HK_MO",
-  "GLOBAL",
-] as const;
+export const REGION_JURISDICTIONS = ["CN_MAINLAND", "TW", "HK_MO", "GLOBAL"] as const;
 export type RegionJurisdiction = (typeof REGION_JURISDICTIONS)[number];
 
 export const CANONICAL_PLACE_CATEGORIES = [
-  "restaurant",
-  "cafe",
-  "dessert",
-  "bar",
-  "night_market",
-  "attraction",
-  "hotel",
-  "shopping",
-  "street_walk",
-  "other",
+  "restaurant", "cafe", "dessert", "bar", "night_market",
+  "attraction", "hotel", "shopping", "street_walk", "other",
 ] as const;
 export type CanonicalPlaceCategory = (typeof CANONICAL_PLACE_CATEGORIES)[number];
 
-export const COORD_PRECISIONS = [
-  "rooftop",
-  "street",
-  "station_anchor",
-  "city_centroid",
-] as const;
+export const COORD_PRECISIONS = ["rooftop", "street", "station_anchor", "city_centroid"] as const;
 export type CoordPrecision = (typeof COORD_PRECISIONS)[number];
 
 export const SOCIAL_LINK_PLATFORMS = [
-  "threads",
-  "instagram",
-  "youtube",
-  "xiaohongshu",
-  "reddit",
-  "blog",
-  "other",
+  "threads", "instagram", "youtube", "xiaohongshu", "reddit", "blog", "other",
 ] as const;
 export type SocialLinkPlatform = (typeof SOCIAL_LINK_PLATFORMS)[number];
 
-export const SOCIAL_LINK_OWNERSHIPS = [
-  "owned",
-  "external_public",
-  "external_viral",
-] as const;
+export const SOCIAL_LINK_OWNERSHIPS = ["owned", "external_public", "external_viral"] as const;
 export type SocialLinkOwnership = (typeof SOCIAL_LINK_OWNERSHIPS)[number];
 
-export const SOCIAL_LINK_TRUST_TIERS = [
-  "verified_creator",
-  "verified_viral",
-  "quarantine",
-] as const;
+export const SOCIAL_LINK_TRUST_TIERS = ["verified_creator", "verified_viral", "quarantine"] as const;
 export type SocialLinkTrustTier = (typeof SOCIAL_LINK_TRUST_TIERS)[number];
 export type PublicTrustTier = Exclude<SocialLinkTrustTier, "quarantine">;
 
@@ -64,42 +32,26 @@ export const SOCIAL_LINK_RELATIONS = ["same_place", "mentions_place"] as const;
 export type SocialLinkRelation = (typeof SOCIAL_LINK_RELATIONS)[number];
 
 export const ANTI_SHILL_FLAGS = [
-  "sponsored_hashtag",
-  "promo_code_or_affiliate_shill",
-  "opening_promo_burst",
-  "excessive_hype_no_caveat",
-  "brand_self_promo",
-  "unverified_new_account",
+  "sponsored_hashtag", "promo_code_or_affiliate_shill", "opening_promo_burst",
+  "excessive_hype_no_caveat", "brand_self_promo", "unverified_new_account",
 ] as const;
 export type AntiShillFlag = (typeof ANTI_SHILL_FLAGS)[number];
 
 export const PAYMENT_SUPPORT_VALUES = [
-  "alipay_foreign_card",
-  "wechat_pay_foreign_card",
-  "cash_cny",
-  "unionpay",
-  "visa_mastercard",
-  "unknown",
+  "alipay_foreign_card", "wechat_pay_foreign_card", "cash_cny",
+  "unionpay", "visa_mastercard", "unknown",
 ] as const;
 export type PaymentSupportValue = (typeof PAYMENT_SUPPORT_VALUES)[number];
 
 export const ORDERING_MODES = [
-  "wechat_mini_program",
-  "alipay_mini_program",
-  "qr_table_order",
-  "counter_verbal",
-  "paper_menu",
-  "unknown",
+  "wechat_mini_program", "alipay_mini_program", "qr_table_order",
+  "counter_verbal", "paper_menu", "unknown",
 ] as const;
 export type OrderingMode = (typeof ORDERING_MODES)[number];
 
 export const BOOKING_FRICTIONS = [
-  "walk_in_ok",
-  "queue_number_on_site",
-  "wechat_queue_needed",
-  "china_phone_required",
-  "passport_online_booking",
-  "unknown",
+  "walk_in_ok", "queue_number_on_site", "wechat_queue_needed",
+  "china_phone_required", "passport_online_booking", "unknown",
 ] as const;
 export type BookingFriction = (typeof BOOKING_FRICTIONS)[number];
 
@@ -429,20 +381,47 @@ const creatorIdPattern = /^[a-z0-9._-]+$/;
 const creatorHandlePattern = /^@[A-Za-z0-9._-]+$/;
 const httpUrlPattern = /^https?:\/\//i;
 
-const jurisdictionSet = new Set<string>(REGION_JURISDICTIONS);
-const categorySet = new Set<string>(CANONICAL_PLACE_CATEGORIES);
-const precisionSet = new Set<string>(COORD_PRECISIONS);
-const platformSet = new Set<string>(SOCIAL_LINK_PLATFORMS);
-const ownershipSet = new Set<string>(SOCIAL_LINK_OWNERSHIPS);
-const trustTierSet = new Set<string>(SOCIAL_LINK_TRUST_TIERS);
-const relationSet = new Set<string>(SOCIAL_LINK_RELATIONS);
-const antiShillFlagSet = new Set<string>(ANTI_SHILL_FLAGS);
-const paymentSupportSet = new Set<string>(PAYMENT_SUPPORT_VALUES);
-const orderingModeSet = new Set<string>(ORDERING_MODES);
-const bookingFrictionSet = new Set<string>(BOOKING_FRICTIONS);
+const jurisdictionSet = new Set<RegionJurisdiction>(REGION_JURISDICTIONS);
+const categorySet = new Set<CanonicalPlaceCategory>(CANONICAL_PLACE_CATEGORIES);
+const precisionSet = new Set<CoordPrecision>(COORD_PRECISIONS);
+const platformSet = new Set<SocialLinkPlatform>(SOCIAL_LINK_PLATFORMS);
+const ownershipSet = new Set<SocialLinkOwnership>(SOCIAL_LINK_OWNERSHIPS);
+const trustTierSet = new Set<SocialLinkTrustTier>(SOCIAL_LINK_TRUST_TIERS);
+const relationSet = new Set<SocialLinkRelation>(SOCIAL_LINK_RELATIONS);
+const antiShillFlagSet = new Set<AntiShillFlag>(ANTI_SHILL_FLAGS);
+const paymentSupportSet = new Set<PaymentSupportValue>(PAYMENT_SUPPORT_VALUES);
+const orderingModeSet = new Set<OrderingMode>(ORDERING_MODES);
+const bookingFrictionSet = new Set<BookingFriction>(BOOKING_FRICTIONS);
+
+export function safeSliceUtf16(value: string, maxLen: number): string {
+  if (maxLen <= 0 || value.length === 0) return "";
+  if (value.length <= maxLen) return value;
+  const code = value.charCodeAt(maxLen - 1);
+  // Avoid splitting a UTF-16 surrogate pair (high surrogate 0xD800..0xDBFF).
+  if (code >= 0xd800 && code <= 0xdbff) {
+    return value.slice(0, maxLen - 1);
+  }
+  return value.slice(0, maxLen);
+}
+
+const TRUST_TIER_RANK: Record<SocialLinkTrustTier, number> = {
+  verified_creator: 0,
+  verified_viral: 1,
+  quarantine: 2,
+};
+
+const OWNERSHIP_RANK: Record<SocialLinkOwnership, number> = {
+  owned: 0,
+  external_public: 1,
+  external_viral: 2,
+};
+
+function compareAscii(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
 export function isValidSavvyPlaceId(value: string): boolean {
-  return savvyPlaceIdPattern.test(value);
+  return value.length <= 160 && savvyPlaceIdPattern.test(value);
 }
 
 export function normalizeCreatorFilter(raw: string | undefined | null): string | undefined {
@@ -514,16 +493,12 @@ export function compareSocialLinks(
   left: PlaceSocialLink,
   right: PlaceSocialLink,
 ): number {
-  const tierRank = (tier: SocialLinkTrustTier) =>
-    tier === "verified_creator" ? 0 : tier === "verified_viral" ? 1 : 2;
-  const ownershipRank = (ownership: SocialLinkOwnership) =>
-    ownership === "owned" ? 0 : ownership === "external_public" ? 1 : 2;
   return (
-    tierRank(left.trust_tier) - tierRank(right.trust_tier) ||
-    ownershipRank(left.ownership) - ownershipRank(right.ownership) ||
+    TRUST_TIER_RANK[left.trust_tier] - TRUST_TIER_RANK[right.trust_tier] ||
+    OWNERSHIP_RANK[left.ownership] - OWNERSHIP_RANK[right.ownership] ||
     right.freshness_weight - left.freshness_weight ||
-    right.published_at.localeCompare(left.published_at) ||
-    left.link_id.localeCompare(right.link_id)
+    compareAscii(right.published_at, left.published_at) ||
+    compareAscii(left.link_id, right.link_id)
   );
 }
 
@@ -585,20 +560,12 @@ export function parseCanonicalPlace(raw: unknown): CanonicalPlace {
     throw new CanonicalSocialPlacesInputError(`Invalid savvy_place_id: ${savvyPlaceId}`);
   }
   const canonicalName = expectNonEmptyString(obj.canonical_name, "canonical_name", 240);
-  const category = expectEnum(
-    obj.category,
-    categorySet,
-    "category",
-  ) as CanonicalPlaceCategory;
+  const category = expectEnum(obj.category, categorySet, "category");
   const city = expectNonEmptyString(obj.city, "city", 80).toLowerCase();
   if (!citySlugPattern.test(city)) {
     throw new CanonicalSocialPlacesInputError(`Invalid city slug: ${city}`);
   }
-  const regionJurisdiction = expectEnum(
-    obj.region_jurisdiction,
-    jurisdictionSet,
-    "region_jurisdiction",
-  ) as RegionJurisdiction;
+  const regionJurisdiction = expectEnum(obj.region_jurisdiction, jurisdictionSet, "region_jurisdiction");
   const canonicalWgs84 = parseCoordinate(obj.canonical_wgs84, "canonical_wgs84");
   const rawDisplayGcj02 =
     obj.display_gcj02 === null || obj.display_gcj02 === undefined
@@ -606,9 +573,7 @@ export function parseCanonicalPlace(raw: unknown): CanonicalPlace {
       : parseCoordinate(obj.display_gcj02, "display_gcj02");
 
   if (regionJurisdiction === "CN_MAINLAND" && rawDisplayGcj02 === null) {
-    throw new CanonicalSocialPlacesInputError(
-      `CN_MAINLAND place ${savvyPlaceId} requires display_gcj02`,
-    );
+    throw new CanonicalSocialPlacesInputError(`CN_MAINLAND place ${savvyPlaceId} requires display_gcj02`);
   }
   if (regionJurisdiction !== "CN_MAINLAND" && rawDisplayGcj02 !== null) {
     throw new CanonicalSocialPlacesInputError(
@@ -616,23 +581,15 @@ export function parseCanonicalPlace(raw: unknown): CanonicalPlace {
     );
   }
 
-  const coordPrecision = expectEnum(
-    obj.coord_precision,
-    precisionSet,
-    "coord_precision",
-  ) as CoordPrecision;
-
+  const coordPrecision = expectEnum(obj.coord_precision, precisionSet, "coord_precision");
   const externalRefs = parseExternalRefs(obj.external_refs);
-
   const inboundChinaKit =
     obj.inbound_china_kit === null || obj.inbound_china_kit === undefined
       ? null
       : parseInboundChinaKit(obj.inbound_china_kit);
 
   if (regionJurisdiction === "CN_MAINLAND" && inboundChinaKit === null) {
-    throw new CanonicalSocialPlacesInputError(
-      `CN_MAINLAND place ${savvyPlaceId} requires inbound_china_kit`,
-    );
+    throw new CanonicalSocialPlacesInputError(`CN_MAINLAND place ${savvyPlaceId} requires inbound_china_kit`);
   }
   if (regionJurisdiction !== "CN_MAINLAND" && inboundChinaKit !== null) {
     throw new CanonicalSocialPlacesInputError(
@@ -640,21 +597,14 @@ export function parseCanonicalPlace(raw: unknown): CanonicalPlace {
     );
   }
 
-  const localizedObj =
-    obj.localized_names && typeof obj.localized_names === "object" && !Array.isArray(obj.localized_names)
-      ? (obj.localized_names as Record<string, unknown>)
-      : {};
+  const localizedObj = isPlainObject(obj.localized_names) ? obj.localized_names : {};
   const localizedNames: LocalizedNames = {
     zh_hant: optionalNullableString(localizedObj.zh_hant, 240),
     zh_hans: optionalNullableString(localizedObj.zh_hans, 240),
     en: optionalNullableString(localizedObj.en, 240),
   };
 
-  const aliases = uniqueNonEmptyStrings(
-    Array.isArray(obj.aliases) ? obj.aliases : [],
-    240,
-  );
-
+  const aliases = uniqueNonEmptyStrings(Array.isArray(obj.aliases) ? obj.aliases : [], 240);
   const unbiasedConsensus = parseUnbiasedConsensus(obj.unbiased_consensus);
   const placeInfo = parseOptionalPlaceInfo(obj.place_info);
   const coverImage = parseOptionalCoverImage(obj.cover_image);
@@ -674,10 +624,10 @@ export function parseCanonicalPlace(raw: unknown): CanonicalPlace {
     nearest_transit: optionalNullableString(obj.nearest_transit, 240),
     region_jurisdiction: regionJurisdiction,
     canonical_wgs84: canonicalWgs84,
-    display_gcj02: regionJurisdiction === "CN_MAINLAND" ? rawDisplayGcj02 : null,
+    display_gcj02: rawDisplayGcj02,
     coord_precision: coordPrecision,
     external_refs: externalRefs,
-    inbound_china_kit: regionJurisdiction === "CN_MAINLAND" ? inboundChinaKit : null,
+    inbound_china_kit: inboundChinaKit,
     unbiased_consensus: unbiasedConsensus,
     ...(placeInfo ? { place_info: placeInfo } : {}),
     ...(coverImage ? { cover_image: coverImage } : {}),
@@ -696,54 +646,35 @@ export function parsePlaceSocialLink(raw: unknown): PlaceSocialLink {
   if (!savvyPlaceIdPattern.test(savvyPlaceId)) {
     throw new CanonicalSocialPlacesInputError(`Invalid savvy_place_id: ${savvyPlaceId}`);
   }
-  const canonicalUrl = expectNonEmptyString(obj.canonical_url, "canonical_url", 2048);
-  if (!httpUrlPattern.test(canonicalUrl)) {
-    throw new CanonicalSocialPlacesInputError(`Invalid canonical_url: ${canonicalUrl}`);
+  const rawCanonicalUrl = expectNonEmptyString(obj.canonical_url, "canonical_url", 2048);
+  if (!httpUrlPattern.test(rawCanonicalUrl)) {
+    throw new CanonicalSocialPlacesInputError(`Invalid canonical_url: ${rawCanonicalUrl}`);
   }
-  const platform = expectEnum(
-    obj.platform,
-    platformSet,
-    "platform",
-  ) as SocialLinkPlatform;
+  // Normalize scheme to lowercase so it always satisfies Postgres case-sensitive `canonical_url ~ '^https?://'`.
+  const canonicalUrl = rawCanonicalUrl.replace(/^https?:\/\//i, (m) => m.toLowerCase());
+  const platform = expectEnum(obj.platform, platformSet, "platform");
   const creatorHandle = expectNonEmptyString(obj.creator_handle, "creator_handle", 80);
   if (!creatorHandlePattern.test(creatorHandle)) {
     throw new CanonicalSocialPlacesInputError(`Invalid creator_handle: ${creatorHandle}`);
   }
-  const derivedCreatorId = creatorHandle.slice(1).toLowerCase();
   const creatorId =
     obj.creator_id !== undefined && obj.creator_id !== null
       ? expectNonEmptyString(obj.creator_id, "creator_id", 80).toLowerCase()
-      : derivedCreatorId;
+      : creatorHandle.slice(1).toLowerCase();
   if (!creatorIdPattern.test(creatorId)) {
     throw new CanonicalSocialPlacesInputError(`Invalid creator_id: ${creatorId}`);
   }
-  const ownership = expectEnum(
-    obj.ownership,
-    ownershipSet,
-    "ownership",
-  ) as SocialLinkOwnership;
+  const ownership = expectEnum(obj.ownership, ownershipSet, "ownership");
   const antiShillFlags = parseAntiShillFlags(obj.anti_shill_flags);
-  const rawTrustTier = expectEnum(
-    obj.trust_tier,
-    trustTierSet,
-    "trust_tier",
-  ) as SocialLinkTrustTier;
+  const rawTrustTier = expectEnum(obj.trust_tier, trustTierSet, "trust_tier");
   // Defense in depth: any non-empty anti_shill_flags forces quarantine.
-  const trustTier: SocialLinkTrustTier =
-    antiShillFlags.length > 0 ? "quarantine" : rawTrustTier;
-  const relation = expectEnum(
-    obj.relation,
-    relationSet,
-    "relation",
-  ) as SocialLinkRelation;
+  const trustTier: SocialLinkTrustTier = antiShillFlags.length > 0 ? "quarantine" : rawTrustTier;
+  const relation = expectEnum(obj.relation, relationSet, "relation");
   const viralitySignals = parseViralitySignals(obj.virality_signals);
   const evidenceQuote = expectNonEmptyString(obj.evidence_quote, "evidence_quote", 220);
   const attributionRequired =
-    obj.attribution_required !== undefined
-      ? Boolean(obj.attribution_required)
-      : ownership !== "owned";
-  const mediaRehosted =
-    obj.media_rehosted !== undefined ? Boolean(obj.media_rehosted) : false;
+    obj.attribution_required !== undefined ? Boolean(obj.attribution_required) : ownership !== "owned";
+  const mediaRehosted = obj.media_rehosted !== undefined ? Boolean(obj.media_rehosted) : false;
 
   if (ownership !== "owned") {
     if (!attributionRequired) {
@@ -765,13 +696,7 @@ export function parsePlaceSocialLink(raw: unknown): PlaceSocialLink {
 
   const extractedFacts = parseExtractedFacts(obj.extracted_facts);
   const publishedAt = expectIsoTimestamp(obj.published_at, "published_at");
-  const freshnessWeight =
-    typeof obj.freshness_weight === "number" &&
-    Number.isFinite(obj.freshness_weight) &&
-    obj.freshness_weight >= 0 &&
-    obj.freshness_weight <= 1
-      ? obj.freshness_weight
-      : 1;
+  const freshnessWeight = optionalBoundedNumber(obj.freshness_weight, 0, 1) ?? 1;
 
   return {
     link_id: linkId,
@@ -803,11 +728,11 @@ function buildPublicPlacePayload(
 ): CanonicalPlaceWithSocialLinks {
   const allPublicLinks = filterPublicSocialLinks(allLinksForPlace);
   const visibleLinks = creatorFilter
-    ? filterPublicSocialLinks(allPublicLinks, creatorFilter)
+    ? allPublicLinks.filter((link) =>
+        creatorMatchesFilter(link.creator_id, link.creator_handle, creatorFilter),
+      )
     : allPublicLinks;
-  const quarantinedFromLinks = allLinksForPlace.filter(
-    (link) => !isPublicVerifiedLink(link),
-  ).length;
+  const quarantinedFromLinks = allLinksForPlace.length - allPublicLinks.length;
   const quarantinedCount = Math.max(
     place.unbiased_consensus.anti_ad_badge.quarantined_count,
     quarantinedFromLinks,
@@ -929,15 +854,12 @@ function buildCreatorsCatalog(
       verified_place_count: entry.placeIds.size,
       verified_link_count: entry.linkCount,
     }))
-    .sort((left, right) => {
-      const rank = (item: CreatorCatalogItem) =>
-        item.ownership === "owned" ? 0 : item.ownership === "external_public" ? 1 : 2;
-      return (
-        rank(left) - rank(right) ||
+    .sort(
+      (left, right) =>
+        OWNERSHIP_RANK[left.ownership] - OWNERSHIP_RANK[right.ownership] ||
         right.verified_place_count - left.verified_place_count ||
-        left.creator_id.localeCompare(right.creator_id)
-      );
-    });
+        compareAscii(left.creator_id, right.creator_id),
+    );
 }
 
 function buildConsensusResponse(
@@ -962,87 +884,222 @@ function buildConsensusResponse(
   };
 }
 
-function matchesSearchText(place: CanonicalPlace, normalizedQuery: string): boolean {
-  const haystacks = [
+function extractNormalizedPlaceNames(place: CanonicalPlace): string[] {
+  const raw = [
     place.canonical_name,
     place.localized_names.zh_hant ?? "",
     place.localized_names.zh_hans ?? "",
     place.localized_names.en ?? "",
     ...place.aliases,
-    place.city,
-    place.district ?? "",
-    place.address ?? "",
-    place.nearest_transit ?? "",
-  ].map(normalizePlaceMatchText);
-  return haystacks.some((value) => value.includes(normalizedQuery));
+  ];
+  const out: string[] = [];
+  for (const s of raw) {
+    if (!s) continue;
+    const norm = normalizePlaceMatchText(s);
+    if (norm) out.push(norm);
+  }
+  return out;
 }
 
-function matchPlaceFromList(
+function buildSearchBlob(place: CanonicalPlace, normalizedNames: readonly string[]): string {
+  const parts = [...normalizedNames];
+  for (const extra of [place.city, place.district, place.address, place.nearest_transit]) {
+    if (!extra) continue;
+    const norm = normalizePlaceMatchText(extra);
+    if (norm) parts.push(norm);
+  }
+  return parts.join("\0");
+}
+
+function makeEnvelope(source: CanonicalPlacesSourceKind, packVersion: string) {
+  return {
+    schema_version: CANONICAL_SCHEMA_VERSION,
+    pack_version: packVersion,
+    source,
+    policy: PUBLIC_PACK_POLICY,
+  };
+}
+
+function buildDetailResponse(
+  source: CanonicalPlacesSourceKind,
+  packVersion: string,
+  place: CanonicalPlaceWithSocialLinks,
+): CanonicalPlaceDetailResponse {
+  return { ...makeEnvelope(source, packVersion), place };
+}
+
+function rankNameMatchFromList(
   places: readonly CanonicalPlace[],
   query: CanonicalPlaceMatchQuery,
 ): CanonicalPlace | undefined {
-  if (query.savvyPlaceId) {
-    const exact = places.find((place) => place.savvy_place_id === query.savvyPlaceId);
-    if (exact) return exact;
-  }
-  if (query.googlePlaceId) {
-    const exact = places.find(
-      (place) => place.external_refs.google_place_id === query.googlePlaceId,
-    );
-    if (exact) return exact;
-  }
-  if (query.amapId) {
-    const exact = places.find((place) => place.external_refs.amap_id === query.amapId);
-    if (exact) return exact;
-  }
-  if (query.appleMuid) {
-    const exact = places.find((place) => place.external_refs.apple_muid === query.appleMuid);
-    if (exact) return exact;
-  }
-
   const normalizedName = query.name ? normalizePlaceMatchText(query.name) : "";
   if (normalizedName.length < 2) return undefined;
   const normalizedCity = query.city?.trim().toLowerCase();
+  const candidates = normalizedCity ? places.filter((p) => p.city === normalizedCity) : places;
+  const withNames = candidates.map((place) => ({ place, names: extractNormalizedPlaceNames(place) }));
+  return (
+    withNames.find(({ names }) => names.includes(normalizedName))?.place ??
+    withNames.find(({ names }) =>
+      names.some((n) => n.length >= 2 && (n.includes(normalizedName) || normalizedName.includes(n))),
+    )?.place
+  );
+}
 
-  const candidates = normalizedCity
-    ? places.filter((place) => place.city === normalizedCity)
-    : places;
+type NormalizedListQuery = {
+  creator: string | undefined;
+  city: string | undefined;
+  jurisdiction: RegionJurisdiction | undefined;
+  category: CanonicalPlaceCategory | undefined;
+  q: string | undefined;
+  bbox: BoundingBox | undefined;
+  socialOnly: boolean;
+  googlePlaceId: string | undefined;
+  amapId: string | undefined;
+  appleMuid: string | undefined;
+  limit: number;
+  offset: number;
+};
 
-  const exactNameMatch = candidates.find((place) => {
-    const names = [
-      place.canonical_name,
-      place.localized_names.zh_hant ?? "",
-      place.localized_names.zh_hans ?? "",
-      place.localized_names.en ?? "",
-      ...place.aliases,
-    ].map(normalizePlaceMatchText);
-    return names.includes(normalizedName);
-  });
-  if (exactNameMatch) return exactNameMatch;
+function normalizeListQuery(query: CanonicalPlaceListQuery): NormalizedListQuery {
+  return {
+    creator: normalizeCreatorFilter(query.creator),
+    city: normalizeOptionalSlug(query.city, "city"),
+    jurisdiction: normalizeOptionalJurisdiction(query.jurisdiction),
+    category: normalizeOptionalCategory(query.category),
+    q: normalizeOptionalSearch(query.q),
+    bbox: normalizeOptionalBbox(query.bbox),
+    socialOnly: Boolean(query.socialOnly),
+    googlePlaceId: query.googlePlaceId?.trim() || undefined,
+    amapId: query.amapId?.trim() || undefined,
+    appleMuid: query.appleMuid?.trim() || undefined,
+    limit: normalizeLimit(query.limit),
+    offset: normalizeOffset(query.offset),
+  };
+}
 
-  return candidates.find((place) => {
-    const names = [
-      place.canonical_name,
-      place.localized_names.zh_hant ?? "",
-      place.localized_names.zh_hans ?? "",
-      place.localized_names.en ?? "",
-      ...place.aliases,
-    ]
-      .map(normalizePlaceMatchText)
-      .filter((value) => value.length >= 2);
-    return names.some(
-      (name) => name.includes(normalizedName) || normalizedName.includes(name),
-    );
-  });
+function buildListFilters(nq: NormalizedListQuery): CanonicalPlacesListResponse["filters"] {
+  return {
+    creator: nq.creator ?? null,
+    city: nq.city ?? null,
+    jurisdiction: nq.jurisdiction ?? null,
+    category: nq.category ?? null,
+    q: nq.q ?? null,
+    ...(nq.bbox ? { bbox: formatBbox(nq.bbox) } : {}),
+    ...(nq.socialOnly ? { social_only: true } : {}),
+  };
+}
+
+function applyCreatorView(
+  payload: CanonicalPlaceWithSocialLinks,
+  creator: string | undefined,
+): CanonicalPlaceWithSocialLinks {
+  if (!creator) return payload;
+  return {
+    ...payload,
+    social_links: payload.social_links.filter((link) =>
+      creatorMatchesFilter(link.creator_id, link.creator_handle, creator),
+    ),
+  };
+}
+
+type SearchIndex = {
+  searchBlobById: Map<string, string>;
+  exactNameMap: Map<string, CanonicalPlaceWithSocialLinks[]>;
+  normalizedNamesById: Map<string, string[]>;
+};
+
+type IndexedCanonicalPack = {
+  packVersion: string;
+  sortedPayloads: CanonicalPlaceWithSocialLinks[];
+  payloadById: Map<string, CanonicalPlaceWithSocialLinks>;
+  payloadsByGoogleId: Map<string, CanonicalPlaceWithSocialLinks[]>;
+  payloadsByAmapId: Map<string, CanonicalPlaceWithSocialLinks[]>;
+  payloadsByAppleMuid: Map<string, CanonicalPlaceWithSocialLinks[]>;
+  byCity: Map<string, CanonicalPlaceWithSocialLinks[]>;
+  socialOnlyList: CanonicalPlaceWithSocialLinks[];
+  creatorsCatalog: CreatorCatalogItem[];
+  searchIndex: SearchIndex | undefined;
+};
+
+function pushBucket<T>(map: Map<string, T[]>, key: string | null | undefined, item: T): void {
+  if (!key) return;
+  let list = map.get(key);
+  if (!list) {
+    list = [];
+    map.set(key, list);
+  }
+  list.push(item);
+}
+
+function buildIndexedPack(pack: CanonicalSocialPlacePack): IndexedCanonicalPack {
+  const linksByPlace = groupLinksByPlace(pack.social_links);
+  const sortedPayloads = pack.places
+    .map((place) => buildPublicPlacePayload(place, linksByPlace.get(place.savvy_place_id) ?? []))
+    .sort(compareCanonicalPlaces);
+
+  const payloadById = new Map<string, CanonicalPlaceWithSocialLinks>();
+  const payloadsByGoogleId = new Map<string, CanonicalPlaceWithSocialLinks[]>();
+  const payloadsByAmapId = new Map<string, CanonicalPlaceWithSocialLinks[]>();
+  const payloadsByAppleMuid = new Map<string, CanonicalPlaceWithSocialLinks[]>();
+  const byCity = new Map<string, CanonicalPlaceWithSocialLinks[]>();
+  const socialOnlyList: CanonicalPlaceWithSocialLinks[] = [];
+
+  for (const payload of sortedPayloads) {
+    payloadById.set(payload.savvy_place_id, payload);
+    pushBucket(payloadsByGoogleId, payload.external_refs.google_place_id, payload);
+    pushBucket(payloadsByAmapId, payload.external_refs.amap_id, payload);
+    pushBucket(payloadsByAppleMuid, payload.external_refs.apple_muid, payload);
+    pushBucket(byCity, payload.city, payload);
+    if (payload.social_links.length > 0) {
+      socialOnlyList.push(payload);
+    }
+  }
+
+  return {
+    packVersion: pack.pack_version,
+    sortedPayloads,
+    payloadById,
+    payloadsByGoogleId,
+    payloadsByAmapId,
+    payloadsByAppleMuid,
+    byCity,
+    socialOnlyList,
+    creatorsCatalog: buildCreatorsCatalog(pack.places, pack.social_links, pack.creators),
+    searchIndex: undefined,
+  };
+}
+
+function ensureSearchIndex(indexed: IndexedCanonicalPack): SearchIndex {
+  if (indexed.searchIndex) return indexed.searchIndex;
+  const searchBlobById = new Map<string, string>();
+  const exactNameMap = new Map<string, CanonicalPlaceWithSocialLinks[]>();
+  const normalizedNamesById = new Map<string, string[]>();
+
+  for (const payload of indexed.sortedPayloads) {
+    const names = extractNormalizedPlaceNames(payload);
+    normalizedNamesById.set(payload.savvy_place_id, names);
+    searchBlobById.set(payload.savvy_place_id, buildSearchBlob(payload, names));
+    for (const norm of names) {
+      let bucket = exactNameMap.get(norm);
+      if (!bucket) {
+        bucket = [];
+        exactNameMap.set(norm, bucket);
+      }
+      if (bucket[bucket.length - 1] !== payload) bucket.push(payload);
+    }
+  }
+
+  indexed.searchIndex = { searchBlobById, exactNameMap, normalizedNamesById };
+  return indexed.searchIndex;
 }
 
 export class FileCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore {
   private cachedMtimeMs: number | undefined;
-  private cachedPack: CanonicalSocialPlacePack | undefined;
+  private cachedIndex: IndexedCanonicalPack | undefined;
 
   constructor(private readonly filePath: string) {}
 
-  private async loadPack(): Promise<CanonicalSocialPlacePack> {
+  private async loadIndex(): Promise<IndexedCanonicalPack> {
     let fileStat;
     try {
       fileStat = await stat(this.filePath);
@@ -1051,85 +1108,112 @@ export class FileCanonicalSocialPlacesStore implements CanonicalSocialPlacesStor
         `Canonical social place pack file not found: ${this.filePath}`,
       );
     }
-    if (this.cachedPack && this.cachedMtimeMs === fileStat.mtimeMs) {
-      return this.cachedPack;
+    if (this.cachedIndex && this.cachedMtimeMs === fileStat.mtimeMs) {
+      return this.cachedIndex;
     }
     const text = await readFile(this.filePath, "utf8");
     const parsed = parseCanonicalSocialPlacePack(JSON.parse(text));
-    this.cachedPack = parsed;
+    const indexed = buildIndexedPack(parsed);
+    this.cachedIndex = indexed;
     this.cachedMtimeMs = fileStat.mtimeMs;
-    return parsed;
+    return indexed;
   }
 
   async listPlaces(query: CanonicalPlaceListQuery): Promise<CanonicalPlacesListResponse> {
-    const pack = await this.loadPack();
-    const creator = normalizeCreatorFilter(query.creator);
-    const city = normalizeOptionalSlug(query.city, "city");
-    const jurisdiction = normalizeOptionalJurisdiction(query.jurisdiction);
-    const category = normalizeOptionalCategory(query.category);
-    const q = normalizeOptionalSearch(query.q);
-    const bbox = normalizeOptionalBbox(query.bbox);
-    const socialOnly = Boolean(query.socialOnly);
-    const limit = normalizeLimit(query.limit);
-    const offset = normalizeOffset(query.offset);
+    const indexed = await this.loadIndex();
+    const nq = normalizeListQuery(query);
+    const {
+      creator,
+      city,
+      jurisdiction,
+      category,
+      q,
+      bbox,
+      socialOnly,
+      googlePlaceId,
+      amapId,
+      appleMuid,
+      limit,
+      offset,
+    } = nq;
 
-    const linksByPlace = groupLinksByPlace(pack.social_links);
-    const matched: CanonicalPlaceWithSocialLinks[] = [];
-
-    for (const place of pack.places) {
-      if (city && place.city !== city) continue;
-      if (jurisdiction && place.region_jurisdiction !== jurisdiction) continue;
-      if (category && place.category !== category) continue;
-      if (
-        bbox &&
-        (place.canonical_wgs84.lat < bbox.minLat ||
-          place.canonical_wgs84.lat > bbox.maxLat ||
-          place.canonical_wgs84.lng < bbox.minLng ||
-          place.canonical_wgs84.lng > bbox.maxLng)
-      ) {
-        continue;
-      }
-      if (
-        query.googlePlaceId &&
-        place.external_refs.google_place_id !== query.googlePlaceId.trim()
-      ) {
-        continue;
-      }
-      if (query.amapId && place.external_refs.amap_id !== query.amapId.trim()) {
-        continue;
-      }
-      if (query.appleMuid && place.external_refs.apple_muid !== query.appleMuid.trim()) {
-        continue;
-      }
-      if (q && !matchesSearchText(place, normalizePlaceMatchText(q))) continue;
-
-      const placeLinks = linksByPlace.get(place.savvy_place_id) ?? [];
-      const payload = buildPublicPlacePayload(place, placeLinks, creator);
-      if (socialOnly && payload.social_links.length === 0) continue;
-      if (creator && payload.social_links.length === 0) continue;
-      matched.push(payload);
+    // Pick the smallest pre-sorted candidate set (all candidates preserve compareCanonicalPlaces order).
+    let candidates: readonly CanonicalPlaceWithSocialLinks[];
+    if (googlePlaceId) {
+      candidates = indexed.payloadsByGoogleId.get(googlePlaceId) ?? [];
+    } else if (amapId) {
+      candidates = indexed.payloadsByAmapId.get(amapId) ?? [];
+    } else if (appleMuid) {
+      candidates = indexed.payloadsByAppleMuid.get(appleMuid) ?? [];
+    } else if (creator || socialOnly) {
+      candidates = indexed.socialOnlyList;
+    } else if (city) {
+      candidates = indexed.byCity.get(city) ?? [];
+    } else {
+      candidates = indexed.sortedPayloads;
     }
 
-    matched.sort(compareCanonicalPlaces);
-    const page = matched.slice(offset, offset + limit);
-    const hasMore = offset + page.length < matched.length;
+    const hasFilters = Boolean(
+      creator || city || jurisdiction || category || q || bbox || socialOnly || googlePlaceId || amapId || appleMuid,
+    );
 
+    let total: number;
+    let page: CanonicalPlaceWithSocialLinks[];
+
+    if (!hasFilters) {
+      total = candidates.length;
+      page = candidates.slice(offset, offset + limit);
+    } else {
+      const normalizedQ = q ? normalizePlaceMatchText(q) : undefined;
+      const searchBlobs = normalizedQ ? ensureSearchIndex(indexed).searchBlobById : undefined;
+      const pageEnd = offset + limit;
+      total = 0;
+      page = [];
+
+      for (let i = 0; i < candidates.length; i += 1) {
+        const payload = candidates[i]!;
+        if (city && payload.city !== city) continue;
+        if (jurisdiction && payload.region_jurisdiction !== jurisdiction) continue;
+        if (category && payload.category !== category) continue;
+        if (
+          bbox &&
+          (payload.canonical_wgs84.lat < bbox.minLat ||
+            payload.canonical_wgs84.lat > bbox.maxLat ||
+            payload.canonical_wgs84.lng < bbox.minLng ||
+            payload.canonical_wgs84.lng > bbox.maxLng)
+        ) {
+          continue;
+        }
+        if (googlePlaceId && payload.external_refs.google_place_id !== googlePlaceId) continue;
+        if (amapId && payload.external_refs.amap_id !== amapId) continue;
+        if (appleMuid && payload.external_refs.apple_muid !== appleMuid) continue;
+        if (normalizedQ && !(searchBlobs!.get(payload.savvy_place_id) ?? "").includes(normalizedQ)) {
+          continue;
+        }
+        if (socialOnly && payload.social_links.length === 0) continue;
+
+        let creatorLinks: PublicPlaceSocialLink[] | undefined;
+        if (creator) {
+          if (payload.social_links.length === 0) continue;
+          creatorLinks = payload.social_links.filter((link) =>
+            creatorMatchesFilter(link.creator_id, link.creator_handle, creator),
+          );
+          if (creatorLinks.length === 0) continue;
+        }
+
+        if (total >= offset && total < pageEnd) {
+          page.push(creatorLinks ? { ...payload, social_links: creatorLinks } : payload);
+        }
+        total += 1;
+      }
+    }
+
+    const hasMore = offset + page.length < total;
     return {
-      schema_version: CANONICAL_SCHEMA_VERSION,
-      pack_version: pack.pack_version,
-      source: "pack_file",
-      policy: PUBLIC_PACK_POLICY,
-      filters: {
-        creator: creator ?? null,
-        city: city ?? null,
-        jurisdiction: jurisdiction ?? null,
-        category: category ?? null,
-        q: q ?? null,
-        ...(bbox ? { bbox: formatBbox(bbox) } : {}),
-        ...(socialOnly ? { social_only: true } : {}),
-      },
-      creators: buildCreatorsCatalog(pack.places, pack.social_links, pack.creators),
-      total: matched.length,
+      ...makeEnvelope("pack_file", indexed.packVersion),
+      filters: buildListFilters(nq),
+      creators: indexed.creatorsCatalog,
+      total,
       offset,
       has_more: hasMore,
       next_offset: hasMore ? offset + page.length : null,
@@ -1141,23 +1225,14 @@ export class FileCanonicalSocialPlacesStore implements CanonicalSocialPlacesStor
     savvyPlaceId: string,
     creatorFilter?: string,
   ): Promise<CanonicalPlaceDetailResponse | undefined> {
-    if (!savvyPlaceIdPattern.test(savvyPlaceId)) {
+    if (!isValidSavvyPlaceId(savvyPlaceId)) {
       throw new CanonicalSocialPlacesInputError("Invalid savvy_place_id");
     }
     const creator = normalizeCreatorFilter(creatorFilter);
-    const pack = await this.loadPack();
-    const place = pack.places.find((entry) => entry.savvy_place_id === savvyPlaceId);
-    if (!place) return undefined;
-    const linksForPlace = pack.social_links.filter(
-      (link) => link.savvy_place_id === savvyPlaceId,
-    );
-    return {
-      schema_version: CANONICAL_SCHEMA_VERSION,
-      pack_version: pack.pack_version,
-      source: "pack_file",
-      policy: PUBLIC_PACK_POLICY,
-      place: buildPublicPlacePayload(place, linksForPlace, creator),
-    };
+    const indexed = await this.loadIndex();
+    const payload = indexed.payloadById.get(savvyPlaceId);
+    if (!payload) return undefined;
+    return buildDetailResponse("pack_file", indexed.packVersion, applyCreatorView(payload, creator));
   }
 
   async getConsensus(
@@ -1172,35 +1247,103 @@ export class FileCanonicalSocialPlacesStore implements CanonicalSocialPlacesStor
     query: CanonicalPlaceMatchQuery,
   ): Promise<CanonicalPlaceDetailResponse | undefined> {
     const creator = normalizeCreatorFilter(query.creator);
-    const pack = await this.loadPack();
-    const matched = matchPlaceFromList(pack.places, query);
+    const indexed = await this.loadIndex();
+
+    let matched: CanonicalPlaceWithSocialLinks | undefined;
+    if (query.savvyPlaceId) matched = indexed.payloadById.get(query.savvyPlaceId);
+    if (!matched && query.googlePlaceId) matched = indexed.payloadsByGoogleId.get(query.googlePlaceId)?.[0];
+    if (!matched && query.amapId) matched = indexed.payloadsByAmapId.get(query.amapId)?.[0];
+    if (!matched && query.appleMuid) matched = indexed.payloadsByAppleMuid.get(query.appleMuid)?.[0];
+
+    if (!matched && query.name) {
+      const normalizedName = normalizePlaceMatchText(query.name);
+      if (normalizedName.length >= 2) {
+        const normalizedCity = query.city?.trim().toLowerCase();
+        const searchIdx = ensureSearchIndex(indexed);
+        const exactHits = searchIdx.exactNameMap.get(normalizedName);
+        if (exactHits) {
+          matched = normalizedCity
+            ? exactHits.find((p) => p.city === normalizedCity)
+            : exactHits[0];
+        }
+        if (!matched) {
+          const candidates = normalizedCity
+            ? indexed.byCity.get(normalizedCity) ?? []
+            : indexed.sortedPayloads;
+          for (const candidate of candidates) {
+            const names = searchIdx.normalizedNamesById.get(candidate.savvy_place_id) ?? [];
+            if (
+              names.some(
+                (n) => n.length >= 2 && (n.includes(normalizedName) || normalizedName.includes(n)),
+              )
+            ) {
+              matched = candidate;
+              break;
+            }
+          }
+        }
+      }
+    }
+
     if (!matched) return undefined;
-    const linksForPlace = pack.social_links.filter(
-      (link) => link.savvy_place_id === matched.savvy_place_id,
-    );
-    return {
-      schema_version: CANONICAL_SCHEMA_VERSION,
-      pack_version: pack.pack_version,
-      source: "pack_file",
-      policy: PUBLIC_PACK_POLICY,
-      place: buildPublicPlacePayload(matched, linksForPlace, creator),
-    };
+    return buildDetailResponse("pack_file", indexed.packVersion, applyCreatorView(matched, creator));
   }
 
   async listCreators(): Promise<CanonicalCreatorsResponse> {
-    const pack = await this.loadPack();
+    const indexed = await this.loadIndex();
     return {
-      schema_version: CANONICAL_SCHEMA_VERSION,
-      pack_version: pack.pack_version,
-      source: "pack_file",
-      policy: PUBLIC_PACK_POLICY,
-      creators: buildCreatorsCatalog(pack.places, pack.social_links, pack.creators),
+      ...makeEnvelope("pack_file", indexed.packVersion),
+      creators: indexed.creatorsCatalog,
     };
   }
 }
 
 type Queryable = Pick<Pool, "query">;
 type TransactionalPool = Pick<Pool, "query" | "connect">;
+
+const CANONICAL_PLACE_SELECT_COLS = `
+  cp.savvy_place_id, cp.canonical_name, cp.localized_names, cp.category,
+  cp.amap_type_code, cp.city, cp.district, cp.address, cp.nearest_transit,
+  cp.region_jurisdiction, cp.wgs84_lat, cp.wgs84_lng, cp.gcj02_lat, cp.gcj02_lng,
+  cp.coord_precision, cp.external_refs, cp.inbound_china_kit, cp.unbiased_consensus,
+  cp.place_info, cp.cover_image, cp.pack_version, cp.updated_at`;
+
+const PUBLIC_SOCIAL_LINK_SELECT_COLS = `
+  link_id, savvy_place_id, canonical_url, platform, creator_id,
+  creator_handle, creator_display_name, ownership, trust_tier, relation,
+  anti_shill_flags, virality_signals, evidence_quote, extracted_facts,
+  source_title, published_at, freshness_weight, attribution_required,
+  media_rehosted`;
+
+const PLACE_INSERT_CASTS = [
+  "", "", "::jsonb", "", "", "", "", "", "", "", "", "", "", "", "",
+  "::jsonb", "::jsonb", "::jsonb", "::jsonb", "::jsonb", "", "",
+] as const;
+
+const LINK_INSERT_CASTS = [
+  "", "", "", "", "", "", "", "", "", "", "", "::jsonb", "", "::jsonb",
+  "", "", "", "", "", "",
+] as const;
+
+function buildValueTuples(
+  rowCount: number,
+  casts: readonly string[],
+  trailingLiteral?: string,
+): string {
+  const cols = casts.length;
+  const tuples: string[] = new Array(rowCount);
+  for (let row = 0; row < rowCount; row += 1) {
+    const base = row * cols;
+    const parts = casts.map((cast, idx) => `$${base + idx + 1}${cast}`);
+    if (trailingLiteral) parts.push(trailingLiteral);
+    tuples[row] = `(${parts.join(", ")})`;
+  }
+  return tuples.join(", ");
+}
+
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
 export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore {
   constructor(private readonly db: Queryable) {}
@@ -1221,23 +1364,12 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     try {
       await client.query("begin");
 
-      // 1. Batched upsert of canonical_places (250 rows per query -> ~100x faster for 50K rows)
+      // 1. Batched upsert of canonical_places (250 rows per query)
       for (let i = 0; i < pack.places.length; i += PLACE_BATCH_SIZE) {
         const chunk = pack.places.slice(i, i + PLACE_BATCH_SIZE);
         const values: unknown[] = [];
-        const tuples: string[] = [];
-        const colsPerRow = 22;
-
-        for (let rowIdx = 0; rowIdx < chunk.length; rowIdx += 1) {
-          const place = chunk[rowIdx]!;
-          const base = rowIdx * colsPerRow;
-          tuples.push(
-            `($${base + 1}, $${base + 2}, $${base + 3}::jsonb, $${base + 4}, $${base + 5}, ` +
-              `$${base + 6}, $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10}, ` +
-              `$${base + 11}, $${base + 12}, $${base + 13}, $${base + 14}, $${base + 15}, ` +
-              `$${base + 16}::jsonb, $${base + 17}::jsonb, $${base + 18}::jsonb, ` +
-              `$${base + 19}::jsonb, $${base + 20}::jsonb, $${base + 21}, $${base + 22})`,
-          );
+        for (const place of chunk) {
+          const isMainland = place.region_jurisdiction === "CN_MAINLAND";
           values.push(
             place.savvy_place_id,
             place.canonical_name,
@@ -1251,13 +1383,11 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
             place.region_jurisdiction,
             place.canonical_wgs84.lat,
             place.canonical_wgs84.lng,
-            place.region_jurisdiction === "CN_MAINLAND" ? place.display_gcj02?.lat ?? null : null,
-            place.region_jurisdiction === "CN_MAINLAND" ? place.display_gcj02?.lng ?? null : null,
+            isMainland ? place.display_gcj02?.lat ?? null : null,
+            isMainland ? place.display_gcj02?.lng ?? null : null,
             place.coord_precision,
             JSON.stringify(place.external_refs),
-            place.region_jurisdiction === "CN_MAINLAND" && place.inbound_china_kit
-              ? JSON.stringify(place.inbound_china_kit)
-              : null,
+            isMainland && place.inbound_china_kit ? JSON.stringify(place.inbound_china_kit) : null,
             JSON.stringify(place.unbiased_consensus),
             place.place_info ? JSON.stringify(place.place_info) : null,
             place.cover_image ? JSON.stringify(place.cover_image) : null,
@@ -1268,29 +1398,12 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
 
         await client.query(
           `insert into canonical_places (
-             savvy_place_id,
-             canonical_name,
-             localized_names,
-             category,
-             amap_type_code,
-             city,
-             district,
-             address,
-             nearest_transit,
-             region_jurisdiction,
-             wgs84_lat,
-             wgs84_lng,
-             gcj02_lat,
-             gcj02_lng,
-             coord_precision,
-             external_refs,
-             inbound_china_kit,
-             unbiased_consensus,
-             place_info,
-             cover_image,
-             pack_version,
-             updated_at
-           ) values ${tuples.join(", ")}
+             savvy_place_id, canonical_name, localized_names, category, amap_type_code,
+             city, district, address, nearest_transit, region_jurisdiction,
+             wgs84_lat, wgs84_lng, gcj02_lat, gcj02_lng, coord_precision,
+             external_refs, inbound_china_kit, unbiased_consensus, place_info, cover_image,
+             pack_version, updated_at
+           ) values ${buildValueTuples(chunk.length, PLACE_INSERT_CASTS)}
            on conflict (savvy_place_id) do update set
              canonical_name = excluded.canonical_name,
              localized_names = excluded.localized_names,
@@ -1317,7 +1430,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
         );
       }
 
-      // 2. Batched replace of canonical_place_aliases only for places that carry aliases (or had existing ones)
+      // 2. Batched replace of canonical_place_aliases for places that carry aliases
       const aliasRows: Array<[string, string, string]> = [];
       const placesWithAliases: string[] = [];
       for (const place of pack.places) {
@@ -1333,30 +1446,19 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
         }
       }
       for (let i = 0; i < placesWithAliases.length; i += ALIAS_BATCH_SIZE) {
-        const ids = placesWithAliases.slice(i, i + ALIAS_BATCH_SIZE);
         await client.query(
           "delete from canonical_place_aliases where savvy_place_id = any($1::text[])",
-          [ids],
+          [placesWithAliases.slice(i, i + ALIAS_BATCH_SIZE)],
         );
       }
       for (let i = 0; i < aliasRows.length; i += ALIAS_BATCH_SIZE) {
         const chunk = aliasRows.slice(i, i + ALIAS_BATCH_SIZE);
         const values: unknown[] = [];
-        const tuples: string[] = [];
-        for (let rowIdx = 0; rowIdx < chunk.length; rowIdx += 1) {
-          const [pid, alias, norm] = chunk[rowIdx]!;
-          const base = rowIdx * 3;
-          tuples.push(`($${base + 1}, $${base + 2}, $${base + 3})`);
-          values.push(pid, alias, norm);
-        }
+        for (const [pid, alias, norm] of chunk) values.push(pid, alias, norm);
         await client.query(
-          `insert into canonical_place_aliases (
-             savvy_place_id,
-             alias,
-             normalized_alias
-           ) values ${tuples.join(", ")}
-           on conflict (savvy_place_id, normalized_alias) do update set
-             alias = excluded.alias`,
+          `insert into canonical_place_aliases (savvy_place_id, alias, normalized_alias)
+           values ${buildValueTuples(chunk.length, ["", "", ""])}
+           on conflict (savvy_place_id, normalized_alias) do update set alias = excluded.alias`,
           values,
         );
         aliasesUpserted += chunk.length;
@@ -1366,20 +1468,9 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
       for (let i = 0; i < pack.social_links.length; i += LINK_BATCH_SIZE) {
         const chunk = pack.social_links.slice(i, i + LINK_BATCH_SIZE);
         const values: unknown[] = [];
-        const tuples: string[] = [];
-        const colsPerRow = 20;
-
-        for (let rowIdx = 0; rowIdx < chunk.length; rowIdx += 1) {
-          const link = chunk[rowIdx]!;
+        for (const link of chunk) {
           const effectiveTrustTier: SocialLinkTrustTier =
             link.anti_shill_flags.length > 0 ? "quarantine" : link.trust_tier;
-          const base = rowIdx * colsPerRow;
-          tuples.push(
-            `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, ` +
-              `$${base + 6}, $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10}, ` +
-              `$${base + 11}, $${base + 12}::jsonb, $${base + 13}, $${base + 14}::jsonb, ` +
-              `$${base + 15}, $${base + 16}, $${base + 17}, $${base + 18}, $${base + 19}, $${base + 20}, now())`,
-          );
           values.push(
             link.link_id,
             link.savvy_place_id,
@@ -1402,37 +1493,18 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
             link.media_rehosted,
             pack.pack_version,
           );
-          if (effectiveTrustTier === "quarantine") {
-            quarantinedLinksUpserted += 1;
-          } else {
-            verifiedLinksUpserted += 1;
-          }
+          if (effectiveTrustTier === "quarantine") quarantinedLinksUpserted += 1;
+          else verifiedLinksUpserted += 1;
         }
 
         await client.query(
           `insert into place_social_links (
-             link_id,
-             savvy_place_id,
-             canonical_url,
-             platform,
-             creator_id,
-             creator_handle,
-             creator_display_name,
-             ownership,
-             trust_tier,
-             relation,
-             anti_shill_flags,
-             virality_signals,
-             evidence_quote,
-             extracted_facts,
-             source_title,
-             published_at,
-             freshness_weight,
-             attribution_required,
-             media_rehosted,
-             pack_version,
-             updated_at
-           ) values ${tuples.join(", ")}
+             link_id, savvy_place_id, canonical_url, platform, creator_id,
+             creator_handle, creator_display_name, ownership, trust_tier, relation,
+             anti_shill_flags, virality_signals, evidence_quote, extracted_facts,
+             source_title, published_at, freshness_weight, attribution_required,
+             media_rehosted, pack_version, updated_at
+           ) values ${buildValueTuples(chunk.length, LINK_INSERT_CASTS, "now()")}
            on conflict (savvy_place_id, canonical_url) do update set
              link_id = excluded.link_id,
              platform = excluded.platform,
@@ -1493,26 +1565,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
         [placeIds],
       ),
       this.db.query(
-        `select
-           link_id,
-           savvy_place_id,
-           canonical_url,
-           platform,
-           creator_id,
-           creator_handle,
-           creator_display_name,
-           ownership,
-           trust_tier,
-           relation,
-           anti_shill_flags,
-           virality_signals,
-           evidence_quote,
-           extracted_facts,
-           source_title,
-           published_at,
-           freshness_weight,
-           attribution_required,
-           media_rehosted
+        `select ${PUBLIC_SOCIAL_LINK_SELECT_COLS}
          from place_social_links
          where savvy_place_id = any($1::text[])
            and trust_tier in ('verified_creator', 'verified_viral')
@@ -1526,10 +1579,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     for (const row of aliasesResult.rows as Array<Record<string, unknown>>) {
       const pid = String(row.savvy_place_id ?? "");
       const alias = String(row.alias ?? "");
-      if (!pid || !alias) continue;
-      const list = aliasesByPlace.get(pid) ?? [];
-      list.push(alias);
-      aliasesByPlace.set(pid, list);
+      if (pid && alias) pushBucket(aliasesByPlace, pid, alias);
     }
 
     const linksByPlace = groupLinksByPlace(
@@ -1538,21 +1588,30 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
 
     return placeRows.map((row) => {
       const pid = String(row.savvy_place_id);
-      const place = rowToCanonicalPlace(row, aliasesByPlace.get(pid) ?? []);
-      return buildPublicPlacePayload(place, linksByPlace.get(pid) ?? [], creator);
+      return buildPublicPlacePayload(
+        rowToCanonicalPlace(row, aliasesByPlace.get(pid) ?? []),
+        linksByPlace.get(pid) ?? [],
+        creator,
+      );
     });
   }
 
   async listPlaces(query: CanonicalPlaceListQuery): Promise<CanonicalPlacesListResponse> {
-    const creator = normalizeCreatorFilter(query.creator);
-    const city = normalizeOptionalSlug(query.city, "city");
-    const jurisdiction = normalizeOptionalJurisdiction(query.jurisdiction);
-    const category = normalizeOptionalCategory(query.category);
-    const q = normalizeOptionalSearch(query.q);
-    const bbox = normalizeOptionalBbox(query.bbox);
-    const socialOnly = Boolean(query.socialOnly);
-    const limit = normalizeLimit(query.limit);
-    const offset = normalizeOffset(query.offset);
+    const nq = normalizeListQuery(query);
+    const {
+      creator,
+      city,
+      jurisdiction,
+      category,
+      q,
+      bbox,
+      socialOnly,
+      googlePlaceId,
+      amapId,
+      appleMuid,
+      limit,
+      offset,
+    } = nq;
 
     const conditions: string[] = [];
     const params: unknown[] = [];
@@ -1573,43 +1632,41 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
         `cp.wgs84_lat between ${pMinLat} and ${pMaxLat} and cp.wgs84_lng between ${pMinLng} and ${pMaxLng}`,
       );
     }
-    if (query.googlePlaceId) {
-      conditions.push(`cp.external_refs ->> 'google_place_id' = ${addParam(query.googlePlaceId.trim())}`);
+    if (googlePlaceId) {
+      conditions.push(`cp.external_refs ->> 'google_place_id' = ${addParam(googlePlaceId)}`);
     }
-    if (query.amapId) {
-      conditions.push(`cp.external_refs ->> 'amap_id' = ${addParam(query.amapId.trim())}`);
-    }
-    if (query.appleMuid) {
-      conditions.push(`cp.external_refs ->> 'apple_muid' = ${addParam(query.appleMuid.trim())}`);
-    }
+    if (amapId) conditions.push(`cp.external_refs ->> 'amap_id' = ${addParam(amapId)}`);
+    if (appleMuid) conditions.push(`cp.external_refs ->> 'apple_muid' = ${addParam(appleMuid)}`);
     if (socialOnly) {
       conditions.push(`coalesce((cp.unbiased_consensus ->> 'source_count')::int, 0) > 0`);
     }
     if (creator) {
-      const pId = addParam(creator.replace(/^@+/, "").toLowerCase());
-      const pHandle = addParam(creator.toLowerCase());
+      const pId = addParam(creator);
+      const pHandle = addParam(`@${creator}`);
+      const bare = creator.replace(/_+$/, "");
+      const bareClause = bare.length > 0 ? ` or rtrim(l.creator_id, '_') = ${addParam(bare)}` : "";
       conditions.push(
         `exists (
            select 1 from place_social_links l
            where l.savvy_place_id = cp.savvy_place_id
              and l.trust_tier in ('verified_creator', 'verified_viral')
              and cardinality(l.anti_shill_flags) = 0
-             and (l.creator_id = ${pId} or lower(l.creator_handle) = ${pHandle})
+             and (l.creator_id = ${pId} or lower(l.creator_handle) = ${pHandle}${bareClause})
          )`,
       );
     }
     if (q) {
-      const pLike = addParam(`%${q}%`);
+      const pLike = addParam(`%${escapeLikePattern(q)}%`);
       conditions.push(
-        `(cp.canonical_name ilike ${pLike}
-          or coalesce(cp.district, '') ilike ${pLike}
-          or coalesce(cp.address, '') ilike ${pLike}
-          or coalesce(cp.localized_names ->> 'en', '') ilike ${pLike}
-          or coalesce(cp.localized_names ->> 'zh_hans', '') ilike ${pLike}
+        `(cp.canonical_name ilike ${pLike} escape '\\'
+          or coalesce(cp.district, '') ilike ${pLike} escape '\\'
+          or coalesce(cp.address, '') ilike ${pLike} escape '\\'
+          or coalesce(cp.localized_names ->> 'en', '') ilike ${pLike} escape '\\'
+          or coalesce(cp.localized_names ->> 'zh_hans', '') ilike ${pLike} escape '\\'
           or exists (
             select 1 from canonical_place_aliases a
             where a.savvy_place_id = cp.savvy_place_id
-              and a.alias ilike ${pLike}
+              and a.alias ilike ${pLike} escape '\\'
           ))`,
       );
     }
@@ -1625,29 +1682,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
         countParams,
       ),
       this.db.query(
-        `select
-           cp.savvy_place_id,
-           cp.canonical_name,
-           cp.localized_names,
-           cp.category,
-           cp.amap_type_code,
-           cp.city,
-           cp.district,
-           cp.address,
-           cp.nearest_transit,
-           cp.region_jurisdiction,
-           cp.wgs84_lat,
-           cp.wgs84_lng,
-           cp.gcj02_lat,
-           cp.gcj02_lng,
-           cp.coord_precision,
-           cp.external_refs,
-           cp.inbound_china_kit,
-           cp.unbiased_consensus,
-           cp.place_info,
-           cp.cover_image,
-           cp.pack_version,
-           cp.updated_at
+        `select ${CANONICAL_PLACE_SELECT_COLS}
          from canonical_places cp
          ${whereSql}
          order by
@@ -1661,25 +1696,15 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     ]);
 
     const placeRows = pageRes.rows as Array<Record<string, unknown>>;
-    const total = Number((countRes.rows[0] as Record<string, unknown> | undefined)?.total ?? placeRows.length);
+    const total = Number(
+      (countRes.rows[0] as Record<string, unknown> | undefined)?.total ?? placeRows.length,
+    );
     const places = await this.hydratePlacesWithAliasesAndLinks(placeRows, creator);
-    const packVersion = places[0]?.pack_version ?? "db-empty";
     const hasMore = offset + places.length < total;
 
     return {
-      schema_version: CANONICAL_SCHEMA_VERSION,
-      pack_version: packVersion,
-      source: "postgres",
-      policy: PUBLIC_PACK_POLICY,
-      filters: {
-        creator: creator ?? null,
-        city: city ?? null,
-        jurisdiction: jurisdiction ?? null,
-        category: category ?? null,
-        q: q ?? null,
-        ...(bbox ? { bbox: formatBbox(bbox) } : {}),
-        ...(socialOnly ? { social_only: true } : {}),
-      },
+      ...makeEnvelope("postgres", places[0]?.pack_version ?? "db-empty"),
+      filters: buildListFilters(nq),
       creators: [],
       total,
       offset,
@@ -1693,38 +1718,13 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     savvyPlaceId: string,
     creatorFilter?: string,
   ): Promise<CanonicalPlaceDetailResponse | undefined> {
-    if (!savvyPlaceIdPattern.test(savvyPlaceId)) {
+    if (!isValidSavvyPlaceId(savvyPlaceId)) {
       throw new CanonicalSocialPlacesInputError("Invalid savvy_place_id");
     }
     const creator = normalizeCreatorFilter(creatorFilter);
     const [placeRes, aliasRes, linksRes] = await Promise.all([
       this.db.query(
-        `select
-           savvy_place_id,
-           canonical_name,
-           localized_names,
-           category,
-           amap_type_code,
-           city,
-           district,
-           address,
-           nearest_transit,
-           region_jurisdiction,
-           wgs84_lat,
-           wgs84_lng,
-           gcj02_lat,
-           gcj02_lng,
-           coord_precision,
-           external_refs,
-           inbound_china_kit,
-           unbiased_consensus,
-           place_info,
-           cover_image,
-           pack_version,
-           updated_at
-         from canonical_places
-         where savvy_place_id = $1
-         limit 1`,
+        `select ${CANONICAL_PLACE_SELECT_COLS} from canonical_places cp where cp.savvy_place_id = $1 limit 1`,
         [savvyPlaceId],
       ),
       this.db.query(
@@ -1732,26 +1732,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
         [savvyPlaceId],
       ),
       this.db.query(
-        `select
-           link_id,
-           savvy_place_id,
-           canonical_url,
-           platform,
-           creator_id,
-           creator_handle,
-           creator_display_name,
-           ownership,
-           trust_tier,
-           relation,
-           anti_shill_flags,
-           virality_signals,
-           evidence_quote,
-           extracted_facts,
-           source_title,
-           published_at,
-           freshness_weight,
-           attribution_required,
-           media_rehosted
+        `select ${PUBLIC_SOCIAL_LINK_SELECT_COLS}
          from place_social_links
          where savvy_place_id = $1
            and trust_tier in ('verified_creator', 'verified_viral')
@@ -1768,14 +1749,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
       .filter(Boolean);
     const place = rowToCanonicalPlace(row, aliases);
     const links = (linksRes.rows as Array<Record<string, unknown>>).map(rowToPlaceSocialLink);
-
-    return {
-      schema_version: CANONICAL_SCHEMA_VERSION,
-      pack_version: place.pack_version,
-      source: "postgres",
-      policy: PUBLIC_PACK_POLICY,
-      place: buildPublicPlacePayload(place, links, creator),
-    };
+    return buildDetailResponse("postgres", place.pack_version, buildPublicPlacePayload(place, links, creator));
   }
 
   async getConsensus(
@@ -1809,14 +1783,14 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     } else if (query.name?.trim()) {
       const city = normalizeOptionalSlug(query.city, "city");
       if (city) conditions.push(`cp.city = ${addParam(city)}`);
-      const pLike = addParam(`%${query.name.trim()}%`);
+      const pLike = addParam(`%${escapeLikePattern(query.name.trim())}%`);
       conditions.push(
-        `(cp.canonical_name ilike ${pLike}
-          or coalesce(cp.localized_names ->> 'en', '') ilike ${pLike}
-          or coalesce(cp.localized_names ->> 'zh_hans', '') ilike ${pLike}
+        `(cp.canonical_name ilike ${pLike} escape '\\'
+          or coalesce(cp.localized_names ->> 'en', '') ilike ${pLike} escape '\\'
+          or coalesce(cp.localized_names ->> 'zh_hans', '') ilike ${pLike} escape '\\'
           or exists (
             select 1 from canonical_place_aliases a
-            where a.savvy_place_id = cp.savvy_place_id and a.alias ilike ${pLike}
+            where a.savvy_place_id = cp.savvy_place_id and a.alias ilike ${pLike} escape '\\'
           ))`,
       );
     } else {
@@ -1824,29 +1798,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     }
 
     const res = await this.db.query(
-      `select
-         cp.savvy_place_id,
-         cp.canonical_name,
-         cp.localized_names,
-         cp.category,
-         cp.amap_type_code,
-         cp.city,
-         cp.district,
-         cp.address,
-         cp.nearest_transit,
-         cp.region_jurisdiction,
-         cp.wgs84_lat,
-         cp.wgs84_lng,
-         cp.gcj02_lat,
-         cp.gcj02_lng,
-         cp.coord_precision,
-         cp.external_refs,
-         cp.inbound_china_kit,
-         cp.unbiased_consensus,
-         cp.place_info,
-         cp.cover_image,
-         cp.pack_version,
-         cp.updated_at
+      `select ${CANONICAL_PLACE_SELECT_COLS}
        from canonical_places cp
        where ${conditions.join(" and ")}
        order by coalesce((cp.unbiased_consensus ->> 'source_count')::int, 0) desc, cp.savvy_place_id asc
@@ -1858,15 +1810,9 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
       creator,
     );
     if (hydrated.length === 0) return undefined;
-    const best = matchPlaceFromList(hydrated, query) ?? hydrated[0]!;
+    const best = rankNameMatchFromList(hydrated, query) ?? hydrated[0]!;
     const detail = hydrated.find((p) => p.savvy_place_id === best.savvy_place_id) ?? hydrated[0]!;
-    return {
-      schema_version: CANONICAL_SCHEMA_VERSION,
-      pack_version: detail.pack_version,
-      source: "postgres",
-      policy: PUBLIC_PACK_POLICY,
-      place: detail,
-    };
+    return buildDetailResponse("postgres", detail.pack_version, detail);
   }
 
   async listCreators(): Promise<CanonicalCreatorsResponse> {
@@ -1914,10 +1860,7 @@ export class PgCanonicalSocialPlacesStore implements CanonicalSocialPlacesStore 
     );
 
     return {
-      schema_version: CANONICAL_SCHEMA_VERSION,
-      pack_version: packVersion,
-      source: "postgres",
-      policy: PUBLIC_PACK_POLICY,
+      ...makeEnvelope("postgres", packVersion),
       creators,
     };
   }
@@ -1930,69 +1873,37 @@ export class HybridCanonicalSocialPlacesStore implements CanonicalSocialPlacesSt
   ) {}
 
   private async runWithFallback<T>(
-    pgOp: (store: PgCanonicalSocialPlacesStore) => Promise<T>,
-    fileOp: (store: FileCanonicalSocialPlacesStore) => Promise<T>,
+    op: (store: CanonicalSocialPlacesStore) => Promise<T>,
   ): Promise<T> {
     if (this.pgStore) {
       try {
-        if (await this.pgStore.hasCanonicalData()) {
-          return await pgOp(this.pgStore);
-        }
+        if (await this.pgStore.hasCanonicalData()) return await op(this.pgStore);
       } catch (error) {
-        if (!isRecoverablePgFallbackError(error)) {
-          throw error;
-        }
+        if (!isRecoverablePgFallbackError(error)) throw error;
       }
     }
-    if (this.fileStore) {
-      return await fileOp(this.fileStore);
-    }
-    throw new CanonicalSocialPlacesUnavailableError(
-      "Canonical social places store is not configured",
-    );
+    if (this.fileStore) return await op(this.fileStore);
+    throw new CanonicalSocialPlacesUnavailableError("Canonical social places store is not configured");
   }
 
-  async listPlaces(query: CanonicalPlaceListQuery): Promise<CanonicalPlacesListResponse> {
-    return await this.runWithFallback(
-      (store) => store.listPlaces(query),
-      (store) => store.listPlaces(query),
-    );
+  listPlaces(query: CanonicalPlaceListQuery): Promise<CanonicalPlacesListResponse> {
+    return this.runWithFallback((s) => s.listPlaces(query));
   }
 
-  async getPlace(
-    savvyPlaceId: string,
-    creatorFilter?: string,
-  ): Promise<CanonicalPlaceDetailResponse | undefined> {
-    return await this.runWithFallback(
-      (store) => store.getPlace(savvyPlaceId, creatorFilter),
-      (store) => store.getPlace(savvyPlaceId, creatorFilter),
-    );
+  getPlace(savvyPlaceId: string, creatorFilter?: string): Promise<CanonicalPlaceDetailResponse | undefined> {
+    return this.runWithFallback((s) => s.getPlace(savvyPlaceId, creatorFilter));
   }
 
-  async getConsensus(
-    savvyPlaceId: string,
-    creatorFilter?: string,
-  ): Promise<CanonicalPlaceConsensusResponse | undefined> {
-    return await this.runWithFallback(
-      (store) => store.getConsensus(savvyPlaceId, creatorFilter),
-      (store) => store.getConsensus(savvyPlaceId, creatorFilter),
-    );
+  getConsensus(savvyPlaceId: string, creatorFilter?: string): Promise<CanonicalPlaceConsensusResponse | undefined> {
+    return this.runWithFallback((s) => s.getConsensus(savvyPlaceId, creatorFilter));
   }
 
-  async matchPlace(
-    query: CanonicalPlaceMatchQuery,
-  ): Promise<CanonicalPlaceDetailResponse | undefined> {
-    return await this.runWithFallback(
-      (store) => store.matchPlace(query),
-      (store) => store.matchPlace(query),
-    );
+  matchPlace(query: CanonicalPlaceMatchQuery): Promise<CanonicalPlaceDetailResponse | undefined> {
+    return this.runWithFallback((s) => s.matchPlace(query));
   }
 
-  async listCreators(): Promise<CanonicalCreatorsResponse> {
-    return await this.runWithFallback(
-      (store) => store.listCreators(),
-      (store) => store.listCreators(),
-    );
+  listCreators(): Promise<CanonicalCreatorsResponse> {
+    return this.runWithFallback((s) => s.listCreators());
   }
 }
 
@@ -2015,6 +1926,23 @@ export function createCanonicalSocialPlacesStore(options: {
   return new HybridCanonicalSocialPlacesStore(pgStore, fileStore);
 }
 
+function decodePlaceIdSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new CanonicalSocialPlacesInputError("Invalid savvy_place_id");
+  }
+}
+
+function parseOptionalIntParam(raw: string | null, errorMessage: string): number | undefined {
+  if (raw === null || raw === "") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^-?\d+$/.test(trimmed)) {
+    throw new CanonicalSocialPlacesInputError(errorMessage);
+  }
+  return Number(trimmed);
+}
+
 export async function evaluatePublicCanonicalPlacesRequest(input: {
   method: string | undefined;
   segments: string[];
@@ -2026,6 +1954,7 @@ export async function evaluatePublicCanonicalPlacesRequest(input: {
   }
 
   const [resource, second, third] = input.segments;
+  const sp = input.url.searchParams;
 
   try {
     if (resource === "creators" && input.segments.length === 1) {
@@ -2035,42 +1964,27 @@ export async function evaluatePublicCanonicalPlacesRequest(input: {
 
     if (resource === "places") {
       if (input.segments.length === 1) {
-        const limitRaw = input.url.searchParams.get("limit");
-        let limit: number | undefined;
-        if (limitRaw !== null && limitRaw !== "") {
-          const parsed = Number(limitRaw);
-          if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500) {
-            throw new CanonicalSocialPlacesInputError("limit must be an integer from 1-500");
-          }
-          limit = parsed;
-        }
-        const offsetRaw = input.url.searchParams.get("offset");
-        let offset: number | undefined;
-        if (offsetRaw !== null && offsetRaw !== "") {
-          const parsed = Number(offsetRaw);
-          if (!Number.isInteger(parsed) || parsed < 0 || parsed > 1_000_000) {
-            throw new CanonicalSocialPlacesInputError("offset must be a non-negative integer");
-          }
-          offset = parsed;
-        }
-        const bboxRaw = input.url.searchParams.get("bbox");
+        const limit = normalizeLimit(
+          parseOptionalIntParam(sp.get("limit"), "limit must be an integer from 1-500"),
+        );
+        const offset = normalizeOffset(
+          parseOptionalIntParam(sp.get("offset"), "offset must be a non-negative integer"),
+        );
+        const bboxRaw = sp.get("bbox");
         const bbox = bboxRaw ? parseBboxString(bboxRaw) : undefined;
-        const socialOnlyRaw = input.url.searchParams.get("social_only");
-        const socialOnly = socialOnlyRaw === "1" || socialOnlyRaw === "true";
+        const socialOnlyRaw = sp.get("social_only");
 
         const result = await input.store.listPlaces({
-          creator: input.url.searchParams.get("creator") ?? undefined,
-          city: input.url.searchParams.get("city") ?? undefined,
-          jurisdiction: (input.url.searchParams.get("jurisdiction") ??
-            undefined) as RegionJurisdiction | undefined,
-          category: (input.url.searchParams.get("category") ??
-            undefined) as CanonicalPlaceCategory | undefined,
-          q: input.url.searchParams.get("q") ?? undefined,
+          creator: sp.get("creator") ?? undefined,
+          city: sp.get("city") ?? undefined,
+          jurisdiction: (sp.get("jurisdiction") ?? undefined) as RegionJurisdiction | undefined,
+          category: (sp.get("category") ?? undefined) as CanonicalPlaceCategory | undefined,
+          q: sp.get("q") ?? undefined,
           bbox,
-          socialOnly,
-          googlePlaceId: input.url.searchParams.get("google_place_id") ?? undefined,
-          amapId: input.url.searchParams.get("amap_id") ?? undefined,
-          appleMuid: input.url.searchParams.get("apple_muid") ?? undefined,
+          socialOnly: socialOnlyRaw === "1" || socialOnlyRaw === "true",
+          googlePlaceId: sp.get("google_place_id") ?? undefined,
+          amapId: sp.get("amap_id") ?? undefined,
+          appleMuid: sp.get("apple_muid") ?? undefined,
           limit,
           offset,
         });
@@ -2079,40 +1993,34 @@ export async function evaluatePublicCanonicalPlacesRequest(input: {
 
       if (input.segments.length === 2 && second === "match") {
         const matched = await input.store.matchPlace({
-          savvyPlaceId: input.url.searchParams.get("savvy_place_id") ?? undefined,
-          googlePlaceId: input.url.searchParams.get("google_place_id") ?? undefined,
-          amapId: input.url.searchParams.get("amap_id") ?? undefined,
-          appleMuid: input.url.searchParams.get("apple_muid") ?? undefined,
-          name: input.url.searchParams.get("name") ?? undefined,
-          city: input.url.searchParams.get("city") ?? undefined,
-          address: input.url.searchParams.get("address") ?? undefined,
-          creator: input.url.searchParams.get("creator") ?? undefined,
+          savvyPlaceId: sp.get("savvy_place_id") ?? undefined,
+          googlePlaceId: sp.get("google_place_id") ?? undefined,
+          amapId: sp.get("amap_id") ?? undefined,
+          appleMuid: sp.get("apple_muid") ?? undefined,
+          name: sp.get("name") ?? undefined,
+          city: sp.get("city") ?? undefined,
+          address: sp.get("address") ?? undefined,
+          creator: sp.get("creator") ?? undefined,
         });
-        if (!matched) {
-          return { statusCode: 404, body: { error: "Canonical place not found" } };
-        }
+        if (!matched) return { statusCode: 404, body: { error: "Canonical place not found" } };
         return { statusCode: 200, body: matched as unknown as Record<string, unknown> };
       }
 
       if (input.segments.length === 2 && second) {
         const detail = await input.store.getPlace(
-          decodeURIComponent(second),
-          input.url.searchParams.get("creator") ?? undefined,
+          decodePlaceIdSegment(second),
+          sp.get("creator") ?? undefined,
         );
-        if (!detail) {
-          return { statusCode: 404, body: { error: "Canonical place not found" } };
-        }
+        if (!detail) return { statusCode: 404, body: { error: "Canonical place not found" } };
         return { statusCode: 200, body: detail as unknown as Record<string, unknown> };
       }
 
       if (input.segments.length === 3 && second && third === "consensus") {
         const consensus = await input.store.getConsensus(
-          decodeURIComponent(second),
-          input.url.searchParams.get("creator") ?? undefined,
+          decodePlaceIdSegment(second),
+          sp.get("creator") ?? undefined,
         );
-        if (!consensus) {
-          return { statusCode: 404, body: { error: "Canonical place not found" } };
-        }
+        if (!consensus) return { statusCode: 404, body: { error: "Canonical place not found" } };
         return { statusCode: 200, body: consensus as unknown as Record<string, unknown> };
       }
     }
@@ -2145,11 +2053,7 @@ function groupLinksByPlace(
   links: readonly PlaceSocialLink[],
 ): Map<string, PlaceSocialLink[]> {
   const grouped = new Map<string, PlaceSocialLink[]>();
-  for (const link of links) {
-    const list = grouped.get(link.savvy_place_id) ?? [];
-    list.push(link);
-    grouped.set(link.savvy_place_id, list);
-  }
+  for (const link of links) pushBucket(grouped, link.savvy_place_id, link);
   return grouped;
 }
 
@@ -2170,8 +2074,8 @@ function compareCanonicalPlaces(
   return (
     right.unbiased_consensus.source_count - left.unbiased_consensus.source_count ||
     right.unbiased_consensus.freshness_score - left.unbiased_consensus.freshness_score ||
-    right.updated_at.localeCompare(left.updated_at) ||
-    left.savvy_place_id.localeCompare(right.savvy_place_id)
+    compareAscii(right.updated_at, left.updated_at) ||
+    compareAscii(left.savvy_place_id, right.savvy_place_id)
   );
 }
 
@@ -2276,39 +2180,17 @@ function parseExternalRefs(raw: unknown): ExternalRefs {
 
 function parseInboundChinaKit(raw: unknown): InboundChinaKit {
   const obj = expectRecord(raw, "inbound_china_kit");
-  const zhTaxiCard = expectNonEmptyString(obj.zh_taxi_card, "zh_taxi_card", 400);
-  const nearestMetroExit = expectNonEmptyString(
-    obj.nearest_metro_exit,
-    "nearest_metro_exit",
-    240,
-  );
   if (!Array.isArray(obj.payment_support) || obj.payment_support.length === 0) {
     throw new CanonicalSocialPlacesInputError("inbound_china_kit.payment_support is required");
   }
-  const paymentSupport = [
-    ...new Set(
-      obj.payment_support.map(
-        (entry) =>
-          expectEnum(entry, paymentSupportSet, "payment_support") as PaymentSupportValue,
-      ),
-    ),
-  ];
-  const orderingMode = expectEnum(
-    obj.ordering_mode,
-    orderingModeSet,
-    "ordering_mode",
-  ) as OrderingMode;
-  const bookingFriction = expectEnum(
-    obj.booking_friction,
-    bookingFrictionSet,
-    "booking_friction",
-  ) as BookingFriction;
   return {
-    zh_taxi_card: zhTaxiCard,
-    nearest_metro_exit: nearestMetroExit,
-    payment_support: paymentSupport,
-    ordering_mode: orderingMode,
-    booking_friction: bookingFriction,
+    zh_taxi_card: expectNonEmptyString(obj.zh_taxi_card, "zh_taxi_card", 400),
+    nearest_metro_exit: expectNonEmptyString(obj.nearest_metro_exit, "nearest_metro_exit", 240),
+    payment_support: [
+      ...new Set(obj.payment_support.map((e) => expectEnum(e, paymentSupportSet, "payment_support"))),
+    ],
+    ordering_mode: expectEnum(obj.ordering_mode, orderingModeSet, "ordering_mode"),
+    booking_friction: expectEnum(obj.booking_friction, bookingFrictionSet, "booking_friction"),
     amap_map_url: optionalNullableString(obj.amap_map_url, 1024),
   };
 }
@@ -2316,81 +2198,32 @@ function parseInboundChinaKit(raw: unknown): InboundChinaKit {
 function parseUnbiasedConsensus(raw: unknown): UnbiasedConsensus {
   const obj = expectRecord(raw, "unbiased_consensus");
   const summary = expectNonEmptyString(obj.summary, "unbiased_consensus.summary", 500);
-  const highlights = uniqueNonEmptyStrings(
-    Array.isArray(obj.highlights) ? obj.highlights : [],
-    300,
-  );
-  const caveats = uniqueNonEmptyStrings(
-    Array.isArray(obj.caveats) ? obj.caveats : [],
-    300,
-  );
+  const highlights = uniqueNonEmptyStrings(Array.isArray(obj.highlights) ? obj.highlights : [], 300);
+  const caveats = uniqueNonEmptyStrings(Array.isArray(obj.caveats) ? obj.caveats : [], 300);
   const badgeObj = expectRecord(obj.anti_ad_badge, "unbiased_consensus.anti_ad_badge");
   const antiAdBadge: AntiAdBadge = {
     zero_paid_ads: Boolean(badgeObj.zero_paid_ads),
     label_zh: expectNonEmptyString(badgeObj.label_zh, "anti_ad_badge.label_zh", 120),
     label_en: expectNonEmptyString(badgeObj.label_en, "anti_ad_badge.label_en", 120),
-    quarantined_count: expectNonNegativeInt(
-      badgeObj.quarantined_count,
-      "anti_ad_badge.quarantined_count",
-    ),
-    verified_source_count: expectNonNegativeInt(
-      badgeObj.verified_source_count,
-      "anti_ad_badge.verified_source_count",
-    ),
+    quarantined_count: expectNonNegativeInt(badgeObj.quarantined_count, "anti_ad_badge.quarantined_count"),
+    verified_source_count: expectNonNegativeInt(badgeObj.verified_source_count, "anti_ad_badge.verified_source_count"),
   };
-  const sourceCount = expectNonNegativeInt(obj.source_count, "unbiased_consensus.source_count");
-  const creatorCount = expectNonNegativeInt(
-    obj.creator_count,
-    "unbiased_consensus.creator_count",
-  );
   const platformBreakdown: Record<string, number> = {};
-  if (
-    obj.platform_breakdown &&
-    typeof obj.platform_breakdown === "object" &&
-    !Array.isArray(obj.platform_breakdown)
-  ) {
-    for (const [key, value] of Object.entries(
-      obj.platform_breakdown as Record<string, unknown>,
-    )) {
-      if (Number.isInteger(value) && Number(value) >= 0) {
-        platformBreakdown[key] = Number(value);
-      }
+  if (isPlainObject(obj.platform_breakdown)) {
+    for (const [key, value] of Object.entries(obj.platform_breakdown)) {
+      if (Number.isInteger(value) && Number(value) >= 0) platformBreakdown[key] = Number(value);
     }
   }
-  const freshnessUpdatedAt = expectIsoTimestamp(
-    obj.freshness_updated_at,
-    "unbiased_consensus.freshness_updated_at",
-  );
-  const freshnessScore =
-    typeof obj.freshness_score === "number" &&
-    Number.isFinite(obj.freshness_score) &&
-    obj.freshness_score >= 0 &&
-    obj.freshness_score <= 1
-      ? obj.freshness_score
-      : 1;
-
-  const readTrimmed = (v: unknown, maxLen: number): string | null => {
-    if (typeof v !== "string") return null;
-    const t = v.trim();
-    return t ? t.slice(0, maxLen) : null;
-  };
-  const summaryEn = readTrimmed(obj.summary_en, 500);
-  const highlightsEn = uniqueNonEmptyStrings(
-    Array.isArray(obj.highlights_en) ? obj.highlights_en : [],
-    200,
-  );
-  const caveatsEn = uniqueNonEmptyStrings(
-    Array.isArray(obj.caveats_en) ? obj.caveats_en : [],
-    200,
-  );
+  const summaryEn = optionalNullableString(obj.summary_en, 500);
+  const highlightsEn = uniqueNonEmptyStrings(Array.isArray(obj.highlights_en) ? obj.highlights_en : [], 200);
+  const caveatsEn = uniqueNonEmptyStrings(Array.isArray(obj.caveats_en) ? obj.caveats_en : [], 200);
   const mustOrder: MustOrderItem[] = [];
   if (Array.isArray(obj.must_order)) {
     const seenLocal = new Set<string>();
     for (const item of obj.must_order) {
-      if (!item || typeof item !== "object") continue;
-      const rec = item as Record<string, unknown>;
-      const en = readTrimmed(rec.en, 80);
-      const local = readTrimmed(rec.local, 60);
+      if (!isPlainObject(item)) continue;
+      const en = optionalNullableString(item.en, 80);
+      const local = optionalNullableString(item.local, 60);
       if (en && local && !seenLocal.has(local)) {
         seenLocal.add(local);
         mustOrder.push({ en, local });
@@ -2408,11 +2241,11 @@ function parseUnbiasedConsensus(raw: unknown): UnbiasedConsensus {
     ...(caveatsEn.length > 0 ? { caveats_en: caveatsEn } : {}),
     ...(mustOrder.length > 0 ? { must_order: mustOrder } : {}),
     anti_ad_badge: antiAdBadge,
-    source_count: sourceCount,
-    creator_count: creatorCount,
+    source_count: expectNonNegativeInt(obj.source_count, "unbiased_consensus.source_count"),
+    creator_count: expectNonNegativeInt(obj.creator_count, "unbiased_consensus.creator_count"),
     platform_breakdown: platformBreakdown,
-    freshness_updated_at: freshnessUpdatedAt,
-    freshness_score: freshnessScore,
+    freshness_updated_at: expectIsoTimestamp(obj.freshness_updated_at, "unbiased_consensus.freshness_updated_at"),
+    freshness_score: optionalBoundedNumber(obj.freshness_score, 0, 1) ?? 1,
   };
 }
 
@@ -2420,19 +2253,13 @@ function parseAntiShillFlags(raw: unknown): AntiShillFlag[] {
   if (!Array.isArray(raw)) {
     throw new CanonicalSocialPlacesInputError("anti_shill_flags must be an array");
   }
-  return [
-    ...new Set(
-      raw.map((entry) => expectEnum(entry, antiShillFlagSet, "anti_shill_flags") as AntiShillFlag),
-    ),
-  ];
+  return [...new Set(raw.map((e) => expectEnum(e, antiShillFlagSet, "anti_shill_flags")))];
 }
 
 function parseViralitySignals(raw: unknown): ViralitySignals {
   const obj = expectRecord(raw, "virality_signals");
   if (typeof obj.is_viral_threshold_met !== "boolean") {
-    throw new CanonicalSocialPlacesInputError(
-      "virality_signals.is_viral_threshold_met must be boolean",
-    );
+    throw new CanonicalSocialPlacesInputError("virality_signals.is_viral_threshold_met must be boolean");
   }
   return {
     likes: optionalNonNegativeInt(obj.likes),
@@ -2446,28 +2273,15 @@ function parseViralitySignals(raw: unknown): ViralitySignals {
 }
 
 function parseExtractedFacts(raw: unknown): ExtractedFacts {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return {
-      signature_items: [],
-      price_note: null,
-      hours_note: null,
-      transit_note: null,
-      caveat_notes: [],
-    };
+  if (!isPlainObject(raw)) {
+    return { signature_items: [], price_note: null, hours_note: null, transit_note: null, caveat_notes: [] };
   }
-  const obj = raw as Record<string, unknown>;
   return {
-    signature_items: uniqueNonEmptyStrings(
-      Array.isArray(obj.signature_items) ? obj.signature_items : [],
-      160,
-    ),
-    price_note: optionalNullableString(obj.price_note, 160),
-    hours_note: optionalNullableString(obj.hours_note, 160),
-    transit_note: optionalNullableString(obj.transit_note, 200),
-    caveat_notes: uniqueNonEmptyStrings(
-      Array.isArray(obj.caveat_notes) ? obj.caveat_notes : [],
-      200,
-    ),
+    signature_items: uniqueNonEmptyStrings(Array.isArray(raw.signature_items) ? raw.signature_items : [], 160),
+    price_note: optionalNullableString(raw.price_note, 160),
+    hours_note: optionalNullableString(raw.hours_note, 160),
+    transit_note: optionalNullableString(raw.transit_note, 200),
+    caveat_notes: uniqueNonEmptyStrings(Array.isArray(raw.caveat_notes) ? raw.caveat_notes : [], 200),
   };
 }
 
@@ -2478,59 +2292,35 @@ function parsePackCreatorMetadata(raw: unknown): PackCreatorMetadata {
     obj.creator_id !== undefined
       ? expectNonEmptyString(obj.creator_id, "creator_id", 80).toLowerCase()
       : creatorHandle.replace(/^@+/, "").toLowerCase();
-  const ownership = expectEnum(
-    obj.ownership,
-    ownershipSet,
-    "creator.ownership",
-  ) as SocialLinkOwnership;
-  const defaultTrustTier = expectEnum(
-    obj.default_trust_tier,
-    trustTierSet,
-    "creator.default_trust_tier",
-  ) as SocialLinkTrustTier;
-  const platforms = Array.isArray(obj.platforms)
-    ? [
-        ...new Set(
-          obj.platforms.map(
-            (entry) => expectEnum(entry, platformSet, "creator.platforms") as SocialLinkPlatform,
-          ),
-        ),
-      ]
-    : [];
   const profileUrls: Record<string, string> = {};
-  if (
-    obj.profile_urls &&
-    typeof obj.profile_urls === "object" &&
-    !Array.isArray(obj.profile_urls)
-  ) {
-    for (const [k, v] of Object.entries(obj.profile_urls as Record<string, unknown>)) {
-      if (typeof v === "string" && httpUrlPattern.test(v)) {
-        profileUrls[k] = v;
-      }
+  if (isPlainObject(obj.profile_urls)) {
+    for (const [k, v] of Object.entries(obj.profile_urls)) {
+      if (typeof v === "string" && httpUrlPattern.test(v)) profileUrls[k] = v;
     }
   }
-  const cities = uniqueNonEmptyStrings(
-    Array.isArray(obj.cities) ? obj.cities : [],
-    80,
-  ).map((city) => city.toLowerCase());
-
   return {
     creator_id: creatorId,
     creator_handle: creatorHandle,
     display_name: optionalNullableString(obj.display_name, 120),
-    ownership,
-    default_trust_tier: defaultTrustTier,
-    platforms,
+    ownership: expectEnum(obj.ownership, ownershipSet, "creator.ownership"),
+    default_trust_tier: expectEnum(obj.default_trust_tier, trustTierSet, "creator.default_trust_tier"),
+    platforms: Array.isArray(obj.platforms)
+      ? [...new Set(obj.platforms.map((e) => expectEnum(e, platformSet, "creator.platforms")))]
+      : [],
     profile_urls: profileUrls,
-    cities,
+    cities: uniqueNonEmptyStrings(Array.isArray(obj.cities) ? obj.cities : [], 80).map((c) => c.toLowerCase()),
   };
 }
 
+function isPlainObject(raw: unknown): raw is Record<string, unknown> {
+  return Boolean(raw) && typeof raw === "object" && !Array.isArray(raw);
+}
+
 function expectRecord(raw: unknown, field: string): Record<string, unknown> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+  if (!isPlainObject(raw)) {
     throw new CanonicalSocialPlacesInputError(`${field} must be an object`);
   }
-  return raw as Record<string, unknown>;
+  return raw;
 }
 
 function expectNonEmptyString(raw: unknown, field: string, maxLen: number): string {
@@ -2544,11 +2334,11 @@ function expectNonEmptyString(raw: unknown, field: string, maxLen: number): stri
   return trimmed;
 }
 
-function expectEnum(raw: unknown, allowed: ReadonlySet<string>, field: string): string {
-  if (typeof raw !== "string" || !allowed.has(raw)) {
+function expectEnum<T extends string>(raw: unknown, allowed: ReadonlySet<T>, field: string): T {
+  if (typeof raw !== "string" || !allowed.has(raw as T)) {
     throw new CanonicalSocialPlacesInputError(`Invalid ${field}: ${String(raw)}`);
   }
-  return raw;
+  return raw as T;
 }
 
 function expectIsoTimestamp(raw: unknown, field: string): string {
@@ -2570,25 +2360,17 @@ function expectNonNegativeInt(raw: unknown, field: string): number {
 }
 
 function optionalNullableString(raw: unknown, maxLen: number): string | null {
-  if (raw === null || raw === undefined) return null;
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  return trimmed.slice(0, maxLen);
+  return trimmed ? safeSliceUtf16(trimmed, maxLen) : null;
 }
 
 function optionalNonNegativeInt(raw: unknown): number | null {
-  if (raw === null || raw === undefined) return null;
-  if (!Number.isInteger(raw) || Number(raw) < 0) return null;
-  return Number(raw);
+  return Number.isInteger(raw) && Number(raw) >= 0 ? Number(raw) : null;
 }
 
 function optionalBoundedNumber(raw: unknown, min: number, max: number): number | null {
-  if (raw === null || raw === undefined) return null;
-  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < min || raw > max) {
-    return null;
-  }
-  return raw;
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= min && raw <= max ? raw : null;
 }
 
 function finiteNullableNumber(raw: unknown): number | null {
@@ -2602,7 +2384,7 @@ function uniqueNonEmptyStrings(values: unknown[], maxLen: number): string[] {
   const out: string[] = [];
   for (const value of values) {
     if (typeof value !== "string") continue;
-    const trimmed = value.trim().slice(0, maxLen);
+    const trimmed = safeSliceUtf16(value.trim(), maxLen);
     if (!trimmed || seen.has(trimmed)) continue;
     seen.add(trimmed);
     out.push(trimmed);
@@ -2610,43 +2392,40 @@ function uniqueNonEmptyStrings(values: unknown[], maxLen: number): string[] {
   return out;
 }
 
-function normalizeOptionalSlug(
-  raw: string | undefined,
-  field: string,
-): string | undefined {
-  if (!raw || !raw.trim()) return undefined;
-  const cleaned = raw.trim().toLowerCase();
+function normalizeOptionalSlug(raw: string | undefined, field: string): string | undefined {
+  const cleaned = raw?.trim().toLowerCase();
+  if (!cleaned) return undefined;
   if (!citySlugPattern.test(cleaned) || cleaned.length > 64) {
     throw new CanonicalSocialPlacesInputError(`Invalid ${field}`);
   }
   return cleaned;
 }
 
-function normalizeOptionalJurisdiction(
+function normalizeOptionalEnum<T extends string>(
   raw: string | undefined,
-): RegionJurisdiction | undefined {
-  if (!raw || !raw.trim()) return undefined;
-  const upper = raw.trim().toUpperCase();
-  if (!jurisdictionSet.has(upper)) {
-    throw new CanonicalSocialPlacesInputError("Invalid jurisdiction");
+  allowed: ReadonlySet<T>,
+  transform: "upper" | "lower",
+  field: string,
+): T | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const normalized = transform === "upper" ? trimmed.toUpperCase() : trimmed.toLowerCase();
+  if (!allowed.has(normalized as T)) {
+    throw new CanonicalSocialPlacesInputError(`Invalid ${field}`);
   }
-  return upper as RegionJurisdiction;
+  return normalized as T;
 }
 
-function normalizeOptionalCategory(
-  raw: string | undefined,
-): CanonicalPlaceCategory | undefined {
-  if (!raw || !raw.trim()) return undefined;
-  const lower = raw.trim().toLowerCase();
-  if (!categorySet.has(lower)) {
-    throw new CanonicalSocialPlacesInputError("Invalid category");
-  }
-  return lower as CanonicalPlaceCategory;
+function normalizeOptionalJurisdiction(raw: string | undefined): RegionJurisdiction | undefined {
+  return normalizeOptionalEnum(raw, jurisdictionSet, "upper", "jurisdiction");
+}
+
+function normalizeOptionalCategory(raw: string | undefined): CanonicalPlaceCategory | undefined {
+  return normalizeOptionalEnum(raw, categorySet, "lower", "category");
 }
 
 function normalizeOptionalSearch(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.trim();
+  const trimmed = raw?.trim();
   if (!trimmed) return undefined;
   if (trimmed.length > 120) {
     throw new CanonicalSocialPlacesInputError("q must be at most 120 characters");
@@ -2654,25 +2433,35 @@ function normalizeOptionalSearch(raw: string | undefined): string | undefined {
   return trimmed;
 }
 
-function normalizeLimit(raw: number | undefined): number {
-  if (raw === undefined) return 50;
-  if (!Number.isInteger(raw) || raw < 1 || raw > 500) {
-    throw new CanonicalSocialPlacesInputError("limit must be an integer from 1-500");
+function normalizeIntRange(
+  raw: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+  errorMessage: string,
+): number {
+  if (raw === undefined) return fallback;
+  if (!Number.isInteger(raw) || raw < min || raw > max) {
+    throw new CanonicalSocialPlacesInputError(errorMessage);
   }
   return raw;
+}
+
+function normalizeLimit(raw: number | undefined): number {
+  return normalizeIntRange(raw, 50, 1, 500, "limit must be an integer from 1-500");
 }
 
 function normalizeOffset(raw: number | undefined): number {
-  if (raw === undefined) return 0;
-  if (!Number.isInteger(raw) || raw < 0 || raw > 1_000_000) {
-    throw new CanonicalSocialPlacesInputError("offset must be a non-negative integer");
-  }
-  return raw;
+  return normalizeIntRange(raw, 0, 0, 1_000_000, "offset must be a non-negative integer");
 }
 
 export function parseBboxString(raw: string): BoundingBox {
-  const parts = raw.split(",").map((s) => Number(s.trim()));
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
+  const tokens = raw.split(",");
+  if (tokens.length !== 4 || tokens.some((tok) => tok.trim() === "")) {
+    throw new CanonicalSocialPlacesInputError("bbox must be minLat,minLng,maxLat,maxLng");
+  }
+  const parts = tokens.map((tok) => Number(tok.trim()));
+  if (parts.some((n) => !Number.isFinite(n))) {
     throw new CanonicalSocialPlacesInputError("bbox must be minLat,minLng,maxLat,maxLng");
   }
   const [minLat, minLng, maxLat, maxLng] = parts as [number, number, number, number];
@@ -2683,16 +2472,9 @@ function normalizeOptionalBbox(raw: BoundingBox | undefined): BoundingBox | unde
   if (!raw) return undefined;
   const { minLat, minLng, maxLat, maxLng } = raw;
   if (
-    !Number.isFinite(minLat) ||
-    !Number.isFinite(minLng) ||
-    !Number.isFinite(maxLat) ||
-    !Number.isFinite(maxLng) ||
-    minLat < -90 ||
-    maxLat > 90 ||
-    minLng < -180 ||
-    maxLng > 180 ||
-    minLat > maxLat ||
-    minLng > maxLng
+    ![minLat, minLng, maxLat, maxLng].every(Number.isFinite) ||
+    minLat < -90 || maxLat > 90 || minLng < -180 || maxLng > 180 ||
+    minLat > maxLat || minLng > maxLng
   ) {
     throw new CanonicalSocialPlacesInputError("Invalid bbox coordinates");
   }
@@ -2712,31 +2494,24 @@ function isSafeExternalPlaceUrl(url: string): boolean {
 }
 
 function parseOptionalPlaceInfo(raw: unknown): PlaceInfo | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const obj = raw as Record<string, unknown>;
-  const openingHours = optionalNullableString(obj.opening_hours, 240);
-  const phone = optionalNullableString(obj.phone, 80);
-  const rawWebsite = optionalNullableString(obj.website, 400);
+  if (!isPlainObject(raw)) return null;
+  const openingHours = optionalNullableString(raw.opening_hours, 240);
+  const phone = optionalNullableString(raw.phone, 80);
+  const rawWebsite = optionalNullableString(raw.website, 400);
   const website = rawWebsite && isSafeExternalPlaceUrl(rawWebsite) ? rawWebsite : null;
   const officialSocials = uniqueNonEmptyStrings(
-    Array.isArray(obj.official_socials) ? obj.official_socials : [],
+    Array.isArray(raw.official_socials) ? raw.official_socials : [],
     400,
   )
     .filter(isSafeExternalPlaceUrl)
     .slice(0, 4);
   if (!openingHours && !phone && !website && officialSocials.length === 0) return null;
-  return {
-    opening_hours: openingHours,
-    phone,
-    website,
-    official_socials: officialSocials,
-  };
+  return { opening_hours: openingHours, phone, website, official_socials: officialSocials };
 }
 
 function parseOptionalCoverImage(raw: unknown): CoverImage | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const obj = raw as Record<string, unknown>;
-  const url = optionalNullableString(obj.url, 600);
+  if (!isPlainObject(raw)) return null;
+  const url = optionalNullableString(raw.url, 600);
   if (!url) return null;
   const allowedUrl =
     url.startsWith("/metro/") ||
@@ -2746,15 +2521,15 @@ function parseOptionalCoverImage(raw: unknown): CoverImage | null {
     return null;
   }
   const source =
-    obj.source === "savvy_owned" || obj.source === "wikimedia_commons"
-      ? obj.source
+    raw.source === "savvy_owned" || raw.source === "wikimedia_commons"
+      ? raw.source
       : url.startsWith("/")
         ? "savvy_owned"
         : "wikimedia_commons";
   return {
     url,
     source,
-    license: optionalNullableString(obj.license, 80),
-    attribution: optionalNullableString(obj.attribution, 200),
+    license: optionalNullableString(raw.license, 80),
+    attribution: optionalNullableString(raw.attribution, 200),
   };
 }

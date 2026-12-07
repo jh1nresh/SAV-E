@@ -6,18 +6,26 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  CANONICAL_PLACE_CATEGORIES,
   CanonicalSocialPlacesInputError,
   FileCanonicalSocialPlacesStore,
   HybridCanonicalSocialPlacesStore,
   PgCanonicalSocialPlacesStore,
+  REGION_JURISDICTIONS,
+  SOCIAL_LINK_PLATFORMS,
   creatorMatchesFilter,
   evaluatePublicCanonicalPlacesRequest,
   filterPublicSocialLinks,
+  isValidSavvyPlaceId,
   normalizeCreatorFilter,
+  parseBboxString,
   parseCanonicalPlace,
   parseCanonicalSocialPlacePack,
   parsePlaceSocialLink,
+  safeSliceUtf16,
+  type CanonicalPlace,
   type CanonicalSocialPlacePack,
+  type PlaceSocialLink,
 } from "./canonicalSocialPlaces.js";
 
 function makeSamplePack(overrides?: Partial<CanonicalSocialPlacePack>): CanonicalSocialPlacePack {
@@ -830,6 +838,411 @@ test("bbox viewport filtering, pagination, social_only, and place_info/cover_ima
     assert.match(selectPlaceSql, /cp\.wgs84_lat between \$1 and \$2 and cp\.wgs84_lng between \$3 and \$4/i);
     assert.match(selectPlaceSql, /source_count.*> 0/i);
     assert.match(selectPlaceSql, /limit \$5 offset \$6/i);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// Deep Hardening Pillar 3 & Pillar 4: Seeded Property & Counterexample Suites
+// ============================================================================
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+test("P3-CSP-01: SQL CHECK constraints (link_id, relation, creator_handle, pack_version, canonical_url) hold across 250 seeded inputs", () => {
+  const rng = mulberry32(0x5a770001);
+  const sample = makeSamplePack();
+  const baseLink = sample.social_links[0]!;
+  const basePlace = sample.places[1]!;
+
+  const sqlLinkIdRe = /^psl_[a-z0-9]{12,32}$/;
+  const sqlCreatorHandleRe = /^@[A-Za-z0-9._-]+$/;
+  const sqlCanonicalUrlRe = /^https?:\/\//;
+  const alphaLower = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const badChars = ["A", "Z", " ", "!", "%", "台", "-", "_"];
+
+  for (let i = 0; i < 250; i += 1) {
+    // 1. link_id regex ^psl_[a-z0-9]{12,32}$
+    const len = Math.floor(rng() * 40);
+    const injectBad = rng() < 0.35;
+    let body = "";
+    for (let j = 0; j < len; j += 1) {
+      body += injectBad && j === Math.floor(len / 2)
+        ? badChars[Math.floor(rng() * badChars.length)]
+        : alphaLower[Math.floor(rng() * alphaLower.length)];
+    }
+    const prefix = rng() < 0.15 ? "lnk_" : "psl_";
+    const candidateLinkId = `${prefix}${body}`;
+    if (sqlLinkIdRe.test(candidateLinkId)) {
+      const parsed = parsePlaceSocialLink({ ...baseLink, link_id: candidateLinkId });
+      assert.equal(parsed.link_id, candidateLinkId);
+    } else {
+      assert.throws(
+        () => parsePlaceSocialLink({ ...baseLink, link_id: candidateLinkId }),
+        CanonicalSocialPlacesInputError,
+      );
+    }
+
+    // 2. relation enum
+    const rel = rng() < 0.4 ? "same_place" : rng() < 0.8 ? "mentions_place" : `other_${i}`;
+    if (rel === "same_place" || rel === "mentions_place") {
+      assert.equal(parsePlaceSocialLink({ ...baseLink, relation: rel }).relation, rel);
+    } else {
+      assert.throws(
+        () => parsePlaceSocialLink({ ...baseLink, relation: rel }),
+        CanonicalSocialPlacesInputError,
+      );
+    }
+
+    // 3. creator_handle ASCII regex
+    const handleSamples = [
+      `@user_${i}`,
+      `@User.Name-${i}`,
+      `no_at_${i}`,
+      `@unicode_台灣_${i}`,
+      `@bad%20handle_${i}`,
+      `@${"a".repeat(80)}`,
+    ];
+    const handle = handleSamples[i % handleSamples.length]!;
+    if (sqlCreatorHandleRe.test(handle) && handle.length <= 80) {
+      const parsed = parsePlaceSocialLink({
+        ...baseLink,
+        creator_handle: handle,
+        creator_id: undefined,
+      });
+      assert.match(parsed.creator_handle, sqlCreatorHandleRe);
+      assert.match(parsed.creator_id, /^[a-z0-9._-]+$/);
+    } else {
+      assert.throws(
+        () => parsePlaceSocialLink({ ...baseLink, creator_handle: handle, creator_id: undefined }),
+        CanonicalSocialPlacesInputError,
+      );
+    }
+
+    // 4. pack_version NOT NULL / non-blank
+    const badPackVersions = ["", "   ", "\t\n", null, undefined, "v".repeat(65)];
+    if (i % 6 === 0) {
+      const badPv = badPackVersions[Math.floor(rng() * badPackVersions.length)];
+      assert.throws(
+        () => parseCanonicalPlace({ ...basePlace, pack_version: badPv }),
+        CanonicalSocialPlacesInputError,
+      );
+    }
+
+    // 5. Counterexample fix: uppercase HTTPS:// scheme normalized to lowercase for Postgres case-sensitive `~ '^https?://'`
+    const mixedUrl = i % 2 === 0
+      ? `HTTPS://www.threads.com/@zeke_6973/post/CASE${i}`
+      : `HtTp://example.com/review/${i}`;
+    const parsedUrlLink = parsePlaceSocialLink({ ...baseLink, canonical_url: mixedUrl });
+    assert.match(parsedUrlLink.canonical_url, sqlCanonicalUrlRe);
+  }
+});
+
+test("P3-CSP-02: safeSliceUtf16 and evidence_quote <= 160 UTF-16 code units never split surrogate pairs across 300 seeded emoji/CJK inputs", () => {
+  const rng = mulberry32(0x5a770002);
+  const alphabet = ["a", "B", "拉", "麵", " ", "🍜", "🔥", "🥟", "🇹🇼", "🧋", "✨"];
+  const baseLink = makeSamplePack().social_links[0]!;
+
+  for (let i = 0; i < 300; i += 1) {
+    const tokenCount = 1 + Math.floor(rng() * 140);
+    let text = "";
+    for (let j = 0; j < tokenCount; j += 1) {
+      text += alphabet[Math.floor(rng() * alphabet.length)];
+    }
+    const maxLen = Math.floor(rng() * 180);
+    const sliced = safeSliceUtf16(text, maxLen);
+    assert.ok(sliced.length <= maxLen, `UTF-16 length ${sliced.length} > ${maxLen}`);
+    assert.ok(Array.from(sliced).length <= maxLen, `code points exceeded ${maxLen}`);
+    assert.equal(hasLoneSurrogate(sliced), false, `lone surrogate detected for maxLen=${maxLen}`);
+  }
+
+  // Explicit counterexample: 81 astral emoji = 81 Postgres code points, 162 UTF-16 code units -> rejected for external links!
+  const emoji81 = "🍜".repeat(81);
+  assert.equal(Array.from(emoji81).length, 81);
+  assert.equal(emoji81.length, 162);
+  assert.throws(
+    () => parsePlaceSocialLink({ ...baseLink, evidence_quote: emoji81 }),
+    CanonicalSocialPlacesInputError,
+  );
+  // 80 astral emoji = 160 UTF-16 code units -> accepted!
+  const emoji80 = "🍜".repeat(80);
+  assert.equal(emoji80.length, 160);
+  assert.equal(parsePlaceSocialLink({ ...baseLink, evidence_quote: emoji80 }).evidence_quote.length, 160);
+});
+
+test("P3-CSP-03: malformed percent-encoding never throws URIError 500 and oversized savvy_place_id is rejected across 200 seeded inputs", async () => {
+  const rng = mulberry32(0x5a770003);
+  const dir = await mkdtemp(join(tmpdir(), "savvy-p3-uri-"));
+  const packPath = join(dir, "pack.json");
+  try {
+    await writeFile(packPath, JSON.stringify(makeSamplePack()), "utf8");
+    const store = new FileCanonicalSocialPlacesStore(packPath);
+    const malformedSeeds = [
+      "%", "%2", "%ZZ", "%E0%A4%A", "%c0%af", "svp_taipei_%GG_1234",
+      "svp_a_b%", "%u0020", "svp_taipei_test_%E0%80", `svp_${"a".repeat(160)}_tail`,
+    ];
+
+    for (let i = 0; i < 200; i += 1) {
+      const seg = i < malformedSeeds.length
+        ? malformedSeeds[i]!
+        : `svp_${Math.floor(rng() * 1000)}_%${String.fromCharCode(71 + Math.floor(rng() * 20))}${Math.floor(rng() * 9)}`;
+      for (const segments of [["places", seg], ["places", seg, "consensus"]]) {
+        const res = await evaluatePublicCanonicalPlacesRequest({
+          method: "GET",
+          segments,
+          url: new URL("https://api.example/public/v0/places/placeholder"),
+          store,
+        });
+        assert.equal(res.statusCode, 400, `expected 400 for segment ${seg}`);
+      }
+    }
+
+    // Direct isValidSavvyPlaceId length bound check
+    assert.equal(isValidSavvyPlaceId(`svp_${"a".repeat(150)}_ok`), true);
+    assert.equal(isValidSavvyPlaceId(`svp_${"a".repeat(156)}_toolong`), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("P3-CSP-04: parseBboxString rejects empty Null-Island segments and out-of-bounds/inverted boxes across 250 seeded cases", () => {
+  const rng = mulberry32(0x5a770004);
+  // Explicit counterexamples that previously coerced Number("") === 0!
+  for (const nullIsland of [",,,", " , , , ", "24.9,,25.2,121.7", ",121.3,25.2,121.7", "24.9,121.3,25.2,"]) {
+    assert.throws(() => parseBboxString(nullIsland), CanonicalSocialPlacesInputError, `should reject ${nullIsland}`);
+  }
+
+  for (let i = 0; i < 250; i += 1) {
+    const minLat = -110 + rng() * 220;
+    const maxLat = -110 + rng() * 220;
+    const minLng = -200 + rng() * 400;
+    const maxLng = -200 + rng() * 400;
+    const raw = `${minLat.toFixed(4)},${minLng.toFixed(4)},${maxLat.toFixed(4)},${maxLng.toFixed(4)}`;
+    const valid =
+      minLat >= -90 && maxLat <= 90 && minLng >= -180 && maxLng <= 180 &&
+      minLat <= maxLat && minLng <= maxLng;
+    if (valid) {
+      const box = parseBboxString(raw);
+      assert.ok(box.minLat <= box.maxLat && box.minLng <= box.maxLng);
+    } else {
+      assert.throws(() => parseBboxString(raw), CanonicalSocialPlacesInputError);
+    }
+  }
+});
+
+test("P3-CSP-05: CN_MAINLAND GCJ-02 + inbound_china_kit non-null & non-mainland strictly-null invariant across 200 seeded places", () => {
+  const rng = mulberry32(0x5a770005);
+  const sample = makeSamplePack();
+  const cnBase = sample.places[0]!;
+  const twBase = sample.places[1]!;
+
+  for (let i = 0; i < 200; i += 1) {
+    const jurisdiction = REGION_JURISDICTIONS[i % REGION_JURISDICTIONS.length]!;
+    const hasGcj = rng() < 0.5;
+    const hasKit = rng() < 0.5;
+    const candidate = {
+      ...(jurisdiction === "CN_MAINLAND" ? cnBase : twBase),
+      savvy_place_id: `svp_prop_jur_${i}`,
+      region_jurisdiction: jurisdiction,
+      display_gcj02: hasGcj ? { lat: 31.2 + rng() * 0.1, lng: 121.4 + rng() * 0.1 } : null,
+      inbound_china_kit: hasKit ? cnBase.inbound_china_kit : null,
+    };
+
+    const shouldPass = jurisdiction === "CN_MAINLAND" ? hasGcj && hasKit : !hasGcj && !hasKit;
+    if (shouldPass) {
+      const parsed = parseCanonicalPlace(candidate);
+      if (jurisdiction === "CN_MAINLAND") {
+        assert.notEqual(parsed.display_gcj02, null);
+        assert.notEqual(parsed.inbound_china_kit, null);
+      } else {
+        assert.equal(parsed.display_gcj02, null);
+        assert.equal(parsed.inbound_china_kit, null);
+      }
+    } else {
+      assert.throws(() => parseCanonicalPlace(candidate), CanonicalSocialPlacesInputError);
+    }
+  }
+});
+
+test("P3-CSP-06: PgCanonicalSocialPlacesStore creator SQL matches @handle and trailing-underscore bare ID, and escapes ILIKE wildcards", async () => {
+  const captured: Array<{ sql: string; params: unknown[] | undefined }> = [];
+  const fakeDb = {
+    query: async (sql: string, params?: unknown[]) => {
+      captured.push({ sql, params });
+      if (sql.includes("count(*)::int")) return { rows: [{ total: 0 }] };
+      return { rows: [] };
+    },
+  };
+  const pgStore = new PgCanonicalSocialPlacesStore(fakeDb as never);
+  await pgStore.listPlaces({ creator: "@savvysave", q: "100%_ramen\\shop" });
+
+  const selectQuery = captured.find((q) => q.sql.includes("limit $"));
+  assert.ok(selectQuery);
+  assert.ok(selectQuery.params?.includes("savvysave"));
+  assert.ok(selectQuery.params?.includes("@savvysave"));
+  assert.match(selectQuery.sql, /rtrim\(l\.creator_id,\s*'_'\)/i);
+  assert.ok(selectQuery.params?.includes("%100\\%\\_ramen\\\\shop%"));
+  assert.match(selectQuery.sql, /escape '\\'/i);
+});
+
+test("P4-CSP-07: Indexed FileCanonicalSocialPlacesStore matches brute-force oracle across 200 seeded multi-filter queries and zero quarantine leaks", async () => {
+  const rng = mulberry32(0x5a770007);
+  const sample = makeSamplePack();
+  const cnTemplate = sample.places[0]!;
+  const twTemplate = sample.places[1]!;
+  const linkTemplate = sample.social_links[0]!;
+
+  const cities = ["taipei", "shanghai", "tokyo", "tainan"];
+  const creatorPool = ["savvysave_", "zeke_6973", "ramen_hunter", "cafe_walker"];
+  const places: CanonicalPlace[] = [];
+  const links: PlaceSocialLink[] = [];
+
+  for (let i = 0; i < 120; i += 1) {
+    const city = cities[i % cities.length]!;
+    const jurisdiction = city === "shanghai" ? "CN_MAINLAND" : city === "tokyo" ? "GLOBAL" : "TW";
+    const category = CANONICAL_PLACE_CATEGORIES[i % CANONICAL_PLACE_CATEGORIES.length]!;
+    const lat = 22 + rng() * 14;
+    const lng = 120 + rng() * 20;
+    const pid = `svp_${city}_place_${String(i).padStart(4, "0")}`;
+    const srcCount = i % 3 === 0 ? 0 : 1 + (i % 3);
+    places.push({
+      ...(jurisdiction === "CN_MAINLAND" ? cnTemplate : twTemplate),
+      savvy_place_id: pid,
+      canonical_name: `TestPlace_${i}_${city}`,
+      localized_names: { zh_hant: `測試店${i}`, zh_hans: `测试店${i}`, en: `Place ${i}` },
+      aliases: i % 4 === 0 ? [`Alias_${i}`] : [],
+      category,
+      city,
+      region_jurisdiction: jurisdiction,
+      canonical_wgs84: { lat, lng },
+      display_gcj02: jurisdiction === "CN_MAINLAND" ? { lat: lat + 0.002, lng: lng + 0.004 } : null,
+      inbound_china_kit: jurisdiction === "CN_MAINLAND" ? cnTemplate.inbound_china_kit : null,
+      external_refs: {
+        amap_id: i % 5 === 0 ? `AMAP_${i % 15}` : null,
+        google_place_id: i % 6 === 0 ? `GPLACE_${i % 12}` : null, // intentional duplicate refs to prove bucket completeness
+        apple_muid: null,
+        overture_id: null,
+        osm_id: null,
+      },
+      unbiased_consensus: {
+        ...twTemplate.unbiased_consensus,
+        source_count: srcCount,
+        creator_count: srcCount,
+        freshness_score: Number((0.5 + rng() * 0.5).toFixed(3)),
+      },
+    });
+
+    for (let k = 0; k < srcCount; k += 1) {
+      const cid = creatorPool[(i + k) % creatorPool.length]!;
+      const isQuarantined = rng() < 0.25;
+      links.push({
+        ...linkTemplate,
+        link_id: `psl_${String(i).padStart(6, "0")}${String(k).padStart(6, "0")}`,
+        savvy_place_id: pid,
+        canonical_url: `https://www.threads.com/@${cid}/post/P${i}_${k}`,
+        platform: SOCIAL_LINK_PLATFORMS[(i + k) % SOCIAL_LINK_PLATFORMS.length]!,
+        creator_id: cid,
+        creator_handle: `@${cid}`,
+        trust_tier: isQuarantined ? "quarantine" : "verified_creator",
+        anti_shill_flags: isQuarantined ? ["sponsored_hashtag"] : [],
+      });
+    }
+  }
+
+  const pack: CanonicalSocialPlacePack = { ...sample, places, social_links: links };
+  const dir = await mkdtemp(join(tmpdir(), "savvy-p4-oracle-"));
+  const packPath = join(dir, "pack.json");
+  try {
+    await writeFile(packPath, JSON.stringify(pack), "utf8");
+    const store = new FileCanonicalSocialPlacesStore(packPath);
+
+    // Build simple unindexed oracle of public links per place
+    const publicLinksByPlace = new Map<string, PlaceSocialLink[]>();
+    for (const l of links) {
+      if (l.trust_tier === "quarantine" || l.anti_shill_flags.length > 0) continue;
+      const arr = publicLinksByPlace.get(l.savvy_place_id) ?? [];
+      arr.push(l);
+      publicLinksByPlace.set(l.savvy_place_id, arr);
+    }
+
+    for (let qIdx = 0; qIdx < 200; qIdx += 1) {
+      const city = rng() < 0.4 ? cities[Math.floor(rng() * cities.length)] : undefined;
+      const category = rng() < 0.25 ? CANONICAL_PLACE_CATEGORIES[Math.floor(rng() * CANONICAL_PLACE_CATEGORIES.length)] : undefined;
+      const creator = rng() < 0.25 ? (rng() < 0.5 ? "savvysave" : creatorPool[Math.floor(rng() * creatorPool.length)]) : undefined;
+      const socialOnly = rng() < 0.3;
+      const useBbox = rng() < 0.4;
+      const lat1 = 22 + rng() * 10;
+      const lng1 = 120 + rng() * 15;
+      const bbox = useBbox
+        ? { minLat: lat1, minLng: lng1, maxLat: lat1 + 4, maxLng: lng1 + 5 }
+        : undefined;
+      const googlePlaceId = !creator && !bbox && rng() < 0.15 ? `GPLACE_${Math.floor(rng() * 12)}` : undefined;
+      const q = rng() < 0.25 ? `測試店${Math.floor(rng() * 20)}` : undefined;
+      const limit = 1 + Math.floor(rng() * 15);
+      const offset = Math.floor(rng() * 10);
+
+      const res = await store.listPlaces({ city, category, creator, socialOnly, bbox, googlePlaceId, q, limit, offset });
+
+      // Zero quarantine leak invariant
+      for (const p of res.places) {
+        assert.ok(p.social_links.every((l) => String(l.trust_tier) !== "quarantine" && l.anti_shill_flags.length === 0));
+        if (bbox) {
+          assert.ok(
+            p.canonical_wgs84.lat >= bbox.minLat && p.canonical_wgs84.lat <= bbox.maxLat &&
+            p.canonical_wgs84.lng >= bbox.minLng && p.canonical_wgs84.lng <= bbox.maxLng,
+          );
+        }
+        if (creator) {
+          const normCreator = normalizeCreatorFilter(creator)!;
+          assert.ok(p.social_links.length > 0);
+          assert.ok(p.social_links.every((l) => creatorMatchesFilter(l.creator_id, l.creator_handle, normCreator)));
+        }
+      }
+
+      // Oracle count check
+      const normCreator = normalizeCreatorFilter(creator);
+      const oracleMatches = places.filter((p) => {
+        if (city && p.city !== city) return false;
+        if (category && p.category !== category) return false;
+        if (bbox && (p.canonical_wgs84.lat < bbox.minLat || p.canonical_wgs84.lat > bbox.maxLat || p.canonical_wgs84.lng < bbox.minLng || p.canonical_wgs84.lng > bbox.maxLng)) return false;
+        if (googlePlaceId && p.external_refs.google_place_id !== googlePlaceId) return false;
+        if (q && !(p.localized_names.zh_hant ?? "").includes(q)) return false;
+        const pubLinks = publicLinksByPlace.get(p.savvy_place_id) ?? [];
+        const visible = normCreator
+          ? pubLinks.filter((l) => creatorMatchesFilter(l.creator_id, l.creator_handle, normCreator))
+          : pubLinks;
+        if (socialOnly && visible.length === 0) return false;
+        if (normCreator && visible.length === 0) return false;
+        return true;
+      });
+
+      assert.equal(res.total, oracleMatches.length, `total mismatch on query #${qIdx}`);
+      assert.equal(res.places.length, Math.max(0, Math.min(limit, oracleMatches.length - offset)));
+      assert.equal(res.has_more, offset + res.places.length < oracleMatches.length);
+      assert.equal(res.next_offset, res.has_more ? offset + res.places.length : null);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
