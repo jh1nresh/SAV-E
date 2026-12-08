@@ -146,22 +146,28 @@ export async function upsertEditorialDiscoveryBatch(
     }
   }
 
+  const UPSERT_CHUNK_SIZE = 500;
+
   const runInTransaction = async (
     client: EditorialDiscoveryQueryable,
   ): Promise<{ placesUpserted: number; linksUpserted: number }> => {
     const canonicalIdByKey = new Map<string, string>();
-    for (const [key, place] of dedupedPlaces) {
+    const uniquePlaces = [...dedupedPlaces.values()];
+
+    for (let offset = 0; offset < uniquePlaces.length; offset += UPSERT_CHUNK_SIZE) {
+      const chunk = uniquePlaces.slice(offset, offset + UPSERT_CHUNK_SIZE);
       const { rows } = await client.query(
         `insert into canonical_places (
           provider, provider_place_id, google_place_id, amap_id,
           name, name_en, local_name, address, local_address,
           city, category, latitude, longitude, coordinate_system,
           map_href, curation, curation_en, metro, metro_en, verified_at
-        ) values (
-          $1, $2, $3, $4,
-          $5, $6, $7, $8, $9,
-          $10, $11, $12, $13, $14,
-          $15, $16, $17, $18, $19, $20
+        )
+        select * from unnest(
+          $1::text[], $2::text[], $3::text[], $4::text[],
+          $5::text[], $6::text[], $7::text[], $8::text[], $9::text[],
+          $10::text[], $11::text[], $12::double precision[], $13::double precision[], $14::text[],
+          $15::text[], $16::text[], $17::text[], $18::text[], $19::text[], $20::timestamptz[]
         )
         on conflict (provider, provider_place_id) do update set
           google_place_id = coalesce(excluded.google_place_id, canonical_places.google_place_id),
@@ -186,35 +192,58 @@ export async function upsertEditorialDiscoveryBatch(
           metro_en = coalesce(excluded.metro_en, canonical_places.metro_en),
           verified_at = coalesce(excluded.verified_at, canonical_places.verified_at),
           updated_at = now()
-        returning id`,
+        returning id, provider, provider_place_id`,
         [
-          place.provider,
-          place.providerPlaceID,
-          place.googlePlaceID ?? null,
-          place.amapID ?? null,
-          place.name,
-          place.nameEn ?? null,
-          place.localName ?? null,
-          place.address,
-          place.localAddress ?? null,
-          place.city,
-          place.category,
-          place.latitude,
-          place.longitude,
-          place.coordinateSystem,
-          place.mapHref ?? null,
-          place.curation ?? null,
-          place.curationEn ?? null,
-          place.metro ?? null,
-          place.metroEn ?? null,
-          place.verifiedAt ?? null,
+          chunk.map((p) => p.provider),
+          chunk.map((p) => p.providerPlaceID),
+          chunk.map((p) => p.googlePlaceID ?? null),
+          chunk.map((p) => p.amapID ?? null),
+          chunk.map((p) => p.name),
+          chunk.map((p) => p.nameEn ?? null),
+          chunk.map((p) => p.localName ?? null),
+          chunk.map((p) => p.address),
+          chunk.map((p) => p.localAddress ?? null),
+          chunk.map((p) => p.city),
+          chunk.map((p) => p.category),
+          chunk.map((p) => p.latitude),
+          chunk.map((p) => p.longitude),
+          chunk.map((p) => p.coordinateSystem),
+          chunk.map((p) => p.mapHref ?? null),
+          chunk.map((p) => p.curation ?? null),
+          chunk.map((p) => p.curationEn ?? null),
+          chunk.map((p) => p.metro ?? null),
+          chunk.map((p) => p.metroEn ?? null),
+          chunk.map((p) => p.verifiedAt ?? null),
         ],
       );
-      const id = rows[0]?.id;
-      if (typeof id === "string") canonicalIdByKey.set(key, id);
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        if (!row || typeof row.id !== "string") continue;
+        const provider = typeof row.provider === "string" ? row.provider : chunk[i]?.provider;
+        const providerPlaceID =
+          typeof row.provider_place_id === "string" ? row.provider_place_id : chunk[i]?.providerPlaceID;
+        if (provider && providerPlaceID) {
+          canonicalIdByKey.set(`${provider}:${providerPlaceID}`, row.id);
+        }
+      }
     }
 
-    let linksUpserted = 0;
+    const dedupedLinks: Array<{
+      canonicalPlaceId: string;
+      platform: EditorialSocialPlatform;
+      externalPostID: string;
+      sourceURL: string;
+      authorName: string | null;
+      authorHandle: string | null;
+      title: string;
+      publishedAt: string | null;
+      publishedOn: string | null;
+      verifiedAt: string | null;
+      locationEvidence: "explicit_geotag" | "reviewed_match";
+      visibility: "public" | "hidden";
+      highlightRank: number | null;
+      sourceSlug: string | null;
+    }> = [];
     const seenLinkKeys = new Set<string>();
     for (const link of batch.links) {
       const placeKey = `${link.placeProvider}:${link.placeProviderID.trim()}`;
@@ -226,15 +255,36 @@ export async function upsertEditorialDiscoveryBatch(
       if (seenLinkKeys.has(dedupKey)) continue;
       seenLinkKeys.add(dedupKey);
 
+      dedupedLinks.push({
+        canonicalPlaceId,
+        platform: link.platform,
+        externalPostID,
+        sourceURL: link.sourceURL,
+        authorName: link.authorName ?? null,
+        authorHandle: link.authorHandle ?? null,
+        title: link.title.trim(),
+        publishedAt: link.publishedAt ?? null,
+        publishedOn: link.publishedOn ?? null,
+        verifiedAt: link.verifiedAt ?? null,
+        locationEvidence: link.locationEvidence ?? "reviewed_match",
+        visibility: link.visibility ?? "public",
+        highlightRank: link.highlightRank ?? null,
+        sourceSlug: link.sourceSlug ?? null,
+      });
+    }
+
+    for (let offset = 0; offset < dedupedLinks.length; offset += UPSERT_CHUNK_SIZE) {
+      const chunk = dedupedLinks.slice(offset, offset + UPSERT_CHUNK_SIZE);
       await client.query(
         `insert into place_social_links (
           canonical_place_id, platform, external_post_id, source_url,
           author_name, author_handle, title, published_at, published_on,
           verified_at, location_evidence, visibility, highlight_rank, source_slug
-        ) values (
-          $1, $2, $3, $4,
-          $5, $6, $7, $8, $9,
-          $10::timestamptz, $11, $12, $13, $14
+        )
+        select * from unnest(
+          $1::uuid[], $2::text[], $3::text[], $4::text[],
+          $5::text[], $6::text[], $7::text[], $8::timestamptz[], $9::date[],
+          $10::timestamptz[], $11::text[], $12::text[], $13::smallint[], $14::text[]
         )
         on conflict (canonical_place_id, platform, external_post_id) do update set
           source_url = excluded.source_url,
@@ -250,26 +300,25 @@ export async function upsertEditorialDiscoveryBatch(
           source_slug = coalesce(excluded.source_slug, place_social_links.source_slug),
           updated_at = now()`,
         [
-          canonicalPlaceId,
-          link.platform,
-          externalPostID,
-          link.sourceURL,
-          link.authorName ?? null,
-          link.authorHandle ?? null,
-          link.title.trim(),
-          link.publishedAt ?? null,
-          link.publishedOn ?? null,
-          link.verifiedAt ?? null,
-          link.locationEvidence ?? "reviewed_match",
-          link.visibility ?? "public",
-          link.highlightRank ?? null,
-          link.sourceSlug ?? null,
+          chunk.map((l) => l.canonicalPlaceId),
+          chunk.map((l) => l.platform),
+          chunk.map((l) => l.externalPostID),
+          chunk.map((l) => l.sourceURL),
+          chunk.map((l) => l.authorName),
+          chunk.map((l) => l.authorHandle),
+          chunk.map((l) => l.title),
+          chunk.map((l) => l.publishedAt),
+          chunk.map((l) => l.publishedOn),
+          chunk.map((l) => l.verifiedAt),
+          chunk.map((l) => l.locationEvidence),
+          chunk.map((l) => l.visibility),
+          chunk.map((l) => l.highlightRank),
+          chunk.map((l) => l.sourceSlug),
         ],
       );
-      linksUpserted += 1;
     }
 
-    return { placesUpserted: canonicalIdByKey.size, linksUpserted };
+    return { placesUpserted: canonicalIdByKey.size, linksUpserted: dedupedLinks.length };
   };
 
   if (typeof db.connect === "function") {

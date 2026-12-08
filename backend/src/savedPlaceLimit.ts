@@ -173,10 +173,6 @@ export async function updateSavedPlaceWithinLimit(
   }
 }
 
-export function isSavedPlaceLimitError(error: unknown): error is SavedPlaceLimitError {
-  return error instanceof SavedPlaceLimitError;
-}
-
 // Mirrors Place.matches / Place.consolidated: provider identity is authoritative;
 // only missing identity falls back to normalized name and location/address.
 export type SavedPlaceIdentity = {

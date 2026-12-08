@@ -660,6 +660,7 @@ struct LiveMapPlace: Identifiable {
     }
 
     static func shared(_ item: SaveListItem, listID: UUID) -> LiveMapPlace? {
+        guard item.latitude.isFinite, item.longitude.isFinite else { return nil }
         let id = "list:\(listID.uuidString):\(item.id.uuidString)"
         let payload = venuePayload(
             id: id, source: .mapCandidate, sourceID: item.source == .mapCandidate ? item.sourceID : id,
@@ -673,7 +674,8 @@ struct LiveMapPlace: Identifiable {
     }
 
     static func sharedPost(_ post: SharedPlacePost) -> LiveMapPlace? {
-        guard let latitude = post.latitude, let longitude = post.longitude else { return nil }
+        guard let latitude = post.latitude, let longitude = post.longitude,
+              latitude.isFinite, longitude.isFinite else { return nil }
         let id = "post:\(post.id.uuidString)"
         let payload = venuePayload(
             id: id, source: .mapCandidate, sourceID: post.provider_place_id ?? id,
@@ -681,7 +683,7 @@ struct LiveMapPlace: Identifiable {
             category: PlaceCategory(rawValue: post.category),
             coordinateSystem: post.coordinate_system, provider: post.location_provider,
             googleID: post.google_place_id,
-            addedAt: ISO8601DateFormatter().date(from: post.shared_at) ?? unknownCreationDate
+            addedAt: SupabaseDateCoding.parseISO(post.shared_at) ?? unknownCreationDate
         )
         var place = candidatePlace(payload, markerID: id)
         place.providerPlaceId = post.provider_place_id
@@ -692,6 +694,7 @@ struct LiveMapPlace: Identifiable {
 
     static func discovery(_ venue: LivePublicDiscoveryVenue) -> LiveMapPlace? {
         let value = venue.place
+        guard value.latitude.isFinite, value.longitude.isFinite else { return nil }
         let id = "public:\(venue.id)"
         let payload = venuePayload(id: id, source: .mapCandidate, sourceID: value.providerPlaceID,
             name: value.name, address: value.address, latitude: value.latitude, longitude: value.longitude,

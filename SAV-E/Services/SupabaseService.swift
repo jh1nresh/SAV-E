@@ -434,7 +434,7 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
             updates["extracted_dishes"] = nextDishes
         }
         if place.createdAt > .distantPast {
-            updates["created_at"] = ISO8601DateFormatter().string(from: place.createdAt)
+            updates["created_at"] = SupabaseDateCoding.isoString(from: place.createdAt)
         }
         let body = try Self.jsonBody(updates)
 
@@ -736,7 +736,7 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         let body = try Self.jsonBody([
             "analysis_id": SAVEAnalysisScope.current?.id.uuidString,
             "source_type": candidate.sourceURL == nil ? "note" : "url",
-            "created_at": ISO8601DateFormatter().string(from: candidate.savedAt),
+            "created_at": SupabaseDateCoding.isoString(from: candidate.savedAt),
             "source_url": candidate.sourceURL,
             "raw_text": candidate.sourceText,
             "title": candidate.candidateName,
@@ -780,7 +780,7 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
             "confidence": candidate.confidence,
             "missing_info": candidate.missingInfo,
             "status": candidate.isSourceOnly ? "source_only" : "review",
-            "created_at": ISO8601DateFormatter().string(from: candidate.savedAt),
+            "created_at": SupabaseDateCoding.isoString(from: candidate.savedAt),
         ])
         do {
             let data = try await request(path: "/memory/candidates", method: "POST", body: body)
@@ -2191,7 +2191,7 @@ struct PlaceRecoveryDecisionDraft: Equatable {
             "category": finalPlace.category.rawValue,
             "status": finalPlace.status.rawValue,
             "source_platform": finalPlace.sourcePlatform.rawValue,
-            "created_at": ISO8601DateFormatter().string(from: finalPlace.createdAt),
+            "created_at": SupabaseDateCoding.isoString(from: finalPlace.createdAt),
         ]
         if let value = finalPlace.googlePlaceId { payload["google_place_id"] = value }
         if let value = finalPlace.rating { payload["rating"] = value }
@@ -2421,7 +2421,7 @@ private struct PlaceRow: Codable {
             google_rating: place.googleRating,
             google_price_level: place.googlePriceLevel,
             opening_hours: place.openingHours,
-            created_at: ISO8601DateFormatter().string(from: place.createdAt),
+            created_at: SupabaseDateCoding.isoString(from: place.createdAt),
             visibility: place.visibility?.rawValue,
             social_signal: nil,
             friend_share_code: friendShareCode
@@ -2633,36 +2633,30 @@ private struct TripRow: Codable {
     let trip_stops: [TripStopPersistRow]?
 
     func toTrip() -> Trip {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-
         return Trip(
             id: id,
             name: name,
             city: city,
-            startDate: start_date.flatMap { df.date(from: $0) },
-            endDate: end_date.flatMap { df.date(from: $0) },
+            startDate: start_date.flatMap { SupabaseDateCoding.parseDay($0) },
+            endDate: end_date.flatMap { SupabaseDateCoding.parseDay($0) },
             // A deleted or legacy-null place is no longer a confirmed Map Stamp,
             // so it must not be fabricated into the Trip Pack with a random ID.
             places: (trip_stops ?? []).compactMap { $0.toStop() },
             isOptimized: is_optimized,
-            createdAt: ISO8601DateFormatter().date(from: created_at) ?? Date()
+            createdAt: SupabaseDateCoding.parseISO(created_at) ?? Date()
         )
     }
 
     static func from(trip: Trip, userId: String, includeStops: Bool = false) -> TripRow {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-
         return TripRow(
             id: trip.id,
             user_id: userId,
             name: trip.name,
             city: trip.city,
-            start_date: trip.startDate.map { df.string(from: $0) },
-            end_date: trip.endDate.map { df.string(from: $0) },
+            start_date: trip.startDate.map { SupabaseDateCoding.dayString(from: $0) },
+            end_date: trip.endDate.map { SupabaseDateCoding.dayString(from: $0) },
             is_optimized: trip.isOptimized,
-            created_at: ISO8601DateFormatter().string(from: trip.createdAt),
+            created_at: SupabaseDateCoding.isoString(from: trip.createdAt),
             trip_stops: includeStops ? trip.places.map { TripStopPersistRow.from(stop: $0, tripId: trip.id) } : nil
         )
     }
@@ -2730,7 +2724,7 @@ private struct ProfileRow: Codable {
             citiesCount: cities_count ?? 0,
             isPremium: is_premium,
             collections: [],
-            createdAt: ISO8601DateFormatter().date(from: created_at) ?? Date()
+            createdAt: SupabaseDateCoding.parseISO(created_at) ?? Date()
         )
     }
 }
@@ -2876,12 +2870,59 @@ struct SaveListShareCodeInfo: Identifiable, Hashable {
 
 // MARK: - JSON Coding
 
+/// Thread-safe cached Foundation formatters eliminating per-row CFDateFormatter allocations
+/// during bulk Supabase hydration and sync.
+enum SupabaseDateCoding {
+    nonisolated(unsafe) private static let lock = NSLock()
+    nonisolated(unsafe) private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    nonisolated(unsafe) private static let isoBasic: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    nonisolated(unsafe) private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    nonisolated static func isoString(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return isoBasic.string(from: date)
+    }
+
+    nonisolated static func parseISO(_ value: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return isoFractional.date(from: value) ?? isoBasic.date(from: value)
+    }
+
+    nonisolated static func dayString(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        dayFormatter.timeZone = .autoupdatingCurrent
+        return dayFormatter.string(from: date)
+    }
+
+    nonisolated static func parseDay(_ value: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        dayFormatter.timeZone = .autoupdatingCurrent
+        return dayFormatter.date(from: value)
+    }
+}
+
 /// PostgreSQL API dates include fractional seconds. Preserve them instead of
 /// making old memories appear newly collected each time they are fetched.
 private func memoryCollectionDate(_ value: String) -> Date {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value) ?? .distantPast
+    SupabaseDateCoding.parseISO(value) ?? .distantPast
 }
 
 extension JSONDecoder {

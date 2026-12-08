@@ -1101,7 +1101,7 @@ final class DeterministicTripPlannerTests: XCTestCase {
             publicCandidates: [],
             fallback: fallback,
             requiredPlaceIDs: [],
-            maxStopsPerDay: SavePlanDuration.fullDay.maxStops,
+            maxStopsPerDay: 8,
             dailyCategoryCaps: nil
         ).validated(regrouped)
 

@@ -2096,14 +2096,15 @@ function socialCaptionFromHTML(html: string, sourceURL: URL | undefined): string
 
 export function sourceMetadataFromHTML(html: string, resolvedURL?: string): SourceMetadata {
   const baseURL = resolvedURL ? safeURL(resolvedURL) : undefined;
-  const title = metadataValue(html, ["og:title", "twitter:title"]) ?? htmlTitle(html);
-  const description = metadataValue(html, ["og:description", "twitter:description", "description"]);
+  const metaMap = extractMetaTagMap(html);
+  const title = firstMetaValue(metaMap, ["og:title", "twitter:title"]) ?? htmlTitle(html);
+  const description = firstMetaValue(metaMap, ["og:description", "twitter:description", "description"]);
   return {
     resolvedURL,
     title: title === undefined ? undefined : decodeHTML(title),
     description: socialCaptionFromHTML(html, baseURL) ?? (description === undefined ? undefined : decodeHTML(description)),
-    imageURL: safePublicMediaURL(metadataValue(html, ["og:image:secure_url", "og:image", "twitter:image"]), baseURL),
-    videoURL: safePublicMediaURL(metadataValue(html, ["og:video:secure_url", "og:video", "og:video:url", "twitter:player:stream"]), baseURL),
+    imageURL: safePublicMediaURL(firstMetaValue(metaMap, ["og:image:secure_url", "og:image", "twitter:image"]), baseURL),
+    videoURL: safePublicMediaURL(firstMetaValue(metaMap, ["og:video:secure_url", "og:video", "og:video:url", "twitter:player:stream"]), baseURL),
   };
 }
 
@@ -2276,23 +2277,48 @@ function hasUsableSourceCaption(value: string | undefined): boolean {
   return !/(请先|請先)?(?:登录|登入)|\b(?:log\s*in|sign\s*in|login required)\b/i.test(value);
 }
 
-function metadataValue(html: string, keys: string[]): string | undefined {
-  const tags = html.match(/<meta\b[^>]*>/gi) ?? [];
-  // Respect the requested priority rather than the provider's HTML tag order.
-  for (const key of keys) {
-    for (const tag of tags) {
-      const property = attrValue(tag, "property") ?? attrValue(tag, "name");
-      if (property?.toLowerCase() !== key.toLowerCase()) continue;
-      const content = attrValue(tag, "content");
-      if (content?.trim()) return content;
-    }
-  }
-  return undefined;
-}
+const META_TAG_RE = /<meta\b[^>]*>/gi;
+const ATTR_RE_CACHE = new Map<string, RegExp>([
+  ["property", /\bproperty\s*=\s*(["'])([\s\S]*?)\1/i],
+  ["name", /\bname\s*=\s*(["'])([\s\S]*?)\1/i],
+  ["content", /\bcontent\s*=\s*(["'])([\s\S]*?)\1/i],
+  ["rel", /\brel\s*=\s*(["'])([\s\S]*?)\1/i],
+  ["href", /\bhref\s*=\s*(["'])([\s\S]*?)\1/i],
+]);
 
 function attrValue(tag: string, name: string): string | undefined {
-  const pattern = new RegExp(`\\b${name}\\s*=\\s*([\"'])([\\s\\S]*?)\\1`, "i");
-  return tag.match(pattern)?.[2];
+  let pattern = ATTR_RE_CACHE.get(name);
+  if (!pattern) {
+    pattern = new RegExp(`\\b${name}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, "i");
+    ATTR_RE_CACHE.set(name, pattern);
+  }
+  return pattern.exec(tag)?.[2];
+}
+
+function extractMetaTagMap(html: string): Map<string, string> {
+  const map = new Map<string, string>();
+  META_TAG_RE.lastIndex = 0;
+  const propertyRe = ATTR_RE_CACHE.get("property")!;
+  const nameRe = ATTR_RE_CACHE.get("name")!;
+  const contentRe = ATTR_RE_CACHE.get("content")!;
+  let match: RegExpExecArray | null;
+  while ((match = META_TAG_RE.exec(html)) !== null) {
+    const tag = match[0];
+    const property = (propertyRe.exec(tag)?.[2] ?? nameRe.exec(tag)?.[2])?.toLowerCase();
+    if (!property || map.has(property)) continue;
+    const content = contentRe.exec(tag)?.[2];
+    if (content?.trim()) map.set(property, content);
+  }
+  return map;
+}
+
+function firstMetaValue(metaMap: Map<string, string>, keys: string[]): string | undefined {
+  // Respect the requested priority rather than the provider's HTML tag order.
+  for (const key of keys) {
+    const value = metaMap.get(key.toLowerCase());
+    if (value !== undefined) return value;
+  }
+  return undefined;
 }
 
 function htmlTitle(html: string): string | undefined {
