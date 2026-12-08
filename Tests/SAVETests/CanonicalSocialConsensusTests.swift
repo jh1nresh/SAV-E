@@ -1004,6 +1004,55 @@ final class CanonicalSocialConsensusTests: XCTestCase {
         }
     }
 
+    func testViewportListRefreshWithEmbeddedSocialLinksReplacesCachedLinksAndCount() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockRefreshURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let suiteName = "savvy.consensus.listevict.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = CanonicalSocialConsensusStore(
+            bundle: Bundle(for: Self.self),
+            apiBaseURL: "https://api.example.test",
+            session: session,
+            feedbackDefaults: defaults,
+            loadBundledSynchronously: false
+        )
+
+        let placeID = "svp_taipei_embedded_01"
+        let oldLink1 = makeLink(id: "lnk_old_1", placeId: placeID)
+        let oldLink2 = makeLink(id: "lnk_old_2", placeId: placeID)
+        let bundledPlace = makePlace(id: placeID, name: "Embedded Test", sourceCount: 2, creatorCount: 2)
+        store.ingest(places: [bundledPlace], links: [oldLink1, oldLink2], version: "v1", overwrite: true, authoritativeLinks: true)
+        XCTAssertEqual(store.resolvedPlace(bySavvyID: placeID)?.verifiedSources.count, 2)
+
+        // Simulate `listPlaces()` response: NO top-level `social_links`, embedded `social_links: []`, lower `source_count: 0`
+        let updatedPlace = makePlace(
+            id: placeID,
+            name: "Embedded Test",
+            sourceCount: 0,
+            creatorCount: 0,
+            updatedAt: "2026-12-08T01:00:00Z",
+            socialLinks: []
+        )
+        let placeJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(updatedPlace))
+        let listEnvelope: [String: Any] = [
+            "ok": true,
+            "pack_version": "v2",
+            "has_more": false,
+            "places": [placeJSON]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: listEnvelope)
+        MockRefreshURLProtocol.reset { _ in (200, data) }
+
+        await store.refreshViewport(minLat: 25.0, minLng: 121.5, maxLat: 25.1, maxLng: 121.6)
+
+        let resolved = try XCTUnwrap(store.resolvedPlace(bySavvyID: placeID))
+        XCTAssertEqual(resolved.verifiedSources, [], "Embedded empty social_links must evict stale cached links")
+        XCTAssertEqual(resolved.place.unbiasedConsensus.sourceCount, 0, "Authoritative server record with lower source_count must replace cached record")
+    }
+
     func testFailedFeedbackSubmissionRemainsRetryableUntilRemoteAcceptanceProperty() async {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockRefreshURLProtocol.self]

@@ -56,6 +56,8 @@ struct UnbiasedConsensusSection: View {
     let resolved: ResolvedPlaceConsensus
     var style: ConsensusCardStyle = .liveCard
     var clientSurface: PlaceTrustFeedbackSurface? = nil
+    /// Gated off until `POST /public/v0/places/:id/feedback` is deployed on the backend.
+    var showsFeedbackStrip: Bool = false
 
     @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @Environment(\.appLanguageSettings) private var language
@@ -157,7 +159,9 @@ struct UnbiasedConsensusSection: View {
                 sourcesBlock
             }
 
-            feedbackStrip
+            if showsFeedbackStrip {
+                feedbackStrip
+            }
 
             transparencyFooter
         }

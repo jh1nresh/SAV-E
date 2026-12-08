@@ -619,7 +619,9 @@ struct LivePlanningMapRoot: View {
             _ = await (publicTask, canonicalTask)
         }
         .onChange(of: discovery.page?.indexRevision) { _, _ in
-            if selected?.origin == .publicPost { selected = nil }
+            if selected?.origin == .publicPost, selected?.id.hasPrefix("canonical:") == false {
+                selected = nil
+            }
         }
         .task(id: shouldRefreshOuting) {
             guard shouldRefreshOuting, !Task.isCancelled, sessionIsCurrent else { return }
@@ -2668,12 +2670,17 @@ struct LivePlanningMapRoot: View {
     }
 
     @ViewBuilder private func placeCard(_ pin: LiveMapPlace) -> some View {
+        let isCanonicalDiscovery = pin.origin == .publicPost && pin.id.hasPrefix("canonical:")
         let key = LivePublicDiscoveryVenueKey(savedPlace: pin.place)
-        let owned = pin.origin == .saved ? mapVM.places.first(where: { $0.id == pin.place.id }) : key.flatMap { key in
-            mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
-        }
+        let owned = (pin.origin == .saved || isCanonicalDiscovery)
+            ? (mapVM.places.first(where: { $0.id == pin.place.id }) ?? key.flatMap { key in
+                mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
+            })
+            : key.flatMap { key in
+                mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
+            }
         let detailPin: LiveMapPlace = {
-            guard pin.origin != .publicPost, let owned else { return pin }
+            guard (pin.origin != .publicPost || isCanonicalDiscovery), let owned else { return pin }
             var current = LiveMapPlace.savedDetail(owned)
             current.nativeMapItem = pin.nativeMapItem
             return current
@@ -2698,7 +2705,7 @@ struct LivePlanningMapRoot: View {
                           Date() < page.expiresAt else { return false }
                     return page.venues.first(where: { $0.id == venue.id })?.posts.contains(post) == true
                 }, initialPlatformFilter: exploreState.sourceFilter.socialPlatformKey)
-        } else if pin.origin != .publicPost {
+        } else if pin.origin != .publicPost || isCanonicalDiscovery {
           let matchedPublicVenue: LivePublicDiscoveryVenue? = key.flatMap { venueKey in
               discovery.page?.venues.first {
                   LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey

@@ -154,13 +154,13 @@ final class CanonicalSocialConsensusStore: ObservableObject {
                 }
                 if let envelope = try? JSONDecoder().decode(CanonicalPlacesListEnvelope.self, from: data) {
                     let combinedLinks = (envelope.socialLinks ?? []) + envelope.places.flatMap { $0.socialLinks ?? [] }
-                    let hasAuthoritativeLinks = envelope.socialLinks != nil
+                    let hasTopLevelLinks = envelope.socialLinks != nil
                     ingest(
                         places: envelope.places,
                         links: combinedLinks,
                         version: envelope.packVersion ?? envelope.places.first?.packVersion,
-                        overwrite: hasAuthoritativeLinks,
-                        authoritativeLinks: hasAuthoritativeLinks
+                        overwrite: hasTopLevelLinks,
+                        authoritativeLinks: hasTopLevelLinks
                     )
                     if envelope.hasMore == true, let next = envelope.nextOffset, next > offset {
                         offset = next
@@ -854,8 +854,10 @@ nonisolated private struct ConsensusIndex: Sendable {
 
         for place in incomingPlaces {
             let id = place.savvyPlaceId
+            // An embedded `social_links` array (even `[]`) is an authoritative server snapshot for this place.
+            let isAuthoritativePlace = overwrite || place.socialLinks != nil
             if let existing = acceptedPlacesByID[id] ?? resolvedBySavvyID[id]?.place {
-                if overwrite || Self.shouldReplace(existing: existing, with: place) {
+                if isAuthoritativePlace || Self.shouldReplace(existing: existing, with: place) {
                     acceptedPlacesByID[id] = place
                 }
             } else {
@@ -866,10 +868,8 @@ nonisolated private struct ConsensusIndex: Sendable {
         // Strict quarantine / anti-shill gate at ingestion boundary.
         var incomingByPlace: [String: [PlaceSocialSource]] = [:]
         var explicitReplacementIDs = Set<String>()
-        if overwrite {
-            for place in incomingPlaces where authoritativeLinks || place.socialLinks != nil {
-                explicitReplacementIDs.insert(place.savvyPlaceId)
-            }
+        for place in incomingPlaces where (overwrite && authoritativeLinks) || place.socialLinks != nil {
+            explicitReplacementIDs.insert(place.savvyPlaceId)
         }
         for link in incomingLinks {
             if overwrite { explicitReplacementIDs.insert(link.savvyPlaceId) }
@@ -883,13 +883,11 @@ nonisolated private struct ConsensusIndex: Sendable {
         }
 
         var linkTouchedIDs = Set<String>()
-        if overwrite {
-            for placeID in explicitReplacementIDs {
-                linksByPlaceID[placeID] = Self.sortLinks(incomingByPlace[placeID] ?? [])
-                linkTouchedIDs.insert(placeID)
-            }
+        for placeID in explicitReplacementIDs {
+            linksByPlaceID[placeID] = Self.sortLinks(incomingByPlace[placeID] ?? [])
+            linkTouchedIDs.insert(placeID)
         }
-        for (placeID, freshLinks) in incomingByPlace where !overwrite || !explicitReplacementIDs.contains(placeID) {
+        for (placeID, freshLinks) in incomingByPlace where !explicitReplacementIDs.contains(placeID) {
             var bucket = linksByPlaceID[placeID] ?? []
             for link in freshLinks { Self.upsertLink(link, into: &bucket) }
             linksByPlaceID[placeID] = Self.sortLinks(bucket)
