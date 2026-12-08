@@ -2887,6 +2887,7 @@ enum SupabaseDateCoding {
     nonisolated(unsafe) private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .autoupdatingCurrent
         f.dateFormat = "yyyy-MM-dd"
         return f
     }()
@@ -2906,12 +2907,14 @@ enum SupabaseDateCoding {
     nonisolated static func dayString(from date: Date) -> String {
         lock.lock()
         defer { lock.unlock() }
+        dayFormatter.timeZone = .autoupdatingCurrent
         return dayFormatter.string(from: date)
     }
 
     nonisolated static func parseDay(_ value: String) -> Date? {
         lock.lock()
         defer { lock.unlock() }
+        dayFormatter.timeZone = .autoupdatingCurrent
         return dayFormatter.date(from: value)
     }
 }
