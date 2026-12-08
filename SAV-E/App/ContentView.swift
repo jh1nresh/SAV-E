@@ -50,15 +50,45 @@ enum SaveRootTab: Hashable, CaseIterable, Identifiable {
     func title(language: AppLanguage) -> String {
         switch self {
         case .home:
-            return language.localized(english: "Home", traditionalChinese: "首頁")
+            return language.localized(
+                english: "Home",
+                traditionalChinese: "首頁",
+                simplifiedChinese: "首页",
+                japanese: "ホーム",
+                korean: "홈"
+            )
         case .map:
-            return language.localized(english: "Map", traditionalChinese: "地圖")
+            return language.localized(
+                english: "Map",
+                traditionalChinese: "地圖",
+                simplifiedChinese: "地图",
+                japanese: "マップ",
+                korean: "지도"
+            )
         case .capture:
-            return language.localized(english: "Save", traditionalChinese: "收藏")
+            return language.localized(
+                english: "Save",
+                traditionalChinese: "收藏",
+                simplifiedChinese: "收藏",
+                japanese: "保存",
+                korean: "저장"
+            )
         case .friends:
-            return language.localized(english: "Friends", traditionalChinese: "朋友")
+            return language.localized(
+                english: "Friends",
+                traditionalChinese: "朋友",
+                simplifiedChinese: "朋友",
+                japanese: "友達",
+                korean: "친구"
+            )
         case .profile:
-            return language.localized(english: "Passport", traditionalChinese: "護照")
+            return language.localized(
+                english: "Passport",
+                traditionalChinese: "護照",
+                simplifiedChinese: "护照",
+                japanese: "パスポート",
+                korean: "패스포트"
+            )
         }
     }
 }
@@ -293,7 +323,10 @@ struct ContentView: View {
             if requiresListConfirmation, let pendingList = pendingClipListSave, handoffToastText == nil {
                 Button(languageSettings.localized(
                     english: "Review \(pendingList.items.count) pending places",
-                    traditionalChinese: "確認 \(pendingList.items.count) 個待收藏地點"
+                    traditionalChinese: "確認 \(pendingList.items.count) 個待收藏地點",
+                    simplifiedChinese: "确认 \(pendingList.items.count) 个待收藏地点",
+                    japanese: "保存待ちの場所 \(pendingList.items.count) 件を確認",
+                    korean: "저장 대기 장소 \(pendingList.items.count)곳 확인"
                 )) { presentsClipListConfirmation = true }
                 .buttonStyle(.borderedProminent)
                 .padding(.bottom, 88)
@@ -304,7 +337,13 @@ struct ContentView: View {
                 VStack(spacing: 4) {
                     Text(handoffToastText)
                     if listHandoffAttempt.canRetry, requiresListConfirmation, pendingClipListSave != nil {
-                        Button(languageSettings.localized(english: "Retry", traditionalChinese: "重試")) {
+                        Button(languageSettings.localized(
+                            english: "Retry",
+                            traditionalChinese: "重試",
+                            simplifiedChinese: "重试",
+                            japanese: "再試行",
+                            korean: "다시 시도"
+                        )) {
                             presentsClipListConfirmation = true
                         }
                         .frame(minWidth: 44, minHeight: 44)
@@ -398,7 +437,13 @@ struct ContentView: View {
             .environment(\.appLanguageSettings, languageSettings)
 #if DEBUG
             .alert(
-                languageSettings.localized(english: "Couldn’t finish that action", traditionalChinese: "無法完成這個動作"),
+                languageSettings.localized(
+                    english: "Couldn’t finish that action",
+                    traditionalChinese: "無法完成這個動作",
+                    simplifiedChinese: "无法完成这个操作",
+                    japanese: "操作を完了できませんでした",
+                    korean: "작업을 완료하지 못했어요"
+                ),
                 isPresented: $showAIQuotaNotice
             ) {
                 Button(languageSettings.text(.ok)) { showAIQuotaNotice = false }
@@ -468,7 +513,13 @@ struct ContentView: View {
         // pushes the type checker past its time budget.
         currentMapScaffold
         .alert(
-            languageSettings.localized(english: "Saved on this phone only", traditionalChinese: "只存在這支手機上"),
+            languageSettings.localized(
+                english: "Saved on this phone only",
+                traditionalChinese: "只存在這支手機上",
+                simplifiedChinese: "仅保存在此手机上",
+                japanese: "この iPhone のみに保存されました",
+                korean: "이 기기에만 저장됨"
+            ),
             isPresented: Binding(
                 get: { mapVM.syncFailedPlaceName != nil },
                 set: { if !$0 { mapVM.syncFailedPlaceName = nil } }
@@ -478,7 +529,10 @@ struct ContentView: View {
         } message: {
             Text(languageSettings.localized(
                 english: "\"\(mapVM.syncFailedPlaceName ?? "")\" couldn't sync to your account — check your connection. It stays saved locally.",
-                traditionalChinese: "「\(mapVM.syncFailedPlaceName ?? "")」沒能同步到你的帳號——請檢查網路。它仍保存在本機。"
+                traditionalChinese: "「\(mapVM.syncFailedPlaceName ?? "")」沒能同步到你的帳號——請檢查網路。它仍保存在本機。",
+                simplifiedChinese: "“\(mapVM.syncFailedPlaceName ?? "")”未能同步到你的账号——请检查网络。它仍保存在本地。",
+                japanese: "「\(mapVM.syncFailedPlaceName ?? "")」をアカウントに同期できませんでした。通信状況をご確認ください。端末内には保存されています。",
+                korean: "‘\(mapVM.syncFailedPlaceName ?? "")’을(를) 계정에 동기화하지 못했어요. 네트워크 연결을 확인해 주세요. 기기에는 그대로 저장되어 있습니다."
             ))
         }
         .sheet(isPresented: $isRootSheetPresented, onDismiss: handleRootSheetDismiss) {
@@ -778,7 +832,13 @@ struct ContentView: View {
         .id(drawerLaunchRequest.id)
         .environment(\.appLanguageSettings, languageSettings)
         .modifier(MapDrawerActionErrorAlert(
-            title: languageSettings.localized(english: "Couldn’t finish that action", traditionalChinese: "無法完成這個動作"),
+            title: languageSettings.localized(
+                english: "Couldn’t finish that action",
+                traditionalChinese: "無法完成這個動作",
+                simplifiedChinese: "无法完成这个操作",
+                japanese: "操作を完了できませんでした",
+                korean: "작업을 완료하지 못했어요"
+            ),
             okTitle: languageSettings.text(.ok),
             isEnabled: fullScreenRoute == nil,
             message: Binding(get: { mapDrawerPresentedActionError },
@@ -925,7 +985,13 @@ struct ContentView: View {
                     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     return mapVM.createCollaborativeList(
                         title: trimmed.isEmpty
-                            ? languageSettings.localized(english: "New list", traditionalChinese: "新清單")
+                            ? languageSettings.localized(
+                                english: "New list",
+                                traditionalChinese: "新清單",
+                                simplifiedChinese: "新清单",
+                                japanese: "新しいリスト",
+                                korean: "새 리스트"
+                            )
                             : trimmed,
                         note: nil
                     )
@@ -948,8 +1014,20 @@ struct ContentView: View {
             }
             .alert(
                 fullScreenSourceAlreadyReviewed
-                    ? languageSettings.localized(english: "Source already reviewed", traditionalChinese: "來源已處理")
-                    : languageSettings.localized(english: "Couldn’t finish that action", traditionalChinese: "無法完成這個動作"),
+                    ? languageSettings.localized(
+                        english: "Source already reviewed",
+                        traditionalChinese: "來源已處理",
+                        simplifiedChinese: "来源已处理",
+                        japanese: "この出典は確認済みです",
+                        korean: "이미 확인한 출처예요"
+                    )
+                    : languageSettings.localized(
+                        english: "Couldn’t finish that action",
+                        traditionalChinese: "無法完成這個動作",
+                        simplifiedChinese: "无法完成这个操作",
+                        japanese: "操作を完了できませんでした",
+                        korean: "작업을 완료하지 못했어요"
+                    ),
                 isPresented: Binding(
                     get: { fullScreenActionError != nil },
                     set: { if !$0 { fullScreenActionError = nil } }
@@ -1351,11 +1429,22 @@ struct ContentView: View {
                     openReviewCandidate(candidates[index - 1], tripID: pendingCaptureTripID)
                 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .disabled(index == 0 || fullScreenCandidateActionID != nil)
-                    .accessibilityLabel(languageSettings.localized(english: "Previous place", traditionalChinese: "上一個地點"))
+                    .accessibilityLabel(languageSettings.localized(
+                        english: "Previous place",
+                        traditionalChinese: "上一個地點",
+                        simplifiedChinese: "上一个地点",
+                        japanese: "前の場所",
+                        korean: "이전 장소"
+                    ))
                     .accessibilityIdentifier("capture.results.previous")
                 Spacer()
-                Text(languageSettings.localized(english: "Place \(index + 1) of \(candidates.count)",
-                                                traditionalChinese: "第 \(index + 1) 個，共 \(candidates.count) 個地點"))
+                Text(languageSettings.localized(
+                    english: "Place \(index + 1) of \(candidates.count)",
+                    traditionalChinese: "第 \(index + 1) 個，共 \(candidates.count) 個地點",
+                    simplifiedChinese: "第 \(index + 1) 个，共 \(candidates.count) 个地点",
+                    japanese: "\(candidates.count) 件中 \(index + 1) 件目",
+                    korean: "\(candidates.count)곳 중 \(index + 1)번째"
+                ))
                     .font(.subheadline)
                     .accessibilityIdentifier("capture.results.position")
                 Spacer()
@@ -1363,7 +1452,13 @@ struct ContentView: View {
                     openReviewCandidate(candidates[index + 1], tripID: pendingCaptureTripID)
                 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                     .disabled(index == candidates.count - 1 || fullScreenCandidateActionID != nil)
-                    .accessibilityLabel(languageSettings.localized(english: "Next place", traditionalChinese: "下一個地點"))
+                    .accessibilityLabel(languageSettings.localized(
+                        english: "Next place",
+                        traditionalChinese: "下一個地點",
+                        simplifiedChinese: "下一个地点",
+                        japanese: "次の場所",
+                        korean: "다음 장소"
+                    ))
                     .accessibilityIdentifier("capture.results.next")
             }
             .buttonStyle(.plain).foregroundStyle(SaveBrandUI.ink)
@@ -1468,7 +1563,10 @@ struct ContentView: View {
                 fullScreenSourceAlreadyReviewed = true
                 fullScreenActionError = languageSettings.localized(
                     english: "This source was already saved or reviewed. No new review was added.",
-                    traditionalChinese: "這個來源已收藏或處理過，沒有新增待確認項目。"
+                    traditionalChinese: "這個來源已收藏或處理過，沒有新增待確認項目。",
+                    simplifiedChinese: "这个来源已收藏或处理过，未新增待确认项目。",
+                    japanese: "この出典はすでに保存または確認済みです。新しい確認待ちの場所は追加されませんでした。",
+                    korean: "이 출처는 이미 저장되었거나 확인 완료되었어요. 새로운 확인 대기 장소가 추가되지 않았습니다."
                 )
             } catch {
                 fullScreenActionError = error.localizedDescription
@@ -1588,7 +1686,10 @@ struct ContentView: View {
         guard !query.isEmpty else {
             fullScreenActionError = languageSettings.localized(
                 english: "Add a city, address, or map link before searching for the exact place.",
-                traditionalChinese: "請先補上城市、地址或地圖連結，再搜尋精確地點。"
+                traditionalChinese: "請先補上城市、地址或地圖連結，再搜尋精確地點。",
+                simplifiedChinese: "请先补充城市、地址或地图链接，再搜索精确地点。",
+                japanese: "正確な場所を検索する前に、都市名、住所、または地図リンクを追加してください。",
+                korean: "정확한 장소를 검색하기 전에 도시, 주소 또는 지도 링크를 먼저 입력해 주세요."
             )
             return
         }
@@ -1835,7 +1936,10 @@ struct ContentView: View {
                 Section {
                     Text(languageSettings.localized(
                         english: "These places are pending. Confirm to save them to the account you signed in to. Existing places count once; any over the free limit stay pending.",
-                        traditionalChinese: "這些地點尚未收藏。確認後才會存入目前登入的帳號；已存地點不重複計算，超過免費上限的地點仍保留待辦。"
+                        traditionalChinese: "這些地點尚未收藏。確認後才會存入目前登入的帳號；已存地點不重複計算，超過免費上限的地點仍保留待辦。",
+                        simplifiedChinese: "这些地点尚未收藏。确认后才会存入当前登录的账号；已存地点不重复计算，超过免费上限的地点仍保留待办。",
+                        japanese: "これらの場所は保存待ちです。確認するとサインイン中のアカウントに保存されます。保存済みの場所は重複カウントされず、無料上限を超える分は保存待ちのまま残ります。",
+                        korean: "이 장소들은 저장 대기 중이에요. 확인하면 로그인한 계정에 저장됩니다. 이미 저장된 장소는 중복 계산되지 않으며, 무료 한도를 초과한 장소는 대기 상태로 남습니다."
                     ))
                     ForEach(displayedList?.items ?? []) { item in
                         VStack(alignment: .leading) {
@@ -1848,17 +1952,35 @@ struct ContentView: View {
                     Text(handoffToastText).foregroundStyle(.secondary)
                         .accessibilityIdentifier("app.handoff.confirmationMessage")
                 }
-                Button(languageSettings.localized(english: "Confirm save", traditionalChinese: "確認收藏")) {
+                Button(languageSettings.localized(
+                    english: "Confirm save",
+                    traditionalChinese: "確認收藏",
+                    simplifiedChinese: "确认收藏",
+                    japanese: "保存を確定",
+                    korean: "저장 확인"
+                )) {
                     guard let displayedList else { return }
                     Task { await performPendingListStampImport(confirmed: displayedList, journal: displayedJournal, generation: displayedGeneration) }
                 }
                 .disabled(listHandoffAttempt.isSaving)
                 .accessibilityIdentifier("app.handoff.confirmList")
             }
-            .navigationTitle(languageSettings.localized(english: "Pending places", traditionalChinese: "待收藏地點"))
+            .navigationTitle(languageSettings.localized(
+                english: "Pending places",
+                traditionalChinese: "待收藏地點",
+                simplifiedChinese: "待收藏地点",
+                japanese: "保存待ちの場所",
+                korean: "저장 대기 장소"
+            ))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(languageSettings.localized(english: "Later", traditionalChinese: "稍後")) {
+                    Button(languageSettings.localized(
+                        english: "Later",
+                        traditionalChinese: "稍後",
+                        simplifiedChinese: "稍后",
+                        japanese: "あとで",
+                        korean: "나중에"
+                    )) {
                         presentsClipListConfirmation = false
                     }.disabled(listHandoffAttempt.isSaving)
                 }
@@ -1889,23 +2011,56 @@ struct ContentView: View {
                     requiresListConfirmation = false
                 }
                 presentsClipListConfirmation = false
-                handoffToastText = languageSettings.localized(
-                    english: ClipListHandoff.toastEnglish(counts: counts, confirmedCount: list.items.count),
-                    traditionalChinese: ClipListHandoff.toastTraditionalChinese(counts: counts, confirmedCount: list.items.count)
-                )
+                handoffToastText = clipListHandoffToast(counts: counts, confirmedCount: list.items.count)
             },
             failed: { error in
                 guard !(error is CancellationError) else { return }
                 if error is SavePlaceLimitError { return }
                 handoffToastText = languageSettings.localized(
                     english: "Couldn't save the list. Try again.",
-                    traditionalChinese: "清單沒存好，請再試一次。"
+                    traditionalChinese: "清單沒存好，請再試一次。",
+                    simplifiedChinese: "清单没存好，请再试一次。",
+                    japanese: "リストを保存できませんでした。もう一度お試しください。",
+                    korean: "리스트를 저장하지 못했어요. 다시 시도해 주세요."
                 )
             }
         )
         try? await Task.sleep(for: .seconds(3))
         if !listHandoffAttempt.isSaving, !listHandoffAttempt.canRetry, handoffToastText != nil {
             handoffToastText = nil
+        }
+    }
+
+    private func clipListHandoffToast(counts: ClipListHandoffCounts, confirmedCount: Int) -> String {
+        switch languageSettings.language {
+        case .english:
+            return ClipListHandoff.toastEnglish(counts: counts, confirmedCount: confirmedCount)
+        case .traditionalChinese:
+            return ClipListHandoff.toastTraditionalChinese(counts: counts, confirmedCount: confirmedCount)
+        case .simplifiedChinese:
+            if counts.newlySaved == 0, counts.alreadySaved > 0, counts.overCap == 0 {
+                return "之前已收藏。"
+            }
+            if counts.overCap > 0 {
+                return "已收藏 \(counts.newlySaved)／\(confirmedCount) 家，另有 \(counts.overCap) 家超过免费 \(counts.limit) 家上限。"
+            }
+            return "已从清单收藏 \(counts.newlySaved) 家。"
+        case .japanese:
+            if counts.newlySaved == 0, counts.alreadySaved > 0, counts.overCap == 0 {
+                return "すでに保存済みです。"
+            }
+            if counts.overCap > 0 {
+                return "\(confirmedCount) 件中 \(counts.newlySaved) 件を保存しました。\(counts.overCap) 件は無料上限（\(counts.limit) 件）を超えています。"
+            }
+            return "リストから \(counts.newlySaved) 件を保存しました。"
+        case .korean:
+            if counts.newlySaved == 0, counts.alreadySaved > 0, counts.overCap == 0 {
+                return "이미 저장되어 있어요."
+            }
+            if counts.overCap > 0 {
+                return "\(confirmedCount)곳 중 \(counts.newlySaved)곳을 저장했어요. \(counts.overCap)곳은 무료 한도(\(counts.limit)곳)를 초과했습니다."
+            }
+            return "리스트에서 \(counts.newlySaved)곳을 저장했어요."
         }
     }
 
@@ -2172,12 +2327,24 @@ struct FriendShareReceiptView: View {
                     errorView(error)
                 }
             }
-            .navigationTitle(localized("Shared place", "好友分享"))
+            .navigationTitle(localized(
+                "Shared place",
+                "好友分享",
+                "好友分享",
+                "共有された場所",
+                "공유된 장소"
+            ))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(ShareEdits.canvas, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(localized("Done", "完成")) { dismiss() }
+                    Button(localized(
+                        "Done",
+                        "完成",
+                        "完成",
+                        "完了",
+                        "완료"
+                    )) { dismiss() }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ShareEdits.ink)
                         .disabled(saveState == .saving)
@@ -2204,13 +2371,22 @@ struct FriendShareReceiptView: View {
                 ProgressView()
                     .controlSize(.regular)
                     .tint(ShareEdits.ink)
-                Text(localized("Checking this Savvy link", "正在檢查這個 Savvy 連結"))
+                Text(localized(
+                    "Checking this Savvy link",
+                    "正在檢查這個 Savvy 連結",
+                    "正在检查这个 Savvy 链接",
+                    "この Savvy リンクを確認中",
+                    "Savvy 링크를 확인하는 중"
+                ))
                     .font(.headline.weight(.bold))
                     .foregroundStyle(ShareEdits.ink)
                 Text(
                     localized(
                         "Verifying the sender and place before showing a save action.",
-                        "正在確認分享者與地點，再顯示儲存動作。"
+                        "正在確認分享者與地點，再顯示儲存動作。",
+                        "正在确认分享者和地点，再显示保存操作。",
+                        "保存ボタンを表示する前に、送信者と場所を確認しています。",
+                        "저장 버튼을 표시하기 전에 보낸 사람과 장소를 확인하고 있어요."
                     )
                 )
                 .font(.subheadline)
@@ -2243,10 +2419,16 @@ struct FriendShareReceiptView: View {
                 .overlay(Circle().stroke(ShareEdits.hairline, lineWidth: 0.75))
 
             VStack(spacing: 6) {
-                Text(localized("Could not open this place", "無法打開這個地點"))
+                Text(localized(
+                    "Could not open this place",
+                    "無法打開這個地點",
+                    "无法打开这个地点",
+                    "この場所を開けませんでした",
+                    "이 장소를 열 수 없습니다"
+                ))
                     .font(.title3.weight(.bold))
                     .foregroundStyle(ShareEdits.ink)
-                Text(localized(error.errorDescription ?? "The link is unavailable.", errorMessage(error)))
+                Text(errorMessage(error))
                     .font(.subheadline)
                     .foregroundStyle(ShareEdits.muted)
                     .multilineTextAlignment(.center)
@@ -2258,7 +2440,13 @@ struct FriendShareReceiptView: View {
                 Button {
                     retryCount += 1
                 } label: {
-                    Text(localized("Try Again", "再試一次"))
+                    Text(localized(
+                        "Try Again",
+                        "再試一次",
+                        "再试一次",
+                        "もう一度試す",
+                        "다시 시도"
+                    ))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 24)
@@ -2289,7 +2477,13 @@ struct FriendShareReceiptView: View {
                 // Sender & Category badge row
                 HStack(spacing: 8) {
                     if let sender = receipt.verifiedSenderLabel {
-                        Label(localized("Shared by \(sender)", "由 \(sender) 分享"), systemImage: "person.crop.circle.fill")
+                        Label(localized(
+                            "Shared by \(sender)",
+                            "由 \(sender) 分享",
+                            "由 \(sender) 分享",
+                            "\(sender) さんが共有",
+                            "\(sender)님이 공유함"
+                        ), systemImage: "person.crop.circle.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(ShareEdits.ink)
                             .padding(.horizontal, 12)
@@ -2298,7 +2492,13 @@ struct FriendShareReceiptView: View {
                             .overlay(Capsule().stroke(ShareEdits.hairline, lineWidth: 0.75))
                             .accessibilityIdentifier("friendShareReceipt.sender")
                     } else {
-                        Label(localized("Shared place", "分享的地點"), systemImage: "square.and.arrow.down")
+                        Label(localized(
+                            "Shared place",
+                            "分享的地點",
+                            "分享的地点",
+                            "共有された場所",
+                            "공유된 장소"
+                        ), systemImage: "square.and.arrow.down")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(ShareEdits.muted)
                             .padding(.horizontal, 12)
@@ -2380,7 +2580,13 @@ struct FriendShareReceiptView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     receiptSection(
-                        title: localized("Original source", "原始來源"),
+                        title: localized(
+                            "Original source",
+                            "原始來源",
+                            "原始来源",
+                            "元の出典",
+                            "원본 출처"
+                        ),
                         value: receipt.payload.sourceLabel,
                         icon: "link"
                     )
@@ -2390,7 +2596,13 @@ struct FriendShareReceiptView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "arrow.up.right.square")
                                     .font(.caption.weight(.semibold))
-                                Text(localized("Open original source", "打開原始來源"))
+                                Text(localized(
+                                    "Open original source",
+                                    "打開原始來源",
+                                    "打开原始来源",
+                                    "元の出典を開く",
+                                    "원본 출처 열기"
+                                ))
                                     .font(.caption.weight(.semibold))
                             }
                             .foregroundStyle(ShareEdits.ink)
@@ -2406,7 +2618,13 @@ struct FriendShareReceiptView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.shield")
                             .font(.caption.weight(.semibold))
-                        Text(localized("Share record verified by Savvy. Saving stays private.", "分享紀錄已由 Savvy 驗證；儲存後仍是私人記憶。"))
+                        Text(localized(
+                            "Share record verified by Savvy. Saving stays private.",
+                            "分享紀錄已由 Savvy 驗證；儲存後仍是私人記憶。",
+                            "分享记录已由 Savvy 验证；保存后仍是私人记忆。",
+                            "共有記録は Savvy で検証済みです。保存しても非公開のまま保たれます。",
+                            "Savvy가 검증한 공유 기록이에요. 저장해도 나만 볼 수 있게 비공개로 유지됩니다."
+                        ))
                             .font(.caption)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2454,7 +2672,13 @@ struct FriendShareReceiptView: View {
                         Button {
                             openURL(mapsURL)
                         } label: {
-                            Label(localized("Open in Maps", "在地圖中打開"), systemImage: "map")
+                            Label(localized(
+                                "Open in Maps",
+                                "在地圖中打開",
+                                "在地图中打开",
+                                "マップで開く",
+                                "지도에서 열기"
+                            ), systemImage: "map")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(ShareEdits.ink)
                                 .frame(maxWidth: .infinity, minHeight: 50)
@@ -2497,10 +2721,34 @@ struct FriendShareReceiptView: View {
 
     private var saveButtonTitle: String {
         switch saveState {
-        case .idle: return localized("Save to my Savvy", "存到我的 Savvy")
-        case .saving: return localized("Saving…", "儲存中…")
-        case .saved: return localized("Saved privately", "已私人儲存")
-        case .alreadySaved: return localized("Already saved", "已經存過")
+        case .idle: return localized(
+            "Save to my Savvy",
+            "存到我的 Savvy",
+            "存到我的 Savvy",
+            "自分の Savvy に保存",
+            "내 Savvy에 저장"
+        )
+        case .saving: return localized(
+            "Saving…",
+            "儲存中…",
+            "保存中…",
+            "保存中…",
+            "저장 중…"
+        )
+        case .saved: return localized(
+            "Saved privately",
+            "已私人儲存",
+            "已私人保存",
+            "非公開で保存しました",
+            "비공개로 저장됨"
+        )
+        case .alreadySaved: return localized(
+            "Already saved",
+            "已經存過",
+            "已经存过",
+            "保存済み",
+            "이미 저장됨"
+        )
         }
     }
 
@@ -2605,28 +2853,102 @@ struct FriendShareReceiptView: View {
             saveState = .idle
             saveErrorMessage = localized(
                 "Couldn't save this verified share. It may have expired; refresh the receipt and try again.",
-                "無法儲存這張已驗證的分享。連結可能已過期；請重新載入收據後再試。"
+                "無法儲存這張已驗證的分享。連結可能已過期；請重新載入收據後再試。",
+                "无法保存这张已验证的分享。链接可能已过期；请重新加载收据后再试。",
+                "この検証済み共有を保存できませんでした。有効期限が切れている可能性があります。レシートを再読み込みしてもう一度お試しください。",
+                "이 검증된 공유를 저장할 수 없어요. 만료되었을 수 있으니 영수증을 새로고침한 뒤 다시 시도해 주세요."
             )
         }
     }
 
     private func friendShareNoteTitle(_ receipt: SharedPlaceReceipt) -> String {
+        let name = receipt.verifiedSenderLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let copy = FriendShareNoteCopy.title(sender: receipt.verifiedSenderLabel)
-        return localized(copy.english, copy.traditionalChinese)
+        guard !name.isEmpty else {
+            return localized(
+                copy.english,
+                copy.traditionalChinese,
+                "分享备注",
+                "共有メモ",
+                "공유 메모"
+            )
+        }
+        return localized(
+            copy.english,
+            copy.traditionalChinese,
+            "\(name)的手写便条",
+            "\(name)さんのメモ",
+            "\(name)님의 메모"
+        )
     }
 
-    private func localized(_ english: String, _ traditionalChinese: String) -> String {
-        languageSettings.localized(english: english, traditionalChinese: traditionalChinese)
+    private func localized(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        languageSettings.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     private func errorMessage(_ error: SharedPlaceReceiptError) -> String {
+        let english = error.errorDescription ?? "The link is unavailable."
         switch error {
-        case .malformedLink: return "這個分享連結格式不正確。"
-        case .missingAPIConfiguration: return "Savvy 尚未設定好這個分享服務。"
-        case .networkUnavailable: return "請檢查網路後再試一次。"
-        case .missingOrExpired: return "這個分享連結不存在或已過期。"
-        case .serverUnavailable: return "分享收據暫時無法使用。"
-        case .invalidResponse: return "Savvy 無法驗證這張分享收據。"
+        case .malformedLink:
+            return localized(
+                english,
+                "這個分享連結格式不正確。",
+                "这个分享链接格式不正确。",
+                "この共有リンクの形式が正しくありません。",
+                "이 공유 링크 형식이 올바르지 않습니다."
+            )
+        case .missingAPIConfiguration:
+            return localized(
+                english,
+                "Savvy 尚未設定好這個分享服務。",
+                "Savvy 尚未配置好这个分享服务。",
+                "Savvy の共有サービス設定が完了していません。",
+                "Savvy의 공유 서비스 설정이 아직 완료되지 않았습니다."
+            )
+        case .networkUnavailable:
+            return localized(
+                english,
+                "請檢查網路後再試一次。",
+                "请检查网络后再试一次。",
+                "ネットワーク接続を確認してもう一度お試しください。",
+                "네트워크 연결을 확인한 후 다시 시도해 주세요."
+            )
+        case .missingOrExpired:
+            return localized(
+                english,
+                "這個分享連結不存在或已過期。",
+                "这个分享链接不存在或已过期。",
+                "この共有リンクは存在しないか、有効期限が切れています。",
+                "이 공유 링크가 존재하지 않거나 만료되었습니다."
+            )
+        case .serverUnavailable:
+            return localized(
+                english,
+                "分享收據暫時無法使用。",
+                "分享收据暂时无法使用。",
+                "共有レシートは一時的に利用できません。",
+                "공유 영수증을 일시적으로 사용할 수 없습니다."
+            )
+        case .invalidResponse:
+            return localized(
+                english,
+                "Savvy 無法驗證這張分享收據。",
+                "Savvy 无法验证这张分享收据。",
+                "Savvy はこの共有レシートを検証できませんでした。",
+                "Savvy에서 이 공유 영수증을 검증할 수 없습니다."
+            )
         }
     }
 }

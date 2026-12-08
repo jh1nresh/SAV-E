@@ -65,7 +65,13 @@ enum SavePlanDraftBuilder {
         let plannedDays = (1...days).map { number in
             response.itineraryDays.first(where: { $0.dayNumber == number }) ?? ItineraryDay(
                 dayNumber: number,
-                label: request.language.localized(english: "Day \(number) · needs more places", traditionalChinese: "第 \(number) 天 · 待補地點"),
+                label: request.language.localized(
+                    english: "Day \(number) · needs more places",
+                    traditionalChinese: "第 \(number) 天 · 待補地點",
+                    simplifiedChinese: "第 \(number) 天 · 待补地点",
+                    japanese: "\(number)日目 · 場所が不足",
+                    korean: "\(number)일차 · 장소 추가 필요"
+                ),
                 stops: []
             )
         }
@@ -121,7 +127,13 @@ enum SavePlanDraftBuilder {
         if let anchor = request.anchorPlaceID, !placeIds.contains(anchor.uuidString) { return nil }
         response = SaveAIResponse(
             componentType: .tripItinerary,
-            title: request.language.localized(english: "\(request.area) · \(days) days", traditionalChinese: "\(request.area) · \(days) 天"),
+            title: request.language.localized(
+                english: "\(request.area) · \(days) days",
+                traditionalChinese: "\(request.area) · \(days) 天",
+                simplifiedChinese: "\(request.area) · \(days) 天",
+                japanese: "\(request.area) · \(days)日間",
+                korean: "\(request.area) · \(days)일"
+            ),
             placeIds: placeIds,
             navigationPlaceId: response.navigationPlaceId,
             transportMode: response.transportMode,
@@ -214,14 +226,20 @@ enum SavePlanDraftBuilder {
                 if stops.contains(where: { $0.risks.contains(.tooFarFromPrevious) }) {
                     let warning = language.localized(
                         english: "Travel does not fit between some stops. Adjust the order or times before following this draft.",
-                        traditionalChinese: "部分站點間的交通時間不足。出發前請調整順序或時段。"
+                        traditionalChinese: "部分站點間的交通時間不足。出發前請調整順序或時段。",
+                        simplifiedChinese: "部分站点间的交通时间不足。出发前请调整顺序或时段。",
+                        japanese: "一部のスポット間で移動時間が足りません。この案を使う前に順番や時間を調整してください。",
+                        korean: "일부 장소 간 이동 시간이 부족합니다. 이 초안을 따르기 전에 순서나 시간을 조정해 주세요."
                     )
                     updated.windowNote = [day.windowNote, warning].compactMap { $0 }.joined(separator: " · ")
                 }
             } catch {
                 let warning = language.localized(
                     english: "Travel times are unverified. Check the route before following this draft.",
-                    traditionalChinese: "交通時間尚未確認。出發前請先檢查路線。"
+                    traditionalChinese: "交通時間尚未確認。出發前請先檢查路線。",
+                    simplifiedChinese: "交通时间尚未核实。出发前请先检查路线。",
+                    japanese: "移動時間は未確認です。この案を使う前にルートを確認してください。",
+                    korean: "이동 시간이 아직 확인되지 않았습니다. 이 초안을 따르기 전에 경로를 확인해 주세요."
                 )
                 updated.windowNote = [day.windowNote, warning].compactMap { $0 }.joined(separator: " · ")
             }
@@ -307,19 +325,28 @@ enum SavePlanDraftBuilder {
         var notes = [
             outputLanguage.localized(
                 english: "Drafted from your confirmed Map Stamps in \(request.area). Unsaved suggestions stay labeled until you approve them.",
-                traditionalChinese: "先用你在\(request.area)已確認的地圖章排出草稿。未存候選會分開標記，核准後才留下。"
+                traditionalChinese: "先用你在\(request.area)已確認的地圖章排出草稿。未存候選會分開標記，核准後才留下。",
+                simplifiedChinese: "已根据你在\(request.area)已确认的地图章生成草稿。未保存的建议会单独标出，待你确认后再保留。",
+                japanese: "\(request.area)の確認済みマップスタンプから下書きを作成しました。未保存の候補は承認するまでラベル付きで表示されます。",
+                korean: "\(request.area)의 확인된 맵 스탬프로 초안을 만들었어요. 저장되지 않은 추천은 승인하기 전까지 별도로 표시됩니다."
             )
         ]
         if request.arrivalMinutes != nil || request.departureMinutes != nil {
             notes.append(outputLanguage.localized(
                 english: request.usesFlightBuffers ? "Flight times only shrink the walking day. Savvy does not book tickets." : "Your start and end clocks bound the itinerary; airport transfers are not assumed.",
-                traditionalChinese: request.usesFlightBuffers ? "機票時間只用來縮短可走路程；Savvy 不會代訂機票。" : "開始與結束時間只限制可排行程的時段，不會自行假設機場接駁時間。"
+                traditionalChinese: request.usesFlightBuffers ? "機票時間只用來縮短可走路程；Savvy 不會代訂機票。" : "開始與結束時間只限制可排行程的時段，不會自行假設機場接駁時間。",
+                simplifiedChinese: request.usesFlightBuffers ? "航班时间仅用于缩短当天可安排时段；Savvy 不会代订机票。" : "开始与结束时间仅限制可排行程的时段，不会自动假设机场接驳时间。",
+                japanese: request.usesFlightBuffers ? "フライト時間は行動可能時間の調整にのみ使用します。Savvy が航空券を予約することはありません。" : "開始・終了時刻は行程の時間枠のみを制限し、空港移動時間は自動で想定しません。",
+                korean: request.usesFlightBuffers ? "항공편 시간은 이동 가능한 일정을 조정하는 데만 사용돼요. Savvy는 항공권을 예약하지 않습니다." : "시작 및 종료 시간은 일정 가능 시간만 제한하며, 공항 이동 시간은 자동으로 가정하지 않습니다."
             ))
         }
         if lodging == nil, request.days >= 2 {
             notes.append(outputLanguage.localized(
                 english: "No saved stay yet, so lodging is still a gap.",
-                traditionalChinese: "還沒有已存住宿，所以住宿仍是缺口。"
+                traditionalChinese: "還沒有已存住宿，所以住宿仍是缺口。",
+                simplifiedChinese: "还没有已保存的住宿，因此住宿仍是空缺。",
+                japanese: "保存済みの宿泊先がまだないため、宿泊は未設定のままです。",
+                korean: "저장된 숙소가 아직 없어 숙소 일정이 비어 있습니다."
             ))
         }
         return notes.joined(separator: " ")

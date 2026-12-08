@@ -119,8 +119,20 @@ struct SavvyPaywallEditorialHero: View {
                             rotation: 0,
                             yOffset: -2,
                             badge: isPurchased
-                                ? languageSettings.localized(english: "Savvy Pro", traditionalChinese: "Savvy Pro")
-                                : languageSettings.localized(english: "Zero-Ad", traditionalChinese: "無業配共識")
+                                ? languageSettings.localized(
+                                    english: "Savvy Pro",
+                                    traditionalChinese: "Savvy Pro",
+                                    simplifiedChinese: "Savvy Pro",
+                                    japanese: "Savvy Pro",
+                                    korean: "Savvy Pro"
+                                )
+                                : languageSettings.localized(
+                                    english: "Zero-Ad",
+                                    traditionalChinese: "無業配共識",
+                                    simplifiedChinese: "无广真实口碑",
+                                    japanese: "PRなし評価",
+                                    korean: "광고 없는 후기"
+                                )
                         )
                         .zIndex(3)
 
@@ -231,7 +243,13 @@ struct SavvyPaywallFloatingCloseButton: View {
         .disabled(isDismissDisabled)
         .opacity(isDismissDisabled ? 0.35 : 1)
         .accessibilityIdentifier("savvyPaywall.close")
-        .accessibilityLabel(languageSettings.localized(english: "Close", traditionalChinese: "關閉"))
+        .accessibilityLabel(languageSettings.localized(
+            english: "Close",
+            traditionalChinese: "關閉",
+            simplifiedChinese: "关闭",
+            japanese: "閉じる",
+            korean: "닫기"
+        ))
         .frame(minWidth: SaveLayout.minTap, minHeight: SaveLayout.minTap)
     }
 
@@ -269,21 +287,30 @@ struct SavvyPaywallEditorialBenefits: View {
                 symbol: "infinity",
                 text: languageSettings.localized(
                     english: "Unlimited saved places (Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit))",
-                    traditionalChinese: "無限地點收藏（免費版 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個）"
+                    traditionalChinese: "無限地點收藏（免費版 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個）",
+                    simplifiedChinese: "无限地点收藏（免费版 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个）",
+                    japanese: "場所を無制限に保存（無料版は \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件）",
+                    korean: "무제한 장소 저장 (무료: \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳)"
                 )
             )
             benefitRow(
                 symbol: "sparkles",
                 text: languageSettings.localized(
                     english: "Unlimited Savvy AI trip chat (Free: \(SAVEProAccessPolicy.freeDailyAILimit)/day)",
-                    traditionalChinese: "無限 Savvy AI 行程討論（免費版每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次）"
+                    traditionalChinese: "無限 Savvy AI 行程討論（免費版每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次）",
+                    simplifiedChinese: "无限 Savvy AI 行程讨论（免费版每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次）",
+                    japanese: "Savvy AI プラン相談が無制限（無料版は1日 \(SAVEProAccessPolicy.freeDailyAILimit) 回）",
+                    korean: "무제한 Savvy AI 여행 채팅 (무료: 하루 \(SAVEProAccessPolicy.freeDailyAILimit)회)"
                 )
             )
             benefitRow(
                 symbol: "camera.viewfinder",
                 text: languageSettings.localized(
                     english: "Unlimited Screenshot & Share-as-Prompt",
-                    traditionalChinese: "無限截圖與分享即 Prompt"
+                    traditionalChinese: "無限截圖與分享即 Prompt",
+                    simplifiedChinese: "无限截图与分享即 Prompt",
+                    japanese: "スクショ解析・共有プロンプト無制限",
+                    korean: "무제한 스크린샷 분석 및 공유 프롬프트"
                 )
             )
         }
@@ -361,7 +388,10 @@ struct SavvyPaywallPlanTile: View {
                     if let monthlyEquivalent = plan.monthlyEquivalentPrice {
                         Text(languageSettings.localized(
                             english: "\(monthlyEquivalent)/mo",
-                            traditionalChinese: "約 \(monthlyEquivalent)/月"
+                            traditionalChinese: "約 \(monthlyEquivalent)/月",
+                            simplifiedChinese: "约 \(monthlyEquivalent)/月",
+                            japanese: "約 \(monthlyEquivalent)/月",
+                            korean: "월 약 \(monthlyEquivalent)"
                         ))
                         .font(.system(.caption, design: .rounded, weight: .semibold))
                         .monospacedDigit()
@@ -371,7 +401,10 @@ struct SavvyPaywallPlanTile: View {
                     } else {
                         Text(languageSettings.localized(
                             english: "Billed monthly",
-                            traditionalChinese: "按月計費"
+                            traditionalChinese: "按月計費",
+                            simplifiedChinese: "按月计费",
+                            japanese: "月ごとの請求",
+                            korean: "매월 결제"
                         ))
                         .font(.system(.caption, design: .rounded, weight: .medium))
                         .foregroundStyle(SaveBrandUI.muted)
@@ -383,7 +416,10 @@ struct SavvyPaywallPlanTile: View {
                     if let savingsPercent = plan.savingsPercent {
                         Text(languageSettings.localized(
                             english: "Save \(savingsPercent)%",
-                            traditionalChinese: "省 \(savingsPercent)%"
+                            traditionalChinese: "省 \(savingsPercent)%",
+                            simplifiedChinese: "省 \(savingsPercent)%",
+                            japanese: "\(savingsPercent)% お得",
+                            korean: "\(savingsPercent)% 할인"
                         ))
                         .font(.system(.caption2, design: .rounded, weight: .black))
                         .monospacedDigit()
@@ -402,7 +438,10 @@ struct SavvyPaywallPlanTile: View {
                 if let trialDays = plan.freeTrialDays, trialDays > 0 {
                     Text(languageSettings.localized(
                         english: "\(trialDays)-day free trial",
-                        traditionalChinese: "含 \(trialDays) 天免費試用"
+                        traditionalChinese: "含 \(trialDays) 天免費試用",
+                        simplifiedChinese: "含 \(trialDays) 天免费试用",
+                        japanese: "\(trialDays)日間の無料トライアル",
+                        korean: "\(trialDays)일 무료 체험"
                     ))
                     .font(.system(.caption2, design: .rounded, weight: .bold))
                     .monospacedDigit()
@@ -411,7 +450,10 @@ struct SavvyPaywallPlanTile: View {
                 } else {
                     Text(languageSettings.localized(
                         english: "Cancel anytime",
-                        traditionalChinese: "可隨時取消"
+                        traditionalChinese: "可隨時取消",
+                        simplifiedChinese: "可随时取消",
+                        japanese: "いつでもキャンセル可能",
+                        korean: "언제든 취소 가능"
                     ))
                     .font(.system(.caption2, design: .rounded, weight: .medium))
                     .foregroundStyle(SaveBrandUI.muted)
@@ -469,21 +511,57 @@ struct SavvyPaywallPlanTile: View {
 
     private var planTitle: String {
         if plan.isAnnual {
-            return languageSettings.localized(english: "Annual", traditionalChinese: "年費")
+            return languageSettings.localized(
+                english: "Annual",
+                traditionalChinese: "年費",
+                simplifiedChinese: "年付",
+                japanese: "年額",
+                korean: "연간"
+            )
         }
-        return languageSettings.localized(english: "Monthly", traditionalChinese: "月費")
+        return languageSettings.localized(
+            english: "Monthly",
+            traditionalChinese: "月費",
+            simplifiedChinese: "月付",
+            japanese: "月額",
+            korean: "월간"
+        )
     }
 
     private var shortPeriodSuffix: String {
         switch plan.renewalPeriodUnit {
         case .year:
-            return languageSettings.localized(english: "/yr", traditionalChinese: "/年")
+            return languageSettings.localized(
+                english: "/yr",
+                traditionalChinese: "/年",
+                simplifiedChinese: "/年",
+                japanese: "/年",
+                korean: "/년"
+            )
         case .month:
-            return languageSettings.localized(english: "/mo", traditionalChinese: "/月")
+            return languageSettings.localized(
+                english: "/mo",
+                traditionalChinese: "/月",
+                simplifiedChinese: "/月",
+                japanese: "/月",
+                korean: "/월"
+            )
         case .week:
-            return languageSettings.localized(english: "/wk", traditionalChinese: "/週")
+            return languageSettings.localized(
+                english: "/wk",
+                traditionalChinese: "/週",
+                simplifiedChinese: "/周",
+                japanese: "/週",
+                korean: "/주"
+            )
         case .day:
-            return languageSettings.localized(english: "/day", traditionalChinese: "/天")
+            return languageSettings.localized(
+                english: "/day",
+                traditionalChinese: "/天",
+                simplifiedChinese: "/天",
+                japanese: "/日",
+                korean: "/일"
+            )
         }
     }
 }
@@ -497,41 +575,68 @@ enum SavvyPaywallRenewalCopy {
         }
         return language.localized(
             english: "Today: Full access · Day \(reminderDay): Reminder · Day \(trialDays): Renews",
-            traditionalChinese: "今天：立即解鎖 · 第 \(reminderDay) 天：提醒 · 第 \(trialDays) 天：續訂"
+            traditionalChinese: "今天：立即解鎖 · 第 \(reminderDay) 天：提醒 · 第 \(trialDays) 天：續訂",
+            simplifiedChinese: "今天：立即解锁 · 第 \(reminderDay) 天：提醒 · 第 \(trialDays) 天：续订",
+            japanese: "今日：全機能を利用 · \(reminderDay)日目：リマインダー · \(trialDays)日目：更新",
+            korean: "오늘: 전체 이용 · \(reminderDay)일차: 알림 · \(trialDays)일차: 갱신"
         )
     }
 
     static func disclosure(for plan: SavvyPaywallPlan, language: AppLanguage) -> String {
         let count = plan.renewalPeriodCount
         let englishUnit: String
-        let zhUnit: String
+        let zhHantUnit: String
+        let zhHansUnit: String
+        let jaUnit: String
+        let koUnit: String
         switch plan.renewalPeriodUnit {
         case .day:
             englishUnit = count == 1 ? "day" : "days"
-            zhUnit = "天"
+            zhHantUnit = "天"
+            zhHansUnit = "天"
+            jaUnit = "日"
+            koUnit = "일"
         case .week:
             englishUnit = count == 1 ? "week" : "weeks"
-            zhUnit = "週"
+            zhHantUnit = "週"
+            zhHansUnit = "周"
+            jaUnit = "週間"
+            koUnit = "주"
         case .month:
             englishUnit = count == 1 ? "month" : "months"
-            zhUnit = "個月"
+            zhHantUnit = "個月"
+            zhHansUnit = "个月"
+            jaUnit = "か月"
+            koUnit = "개월"
         case .year:
             englishUnit = count == 1 ? "year" : "years"
-            zhUnit = "年"
+            zhHantUnit = "年"
+            zhHansUnit = "年"
+            jaUnit = "年"
+            koUnit = "년"
         }
 
         let englishPeriod = count == 1 ? englishUnit : "\(count) \(englishUnit)"
-        let zhPeriod = "\(count) \(zhUnit)"
+        let zhHantPeriod = "\(count) \(zhHantUnit)"
+        let zhHansPeriod = "\(count) \(zhHansUnit)"
+        let jaPeriod = "\(count)\(jaUnit)"
+        let koPeriod = "\(count)\(koUnit)"
 
         if let trialDays = plan.freeTrialDays, trialDays > 0 {
             return language.localized(
                 english: "Free for \(trialDays) days, then \(plan.displayPrice)/\(englishPeriod). Auto-renews; cancel anytime in Settings.",
-                traditionalChinese: "免費試用 \(trialDays) 天，之後每 \(zhPeriod) \(plan.displayPrice)。自動續訂，可隨時於「設定」取消。"
+                traditionalChinese: "免費試用 \(trialDays) 天，之後每 \(zhHantPeriod) \(plan.displayPrice)。自動續訂，可隨時於「設定」取消。",
+                simplifiedChinese: "免费试用 \(trialDays) 天，之后每 \(zhHansPeriod) \(plan.displayPrice)。自动续订，可随时在“设置”中取消。",
+                japanese: "\(trialDays)日間無料、その後は \(jaPeriod) ごとに \(plan.displayPrice)。自動更新・「設定」からいつでもキャンセル可能。",
+                korean: "\(trialDays)일 무료 체험 후 \(koPeriod)마다 \(plan.displayPrice). 자동 갱신되며 ‘설정’에서 언제든 취소할 수 있습니다."
             )
         }
         return language.localized(
             english: "Auto-renews at \(plan.displayPrice)/\(englishPeriod) unless cancelled 24h before renewal in Settings.",
-            traditionalChinese: "每 \(zhPeriod)以 \(plan.displayPrice) 自動續訂，除非於到期前 24 小時在「設定」取消。"
+            traditionalChinese: "每 \(zhHantPeriod)以 \(plan.displayPrice) 自動續訂，除非於到期前 24 小時在「設定」取消。",
+            simplifiedChinese: "每 \(zhHansPeriod)以 \(plan.displayPrice) 自动续订，除非在到期前 24 小时于“设置”中取消。",
+            japanese: "更新の24時間前までに「設定」でキャンセルしない限り、\(jaPeriod) ごとに \(plan.displayPrice) で自動更新されます。",
+            korean: "갱신 24시간 전까지 ‘설정’에서 취소하지 않으면 \(koPeriod)마다 \(plan.displayPrice)로 자동 갱신됩니다."
         )
     }
 }
@@ -661,7 +766,10 @@ struct SavvyPaywallPurchasedSection: View {
 
                 Text(languageSettings.localized(
                     english: "Savvy Pro is active",
-                    traditionalChinese: "Savvy Pro 已開通"
+                    traditionalChinese: "Savvy Pro 已開通",
+                    simplifiedChinese: "Savvy Pro 已开通",
+                    japanese: "Savvy Pro が有効になりました",
+                    korean: "Savvy Pro가 활성화되었습니다"
                 ))
                 .font(.system(.title, design: .rounded, weight: .black))
                 .foregroundStyle(SaveBrandUI.ink)
@@ -670,7 +778,10 @@ struct SavvyPaywallPurchasedSection: View {
 
                 Text(languageSettings.localized(
                     english: "Your Gallery Wall, Map, and Walk now hold unlimited saved places.",
-                    traditionalChinese: "你的照片牆、地圖與散步紀錄現在可無限收藏地點。"
+                    traditionalChinese: "你的照片牆、地圖與散步紀錄現在可無限收藏地點。",
+                    simplifiedChinese: "你的照片墙、地图与漫步记录现在可无限收藏地点。",
+                    japanese: "ギャラリー・マップ・散歩記録に無制限で場所を保存できるようになりました。",
+                    korean: "이제 갤러리 월, 지도, 산책 기록에 장소를 무제한으로 저장할 수 있어요."
                 ))
                 .font(.system(.subheadline, design: .rounded))
                 .foregroundStyle(SaveBrandUI.muted)
@@ -679,7 +790,13 @@ struct SavvyPaywallPurchasedSection: View {
             }
 
             Button(action: onDone) {
-                Text(languageSettings.localized(english: "Done", traditionalChinese: "完成"))
+                Text(languageSettings.localized(
+                    english: "Done",
+                    traditionalChinese: "完成",
+                    simplifiedChinese: "完成",
+                    japanese: "完了",
+                    korean: "완료"
+                ))
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity, minHeight: 54)
@@ -725,7 +842,10 @@ struct SavvyPaywallLegalFooter: View {
                     }
                     Text(languageSettings.localized(
                         english: "Restore",
-                        traditionalChinese: "恢復購買"
+                        traditionalChinese: "恢復購買",
+                        simplifiedChinese: "恢复购买",
+                        japanese: "購入を復元",
+                        korean: "구매 복원"
                     ))
                 }
                 .font(.system(.caption, design: .rounded, weight: .medium))
@@ -741,7 +861,13 @@ struct SavvyPaywallLegalFooter: View {
 
             if let termsURL = URL(string: SAVEProAccessPolicy.Legal.termsURL) {
                 Link(destination: termsURL) {
-                    Text(languageSettings.localized(english: "Terms", traditionalChinese: "使用條款"))
+                    Text(languageSettings.localized(
+                        english: "Terms",
+                        traditionalChinese: "使用條款",
+                        simplifiedChinese: "使用条款",
+                        japanese: "利用規約",
+                        korean: "이용약관"
+                    ))
                         .font(.system(.caption, design: .rounded, weight: .medium))
                         .foregroundStyle(SaveBrandUI.muted.opacity(0.9))
                         .frame(minHeight: 36)
@@ -754,7 +880,13 @@ struct SavvyPaywallLegalFooter: View {
 
             if let privacyURL = URL(string: SAVEProAccessPolicy.Legal.privacyURL) {
                 Link(destination: privacyURL) {
-                    Text(languageSettings.localized(english: "Privacy", traditionalChinese: "隱私政策"))
+                    Text(languageSettings.localized(
+                        english: "Privacy",
+                        traditionalChinese: "隱私政策",
+                        simplifiedChinese: "隐私政策",
+                        japanese: "プライバシー",
+                        korean: "개인정보 처리방침"
+                    ))
                         .font(.system(.caption, design: .rounded, weight: .medium))
                         .foregroundStyle(SaveBrandUI.muted.opacity(0.9))
                         .frame(minHeight: 36)

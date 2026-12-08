@@ -189,7 +189,10 @@ struct TripHoursAnnotator {
                 severity: .low,
                 message: outputLanguage.localized(
                     english: "Opening hours are not verified for every stop.",
-                    traditionalChinese: "不是每一站都已確認營業時間。"
+                    traditionalChinese: "不是每一站都已確認營業時間。",
+                    simplifiedChinese: "并非每一站都已核实营业时间。",
+                    japanese: "すべてのスポットで営業時間が確認できているわけではありません。",
+                    korean: "모든 장소의 영업시간이 확인된 것은 아닙니다."
                 ),
                 dayId: dayId,
                 affectedBlockIds: unverifiedStops.map(\.id.uuidString)
@@ -206,7 +209,10 @@ struct TripHoursAnnotator {
                 severity: .medium,
                 message: outputLanguage.localized(
                     english: "\(names): closed at the planned time on some weekdays — check hours before committing.",
-                    traditionalChinese: "\(names)：在排定時段有些日子沒營業，確認行程前先查一下營業時間。"
+                    traditionalChinese: "\(names)：在排定時段有些日子沒營業，確認行程前先查一下營業時間。",
+                    simplifiedChinese: "\(names)：在排定时段部分日期不营业，确认行程前请先核对营业时间。",
+                    japanese: "\(names)：予定の時間帯に休業日があります。確定前に営業時間をご確認ください。",
+                    korean: "\(names): 예정된 시간대에 휴무인 요일이 있습니다. 확정 전에 영업시간을 확인해 주세요."
                 )
             ))
         }

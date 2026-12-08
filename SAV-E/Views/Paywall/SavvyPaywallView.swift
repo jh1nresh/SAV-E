@@ -164,7 +164,10 @@ struct SavvyPaywallView: View {
                     .tint(SavvyPaywallEditorialColors.coral)
                 Text(languageSettings.localized(
                     english: "Loading subscription options…",
-                    traditionalChinese: "正在載入訂閱方案…"
+                    traditionalChinese: "正在載入訂閱方案…",
+                    simplifiedChinese: "正在加载订阅方案…",
+                    japanese: "プランを読み込み中…",
+                    korean: "구독 플랜 불러오는 중…"
                 ))
                 .font(.system(.subheadline, design: .rounded, weight: .medium))
                 .foregroundStyle(SaveBrandUI.muted)
@@ -261,7 +264,10 @@ struct SavvyPaywallView: View {
                     .foregroundStyle(SavvyPaywallEditorialColors.coral)
                 Text(languageSettings.localized(
                     english: headingEnglish,
-                    traditionalChinese: "目前無法載入訂閱方案"
+                    traditionalChinese: "目前無法載入訂閱方案",
+                    simplifiedChinese: "当前无法加载订阅方案",
+                    japanese: "現在プランを読み込めません",
+                    korean: "지금은 플랜을 불러올 수 없습니다"
                 ))
                 .font(.system(.headline, design: .rounded, weight: .bold))
                 .foregroundStyle(SaveBrandUI.ink)
@@ -269,7 +275,10 @@ struct SavvyPaywallView: View {
 
             Text(languageSettings.localized(
                 english: englishBody,
-                traditionalChinese: "請檢查網路連線後再試一次，或先使用免費版（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點）。"
+                traditionalChinese: "請檢查網路連線後再試一次，或先使用免費版（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點）。",
+                simplifiedChinese: "请检查网络连接后再试一次，或先使用免费版（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点）。",
+                japanese: "通信環境を確認してもう一度お試しいただくか、無料プラン（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 件）をそのままご利用ください。",
+                korean: "네트워크 연결을 확인한 뒤 다시 시도하거나 무료 플랜(\(SAVEProAccessPolicy.freeSavedPlaceLimit)곳)을 계속 이용해 주세요."
             ))
             .font(.system(.subheadline, design: .rounded))
             .foregroundStyle(SaveBrandUI.muted)
@@ -315,7 +324,10 @@ struct SavvyPaywallView: View {
                         .tint(Color.white)
                     Text(languageSettings.localized(
                         english: "Confirming…",
-                        traditionalChinese: "確認中…"
+                        traditionalChinese: "確認中…",
+                        simplifiedChinese: "确认中…",
+                        japanese: "確認中…",
+                        korean: "확인 중…"
                     ))
                     .font(.system(.headline, design: .rounded, weight: .bold))
                 } else {
@@ -361,7 +373,13 @@ struct SavvyPaywallView: View {
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 15, weight: .bold))
-                Text(languageSettings.localized(english: "Try again", traditionalChinese: "再試一次"))
+                Text(languageSettings.localized(
+                    english: "Try again",
+                    traditionalChinese: "再試一次",
+                    simplifiedChinese: "再试一次",
+                    japanese: "もう一度試す",
+                    korean: "다시 시도"
+                ))
                     .font(.system(.headline, design: .rounded, weight: .bold))
                 Spacer(minLength: 0)
             }
@@ -378,7 +396,10 @@ struct SavvyPaywallView: View {
         Button(action: dismissPaywall) {
             Text(languageSettings.localized(
                 english: "Continue with Free (\(SAVEProAccessPolicy.freeSavedPlaceLimit) places)",
-                traditionalChinese: "繼續使用免費版（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點）"
+                traditionalChinese: "繼續使用免費版（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點）",
+                simplifiedChinese: "继续使用免费版（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点）",
+                japanese: "無料版で続ける（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 件まで）",
+                korean: "무료 버전으로 계속하기 (\(SAVEProAccessPolicy.freeSavedPlaceLimit)곳)"
             ))
             .font(.system(.footnote, design: .rounded, weight: .semibold))
             .monospacedDigit()

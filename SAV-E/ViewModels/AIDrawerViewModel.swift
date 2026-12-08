@@ -319,10 +319,19 @@ final class AIDrawerViewModel: ObservableObject {
     ) async {
         guard places.contains(where: { $0.id == place.id }) else {
             showMessage(
-                title: outputLanguage.localized(english: "Need saved place", traditionalChinese: "需要已保存地點"),
+                title: outputLanguage.localized(
+                    english: "Need saved place",
+                    traditionalChinese: "需要已保存地點",
+                    simplifiedChinese: "需要已保存地点",
+                    japanese: "保存済みの場所が必要です",
+                    korean: "저장된 장소가 필요해요"
+                ),
                 message: outputLanguage.localized(
                     english: "Save this as a Map Stamp before planning around it.",
-                    traditionalChinese: "請先保存成地圖章，再用它規劃周邊行程。"
+                    traditionalChinese: "請先保存成地圖章，再用它規劃周邊行程。",
+                    simplifiedChinese: "请先保存为地图章，再用它规划周边行程。",
+                    japanese: "周辺プランを作る前に、この場所をマップスタンプとして保存してください。",
+                    korean: "주변 일정을 짜기 전에 이 장소를 맵 스탬프로 저장해 주세요."
                 )
             )
             return
@@ -330,7 +339,10 @@ final class AIDrawerViewModel: ObservableObject {
 
         let query = outputLanguage.localized(
             english: "Plan a day around \(place.name)",
-            traditionalChinese: "以「\(place.name)」規劃一天行程"
+            traditionalChinese: "以「\(place.name)」規劃一天行程",
+            simplifiedChinese: "围绕“\(place.name)”规划一天行程",
+            japanese: "「\(place.name)」周辺で1日プランを作成",
+            korean: "‘\(place.name)’ 주변으로 하루 일정 짜기"
         )
         // The raw message carries the anchor's name, which the deterministic
         // planner scores as the primary anchor and fills the day with saved
@@ -614,17 +626,26 @@ final class AIDrawerViewModel: ObservableObject {
         let message = hasPlaces
             ? outputLanguage.localized(
                 english: "I could not find matching saved Map Stamps for that trip. Add a city, choose saved places, or ask Savvy to search public discovery separately.",
-                traditionalChinese: "我找不到符合這趟行程的已存地圖章。可以補城市、選幾個已存地點，或另外請 Savvy 搜尋公開探索。"
+                traditionalChinese: "我找不到符合這趟行程的已存地圖章。可以補城市、選幾個已存地點，或另外請 Savvy 搜尋公開探索。",
+                simplifiedChinese: "我找不到符合这趟行程的已保存地图章。可以补充城市、选择几个已保存地点，或另外让 Savvy 搜索公开探索。",
+                japanese: "この旅行に合う保存済みのマップスタンプが見つかりませんでした。都市を追加するか、保存済みの場所を選ぶか、Savvy に公開スポットの検索を依頼してください。",
+                korean: "이 여행에 맞는 저장된 맵 스탬프를 찾지 못했어요. 도시를 추가하거나 저장된 장소를 선택하거나, Savvy에게 공개 추천 검색을 따로 요청해 보세요."
             )
             : outputLanguage.localized(
                 english: "Save or import a few Map Stamps first, then ask Savvy to plan from them.",
-                traditionalChinese: "先保存或匯入幾個地圖章，再請 Savvy 從你的地點開始規劃。"
+                traditionalChinese: "先保存或匯入幾個地圖章，再請 Savvy 從你的地點開始規劃。",
+                simplifiedChinese: "先保存或导入几个地图章，再让 Savvy 从你的地点开始规划。",
+                japanese: "先にマップスタンプをいくつか保存またはインポートしてから、Savvy にプラン作成を依頼してください。",
+                korean: "먼저 맵 스탬프를 몇 개 저장하거나 가져온 뒤 Savvy에게 일정 계획을 요청해 보세요."
             )
         return SaveAIResponse(
             componentType: .message,
             title: outputLanguage.localized(
                 english: "Need trip anchors",
-                traditionalChinese: "需要行程錨點"
+                traditionalChinese: "需要行程錨點",
+                simplifiedChinese: "需要行程锚点",
+                japanese: "行程の起点が必要です",
+                korean: "일정 기준 장소가 필요해요"
             ),
             placeIds: [],
             navigationPlaceId: nil,
@@ -648,7 +669,10 @@ final class AIDrawerViewModel: ObservableObject {
                 label: "\(destination) \(dayText)",
                 prompt: outputLanguage.localized(
                     english: "Plan a \(dayText) \(destination) itinerary from my saved Map Stamps.",
-                    traditionalChinese: "規劃\(destination) \(dayText)行程"
+                    traditionalChinese: "規劃\(destination) \(dayText)行程",
+                    simplifiedChinese: "规划\(destination) \(dayText)行程",
+                    japanese: "保存済みのマップスタンプで\(destination) \(dayText)の行程を作って",
+                    korean: "저장된 맵 스탬프로 \(destination) \(dayText) 일정 짜줘"
                 ),
                 systemImage: "mappin.and.ellipse"
             ))
@@ -656,24 +680,45 @@ final class AIDrawerViewModel: ObservableObject {
 
         let publicDestination = broadDestinationHint(from: query) ?? TripDestinationScope.destinationHint(from: query) ?? outputLanguage.localized(
             english: "this city",
-            traditionalChinese: "這個城市"
+            traditionalChinese: "這個城市",
+            simplifiedChinese: "这个城市",
+            japanese: "この都市",
+            korean: "이 도시"
         )
         choices.append(SaveSearchFollowUpChoice(
             id: "trip-public-discovery",
-            label: outputLanguage.localized(english: "Find public options", traditionalChinese: "找公開景點"),
+            label: outputLanguage.localized(
+                english: "Find public options",
+                traditionalChinese: "找公開景點",
+                simplifiedChinese: "找公开景点",
+                japanese: "公開スポットを探す",
+                korean: "공개 장소 찾기"
+            ),
             prompt: outputLanguage.localized(
                 english: "Search public activities and attractions for \(publicDestination).",
-                traditionalChinese: "搜尋\(publicDestination)公開景點和活動"
+                traditionalChinese: "搜尋\(publicDestination)公開景點和活動",
+                simplifiedChinese: "搜索\(publicDestination)公开景点和活动",
+                japanese: "\(publicDestination)の公開スポットやアクティビティを検索",
+                korean: "\(publicDestination) 공개 명소와 활동 검색해 줘"
             ),
             systemImage: "location.magnifyingglass"
         ))
 
         choices.append(SaveSearchFollowUpChoice(
             id: "trip-show-saved",
-            label: outputLanguage.localized(english: "Show saved places", traditionalChinese: "看已存地點"),
+            label: outputLanguage.localized(
+                english: "Show saved places",
+                traditionalChinese: "看已存地點",
+                simplifiedChinese: "看已保存地点",
+                japanese: "保存済みの場所を見る",
+                korean: "저장된 장소 보기"
+            ),
             prompt: outputLanguage.localized(
                 english: "Show my saved places that can anchor a trip.",
-                traditionalChinese: "顯示可以當行程錨點的已存地點"
+                traditionalChinese: "顯示可以當行程錨點的已存地點",
+                simplifiedChinese: "显示可以作为行程锚点的已保存地点",
+                japanese: "行程の起点にできる保存済みの場所を表示して",
+                korean: "일정 기준이 될 수 있는 저장된 장소를 보여 줘"
             ),
             systemImage: "bookmark"
         ))
@@ -720,13 +765,31 @@ final class AIDrawerViewModel: ObservableObject {
                match.numberOfRanges > 1,
                let range = Range(match.range(at: 1), in: normalized),
                let value = Int(normalized[range]) {
-                return outputLanguage == .traditionalChinese ? "\(value) 天" : "\(value) days"
+                return outputLanguage.localized(
+                    english: "\(value) days",
+                    traditionalChinese: "\(value) 天",
+                    simplifiedChinese: "\(value) 天",
+                    japanese: "\(value)日間",
+                    korean: "\(value)일"
+                )
             }
         }
         if normalized.contains("weekend") {
-            return outputLanguage == .traditionalChinese ? "週末" : "weekend"
+            return outputLanguage.localized(
+                english: "weekend",
+                traditionalChinese: "週末",
+                simplifiedChinese: "周末",
+                japanese: "週末",
+                korean: "주말"
+            )
         }
-        return outputLanguage == .traditionalChinese ? "1 天" : "1 day"
+        return outputLanguage.localized(
+            english: "1 day",
+            traditionalChinese: "1 天",
+            simplifiedChinese: "1 天",
+            japanese: "1日",
+            korean: "1일"
+        )
     }
 
     private func publicDiscoveryCandidates(for query: String, scopedPlaces: [Place]) async -> [SaveMapCandidate] {

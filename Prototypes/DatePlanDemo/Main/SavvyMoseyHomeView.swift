@@ -159,15 +159,39 @@ enum LiveCityBadgeTier: Int, CaseIterable, Equatable, Comparable {
     }
 
     func title(language: AppLanguage) -> String {
-        switch (self, language) {
-        case (.locked, .english): "Locked"
-        case (.locked, .traditionalChinese): "尚未解鎖"
-        case (.lv1, .english): "Lv.1 First Visit"
-        case (.lv1, .traditionalChinese): "Lv.1 初訪"
-        case (.lv2, .english): "Lv.2 Regular"
-        case (.lv2, .traditionalChinese): "Lv.2 熟客"
-        case (.lv3, .english): "Lv.3 Local"
-        case (.lv3, .traditionalChinese): "Lv.3 在地通"
+        switch self {
+        case .locked:
+            return language.localized(
+                english: "Locked",
+                traditionalChinese: "尚未解鎖",
+                simplifiedChinese: "尚未解锁",
+                japanese: "未解放",
+                korean: "잠김"
+            )
+        case .lv1:
+            return language.localized(
+                english: "Lv.1 First Visit",
+                traditionalChinese: "Lv.1 初訪",
+                simplifiedChinese: "Lv.1 初访",
+                japanese: "Lv.1 初訪問",
+                korean: "Lv.1 첫 방문"
+            )
+        case .lv2:
+            return language.localized(
+                english: "Lv.2 Regular",
+                traditionalChinese: "Lv.2 熟客",
+                simplifiedChinese: "Lv.2 熟客",
+                japanese: "Lv.2 常連",
+                korean: "Lv.2 단골"
+            )
+        case .lv3:
+            return language.localized(
+                english: "Lv.3 Local",
+                traditionalChinese: "Lv.3 在地通",
+                simplifiedChinese: "Lv.3 本地通",
+                japanese: "Lv.3 地元通",
+                korean: "Lv.3 현지통"
+            )
         }
     }
 
@@ -175,13 +199,37 @@ enum LiveCityBadgeTier: Int, CaseIterable, Equatable, Comparable {
         let clamped = max(0, visitedCount)
         switch self {
         case .locked:
-            return language == .english ? "Visit 1 place to unlock" : "去過 1 間即解鎖"
+            return language.localized(
+                english: "Visit 1 place to unlock",
+                traditionalChinese: "去過 1 間即解鎖",
+                simplifiedChinese: "去过 1 家即解锁",
+                japanese: "1件訪問で解放",
+                korean: "1곳 방문 시 잠금 해제"
+            )
         case .lv1:
-            return language == .english ? "\(clamped) / 5 · Next: Regular" : "\(clamped) / 5 · 下一級 熟客"
+            return language.localized(
+                english: "\(clamped) / 5 · Next: Regular",
+                traditionalChinese: "\(clamped) / 5 · 下一級 熟客",
+                simplifiedChinese: "\(clamped) / 5 · 下一级 熟客",
+                japanese: "\(clamped) / 5 · 次は常連",
+                korean: "\(clamped) / 5 · 다음: 단골"
+            )
         case .lv2:
-            return language == .english ? "\(clamped) / 15 · Next: Local" : "\(clamped) / 15 · 下一級 在地通"
+            return language.localized(
+                english: "\(clamped) / 15 · Next: Local",
+                traditionalChinese: "\(clamped) / 15 · 下一級 在地通",
+                simplifiedChinese: "\(clamped) / 15 · 下一级 本地通",
+                japanese: "\(clamped) / 15 · 次は地元通",
+                korean: "\(clamped) / 15 · 다음: 현지통"
+            )
         case .lv3:
-            return language == .english ? "\(clamped) visited · Max tier" : "已訪 \(clamped) 間 · 最高等級"
+            return language.localized(
+                english: "\(clamped) visited · Max tier",
+                traditionalChinese: "已訪 \(clamped) 間 · 最高等級",
+                simplifiedChinese: "已访 \(clamped) 家 · 最高等级",
+                japanese: "\(clamped)件訪問 · 最高ランク",
+                korean: "\(clamped)곳 방문 · 최고 등급"
+            )
         }
     }
 }
@@ -192,6 +240,9 @@ struct LiveCityBadge: Identifiable, Equatable {
     let code: String
     let englishName: String
     let traditionalChineseName: String
+    var simplifiedChineseName: String = ""
+    var japaneseName: String = ""
+    var koreanName: String = ""
     let visitedCount: Int
 
     var isUnlocked: Bool { visitedCount >= 1 }
@@ -199,7 +250,16 @@ struct LiveCityBadge: Identifiable, Equatable {
     var progress: Double { tier.progress(for: visitedCount) }
 
     func displayName(language: AppLanguage) -> String {
-        language == .english ? englishName : traditionalChineseName
+        let zhHans = simplifiedChineseName.isEmpty ? traditionalChineseName : simplifiedChineseName
+        let ja = japaneseName.isEmpty ? englishName : japaneseName
+        let ko = koreanName.isEmpty ? englishName : koreanName
+        return language.localized(
+            english: englishName,
+            traditionalChinese: traditionalChineseName,
+            simplifiedChinese: zhHans,
+            japanese: ja,
+            korean: ko
+        )
     }
 }
 
@@ -359,13 +419,16 @@ struct SavvyMoseyHomeView: View {
         let code: String
         let englishName: String
         let traditionalChineseName: String
+        let simplifiedChineseName: String
+        let japaneseName: String
+        let koreanName: String
     }
 
     private static let showcaseCities: [ShowcaseCitySpec] = [
-        ShowcaseCitySpec(id: "taipei", code: "TPE", englishName: "Taipei", traditionalChineseName: "台北"),
-        ShowcaseCitySpec(id: "shanghai", code: "SHA", englishName: "Shanghai", traditionalChineseName: "上海"),
-        ShowcaseCitySpec(id: "beijing", code: "BJS", englishName: "Beijing", traditionalChineseName: "北京"),
-        ShowcaseCitySpec(id: "tokyo", code: "TYO", englishName: "Tokyo", traditionalChineseName: "東京"),
+        ShowcaseCitySpec(id: "taipei", code: "TPE", englishName: "Taipei", traditionalChineseName: "台北", simplifiedChineseName: "台北", japaneseName: "台北", koreanName: "타이베이"),
+        ShowcaseCitySpec(id: "shanghai", code: "SHA", englishName: "Shanghai", traditionalChineseName: "上海", simplifiedChineseName: "上海", japaneseName: "上海", koreanName: "상하이"),
+        ShowcaseCitySpec(id: "beijing", code: "BJS", englishName: "Beijing", traditionalChineseName: "北京", simplifiedChineseName: "北京", japaneseName: "北京", koreanName: "베이징"),
+        ShowcaseCitySpec(id: "tokyo", code: "TYO", englishName: "Tokyo", traditionalChineseName: "東京", simplifiedChineseName: "东京", japaneseName: "東京", koreanName: "도쿄"),
     ]
 
     private static let monthDayFormatter: DateFormatter = {
@@ -423,13 +486,25 @@ struct SavvyMoseyHomeView: View {
     ) -> String {
         if let visitedAt = visitDates[place.id] {
             if calendar.isDate(visitedAt, inSameDayAs: now) {
-                return language == .english ? "Today" : "今天"
+                return language.localized(
+                    english: "Today",
+                    traditionalChinese: "今天",
+                    simplifiedChinese: "今天",
+                    japanese: "今日",
+                    korean: "오늘"
+                )
             }
             return formattedMonthDay(for: visitedAt)
         }
         // Fallback timestamps come from Place.createdAt (save date); keep provenance explicit.
         let formatted = formattedMonthDay(for: place.createdAt)
-        return language == .english ? "Saved \(formatted)" : "收藏於 \(formatted)"
+        return language.localized(
+            english: "Saved \(formatted)",
+            traditionalChinese: "收藏於 \(formatted)",
+            simplifiedChinese: "收藏于 \(formatted)",
+            japanese: "\(formatted) に保存",
+            korean: "\(formatted) 저장"
+        )
     }
 
     static func walkDateRangePill(
@@ -439,14 +514,20 @@ struct SavvyMoseyHomeView: View {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> String {
-        let todayText = language == .english ? "Today" : "今天"
+        let todayText = language.localized(
+            english: "Today",
+            traditionalChinese: "今天",
+            simplifiedChinese: "今天",
+            japanese: "今日",
+            korean: "오늘"
+        )
         guard let first = visitedPlaces.first else { return todayText }
         let startDate = effectiveWalkDate(for: first, visitDates: visitDates)
         if calendar.isDate(startDate, inSameDayAs: now) {
             return todayText
         }
         let startLabel = formattedMonthDay(for: startDate)
-        return language == .english ? "\(startLabel) – \(todayText)" : "\(startLabel) – \(todayText)"
+        return "\(startLabel) – \(todayText)"
     }
 
     static func passportStamps(from visitedPlaces: [Place]) -> [LiveMemoryPassportStamp] {
@@ -505,6 +586,9 @@ struct SavvyMoseyHomeView: View {
                 code: spec.code,
                 englishName: spec.englishName,
                 traditionalChineseName: spec.traditionalChineseName,
+                simplifiedChineseName: spec.simplifiedChineseName,
+                japaneseName: spec.japaneseName,
+                koreanName: spec.koreanName,
                 visitedCount: counts[spec.id] ?? 0
             )
         }
@@ -543,6 +627,9 @@ struct SavvyMoseyHomeView: View {
            let spec = showcaseCities.first(where: { $0.id == cityID }) {
             if spec.englishName.localizedCaseInsensitiveContains(q)
                 || spec.traditionalChineseName.localizedCaseInsensitiveContains(q)
+                || spec.simplifiedChineseName.localizedCaseInsensitiveContains(q)
+                || spec.japaneseName.localizedCaseInsensitiveContains(q)
+                || spec.koreanName.localizedCaseInsensitiveContains(q)
                 || spec.code.localizedCaseInsensitiveContains(q) {
                 return true
             }
@@ -558,8 +645,20 @@ struct SavvyMoseyHomeView: View {
         monthDayFormatter.string(from: date)
     }
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     var body: some View {
@@ -585,16 +684,16 @@ struct SavvyMoseyHomeView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(copy("Check-ins", "到店打卡"))
+                    Text(copy("Check-ins", "到店打卡", "到店打卡", "チェックイン", "체크인"))
                         .font(.system(size: 26, weight: .bold))
                         .tracking(-0.4)
                         .foregroundStyle(EditsPalette.ink)
                         .lineLimit(1)
                     Text(allMemories.isEmpty
-                         ? copy("Check in at places you’ve saved", "去過收藏的好店，就在這裡打卡")
+                         ? copy("Check in at places you’ve saved", "去過收藏的好店，就在這裡打卡", "去过收藏的好店，就在这里打卡", "保存したお店に行ったらここでチェックイン", "저장한 장소에 다녀오면 여기서 체크인하세요")
                          : (allMemories.count == 1
-                            ? copy("1 place visited", "已造訪 1 個地點")
-                            : "\(allMemories.count) " + copy("places visited", "個造訪地點")))
+                            ? copy("1 place visited", "已造訪 1 個地點", "已到访 1 个地点", "1件訪問済み", "1곳 방문")
+                            : "\(allMemories.count) " + copy("places visited", "個造訪地點", "个到访地点", "件訪問済み", "곳 방문")))
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(EditsPalette.muted)
@@ -610,7 +709,7 @@ struct SavvyMoseyHomeView: View {
                     HStack(spacing: 3) {
                         Text("🔥")
                             .font(.caption2)
-                        Text("\(streakSummary.currentStreakDays) " + copy("d", "天"))
+                        Text("\(streakSummary.currentStreakDays) " + copy("d", "天", "天", "日", "일"))
                             .font(.caption.weight(.bold))
                             .monospacedDigit()
                     }
@@ -622,7 +721,7 @@ struct SavvyMoseyHomeView: View {
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
-                .accessibilityLabel(copy("Check-in streak", "連續打卡"))
+                .accessibilityLabel(copy("Check-in streak", "連續打卡", "连续打卡", "連続チェックイン", "연속 체크인"))
                 .accessibilityIdentifier("live.mosey.streakPill")
 
                 Text(rangePill)
@@ -651,7 +750,7 @@ struct SavvyMoseyHomeView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "chevron.left")
                                 .font(.caption.weight(.bold))
-                            Text(copy("Back to Check-ins", "返回打卡牆"))
+                            Text(copy("Back to Check-ins", "返回打卡牆", "返回打卡墙", "チェックイン一覧に戻る", "체크인으로 돌아가기"))
                                 .font(.caption.weight(.semibold))
                         }
                         .foregroundStyle(EditsPalette.ink)
@@ -813,7 +912,7 @@ struct SavvyMoseyHomeView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(EditsPalette.muted)
                 TextField(
-                    copy("Search footprints, city, or note…", "搜尋足跡、城市或筆記…"),
+                    copy("Search footprints, city, or note…", "搜尋足跡、城市或筆記…", "搜索足迹、城市或笔记…", "足跡・都市・メモを検索…", "발자취, 도시 또는 메모 검색…"),
                     text: searchQueryBinding
                 )
                 .font(.subheadline)
@@ -831,7 +930,7 @@ struct SavvyMoseyHomeView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(copy("Clear search", "清除搜尋"))
+                    .accessibilityLabel(copy("Clear search", "清除搜尋", "清除搜索", "検索をクリア", "검색 지우기"))
                     .accessibilityIdentifier("live.mosey.search.clear")
                 }
             }
@@ -846,7 +945,7 @@ struct SavvyMoseyHomeView: View {
                     isSearchVisibleBinding.wrappedValue = false
                 }
             } label: {
-                Text(copy("Cancel", "取消"))
+                Text(copy("Cancel", "取消", "取消", "キャンセル", "취소"))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(EditsPalette.ink)
                     .frame(minHeight: 44)
@@ -862,11 +961,10 @@ struct SavvyMoseyHomeView: View {
             Image(systemName: "magnifyingglass")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(EditsPalette.muted)
-            Text(copy("No matching footprints", "找不到符合的足跡"))
+            Text(copy("No matching footprints", "找不到符合的足跡", "找不到符合的足迹", "一致する足跡がありません", "일치하는 발자취가 없어요"))
                 .font(.headline.weight(.bold))
                 .foregroundStyle(EditsPalette.ink)
-            Text(copy("No visited places matched “\(query)”. Try a city name, venue name, or personal note.",
-                      "沒有去過的地點符合「\(query)」，試試其他城市、店名或心得關鍵字。"))
+            Text(copy("No visited places matched “\(query)”. Try a city name, venue name, or personal note.", "沒有去過的地點符合「\(query)」，試試其他城市、店名或心得關鍵字。", "没有去过的地点符合“\(query)”，试试其他城市、店名或心得关键词。", "「\(query)」に一致する訪問済みの場所がありません。都市名や店名、メモの言葉で試してみてください。", "‘\(query)’과(와) 일치하는 방문 장소가 없어요. 도시명, 가게 이름 또는 메모 키워드로 검색해 보세요."))
                 .font(.caption)
                 .foregroundStyle(EditsPalette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -875,7 +973,7 @@ struct SavvyMoseyHomeView: View {
                     searchQueryBinding.wrappedValue = ""
                 }
             } label: {
-                Text(copy("Clear search", "清除搜尋"))
+                Text(copy("Clear search", "清除搜尋", "清除搜索", "検索をクリア", "검색 지우기"))
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 16)
@@ -1058,7 +1156,7 @@ struct SavvyMoseyHomeView: View {
         .buttonStyle(.plain)
         .savvyPressFeedback(prominent: isActive)
         .accessibilityIdentifier("live.mosey.card.\(place.id.uuidString)")
-        .accessibilityHint(copy("Open place details", "開啟地點詳細資訊"))
+        .accessibilityHint(copy("Open place details", "開啟地點詳細資訊", "打开地点详情", "場所の詳細を開く", "장소 상세 정보 열기"))
     }
 
     private func galleryMiniAccent(for place: Place, index: Int) -> some View {
@@ -1130,14 +1228,14 @@ struct SavvyMoseyHomeView: View {
                                 .foregroundStyle(EditsPalette.ink.opacity(0.28))
                             VStack(spacing: 4) {
                                 Text(checkedInToday
-                                     ? copy("Log another stop", "再記一站")
+                                     ? copy("Log another stop", "再記一站", "再记一站", "もう1件記録", "한 곳 더 기록")
                                      : (isEmptyWalk
-                                        ? copy("Check in at a spot", "記錄去過的好店")
-                                        : copy("Check in today", "今天去哪了？")))
+                                        ? copy("Check in at a spot", "記錄去過的好店", "记录去过的好店", "訪れたスポットを記録", "다녀온 장소 체크인")
+                                        : copy("Check in today", "今天去哪了？", "今天去哪了？", "今日チェックイン", "오늘 체크인")))
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(EditsPalette.ink)
                                     .multilineTextAlignment(.center)
-                                Text(copy("Mark a saved place as visited", "從已收藏的地點打卡"))
+                                Text(copy("Mark a saved place as visited", "從已收藏的地點打卡", "从已收藏的地点打卡", "保存した場所を訪問済みに記録", "저장한 장소에서 방문 체크인"))
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(EditsPalette.muted)
                                     .multilineTextAlignment(.center)
@@ -1174,10 +1272,10 @@ struct SavvyMoseyHomeView: View {
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
-                .accessibilityLabel(copy("Check in today", "今天去哪打卡"))
+                .accessibilityLabel(copy("Check in today", "今天去哪打卡", "今天去哪打卡", "今日チェックイン", "오늘 어디로 체크인할까요"))
                 .accessibilityIdentifier("live.mosey.todayCheckIn")
 
-                Text(copy("Today", "今天"))
+                Text(copy("Today", "今天", "今天", "今日", "오늘"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(EditsPalette.muted)
             }
@@ -1277,7 +1375,7 @@ struct SavvyMoseyHomeView: View {
                 showCheckInSheetBinding.wrappedValue = true
             } label: {
                 VStack(spacing: 0) {
-                    Text(copy("Tap Today to log your first stop", "點一下「今天」記錄第一站"))
+                    Text(copy("Tap Today to log your first stop", "點一下「今天」記錄第一站", "点一下“今天”记录第一站", "「今日」をタップして最初のスポットを記録", "‘오늘’을 탭해 첫 발자취를 남겨 보세요"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(EditsPalette.ink)
                         .lineLimit(1)
@@ -1331,7 +1429,7 @@ struct SavvyMoseyHomeView: View {
             }
             .buttonStyle(.plain)
             .savvyPressFeedback(prominent: true)
-            .accessibilityLabel(copy("Clear \(badge.englishName) filter", "清除\(badge.traditionalChineseName)篩選"))
+            .accessibilityLabel(copy("Clear \(badge.englishName) filter", "清除\(badge.traditionalChineseName)篩選", "清除\(badge.displayName(language: .simplifiedChinese))筛选", "\(badge.displayName(language: .japanese))のフィルターを解除", "\(badge.displayName(language: .korean)) 필터 해제"))
             .accessibilityIdentifier("live.mosey.activeCityFilter")
             Spacer(minLength: 0)
         }
@@ -1429,7 +1527,7 @@ struct SavvyMoseyHomeView: View {
             .buttonStyle(.plain)
             .savvyPressFeedback()
             .accessibilityIdentifier("live.mosey.badge.\(badge.id)")
-            .accessibilityHint(copy("Filter walk wall by \(badge.englishName)", "於散步牆篩選\(badge.traditionalChineseName)足跡"))
+            .accessibilityHint(copy("Filter walk wall by \(badge.englishName)", "於散步牆篩選\(badge.traditionalChineseName)足跡", "在散步墙筛选\(badge.displayName(language: .simplifiedChinese))足迹", "お散歩ウォールを\(badge.displayName(language: .japanese))の足跡で絞り込む", "산책 월에서 \(badge.displayName(language: .korean)) 발자취 필터링"))
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 8) {
@@ -1454,10 +1552,10 @@ struct SavvyMoseyHomeView: View {
                 Spacer(minLength: 4)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(copy("Locked", "尚未解鎖"))
+                    Text(copy("Locked", "尚未解鎖", "尚未解锁", "未解放", "잠김"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(EditsPalette.muted)
-                    Text(copy("Visit 1 place to unlock", "去過 1 間即解鎖"))
+                    Text(copy("Visit 1 place to unlock", "去過 1 間即解鎖", "去过 1 家即解锁", "1件訪問で解放", "1곳 방문 시 잠금 해제"))
                         .font(.caption2)
                         .foregroundStyle(EditsPalette.muted.opacity(0.85))
                         .lineLimit(2)
@@ -1502,8 +1600,20 @@ struct LiveMoseyCheckInSheet: View {
     @State private var isSubmitting = false
     @State private var submitError: String?
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     private var filteredWantToGo: [Place] {
@@ -1542,7 +1652,7 @@ struct LiveMoseyCheckInSheet: View {
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(EditsPalette.muted)
                             TextField(
-                                copy("Search your saved places…", "搜尋你想去的地點…"),
+                                copy("Search your saved places…", "搜尋你想去的地點…", "搜索你想去的地点…", "保存した場所を検索…", "저장한 장소 검색…"),
                                 text: $query
                             )
                             .textInputAutocapitalization(.never)
@@ -1562,11 +1672,11 @@ struct LiveMoseyCheckInSheet: View {
                         .accessibilityIdentifier("live.mosey.checkin.search")
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(copy("Today's note (optional)", "今天的心得（選填）"))
+                            Text(copy("Today's note (optional)", "今天的心得（選填）", "今天的心得（选填）", "今日のメモ（任意）", "오늘의 메모 (선택)"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(EditsPalette.muted)
                             TextField(
-                                copy("Write a short note for today…", "寫一句今天的心得（選填）"),
+                                copy("Write a short note for today…", "寫一句今天的心得（選填）", "写一句今天的心得（选填）", "今日のひとことメモを入力…", "오늘의 짧은 메모를 남겨 보세요…"),
                                 text: $personalNote
                             )
                             .font(.subheadline)
@@ -1587,7 +1697,7 @@ struct LiveMoseyCheckInSheet: View {
                         }
 
                         if !filteredWantToGo.isEmpty {
-                            sectionHeader(copy("Want to go", "想去清單"), count: filteredWantToGo.count)
+                            sectionHeader(copy("Want to go", "想去清單", "想去清单", "行きたいリスト", "가고 싶은 곳"), count: filteredWantToGo.count)
                             VStack(spacing: 8) {
                                 ForEach(filteredWantToGo) { place in
                                     placeSelectionRow(place)
@@ -1596,7 +1706,7 @@ struct LiveMoseyCheckInSheet: View {
                         }
 
                         if !filteredVisited.isEmpty {
-                            sectionHeader(copy("Already visited · log again", "已去過・再次打卡"), count: filteredVisited.count)
+                            sectionHeader(copy("Already visited · log again", "已去過・再次打卡", "已去过·再次打卡", "訪問済み・もう一度記録", "방문함 · 다시 체크인"), count: filteredVisited.count)
                             VStack(spacing: 8) {
                                 ForEach(filteredVisited) { place in
                                     placeSelectionRow(place)
@@ -1606,10 +1716,10 @@ struct LiveMoseyCheckInSheet: View {
 
                         if filteredWantToGo.isEmpty && filteredVisited.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(copy("No matching saved places", "找不到符合的收藏地點"))
+                                Text(copy("No matching saved places", "找不到符合的收藏地點", "找不到符合的收藏地点", "一致する保存スポットがありません", "일치하는 저장 장소가 없어요"))
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(EditsPalette.ink)
-                                Text(copy("Capture a new link or place first, then check in here.", "先匯入或新增一個地點，就能馬上在這裡打卡。"))
+                                Text(copy("Capture a new link or place first, then check in here.", "先匯入或新增一個地點，就能馬上在這裡打卡。", "先导入或添加一个地点，就能马上在这里打卡。", "先にリンクや場所を取り込むと、ここからすぐチェックインできます。", "먼저 링크나 장소를 추가한 뒤 여기에서 체크인해 보세요."))
                                     .font(.caption)
                                     .foregroundStyle(EditsPalette.muted)
                             }
@@ -1623,7 +1733,7 @@ struct LiveMoseyCheckInSheet: View {
                                 Image(systemName: "plus.circle.fill")
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(EditsPalette.ink)
-                                Text(copy("Capture a new spot", "新增其他地點"))
+                                Text(copy("Capture a new spot", "新增其他地點", "添加其他地点", "新しいスポットを追加", "새 장소 추가"))
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(EditsPalette.ink)
                                 Spacer(minLength: 0)
@@ -1665,7 +1775,7 @@ struct LiveMoseyCheckInSheet: View {
                             if isSubmitting {
                                 ProgressView().tint(.white).controlSize(.small)
                             }
-                            Text(copy("Check in", "打卡"))
+                            Text(copy("Check in", "打卡", "打卡", "チェックイン", "체크인"))
                                 .font(.headline.weight(.bold))
                         }
                         .foregroundStyle(Color.white)
@@ -1685,13 +1795,13 @@ struct LiveMoseyCheckInSheet: View {
                 .background(Color.white)
             }
             .background(Color.white)
-            .navigationTitle(copy("Check in today", "今天去哪打卡"))
+            .navigationTitle(copy("Check in today", "今天去哪打卡", "今天去哪打卡", "今日チェックイン", "오늘 어디로 체크인할까요"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarBackground(Color.white, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(copy("Close", "關閉"), action: onClose)
+                    Button(copy("Close", "關閉", "关闭", "閉じる", "닫기"), action: onClose)
                         .accessibilityIdentifier("live.mosey.checkin.close")
                 }
             }
@@ -1910,10 +2020,10 @@ private struct MoseyWalker: View {
                 .scaleEffect(x: walkingLeft && !reduceMotion ? -1 : 1, y: 1)
                 .transaction { $0.animation = nil }
                 .accessibilityHidden(false)
-                .accessibilityLabel(language.localized(english: "Memory walking illustration", traditionalChinese: "記憶散步插畫"))
+                .accessibilityLabel(language.localized(english: "Memory walking illustration", traditionalChinese: "記憶散步插畫", simplifiedChinese: "记忆散步插画", japanese: "メモリー散歩イラスト", korean: "메모리 산책 일러스트"))
                 .accessibilityValue(isWalking && isActive && !reduceMotion
-                    ? language.localized(english: "Walking", traditionalChinese: "走路中")
-                    : language.localized(english: "Standing", traditionalChinese: "站立"))
+                    ? language.localized(english: "Walking", traditionalChinese: "走路中", simplifiedChinese: "走路中", japanese: "歩行中", korean: "걷는 중")
+                    : language.localized(english: "Standing", traditionalChinese: "站立", simplifiedChinese: "站立", japanese: "立ち止まり", korean: "서 있음"))
                 .accessibilityIdentifier("live.mosey.walker")
         }
     }
@@ -3235,8 +3345,20 @@ struct LiveTopRightSettingsEar: View {
         min(expandedMenuWidth, max(220, screenWidth - expandedLeftClockAllowance))
     }
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     var body: some View {
@@ -3263,7 +3385,7 @@ struct LiveTopRightSettingsEar: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     earRow(
-                        title: copy("Profile", "個人檔案"),
+                        title: copy("Profile", "個人檔案", "个人资料", "プロフィール", "프로필"),
                         id: "live.settingsEar.profile",
                         staggerIndex: 0
                     ) {
@@ -3280,7 +3402,7 @@ struct LiveTopRightSettingsEar: View {
 
                     if pendingReviewCount > 0 {
                         earRow(
-                            title: copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))"),
+                            title: copy("To review (\(pendingReviewCount))", "待確認線索 (\(pendingReviewCount))", "待确认线索 (\(pendingReviewCount))", "確認待ち (\(pendingReviewCount))", "확인 대기 단서 (\(pendingReviewCount))"),
                             id: "live.settingsEar.review",
                             staggerIndex: 2
                         ) {
@@ -3288,22 +3410,11 @@ struct LiveTopRightSettingsEar: View {
                         }
                     }
 
-                    earRow(
-                        title: language.language == .traditionalChinese
-                            ? "語言：繁體中文"
-                            : "Language: EN",
-                        id: "live.settingsEar.language",
-                        staggerIndex: pendingReviewCount > 0 ? 3 : 2
-                    ) {
-                        SaveHaptics.tap()
-                        language.language = language.language == .traditionalChinese
-                            ? .english
-                            : .traditionalChinese
-                    }
+                    earLanguageMenuRow(staggerIndex: pendingReviewCount > 0 ? 3 : 2)
 
                     if let onSignOut {
                         earRow(
-                            title: copy("Sign Out", "登出"),
+                            title: copy("Sign Out", "登出", "退出登录", "サインアウト", "로그아웃"),
                             id: "live.settingsEar.signOut",
                             staggerIndex: pendingReviewCount > 0 ? 4 : 3
                         ) {
@@ -3374,7 +3485,7 @@ struct LiveTopRightSettingsEar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isExpanded ? copy("Close settings", "關閉設定") : copy("Settings and account", "設定與帳號"))
+            .accessibilityLabel(isExpanded ? copy("Close settings", "關閉設定", "关闭设置", "設定を閉じる", "설정 닫기") : copy("Settings and account", "設定與帳號", "设置与账号", "設定とアカウント", "설정 및 계정"))
             .accessibilityIdentifier(isExpanded ? "live.settingsEar.close" : "demo.tab.passport")
             .animation(shapeAnimation, value: isExpanded)
         }
@@ -3415,6 +3526,53 @@ struct LiveTopRightSettingsEar: View {
         .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(id)
+        .modifier(EarMenuRowMorph(isVisible: rowVisible, staggerIndex: staggerIndex, reduceMotion: reduceMotion))
+    }
+
+    private func earLanguageMenuRow(staggerIndex: Int) -> some View {
+        let rowVisible = debugMorphProgressOverride.map { $0 > 0.6 } ?? isExpanded
+        let currentName = language.language.displayName
+        return Menu {
+            ForEach(AppLanguagePreference.allCases) { preference in
+                Button {
+                    SaveHaptics.select()
+                    language.preference = preference
+                } label: {
+                    if language.preference == preference {
+                        Label(preference.displayName(language: language.language), systemImage: "checkmark")
+                    } else {
+                        Text(preference.displayName(language: language.language))
+                    }
+                }
+                .accessibilityIdentifier("live.settingsEar.languageOption.\(preference.id)")
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(
+                    copy(
+                        "Language: \(currentName)",
+                        "語言：\(currentName)",
+                        "语言：\(currentName)",
+                        "言語：\(currentName)",
+                        "언어: \(currentName)"
+                    )
+                )
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(Color.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.86)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.86))
+            }
+            .padding(.leading, 26)
+            .padding(.trailing, 22)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("live.settingsEar.language")
         .modifier(EarMenuRowMorph(isVisible: rowVisible, staggerIndex: staggerIndex, reduceMotion: reduceMotion))
     }
 }
@@ -3497,12 +3655,16 @@ struct LiveMoseyArchCalendarMonth: Identifiable, Equatable {
     let totalVisits: Int
 
     func title(language: AppLanguage) -> String {
-        if language == .english {
+        switch language {
+        case .english:
             let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
             let label = (1...12).contains(month) ? names[month - 1] : "\(month)"
             return "\(label) \(year)"
+        case .traditionalChinese, .simplifiedChinese, .japanese:
+            return "\(month)月"
+        case .korean:
+            return "\(month)월"
         }
-        return "\(month)月"
     }
 }
 
@@ -3592,8 +3754,20 @@ struct LiveMoseyArchCalendarView: View {
     private static let todayFocalPink = Color(hex: "FF4D6D")
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 7), count: 7)
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     var body: some View {
@@ -3611,7 +3785,7 @@ struct LiveMoseyArchCalendarView: View {
                                 Text(month.title(language: language.language))
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(EditsPalette.ink)
-                                Text("· \(month.totalVisits) " + copy(month.totalVisits == 1 ? "footprint" : "footprints", "個足跡"))
+                                Text("· \(month.totalVisits) " + copy(month.totalVisits == 1 ? "footprint" : "footprints", "個足跡", "个足迹", "件の足跡", "개의 발자취"))
                                     .font(.caption.weight(.medium))
                                     .monospacedDigit()
                                     .foregroundStyle(EditsPalette.muted)
@@ -3738,8 +3912,20 @@ struct LiveMoseyArchDayDetailOverlay: View {
         return fmt
     }()
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     var body: some View {
@@ -3763,7 +3949,7 @@ struct LiveMoseyArchDayDetailOverlay: View {
                             .font(.system(size: 20, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(EditsPalette.ink)
-                        Text("\(day.places.count) " + copy(day.places.count == 1 ? "footprint" : "footprints", "個足跡"))
+                        Text("\(day.places.count) " + copy(day.places.count == 1 ? "footprint" : "footprints", "個足跡", "个足迹", "件の足跡", "개의 발자취"))
                             .font(.caption.weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(EditsPalette.muted)
@@ -3782,7 +3968,7 @@ struct LiveMoseyArchDayDetailOverlay: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(copy("Close day detail", "關閉當日足跡"))
+                    .accessibilityLabel(copy("Close day detail", "關閉當日足跡", "关闭当日足迹", "この日の詳細を閉じる", "오늘의 발자취 닫기"))
                     .accessibilityIdentifier("live.mosey.calendar.detail.close")
                 }
 
@@ -3872,7 +4058,7 @@ struct LiveMoseyArchDayDetailOverlay: View {
                     SaveHaptics.tap()
                     onLogDay()
                 } label: {
-                    Label(copy("Log another stop for this day", "補記這一天"), systemImage: "plus")
+                    Label(copy("Log another stop for this day", "補記這一天", "补记这一天", "この日にスポットを追加", "이 날 장소 추가 기록"), systemImage: "plus")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -4030,15 +4216,30 @@ struct LiveMoseyPaperDollStreakView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     private func shareMessage(for summary: LiveMoseyStreakCalculator.StreakSummary) -> String {
-        if language.language == .english {
-            return "My Savvy walk streak: \(summary.currentStreakDays) days (\(memories.count) footprints)!"
-        }
-        return "我在 Savvy 已經連續散步打卡 \(summary.currentStreakDays) 天（累計 \(memories.count) 個足跡）！"
+        copy(
+            "My Savvy walk streak: \(summary.currentStreakDays) days (\(memories.count) footprints)!",
+            "我在 Savvy 已經連續散步打卡 \(summary.currentStreakDays) 天（累計 \(memories.count) 個足跡）！",
+            "我在 Savvy 已经连续散步打卡 \(summary.currentStreakDays) 天（累计 \(memories.count) 个足迹）！",
+            "Savvy で \(summary.currentStreakDays) 日連続お散歩チェックイン中（累計 \(memories.count) 件の足跡）！",
+            "Savvy에서 \(summary.currentStreakDays)일 연속 산책 체크인 중(누적 발자취 \(memories.count)개)!"
+        )
     }
 
     var body: some View {
@@ -4054,7 +4255,7 @@ struct LiveMoseyPaperDollStreakView: View {
         VStack(alignment: .leading, spacing: 14) {
             // Bold top display streak counter (`08-zoomies.mp4`)
             VStack(alignment: .leading, spacing: 2) {
-                Text(copy("Walk streak", "連續散步"))
+                Text(copy("Walk streak", "連續散步", "连续散步", "連続お散歩", "연속 산책"))
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(EditsPalette.ink)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -4062,7 +4263,7 @@ struct LiveMoseyPaperDollStreakView: View {
                         .font(.system(size: 62, weight: .black, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(EditsPalette.ink)
-                    Text(copy(summary.currentStreakDays == 1 ? "day" : "days", "天"))
+                    Text(copy(summary.currentStreakDays == 1 ? "day" : "days", "天", "天", "日", "일"))
                         .font(.system(size: 19, weight: .bold))
                         .foregroundStyle(EditsPalette.ink)
                 }
@@ -4103,10 +4304,7 @@ struct LiveMoseyPaperDollStreakView: View {
             // Subtitle below accordion chain
             HStack {
                 Spacer(minLength: 0)
-                Text(copy(
-                    "\(summary.visitedCountInWindow) walk days in the last 2 weeks",
-                    "近 14 天散步了 \(summary.visitedCountInWindow) 天"
-                ))
+                Text(copy("\(summary.visitedCountInWindow) walk days in the last 2 weeks", "近 14 天散步了 \(summary.visitedCountInWindow) 天", "近 14 天散步了 \(summary.visitedCountInWindow) 天", "直近2週間で \(summary.visitedCountInWindow) 日お散歩", "최근 2주간 \(summary.visitedCountInWindow)일 산책"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(EditsPalette.muted)
                 Spacer(minLength: 0)
@@ -4126,11 +4324,11 @@ struct LiveMoseyPaperDollStreakView: View {
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
-                .accessibilityLabel(copy("Open arch calendar", "打開拱門月曆"))
+                .accessibilityLabel(copy("Open arch calendar", "打開拱門月曆", "打开拱门月历", "アーチカレンダーを開く", "아치 캘린더 열기"))
                 .accessibilityIdentifier("live.mosey.streak.openCalendar")
 
                 Button(action: onTapCheckInToday) {
-                    Text(copy("Walked today", "今天打卡"))
+                    Text(copy("Walked today", "今天打卡", "今天打卡", "今日チェックイン済み", "오늘 산책 완료"))
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(EditsPalette.canvas)
                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -4150,7 +4348,7 @@ struct LiveMoseyPaperDollStreakView: View {
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
-                .accessibilityLabel(copy("Share walk streak", "分享連續散步"))
+                .accessibilityLabel(copy("Share walk streak", "分享連續散步", "分享连续散步", "連続お散歩をシェア", "연속 산책 공유"))
                 .accessibilityIdentifier("live.mosey.streak.share")
             }
             .padding(.bottom, 6)
@@ -4187,7 +4385,7 @@ struct LiveMoseyPaperDollStreakView: View {
                     // Witty black-bordered speech bubble on missed gap day (`08-zoomies.mp4`)
                     if showsMissedBubble {
                         VStack(spacing: 0) {
-                            Text(copy("Missed a walk day", "這天沒出門找吃的耶"))
+                            Text(copy("Missed a walk day", "這天沒出門找吃的耶", "这天没出门找吃的耶", "この日はお散歩お休み", "이날은 산책을 쉬었어요"))
                                 .font(.system(size: 10.5, weight: .bold))
                                 .foregroundStyle(isDark ? Color.white : Color(hex: "111111"))
                                 .lineLimit(1)
@@ -4240,7 +4438,7 @@ struct LiveMoseyPaperDollStreakView: View {
                                 .opacity(day.isVisited ? 1.0 : (day.isToday ? 0.42 : 0.30))
 
                             if day.isToday && !day.isVisited {
-                                Text(copy("Today", "今天"))
+                                Text(copy("Today", "今天", "今天", "今日", "오늘"))
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(EditsPalette.canvas)
                                     .padding(.horizontal, 8)
@@ -4432,8 +4630,20 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
         reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring
     }
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     var body: some View {
@@ -4491,7 +4701,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                     }
                     .buttonStyle(.plain)
                     .savvyPressFeedback()
-                    .accessibilityLabel(copy("Show navigation tabs", "返回主導覽列"))
+                    .accessibilityLabel(copy("Show navigation tabs", "返回主導覽列", "返回主导航栏", "ナビゲーションタブを表示", "내비게이션 탭 보기"))
                     .accessibilityIdentifier("\(dockID).collapse")
                     .modifier(DockMorphBlur(isVisible: isExpanded, reduceMotion: reduceMotion))
                 }
@@ -4861,8 +5071,20 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
 
     @Environment(\.appLanguageSettings) private var language
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     var body: some View {
@@ -4874,15 +5096,15 @@ struct LiveMoseyExpandableBottomDock<CollapsedTabs: View>: View {
             mode: dockBinding,
             collapsedTabIcon: "book.closed.fill",
             primaryIcon: "medal.fill",
-            primaryLabel: copy("City Passport", "城市護照"),
-            primaryExpandedTitle: copy("City Passport", "城市護照"),
-            primaryExpandedSubtitle: "· \(unlockedCityCount) " + copy(unlockedCityCount == 1 ? "city" : "cities", "個城市"),
+            primaryLabel: copy("City Passport", "城市護照", "城市护照", "シティパスポート", "도시 패스포트"),
+            primaryExpandedTitle: copy("City Passport", "城市護照", "城市护照", "シティパスポート", "도시 패스포트"),
+            primaryExpandedSubtitle: "· \(unlockedCityCount) " + copy(unlockedCityCount == 1 ? "city" : "cities", "個城市", "个城市", "都市", "개 도시"),
             primaryHasIndicator: activeBadge != nil,
             primaryID: "live.mosey.dock.passport",
             primaryExpandedID: "live.mosey.dock.passport.expanded",
             secondaryIcon: "pencil",
-            secondaryLabel: copy("Quick check in today", "快速今天打卡"),
-            secondaryExpandedTitle: copy("Quick check-in today", "快速打卡今天"),
+            secondaryLabel: copy("Quick check in today", "快速今天打卡", "快速今天打卡", "今日すぐチェックイン", "오늘 빠른 체크인"),
+            secondaryExpandedTitle: copy("Quick check-in today", "快速打卡今天", "快速打卡今天", "今日すぐチェックイン", "오늘 빠른 체크인"),
             secondaryHasIndicator: false,
             secondaryID: "live.mosey.dock.quickCheckIn",
             secondaryExpandedID: "live.mosey.dock.quickCheckIn.expanded",
@@ -4910,8 +5132,20 @@ struct LiveMoseyUpwardGlassSheet: View {
 
     @Environment(\.appLanguageSettings) private var language
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     var body: some View {
@@ -4921,7 +5155,7 @@ struct LiveMoseyUpwardGlassSheet: View {
         case .cityPassport:
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Label(copy("City Passport", "城市護照"), systemImage: "medal.fill")
+                    Label(copy("City Passport", "城市護照", "城市护照", "シティパスポート", "도시 패스포트"), systemImage: "medal.fill")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(EditsPalette.ink)
                     Spacer(minLength: 4)
@@ -4929,7 +5163,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                         Button {
                             onSelectCity(nil)
                         } label: {
-                            Text(copy("All footprints", "全部足跡"))
+                            Text(copy("All footprints", "全部足跡", "全部足迹", "すべての足跡", "모든 발자취"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(EditsPalette.ink)
                                 .padding(.horizontal, 10)
@@ -4941,7 +5175,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                     }
                     Button(action: onViewAllBadges) {
                         HStack(spacing: 3) {
-                            Text(copy("View all badges", "查看全部徽章"))
+                            Text(copy("View all badges", "查看全部徽章", "查看全部徽章", "すべてのバッジを見る", "모든 배지 보기"))
                                 .font(.caption.weight(.semibold))
                             Image(systemName: "arrow.right")
                                 .font(.caption2.weight(.bold))
@@ -4969,11 +5203,11 @@ struct LiveMoseyUpwardGlassSheet: View {
         case .quickCheckIn:
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label(copy("Quick check-in today", "快速打卡今天"), systemImage: "checkmark.seal.fill")
+                    Label(copy("Quick check-in today", "快速打卡今天", "快速打卡今天", "今日すぐチェックイン", "오늘 빠른 체크인"), systemImage: "checkmark.seal.fill")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(EditsPalette.ink)
                     Spacer(minLength: 4)
-                    Text(copy("1-tap", "一鍵打卡"))
+                    Text(copy("1-tap", "一鍵打卡", "一键打卡", "ワンタップ", "원탭"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(EditsPalette.muted)
                 }
@@ -4985,8 +5219,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                 }
 
                 if quickWantToGo.isEmpty {
-                    Text(copy("No saved want-to-go spots yet. Search or capture a place to log today.",
-                              "目前沒有想去清單的地點，點下方搜尋或新增一間馬上打卡。"))
+                    Text(copy("No saved want-to-go spots yet. Search or capture a place to log today.", "目前沒有想去清單的地點，點下方搜尋或新增一間馬上打卡。", "目前没有想去清单的地点，点下方搜索或添加一家马上打卡。", "行きたい保存スポットがまだありません。下から検索または追加して今日の記録を残しましょう。", "아직 가고 싶은 저장 장소가 없어요. 아래에서 검색하거나 새 장소를 추가해 오늘 바로 체크인해 보세요."))
                         .font(.caption)
                         .foregroundStyle(EditsPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -5015,7 +5248,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                                     if isBusy {
                                         ProgressView().controlSize(.small).tint(EditsPalette.ink)
                                     } else {
-                                        Text(copy("Check in", "打卡"))
+                                        Text(copy("Check in", "打卡", "打卡", "チェックイン", "체크인"))
                                             .font(.caption.weight(.bold))
                                             .foregroundStyle(Color.white)
                                             .padding(.horizontal, 11)
@@ -5044,7 +5277,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .font(.caption.weight(.bold))
-                        Text(copy("Search more places…", "搜尋更多地點…"))
+                        Text(copy("Search more places…", "搜尋更多地點…", "搜索更多地点…", "もっと場所を検索…", "더 많은 장소 검색…"))
                             .font(.subheadline.weight(.semibold))
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right")
@@ -5130,7 +5363,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                 Text(badge.displayName(language: language.language))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(EditsPalette.muted)
-                Text(copy("Visit 1 to unlock", "去過 1 間即解鎖"))
+                Text(copy("Visit 1 to unlock", "去過 1 間即解鎖", "去过 1 家即解锁", "1件訪問で解放", "1곳 방문 시 잠금 해제"))
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(EditsPalette.muted.opacity(0.85))
                     .lineLimit(1)

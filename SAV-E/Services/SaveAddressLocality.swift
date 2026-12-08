@@ -641,21 +641,20 @@ nonisolated enum SavePlaceScriptNormalizer {
         switch userDefaults.string(forKey: appLanguageStorageKey) {
         case "zh-Hant":
             return true
-        case "en":
+        case "en", "zh-Hans", "ja", "ko":
             return false
         default:
-            let supported = ["en", "zh-Hant"]
-            if let resolved = Bundle.preferredLocalizations(
+            let supported = ["en", "zh-Hant", "zh-Hans", "ja", "ko"]
+            let resolved = Bundle.preferredLocalizations(
                 from: supported,
                 forPreferences: preferredLanguages
-            ).first {
-                return resolved == "zh-Hant"
+            ).first
+            switch resolved {
+            case "zh-Hant":
+                return true
+            default:
+                return false
             }
-            guard let first = preferredLanguages.first?.lowercased() else { return false }
-            return first.hasPrefix("zh-hant")
-                || first.hasPrefix("zh-tw")
-                || first.hasPrefix("zh-hk")
-                || first.hasPrefix("zh-mo")
         }
     }
 

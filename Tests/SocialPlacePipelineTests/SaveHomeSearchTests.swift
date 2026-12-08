@@ -76,6 +76,17 @@ final class SaveHomeSearchTests: XCTestCase {
         XCTAssertEqual(SaveHomeSearch.cityLabel(for: "sanFrancisco", traditionalChinese: false), "San Francisco")
         XCTAssertEqual(SaveHomeSearch.cityLabel(for: "tokyo", traditionalChinese: true), "東京")
         XCTAssertNil(SaveHomeSearch.cityLabel(for: "quiet", traditionalChinese: false))
+
+        for language in AppLanguage.allCases {
+            XCTAssertNotNil(SaveHomeSearch.cityLabel(for: "taipei", language: language))
+            XCTAssertNotNil(SaveHomeSearch.cityLabel(for: "tokyo", language: language))
+            XCTAssertNotNil(SaveHomeSearch.cityLabel(for: "seoul", language: language))
+            XCTAssertNotNil(SaveHomeSearch.cityLabel(for: "newYork", language: language))
+            XCTAssertNil(SaveHomeSearch.cityLabel(for: "quiet", language: language))
+        }
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "sanFrancisco", language: .simplifiedChinese), "旧金山")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "sanFrancisco", language: .japanese), "サンフランシスコ")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "sanFrancisco", language: .korean), "샌프란시스코")
     }
 
     func testEmptySearchReturnsAllPlacesInInputOrderIncludingVisited() {

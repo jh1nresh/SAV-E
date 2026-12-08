@@ -33,8 +33,20 @@ struct SavvySignOutConfirmationOverlay: View {
 
     private static let coralRed = Color(hex: "FF4D6D")
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        languageSettings.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ en: String,
+        _ zhHant: String,
+        _ zhHans: String,
+        _ ja: String,
+        _ ko: String
+    ) -> String {
+        languageSettings.localized(
+            english: en,
+            traditionalChinese: zhHant,
+            simplifiedChinese: zhHans,
+            japanese: ja,
+            korean: ko
+        )
     }
 
     private var cardBackground: Color {
@@ -74,7 +86,13 @@ struct SavvySignOutConfirmationOverlay: View {
                 .accessibilityHidden(true)
 
                 VStack(spacing: 8) {
-                    Text(copy("Sign out of Savvy?", "確定要登出 Savvy？"))
+                    Text(copy(
+                        "Sign out of Savvy?",
+                        "確定要登出 Savvy？",
+                        "确定要退出登录 Savvy？",
+                        "Savvy からサインアウトしますか？",
+                        "Savvy에서 로그아웃할까요?"
+                    ))
                         .font(.system(size: 19, weight: .bold))
                         .foregroundStyle(ProfileEditsPalette.ink)
                         .multilineTextAlignment(.center)
@@ -82,7 +100,10 @@ struct SavvySignOutConfirmationOverlay: View {
                     Text(
                         copy(
                             "Your saved places and walk footprints stay safely in your account. You can sign back in any time.",
-                            "你的收藏與散步足跡都安全保存在帳號裡，隨時可以重新登入。"
+                            "你的收藏與散步足跡都安全保存在帳號裡，隨時可以重新登入。",
+                            "你的收藏和散步足迹都安全保存在账号里，随时可以重新登录。",
+                            "保存した場所や散歩の足跡はアカウントに安全に残ります。いつでも再サインインできます。",
+                            "저장한 장소와 산책 발자국은 계정에 안전하게 보관됩니다. 언제든지 다시 로그인할 수 있어요."
                         )
                     )
                     .font(.system(size: 14))
@@ -108,7 +129,13 @@ struct SavvySignOutConfirmationOverlay: View {
                                     .controlSize(.small)
                                     .tint(Color.white)
                             }
-                            Text(copy("Sign out", "登出"))
+                            Text(copy(
+                                "Sign out",
+                                "登出",
+                                "退出登录",
+                                "サインアウト",
+                                "로그아웃"
+                            ))
                                 .font(.system(size: 15.5, weight: .semibold))
                                 .foregroundStyle(Color.white)
                         }
@@ -126,7 +153,13 @@ struct SavvySignOutConfirmationOverlay: View {
                         SaveHaptics.tap()
                         dismissWithAnimation()
                     } label: {
-                        Text(copy("Cancel", "取消"))
+                        Text(copy(
+                            "Cancel",
+                            "取消",
+                            "取消",
+                            "キャンセル",
+                            "취소"
+                        ))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(ProfileEditsPalette.muted)
                             .frame(maxWidth: .infinity, minHeight: 44)
@@ -305,7 +338,13 @@ struct ProfileView: View {
                             .frame(width: 44, height: 44)
                     }
                     .savvyPressFeedback()
-                    .accessibilityLabel(languageSettings.localized(english: "Close", traditionalChinese: "關閉"))
+                    .accessibilityLabel(languageSettings.localized(
+                        english: "Close",
+                        traditionalChinese: "關閉",
+                        simplifiedChinese: "关闭",
+                        japanese: "閉じる",
+                        korean: "닫기"
+                    ))
                     .accessibilityIdentifier("profile.account.close")
                 }
             }
@@ -336,7 +375,13 @@ struct ProfileView: View {
         .background(ProfileEditsPalette.canvas.ignoresSafeArea())
         .foregroundStyle(ProfileEditsPalette.ink).tint(ProfileEditsPalette.ink)
         .preferredColorScheme(.light)
-        .navigationTitle(languageSettings.localized(english: "Profile", traditionalChinese: "個人檔案"))
+        .navigationTitle(languageSettings.localized(
+            english: "Profile",
+            traditionalChinese: "個人檔案",
+            simplifiedChinese: "个人资料",
+            japanese: "プロフィール",
+            korean: "프로필"
+        ))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(ProfileEditsPalette.canvas, for: .navigationBar)
@@ -361,12 +406,24 @@ struct ProfileView: View {
         let visitedCount = passportPlaces.filter { $0.status == .visited }.count
         let shareSummary = LiveProfileShareSummary.text(places: passportPlaces, language: languageSettings.language)
         let primaryName = viewModel.identityOwnerID == nil
-            ? languageSettings.localized(english: "Your Profile", traditionalChinese: "你的個人檔案")
+            ? languageSettings.localized(
+                english: "Your Profile",
+                traditionalChinese: "你的個人檔案",
+                simplifiedChinese: "你的个人资料",
+                japanese: "あなたのプロフィール",
+                korean: "내 프로필"
+            )
             : viewModel.profile.displayName
         let trimmedEmail = viewModel.profile.email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let subtitle = (viewModel.identityOwnerID != nil && !trimmedEmail.isEmpty)
             ? trimmedEmail
-            : languageSettings.localized(english: "Savvy place archive", traditionalChinese: "Savvy 個人地圖檔案")
+            : languageSettings.localized(
+                english: "Savvy place archive",
+                traditionalChinese: "Savvy 個人地圖檔案",
+                simplifiedChinese: "Savvy 个人地图档案",
+                japanese: "Savvy プレイスアーカイブ",
+                korean: "Savvy 장소 아카이브"
+            )
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
@@ -394,7 +451,13 @@ struct ProfileView: View {
                             .frame(width: 44, height: 36)
                     } else {
                         Label(
-                            languageSettings.localized(english: "Edit", traditionalChinese: "編輯"),
+                            languageSettings.localized(
+                                english: "Edit",
+                                traditionalChinese: "編輯",
+                                simplifiedChinese: "编辑",
+                                japanese: "編集",
+                                korean: "편집"
+                            ),
                             systemImage: "pencil"
                         )
                         .font(.caption.weight(.semibold))
@@ -417,14 +480,20 @@ struct ProfileView: View {
                     icon: "bookmark.fill",
                     text: languageSettings.localized(
                         english: "\(savedCount) Saved",
-                        traditionalChinese: "已收藏 \(savedCount)"
+                        traditionalChinese: "已收藏 \(savedCount)",
+                        simplifiedChinese: "已收藏 \(savedCount)",
+                        japanese: "保存済み \(savedCount)",
+                        korean: "저장 \(savedCount)"
                     )
                 )
                 compactCountPill(
                     icon: "checkmark.circle.fill",
                     text: languageSettings.localized(
                         english: "\(visitedCount) Visited",
-                        traditionalChinese: "去過 \(visitedCount)"
+                        traditionalChinese: "去過 \(visitedCount)",
+                        simplifiedChinese: "去过 \(visitedCount)",
+                        japanese: "訪問済み \(visitedCount)",
+                        korean: "방문 \(visitedCount)"
                     )
                 )
                 Spacer(minLength: 0)
@@ -434,10 +503,22 @@ struct ProfileView: View {
 
             ShareLink(
                 item: shareSummary,
-                subject: Text(languageSettings.localized(english: "My Savvy Map", traditionalChinese: "我的 Savvy 地圖"))
+                subject: Text(languageSettings.localized(
+                    english: "My Savvy Map",
+                    traditionalChinese: "我的 Savvy 地圖",
+                    simplifiedChinese: "我的 Savvy 地图",
+                    japanese: "マイ Savvy マップ",
+                    korean: "내 Savvy 지도"
+                ))
             ) {
                 Label(
-                    languageSettings.localized(english: "Share profile", traditionalChinese: "分享個人檔案"),
+                    languageSettings.localized(
+                        english: "Share profile",
+                        traditionalChinese: "分享個人檔案",
+                        simplifiedChinese: "分享个人主页",
+                        japanese: "プロフィールを共有",
+                        korean: "프로필 공유"
+                    ),
                     systemImage: "square.and.arrow.up"
                 )
                 .font(.subheadline.weight(.semibold))
@@ -453,7 +534,10 @@ struct ProfileView: View {
             Text(
                 languageSettings.localized(
                     english: "Private notes are never included when sharing.",
-                    traditionalChinese: "分享時僅包含公開摘要，絕不包含私人筆記。"
+                    traditionalChinese: "分享時僅包含公開摘要，絕不包含私人筆記。",
+                    simplifiedChinese: "分享时仅包含公开摘要，绝不包含私人笔记。",
+                    japanese: "共有時にプライベートメモが含まれることはありません。",
+                    korean: "공유 시 공개 요약만 포함되며 비공개 메모는 절대 포함되지 않아요."
                 )
             )
             .font(.caption2)
@@ -487,7 +571,10 @@ struct ProfileView: View {
             compactHeading(
                 languageSettings.localized(
                     english: "Savvy Pro & Offline Vault",
-                    traditionalChinese: "Savvy Pro 與離線旅遊包"
+                    traditionalChinese: "Savvy Pro 與離線旅遊包",
+                    simplifiedChinese: "Savvy Pro 与离线旅行包",
+                    japanese: "Savvy Pro とオフライン保管庫",
+                    korean: "Savvy Pro 및 오프라인 보관함"
                 )
             )
 
@@ -497,16 +584,25 @@ struct ProfileView: View {
                         icon: "sparkles",
                         title: languageSettings.localized(
                             english: "Savvy Pro",
-                            traditionalChinese: "Savvy Pro"
+                            traditionalChinese: "Savvy Pro",
+                            simplifiedChinese: "Savvy Pro",
+                            japanese: "Savvy Pro",
+                            korean: "Savvy Pro"
                         ),
                         detail: viewModel.profile.isPremium
                             ? languageSettings.localized(
                                 english: "Unlimited saved places · Manage subscription",
-                                traditionalChinese: "Savvy Pro 無上限・管理訂閱"
+                                traditionalChinese: "Savvy Pro 無上限・管理訂閱",
+                                simplifiedChinese: "Savvy Pro 无上限·管理订阅",
+                                japanese: "保存数無制限・サブスクリプション管理",
+                                korean: "무제한 저장 · 구독 관리"
                             )
                             : languageSettings.localized(
                                 english: "Free \(SAVEProAccessPolicy.freeSavedPlaceLimit) places · Upgrade for unlimited",
-                                traditionalChinese: "免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點・升級無限收藏"
+                                traditionalChinese: "免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點・升級無限收藏",
+                                simplifiedChinese: "免费 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点·升级无限收藏",
+                                japanese: "無料 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件・アップグレードで無制限",
+                                korean: "무료 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 · 업그레이드하여 무제한 저장"
                             ),
                         accessibilityIdentifier: "profile.pro"
                     ) {
@@ -518,10 +614,19 @@ struct ProfileView: View {
 
                 compactButton(
                     icon: "arrow.clockwise.circle",
-                    title: languageSettings.localized(english: "Restore Purchases", traditionalChinese: "回復購買"),
+                    title: languageSettings.localized(
+                        english: "Restore Purchases",
+                        traditionalChinese: "回復購買",
+                        simplifiedChinese: "恢复购买",
+                        japanese: "購入を復元",
+                        korean: "구매 복원"
+                    ),
                     detail: restoreStatusMessage ?? languageSettings.localized(
                         english: "Sync previous Savvy Pro subscriptions from Apple",
-                        traditionalChinese: "從 Apple 同步先前的 Savvy Pro 訂閱"
+                        traditionalChinese: "從 Apple 同步先前的 Savvy Pro 訂閱",
+                        simplifiedChinese: "从 Apple 同步先前的 Savvy Pro 订阅",
+                        japanese: "Apple から以前の Savvy Pro サブスクリプションを同期",
+                        korean: "Apple에서 이전 Savvy Pro 구독 동기화"
                     ),
                     accessibilityIdentifier: "profile.restorePurchases",
                     isBusy: isRestoringPurchases
@@ -547,12 +652,21 @@ struct ProfileView: View {
             compactHeading(
                 languageSettings.localized(
                     english: "Preferences & Account",
-                    traditionalChinese: "偏好與帳號"
+                    traditionalChinese: "偏好與帳號",
+                    simplifiedChinese: "偏好与账号",
+                    japanese: "設定とアカウント",
+                    korean: "환경설정 및 계정"
                 )
             )
             compactButton(
                 icon: "globe",
-                title: languageSettings.localized(english: "Language", traditionalChinese: "語言設定"),
+                title: languageSettings.localized(
+                    english: "Language",
+                    traditionalChinese: "語言設定",
+                    simplifiedChinese: "语言设置",
+                    japanese: "言語設定",
+                    korean: "언어 설정"
+                ),
                 detail: languageSettings.preference.displayName(language: languageSettings.language),
                 accessibilityIdentifier: "profile.language"
             ) {
@@ -573,10 +687,19 @@ struct ProfileView: View {
                 Divider().overlay(ProfileEditsPalette.hairline)
                 compactButton(
                     icon: "trash",
-                    title: languageSettings.localized(english: "Delete Account", traditionalChinese: "刪除帳號"),
+                    title: languageSettings.localized(
+                        english: "Delete Account",
+                        traditionalChinese: "刪除帳號",
+                        simplifiedChinese: "删除账号",
+                        japanese: "アカウントを削除",
+                        korean: "계정 삭제"
+                    ),
                     detail: languageSettings.localized(
                         english: "Permanently delete your account and saved data",
-                        traditionalChinese: "永久刪除帳號與已儲存資料"
+                        traditionalChinese: "永久刪除帳號與已儲存資料",
+                        simplifiedChinese: "永久删除账号与已保存数据",
+                        japanese: "アカウントと保存データを完全に削除します",
+                        korean: "계정과 저장된 데이터를 영구적으로 삭제합니다"
                     ),
                     accessibilityIdentifier: "profile.deleteAccount",
                     destructive: true,
@@ -626,7 +749,13 @@ struct ProfileView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
                 Label(
-                    languageSettings.localized(english: "Offline Travel Vault", traditionalChinese: "離線旅遊包"),
+                    languageSettings.localized(
+                        english: "Offline Travel Vault",
+                        traditionalChinese: "離線旅遊包",
+                        simplifiedChinese: "离线旅行包",
+                        japanese: "オフライン旅行パック",
+                        korean: "오프라인 여행 보관함"
+                    ),
                     systemImage: "airplane.circle.fill"
                 )
                 .font(.subheadline.weight(.semibold))
@@ -641,12 +770,27 @@ struct ProfileView: View {
                     .font(.caption2.weight(.semibold))
                     Text(
                         isVaultUnavailable
-                            ? languageSettings.localized(english: "Unavailable", traditionalChinese: "無法讀取")
+                            ? languageSettings.localized(
+                                english: "Unavailable",
+                                traditionalChinese: "無法讀取",
+                                simplifiedChinese: "无法读取",
+                                japanese: "読み込めません",
+                                korean: "읽을 수 없음"
+                            )
                             : cachedPlaces.isEmpty
-                                ? languageSettings.localized(english: "Not cached", traditionalChinese: "尚未快取")
+                                ? languageSettings.localized(
+                                    english: "Not cached",
+                                    traditionalChinese: "尚未快取",
+                                    simplifiedChinese: "尚未缓存",
+                                    japanese: "未キャッシュ",
+                                    korean: "캐시 없음"
+                                )
                                 : languageSettings.localized(
                                     english: "\(cachedPlaces.count) cached",
-                                    traditionalChinese: "已快取 \(cachedPlaces.count) 筆"
+                                    traditionalChinese: "已快取 \(cachedPlaces.count) 筆",
+                                    simplifiedChinese: "已缓存 \(cachedPlaces.count) 条",
+                                    japanese: "\(cachedPlaces.count) 件キャッシュ済み",
+                                    korean: "\(cachedPlaces.count)곳 캐시됨"
                                 )
                     )
                     .font(.caption2.weight(.semibold))
@@ -663,16 +807,25 @@ struct ProfileView: View {
                 isVaultUnavailable
                     ? languageSettings.localized(
                         english: "Unable to read local offline storage right now.",
-                        traditionalChinese: "暫時無法讀取本機離線資料庫。"
+                        traditionalChinese: "暫時無法讀取本機離線資料庫。",
+                        simplifiedChinese: "暂时无法读取本地离线数据库。",
+                        japanese: "現在ローカルのオフラインデータを読み込めません。",
+                        korean: "지금은 로컬 오프라인 저장소를 읽을 수 없어요."
                     )
                     : cachedPlaces.isEmpty
                         ? languageSettings.localized(
                             english: "Saved places cache automatically for offline addresses & taxi cards.",
-                            traditionalChinese: "儲存後自動快取，無網路也能查地址與大字卡。"
+                            traditionalChinese: "儲存後自動快取，無網路也能查地址與大字卡。",
+                            simplifiedChinese: "保存后自动缓存，无网络也能查地址和给司机看大字卡。",
+                            japanese: "保存した場所は自動キャッシュされ、オフラインでも住所やタクシーカードを確認できます。",
+                            korean: "저장한 장소는 자동 캐시되어 오프라인에서도 주소와 택시 카드를 확인할 수 있어요."
                         )
                         : languageSettings.localized(
                             english: "Addresses & Show Driver cards available offline.",
-                            traditionalChinese: "無網路也能查地址與給司機看大字卡"
+                            traditionalChinese: "無網路也能查地址與給司機看大字卡",
+                            simplifiedChinese: "无网络也能查地址和给司机看大字卡",
+                            japanese: "オフラインでも住所とドライバー提示カードが使えます。",
+                            korean: "오프라인에서도 주소와 기사님께 보여주기 카드를 쓸 수 있어요."
                         )
             )
             .font(.caption)
@@ -705,16 +858,31 @@ struct ProfileView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(languageSettings.localized(english: "Saved Place Quota", traditionalChinese: "收藏額度"))
+                    Text(languageSettings.localized(
+                        english: "Saved Place Quota",
+                        traditionalChinese: "收藏額度",
+                        simplifiedChinese: "收藏额度",
+                        japanese: "保存枠",
+                        korean: "저장 한도"
+                    ))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(ProfileEditsPalette.muted)
                     Spacer(minLength: 8)
                     Text(
                         viewModel.profile.isPremium
-                            ? languageSettings.localized(english: "Savvy Pro · Unlimited", traditionalChinese: "Savvy Pro 無上限")
+                            ? languageSettings.localized(
+                                english: "Savvy Pro · Unlimited",
+                                traditionalChinese: "Savvy Pro 無上限",
+                                simplifiedChinese: "Savvy Pro 无上限",
+                                japanese: "Savvy Pro・無制限",
+                                korean: "Savvy Pro · 무제한"
+                            )
                             : languageSettings.localized(
                                 english: "\(savedCount) / \(limit) saved",
-                                traditionalChinese: "已存 \(savedCount) / \(limit)"
+                                traditionalChinese: "已存 \(savedCount) / \(limit)",
+                                simplifiedChinese: "已存 \(savedCount) / \(limit)",
+                                japanese: "保存済み \(savedCount) / \(limit)",
+                                korean: "\(savedCount) / \(limit) 저장됨"
                             )
                     )
                     .font(.caption.weight(.bold))
@@ -765,14 +933,20 @@ struct ProfileView: View {
             await viewModel.loadProfile()
             restoreStatusMessage = languageSettings.localized(
                 english: "Purchases restored.",
-                traditionalChinese: "已恢復購買。"
+                traditionalChinese: "已恢復購買。",
+                simplifiedChinese: "已恢复购买。",
+                japanese: "購入を復元しました。",
+                korean: "구매가 복원되었습니다."
             )
         case .failed(let message):
             restoreStatusMessage = message
         case .unavailable:
             restoreStatusMessage = languageSettings.localized(
                 english: "Nothing to restore yet.",
-                traditionalChinese: "目前沒有可恢復的購買。"
+                traditionalChinese: "目前沒有可恢復的購買。",
+                simplifiedChinese: "目前没有可恢复的购买。",
+                japanese: "復元できる購入はまだありません。",
+                korean: "복원할 구매 내역이 아직 없습니다."
             )
         case .userCancelled, .pending:
             break
@@ -782,38 +956,50 @@ struct ProfileView: View {
     private static func offlineVaultCityLabel(for place: Place, language: AppLanguage) -> String {
         let addr = place.address.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowered = addr.lowercased()
-        let knownCities: [(match: [String], zh: String, en: String)] = [
-            (["台北市", "臺北市", "taipei"], "台北", "Taipei"),
-            (["新北市", "new taipei"], "新北", "New Taipei"),
-            (["台中市", "臺中市", "taichung"], "台中", "Taichung"),
-            (["台南市", "臺南市", "tainan"], "台南", "Tainan"),
-            (["高雄市", "kaohsiung"], "高雄", "Kaohsiung"),
-            (["上海市", "上海", "shanghai"], "上海", "Shanghai"),
-            (["北京市", "北京", "beijing"], "北京", "Beijing"),
-            (["深圳市", "深圳", "shenzhen"], "深圳", "Shenzhen"),
-            (["廣州市", "广州市", "廣州", "广州", "guangzhou"], "廣州", "Guangzhou"),
-            (["成都市", "成都", "chengdu"], "成都", "Chengdu"),
-            (["杭州市", "杭州", "hangzhou"], "杭州", "Hangzhou"),
-            (["東京", "东京", "tokyo"], "東京", "Tokyo"),
-            (["大阪", "osaka"], "大阪", "Osaka"),
-            (["京都", "kyoto"], "京都", "Kyoto"),
-            (["首爾", "首尔", "seoul"], "首爾", "Seoul"),
-            (["香港", "hong kong"], "香港", "Hong Kong"),
-            (["澳門", "澳门", "macau", "macao"], "澳門", "Macau"),
-            (["新加坡", "singapore"], "新加坡", "Singapore"),
-            (["曼谷", "bangkok"], "曼谷", "Bangkok"),
-            (["倫敦", "伦敦", "london"], "倫敦", "London"),
-            (["巴黎", "paris"], "巴黎", "Paris"),
-            (["紐約", "纽约", "new york"], "紐約", "New York"),
+        let knownCities: [(match: [String], en: String, zhHant: String, zhHans: String, ja: String, ko: String)] = [
+            (["台北市", "臺北市", "taipei"], "Taipei", "台北", "台北", "台北", "타이베이"),
+            (["新北市", "new taipei"], "New Taipei", "新北", "新北", "新北", "신베이"),
+            (["台中市", "臺中市", "taichung"], "Taichung", "台中", "台中", "台中", "타이중"),
+            (["台南市", "臺南市", "tainan"], "Tainan", "台南", "台南", "台南", "타이난"),
+            (["高雄市", "kaohsiung"], "Kaohsiung", "高雄", "高雄", "高雄", "가오슝"),
+            (["上海市", "上海", "shanghai"], "Shanghai", "上海", "上海", "上海", "상하이"),
+            (["北京市", "北京", "beijing"], "Beijing", "北京", "北京", "北京", "베이징"),
+            (["深圳市", "深圳", "shenzhen"], "Shenzhen", "深圳", "深圳", "深圳", "선전"),
+            (["廣州市", "广州市", "廣州", "广州", "guangzhou"], "Guangzhou", "廣州", "广州", "広州", "광저우"),
+            (["成都市", "成都", "chengdu"], "Chengdu", "成都", "成都", "成都", "청두"),
+            (["杭州市", "杭州", "hangzhou"], "Hangzhou", "杭州", "杭州", "杭州", "항저우"),
+            (["東京", "东京", "tokyo"], "Tokyo", "東京", "东京", "東京", "도쿄"),
+            (["大阪", "osaka"], "Osaka", "大阪", "大阪", "大阪", "오사카"),
+            (["京都", "kyoto"], "Kyoto", "京都", "京都", "京都", "교토"),
+            (["首爾", "首尔", "seoul"], "Seoul", "首爾", "首尔", "ソウル", "서울"),
+            (["香港", "hong kong"], "Hong Kong", "香港", "香港", "香港", "홍콩"),
+            (["澳門", "澳门", "macau", "macao"], "Macau", "澳門", "澳门", "マカオ", "마카오"),
+            (["新加坡", "singapore"], "Singapore", "新加坡", "新加坡", "シンガポール", "싱가포르"),
+            (["曼谷", "bangkok"], "Bangkok", "曼谷", "曼谷", "バンコク", "방콕"),
+            (["倫敦", "伦敦", "london"], "London", "倫敦", "伦敦", "ロンドン", "런던"),
+            (["巴黎", "paris"], "Paris", "巴黎", "巴黎", "パリ", "파리"),
+            (["紐約", "纽约", "new york"], "New York", "紐約", "纽约", "ニューヨーク", "뉴욕"),
         ]
         for entry in knownCities {
             if entry.match.contains(where: { addr.contains($0) || lowered.contains($0) }) {
-                return language == .traditionalChinese ? entry.zh : entry.en
+                return language.localized(
+                    english: entry.en,
+                    traditionalChinese: entry.zhHant,
+                    simplifiedChinese: entry.zhHans,
+                    japanese: entry.ja,
+                    korean: entry.ko
+                )
             }
         }
         let area = place.shareAreaLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if !area.isEmpty { return area }
-        return language == .traditionalChinese ? "其他地點" : "Other"
+        return language.localized(
+            english: "Other",
+            traditionalChinese: "其他地點",
+            simplifiedChinese: "其他地点",
+            japanese: "その他",
+            korean: "기타"
+        )
     }
 
     private func compactHeading(_ title: String) -> some View {
@@ -888,22 +1074,40 @@ struct ProfileView: View {
         .confirmationDialog(
             languageSettings.localized(
                 english: "Permanently delete your account?",
-                traditionalChinese: "要永久刪除帳號嗎？"
+                traditionalChinese: "要永久刪除帳號嗎？",
+                simplifiedChinese: "要永久删除账号吗？",
+                japanese: "アカウントを完全に削除しますか？",
+                korean: "계정을 영구적으로 삭제할까요?"
             ),
             isPresented: $showDeleteAccountConfirmation,
             titleVisibility: .visible
         ) {
             Button(
-                languageSettings.localized(english: "Delete Account", traditionalChinese: "刪除帳號"),
+                languageSettings.localized(
+                    english: "Delete Account",
+                    traditionalChinese: "刪除帳號",
+                    simplifiedChinese: "删除账号",
+                    japanese: "アカウントを削除",
+                    korean: "계정 삭제"
+                ),
                 role: .destructive
             ) {
                 Task { _ = await viewModel.deleteAccount() }
             }
-            Button(languageSettings.localized(english: "Cancel", traditionalChinese: "取消"), role: .cancel) {}
+            Button(languageSettings.localized(
+                english: "Cancel",
+                traditionalChinese: "取消",
+                simplifiedChinese: "取消",
+                japanese: "キャンセル",
+                korean: "취소"
+            ), role: .cancel) {}
         } message: {
             Text(languageSettings.localized(
                 english: "This deletes your Savvy account and saved places. This cannot be undone.",
-                traditionalChinese: "這會刪除你的 Savvy 帳號與已儲存地點，而且無法復原。"
+                traditionalChinese: "這會刪除你的 Savvy 帳號與已儲存地點，而且無法復原。",
+                simplifiedChinese: "这会删除你的 Savvy 账号和已保存地点，且无法恢复。",
+                japanese: "Savvy アカウントと保存した場所がすべて削除されます。この操作は取り消せません。",
+                korean: "Savvy 계정과 저장된 장소가 모두 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
             ))
         }
     }
@@ -934,7 +1138,13 @@ private struct EditProfileSheet: View {
                                               selectedAvatarData: selectedAvatarData,
                                               localAvatarData: localAvatarData)
                         PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                            Label(languageSettings.localized(english: "Choose photo", traditionalChinese: "選擇照片"), systemImage: "camera")
+                            Label(languageSettings.localized(
+                                english: "Choose photo",
+                                traditionalChinese: "選擇照片",
+                                simplifiedChinese: "选择照片",
+                                japanese: "写真を選ぶ",
+                                korean: "사진 선택"
+                            ), systemImage: "camera")
                                 .font(.subheadline.weight(.semibold)).foregroundStyle(ProfileEditsPalette.ink)
                                 .padding(.horizontal, 18).frame(minHeight: 44)
                                 .background(ProfileEditsPalette.surface, in: Capsule())
@@ -944,7 +1154,11 @@ private struct EditProfileSheet: View {
                         .accessibilityIdentifier("profile.editPhoto")
                         Text(languageSettings.localized(
                             english: "Your photo is saved for this account on this device.",
-                            traditionalChinese: "照片會保存在這台裝置，僅用於此帳號。"))
+                            traditionalChinese: "照片會保存在這台裝置，僅用於此帳號。",
+                            simplifiedChinese: "照片会保存在这台设备上，仅用于此账号。",
+                            japanese: "写真はこのデバイスのこのアカウントにのみ保存されます。",
+                            korean: "사진은 이 기기의 현재 계정에만 저장됩니다."
+                        ))
                             .font(.caption).foregroundStyle(ProfileEditsPalette.muted)
                             .multilineTextAlignment(.center)
                         if let photoError { Text(photoError).font(.caption).foregroundStyle(ProfileEditsPalette.destructive) }
@@ -973,11 +1187,23 @@ private struct EditProfileSheet: View {
                 }.padding(20)
             }
             .background(ProfileEditsPalette.canvas.ignoresSafeArea()).tint(ProfileEditsPalette.ink)
-            .navigationTitle(languageSettings.localized(english: "Edit profile", traditionalChinese: "編輯個人資料"))
+            .navigationTitle(languageSettings.localized(
+                english: "Edit profile",
+                traditionalChinese: "編輯個人資料",
+                simplifiedChinese: "编辑个人资料",
+                japanese: "プロフィールを編集",
+                korean: "프로필 편집"
+            ))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(languageSettings.localized(english: "Cancel", traditionalChinese: "取消")) {
+                    Button(languageSettings.localized(
+                        english: "Cancel",
+                        traditionalChinese: "取消",
+                        simplifiedChinese: "取消",
+                        japanese: "キャンセル",
+                        korean: "취소"
+                    )) {
                         SaveHaptics.tap()
                         onCancel()
                     }.frame(minWidth: 44, minHeight: 44).disabled(isSaving)
@@ -1007,7 +1233,13 @@ private struct EditProfileSheet: View {
     private func loadSelectedPhoto(_ item: PhotosPickerItem) async {
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else {
-                photoError = languageSettings.localized(english: "Couldn’t load that photo.", traditionalChinese: "無法載入這張照片。")
+                photoError = languageSettings.localized(
+                    english: "Couldn’t load that photo.",
+                    traditionalChinese: "無法載入這張照片。",
+                    simplifiedChinese: "无法加载这张照片。",
+                    japanese: "その写真を読み込めませんでした。",
+                    korean: "해당 사진을 불러올 수 없어요."
+                )
                 return
             }
             selectedAvatarData = data
@@ -1148,7 +1380,13 @@ private struct ProfileLanguageSettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(languageSettings.localized(english: "Done", traditionalChinese: "完成")) {
+                    Button(languageSettings.localized(
+                        english: "Done",
+                        traditionalChinese: "完成",
+                        simplifiedChinese: "完成",
+                        japanese: "完了",
+                        korean: "완료"
+                    )) {
                         SaveHaptics.tap()
                         dismiss()
                     }.frame(minWidth: 44, minHeight: 44)

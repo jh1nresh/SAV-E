@@ -73,7 +73,10 @@ struct ItineraryConstraintPlanner {
                 slot.time = requestedStartTime
                 slot.note = slot.note + " " + outputLanguage.localized(
                     english: "Start time adjusted to your requested window.",
-                    traditionalChinese: "已依照你指定的開始時間調整。"
+                    traditionalChinese: "已依照你指定的開始時間調整。",
+                    simplifiedChinese: "已按你指定的开始时间调整。",
+                    japanese: "指定された開始時刻に合わせて調整しました。",
+                    korean: "요청하신 시작 시간에 맞춰 조정했어요."
                 )
             }
             if place.category == .food { foodCount += 1 }
@@ -96,30 +99,96 @@ struct ItineraryConstraintPlanner {
         switch place.category {
         case .cafe:
             return index <= 1
-                ? ("9:00 AM", 60, outputLanguage.localized(english: "Good morning or coffee stop.", traditionalChinese: "適合早上開始或中途喝杯咖啡。"))
-                : ("2:30 PM", 45, outputLanguage.localized(english: "Good reset stop between bigger plans.", traditionalChinese: "適合放在兩個主要行程之間休息。"))
+                ? ("9:00 AM", 60, outputLanguage.localized(
+                    english: "Good morning or coffee stop.",
+                    traditionalChinese: "適合早上開始或中途喝杯咖啡。",
+                    simplifiedChinese: "适合早上开场或中途喝杯咖啡。",
+                    japanese: "朝のスタートやコーヒー休憩にぴったりです。",
+                    korean: "아침 시작이나 커피 휴식으로 좋아요."
+                ))
+                : ("2:30 PM", 45, outputLanguage.localized(
+                    english: "Good reset stop between bigger plans.",
+                    traditionalChinese: "適合放在兩個主要行程之間休息。",
+                    simplifiedChinese: "适合安排在两个主要行程之间小憩。",
+                    japanese: "大きな予定の合間のリフレッシュに最適です。",
+                    korean: "큰 일정 사이에 쉬어가기 좋아요."
+                ))
         case .food:
             if foodCount == 0, index < max(2, count - 1) {
-                return ("12:30 PM", 90, outputLanguage.localized(english: "Meal slot based on saved food memory.", traditionalChinese: "依照你存過的美食記憶安排成午餐。"))
+                return ("12:30 PM", 90, outputLanguage.localized(
+                    english: "Meal slot based on saved food memory.",
+                    traditionalChinese: "依照你存過的美食記憶安排成午餐。",
+                    simplifiedChinese: "根据你保存的美食记忆安排为午餐。",
+                    japanese: "保存したグルメ記憶をもとにランチに配置しました。",
+                    korean: "저장된 맛집 기억을 바탕으로 점심 일정에 배치했어요."
+                ))
             }
             if foodCount <= 1 {
-                return ("6:30 PM", 105, outputLanguage.localized(english: "Dinner slot based on saved food memory.", traditionalChinese: "依照你存過的美食記憶安排成晚餐。"))
+                return ("6:30 PM", 105, outputLanguage.localized(
+                    english: "Dinner slot based on saved food memory.",
+                    traditionalChinese: "依照你存過的美食記憶安排成晚餐。",
+                    simplifiedChinese: "根据你保存的美食记忆安排为晚餐。",
+                    japanese: "保存したグルメ記憶をもとにディナーに配置しました。",
+                    korean: "저장된 맛집 기억을 바탕으로 저녁 일정에 배치했어요."
+                ))
             }
             // A third food stop on the same day is a light bite, not a second
             // dinner stacked onto 6:30 PM.
-            return ("3:00 PM", 45, outputLanguage.localized(english: "Light afternoon bite between bigger plans.", traditionalChinese: "安排成兩個主要行程之間的下午小食。"))
+            return ("3:00 PM", 45, outputLanguage.localized(
+                english: "Light afternoon bite between bigger plans.",
+                traditionalChinese: "安排成兩個主要行程之間的下午小食。",
+                simplifiedChinese: "安排为两个主要行程之间的下午茶点。",
+                japanese: "予定の合間の軽い午後のおやつに配置しました。",
+                korean: "일정 사이에 가볍게 즐기는 오후 간식으로 배치했어요."
+            ))
         case .bar:
-            return ("8:30 PM", 90, outputLanguage.localized(english: "Evening stop.", traditionalChinese: "適合放在晚上收尾。"))
+            return ("8:30 PM", 90, outputLanguage.localized(
+                english: "Evening stop.",
+                traditionalChinese: "適合放在晚上收尾。",
+                simplifiedChinese: "适合放在晚上收尾。",
+                japanese: "夜の締めくくりにぴったりのスポットです。",
+                korean: "저녁 마무리로 좋은 장소예요."
+            ))
         case .attraction:
             return index <= 1
-                ? ("10:30 AM", 90, outputLanguage.localized(english: "Anchor activity.", traditionalChinese: "可以當作這天的主要行程。"))
-                : ("3:30 PM", 90, outputLanguage.localized(english: "Afternoon activity.", traditionalChinese: "適合排在下午的活動。"))
+                ? ("10:30 AM", 90, outputLanguage.localized(
+                    english: "Anchor activity.",
+                    traditionalChinese: "可以當作這天的主要行程。",
+                    simplifiedChinese: "可作为当天的主要行程。",
+                    japanese: "この日のメインアクティビティです。",
+                    korean: "하루의 핵심 일정이에요."
+                ))
+                : ("3:30 PM", 90, outputLanguage.localized(
+                    english: "Afternoon activity.",
+                    traditionalChinese: "適合排在下午的活動。",
+                    simplifiedChinese: "适合安排在下午的活动。",
+                    japanese: "午後にぴったりのアクティビティです。",
+                    korean: "오후에 즐기기 좋은 활동이에요."
+                ))
         case .shopping:
-            return ("3:00 PM", 75, outputLanguage.localized(english: "Flexible afternoon stop.", traditionalChinese: "適合排成彈性的下午停留點。"))
+            return ("3:00 PM", 75, outputLanguage.localized(
+                english: "Flexible afternoon stop.",
+                traditionalChinese: "適合排成彈性的下午停留點。",
+                simplifiedChinese: "适合作为灵活的下午停留点。",
+                japanese: "午後の柔軟な立ち寄りスポットです。",
+                korean: "오후에 여유롭게 들르기 좋아요."
+            ))
         case .stay:
             return index == 0
-                ? ("9:30 AM", 30, outputLanguage.localized(english: "Start from this stay or base.", traditionalChinese: "可以從住宿或集合點開始。"))
-                : ("4:00 PM", 30, outputLanguage.localized(english: "Check-in or reset stop.", traditionalChinese: "適合作為入住或休息點。"))
+                ? ("9:30 AM", 30, outputLanguage.localized(
+                    english: "Start from this stay or base.",
+                    traditionalChinese: "可以從住宿或集合點開始。",
+                    simplifiedChinese: "可以从住宿或集合点出发。",
+                    japanese: "この宿泊先や拠点からスタートできます。",
+                    korean: "이 숙소나 거점에서 출발할 수 있어요."
+                ))
+                : ("4:00 PM", 30, outputLanguage.localized(
+                    english: "Check-in or reset stop.",
+                    traditionalChinese: "適合作為入住或休息點。",
+                    simplifiedChinese: "适合作为入住或休整点。",
+                    japanese: "チェックインや休憩のタイミングに最適です。",
+                    korean: "체크인이나 휴식 타임으로 좋아요."
+                ))
         }
     }
 
@@ -134,20 +203,50 @@ struct ItineraryConstraintPlanner {
         if let transportMode = constraints.transportMode, previous != nil {
             switch transportMode {
             case .walking:
-                note += " " + outputLanguage.localized(english: "Planned with walking in mind; verify sidewalks and exact route.", traditionalChinese: "已優先考慮步行；出發前請確認實際路線。")
+                note += " " + outputLanguage.localized(
+                    english: "Planned with walking in mind; verify sidewalks and exact route.",
+                    traditionalChinese: "已優先考慮步行；出發前請確認實際路線。",
+                    simplifiedChinese: "已优先考虑步行；出发前请确认实际路线。",
+                    japanese: "徒歩移動を想定しています。出発前に実際のルートをご確認ください。",
+                    korean: "도보 이동을 기준으로 구성했어요. 출발 전에 실제 경로를 확인해 주세요."
+                )
             case .transit:
-                note += " " + outputLanguage.localized(english: "Planned with public transit in mind; check live schedules before leaving.", traditionalChinese: "已優先考慮大眾運輸；出發前請確認即時班次。")
+                note += " " + outputLanguage.localized(
+                    english: "Planned with public transit in mind; check live schedules before leaving.",
+                    traditionalChinese: "已優先考慮大眾運輸；出發前請確認即時班次。",
+                    simplifiedChinese: "已优先考虑公共交通；出发前请查看实时班次。",
+                    japanese: "公共交通機関を想定しています。出発前に最新の運行時刻をご確認ください。",
+                    korean: "대중교통 이동을 기준으로 구성했어요. 출발 전에 실시간 시간표를 확인해 주세요."
+                )
             case .driving:
-                note += " " + outputLanguage.localized(english: "Planned with driving in mind; check parking and traffic before committing.", traditionalChinese: "已優先考慮開車；出發前請確認停車與路況。")
+                note += " " + outputLanguage.localized(
+                    english: "Planned with driving in mind; check parking and traffic before committing.",
+                    traditionalChinese: "已優先考慮開車；出發前請確認停車與路況。",
+                    simplifiedChinese: "已优先考虑自驾；出发前请确认停车和路况。",
+                    japanese: "車移動を想定しています。確定前に駐車場や交通状況をご確認ください。",
+                    korean: "차량 이동을 기준으로 구성했어요. 확정 전에 주차와 교통 상황을 확인해 주세요."
+                )
             }
         }
         guard let previous else { return note }
         let kilometers = distance(from: previous, to: place) / 1_000
         if kilometers >= 80 {
-            return note + " " + outputLanguage.localized(english: "Far from the previous stop; check driving or transit before committing.", traditionalChinese: "跟上一站距離較遠，出發前先確認開車或大眾運輸時間。")
+            return note + " " + outputLanguage.localized(
+                english: "Far from the previous stop; check driving or transit before committing.",
+                traditionalChinese: "跟上一站距離較遠，出發前先確認開車或大眾運輸時間。",
+                simplifiedChinese: "距离上一站较远，出发前请先确认自驾或公共交通时间。",
+                japanese: "前のスポットから離れています。確定前に車や公共交通の所要時間をご確認ください。",
+                korean: "이전 장소와 거리가 꽤 멀어요. 확정 전에 차량 또는 대중교통 시간을 확인해 주세요."
+            )
         }
         if kilometers >= 25 {
-            return note + " " + outputLanguage.localized(english: "Build in extra travel time from the previous stop.", traditionalChinese: "跟上一站有一段距離，記得預留交通時間。")
+            return note + " " + outputLanguage.localized(
+                english: "Build in extra travel time from the previous stop.",
+                traditionalChinese: "跟上一站有一段距離，記得預留交通時間。",
+                simplifiedChinese: "距离上一站有一段路程，记得预留交通时间。",
+                japanese: "前のスポットから少し距離があるため、移動時間に余裕を持たせてください。",
+                korean: "이전 장소와 거리가 있으니 이동 시간을 넉넉히 잡아 주세요."
+            )
         }
         return note
     }
@@ -338,7 +437,10 @@ struct DeterministicTripPlanner {
                     note: item.note,
                     sourceSummary: outputLanguage.localized(
                         english: "Confirmed Map Stamp from your Savvy memory.",
-                        traditionalChinese: "來自你的 Savvy 記憶，已確認為地圖章。"
+                        traditionalChinese: "來自你的 Savvy 記憶，已確認為地圖章。",
+                        simplifiedChinese: "来自你的 Savvy 记忆，已确认为地图章。",
+                        japanese: "あなたの Savvy 記憶にある確認済みマップスタンプです。",
+                        korean: "Savvy 기억에 저장된 확인 완료 맵 스탬프입니다."
                     ),
                     risks: [.hoursUnknown, .bookingUnknown]
                 )
@@ -453,11 +555,10 @@ struct DeterministicTripPlanner {
     }
 
     private func clarificationChoices(for message: String, outputLanguage: AppLanguage) -> [SaveSearchFollowUpChoice] {
-        let destination = TripDestinationScope.destinationHint(from: message) ?? outputLanguage.localized(
-            english: "this trip",
-            traditionalChinese: "這趟"
-        )
-        if outputLanguage == .traditionalChinese {
+        let hint = TripDestinationScope.destinationHint(from: message)
+        switch outputLanguage {
+        case .traditionalChinese:
+            let destination = hint ?? "這趟"
             return [
                 SaveSearchFollowUpChoice(
                     id: "trip-one-day",
@@ -484,35 +585,120 @@ struct DeterministicTripPlanner {
                     systemImage: "fork.knife.circle"
                 )
             ]
+        case .simplifiedChinese:
+            let destination = hint ?? "这趟"
+            return [
+                SaveSearchFollowUpChoice(
+                    id: "trip-one-day",
+                    label: "\(destination) 1 天",
+                    prompt: "规划\(destination) 1 天轻松行程",
+                    systemImage: "sun.max"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-three-days",
+                    label: "\(destination) 3 天",
+                    prompt: "规划\(destination) 3 天美食加景点",
+                    systemImage: "calendar"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-weekend",
+                    label: "周末轻松",
+                    prompt: "规划\(destination)周末轻松行程",
+                    systemImage: "sparkles"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-food-activity",
+                    label: "美食 + 景点",
+                    prompt: "规划\(destination) 2 天美食加景点行程",
+                    systemImage: "fork.knife.circle"
+                )
+            ]
+        case .japanese:
+            let destinationPrefix = hint.map { "\($0) " } ?? ""
+            let promptPrefix = hint.map { "\($0)の" } ?? ""
+            return [
+                SaveSearchFollowUpChoice(
+                    id: "trip-one-day",
+                    label: "\(destinationPrefix)1日",
+                    prompt: "\(promptPrefix)ゆったり1日プランを作成して",
+                    systemImage: "sun.max"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-three-days",
+                    label: "\(destinationPrefix)3日間",
+                    prompt: "\(promptPrefix)グルメと観光の3日間プランを作成して",
+                    systemImage: "calendar"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-weekend",
+                    label: "週末ゆったり",
+                    prompt: "\(promptPrefix)ゆったり週末プランを作成して",
+                    systemImage: "sparkles"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-food-activity",
+                    label: "グルメ + 観光",
+                    prompt: "\(promptPrefix)グルメと観光の2日間プランを作成して",
+                    systemImage: "fork.knife.circle"
+                )
+            ]
+        case .korean:
+            let destinationPrefix = hint.map { "\($0) " } ?? ""
+            return [
+                SaveSearchFollowUpChoice(
+                    id: "trip-one-day",
+                    label: "\(destinationPrefix)1일",
+                    prompt: "\(destinationPrefix)여유로운 1일 일정 짜줘",
+                    systemImage: "sun.max"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-three-days",
+                    label: "\(destinationPrefix)3일",
+                    prompt: "\(destinationPrefix)맛집과 명소 3일 일정 짜줘",
+                    systemImage: "calendar"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-weekend",
+                    label: "주말 여유롭게",
+                    prompt: "\(destinationPrefix)여유로운 주말 일정 짜줘",
+                    systemImage: "sparkles"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-food-activity",
+                    label: "맛집 + 명소",
+                    prompt: "\(destinationPrefix)맛집과 명소 2일 일정 짜줘",
+                    systemImage: "fork.knife.circle"
+                )
+            ]
+        case .english:
+            let destinationSuffix = hint.map { " \($0)" } ?? ""
+            return [
+                SaveSearchFollowUpChoice(
+                    id: "trip-one-day",
+                    label: "1 day",
+                    prompt: "Plan a relaxed 1 day\(destinationSuffix) itinerary.",
+                    systemImage: "sun.max"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-three-days",
+                    label: "3 days",
+                    prompt: "Plan a 3 day\(destinationSuffix) itinerary with food and activities.",
+                    systemImage: "calendar"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-weekend",
+                    label: "Weekend",
+                    prompt: "Plan a relaxed weekend\(destinationSuffix) itinerary.",
+                    systemImage: "sparkles"
+                ),
+                SaveSearchFollowUpChoice(
+                    id: "trip-food-activity",
+                    label: "Food + sights",
+                    prompt: "Plan a 2 day\(destinationSuffix) itinerary with food and sights.",
+                    systemImage: "fork.knife.circle"
+                )
+            ]
         }
-
-        let destinationSuffix = destination == "this trip" ? "" : " \(destination)"
-        return [
-            SaveSearchFollowUpChoice(
-                id: "trip-one-day",
-                label: "1 day",
-                prompt: "Plan a relaxed 1 day\(destinationSuffix) itinerary.",
-                systemImage: "sun.max"
-            ),
-            SaveSearchFollowUpChoice(
-                id: "trip-three-days",
-                label: "3 days",
-                prompt: "Plan a 3 day\(destinationSuffix) itinerary with food and activities.",
-                systemImage: "calendar"
-            ),
-            SaveSearchFollowUpChoice(
-                id: "trip-weekend",
-                label: "Weekend",
-                prompt: "Plan a relaxed weekend\(destinationSuffix) itinerary.",
-                systemImage: "sparkles"
-            ),
-            SaveSearchFollowUpChoice(
-                id: "trip-food-activity",
-                label: "Food + sights",
-                prompt: "Plan a 2 day\(destinationSuffix) itinerary with food and sights.",
-                systemImage: "fork.knife.circle"
-            )
-        ]
     }
 
     // MARK: - Selection
@@ -641,6 +827,10 @@ struct DeterministicTripPlanner {
 
     private func isActivity(_ place: Place) -> Bool {
         place.category == .attraction || place.category == .shopping
+    }
+
+    private func hasSpecificPlanningConstraint(_ message: String) -> Bool {
+        !tokens(from: normalize(message)).isEmpty
     }
 
     private func relevanceScore(for place: Place, intent: TripPlanningIntent) -> Int {
@@ -862,7 +1052,10 @@ struct DeterministicTripPlanner {
     private func dayLabel(_ dayNumber: Int, outputLanguage: AppLanguage) -> String {
         outputLanguage.localized(
             english: "Day \(dayNumber)",
-            traditionalChinese: "第 \(dayNumber) 天"
+            traditionalChinese: "第 \(dayNumber) 天",
+            simplifiedChinese: "第 \(dayNumber) 天",
+            japanese: "\(dayNumber)日目",
+            korean: "\(dayNumber)일차"
         )
     }
 
@@ -870,12 +1063,18 @@ struct DeterministicTripPlanner {
         if dayCount == 1 {
             return outputLanguage.localized(
                 english: "Savvy Day Plan",
-                traditionalChinese: "Savvy 一日行程"
+                traditionalChinese: "Savvy 一日行程",
+                simplifiedChinese: "Savvy 一日行程",
+                japanese: "Savvy 1日プラン",
+                korean: "Savvy 하루 일정"
             )
         }
         return outputLanguage.localized(
             english: "Savvy \(dayCount)-Day Plan",
-            traditionalChinese: "Savvy \(dayCount) 天行程"
+            traditionalChinese: "Savvy \(dayCount) 天行程",
+            simplifiedChinese: "Savvy \(dayCount) 天行程",
+            japanese: "Savvy \(dayCount)日間プラン",
+            korean: "Savvy \(dayCount)일 일정"
         )
     }
 
@@ -883,25 +1082,37 @@ struct DeterministicTripPlanner {
         var notes = [
             outputLanguage.localized(
                 english: "I drafted this from your saved Map Stamps first.",
-                traditionalChinese: "我先用你已確認的地圖章排出一版行程。"
+                traditionalChinese: "我先用你已確認的地圖章排出一版行程。",
+                simplifiedChinese: "我先用你已确认的地图章排出一版行程。",
+                japanese: "まず保存済みのマップスタンプから下書きを作成しました。",
+                korean: "먼저 저장된 맵 스탬프를 바탕으로 초안을 만들었어요."
             )
         ]
         if !hasExplicitDayCount(message) {
             notes.append(outputLanguage.localized(
                 english: "Tell me how many days and your style if you want me to reshape it.",
-                traditionalChinese: "如果要我重排，可以告訴我天數和想要的風格。"
+                traditionalChinese: "如果要我重排，可以告訴我天數和想要的風格。",
+                simplifiedChinese: "如果需要重新调整，可以告诉我天数和想要的风格。",
+                japanese: "組み直したい場合は、日数や好みのスタイルを教えてください。",
+                korean: "다시 조정하고 싶다면 일수와 원하는 스타일을 알려 주세요."
             ))
         }
         let categories = Set(selectedPlaces.map(\.category))
         if categories.isSubset(of: [.food, .cafe, .bar]) {
             notes.append(outputLanguage.localized(
                 english: "You mostly saved food/drink stops. Any public activity candidate stays separate and needs your approval.",
-                traditionalChinese: "你目前多半存的是吃喝點；公開景點候選會分開標記，並由你核准後才加入。"
+                traditionalChinese: "你目前多半存的是吃喝點；公開景點候選會分開標記，並由你核准後才加入。",
+                simplifiedChinese: "你目前大多保存的是餐饮地点；公开景点候选会单独标出，待你批准后再加入。",
+                japanese: "保存済みの場所は飲食が中心です。公開アクティビティ候補は分けて表示され、承認後にのみ追加されます。",
+                korean: "저장된 장소가 대부분 식음료 위주예요. 공개 활동 후보는 따로 표시되며 승인 후에만 추가됩니다."
             ))
         } else if !categories.contains(.attraction) {
             notes.append(outputLanguage.localized(
                 english: "This draft has no saved attractions yet. Public activity candidates stay separate and need your approval.",
-                traditionalChinese: "這版還沒有已存景點；公開景點候選會與地圖章分開，並由你核准後才加入。"
+                traditionalChinese: "這版還沒有已存景點；公開景點候選會與地圖章分開，並由你核准後才加入。",
+                simplifiedChinese: "这版还没有已保存的景点；公开景点候选会与地图章分开显示，待你批准后再加入。",
+                japanese: "この下書きには保存済みの観光スポットがまだありません。公開アクティビティ候補はマップスタンプと分けて表示され、承認後にのみ追加されます。",
+                korean: "이 초안에는 아직 저장된 명소가 없어요. 공개 활동 후보는 맵 스탬프와 구분되어 표시되며 승인 후에만 추가됩니다."
             ))
         }
         return notes.joined(separator: " ")
@@ -931,7 +1142,10 @@ struct DeterministicTripPlanner {
                 severity: .medium,
                 message: outputLanguage.localized(
                     english: "This day has \(stops.count) stops; make it less rushed before committing.",
-                    traditionalChinese: "這天有 \(stops.count) 站；確認前建議排鬆一點。"
+                    traditionalChinese: "這天有 \(stops.count) 站；確認前建議排鬆一點。",
+                    simplifiedChinese: "这一天有 \(stops.count) 站；确认前建议安排得更宽松一些。",
+                    japanese: "この日は \(stops.count) 件入っています。確定前にもう少しゆとりを持たせるのがおすすめです。",
+                    korean: "이날은 장소가 \(stops.count)곳이에요. 확정 전에 조금 더 여유롭게 줄여 보세요."
                 ),
                 dayId: dayId,
                 affectedBlockIds: stops.map(\.id.uuidString)
@@ -945,7 +1159,10 @@ struct DeterministicTripPlanner {
                 severity: .low,
                 message: outputLanguage.localized(
                     english: "Opening hours are not verified for every stop.",
-                    traditionalChinese: "不是每一站都已確認營業時間。"
+                    traditionalChinese: "不是每一站都已確認營業時間。",
+                    simplifiedChinese: "并非每一站都已核实营业时间。",
+                    japanese: "すべてのスポットで営業時間が確認できているわけではありません。",
+                    korean: "모든 장소의 영업시간이 확인된 것은 아닙니다."
                 ),
                 dayId: dayId,
                 affectedBlockIds: stops.filter { $0.risks.contains(.hoursUnknown) }.map(\.id.uuidString)
@@ -972,7 +1189,10 @@ struct DeterministicTripPlanner {
                 severity: .medium,
                 message: outputLanguage.localized(
                     english: "Lunch is not clearly covered.",
-                    traditionalChinese: "午餐還沒有明確安排。"
+                    traditionalChinese: "午餐還沒有明確安排。",
+                    simplifiedChinese: "午餐还没有明确安排。",
+                    japanese: "昼食の予定がまだはっきり決まっていません。",
+                    korean: "점심 식사 일정이 아직 명확하지 않아요."
                 )
             ))
         }
@@ -985,7 +1205,10 @@ struct DeterministicTripPlanner {
                 severity: .medium,
                 message: outputLanguage.localized(
                     english: "Dinner is not clearly covered.",
-                    traditionalChinese: "晚餐還沒有明確安排。"
+                    traditionalChinese: "晚餐還沒有明確安排。",
+                    simplifiedChinese: "晚餐还没有明确安排。",
+                    japanese: "夕食の予定がまだはっきり決まっていません。",
+                    korean: "저녁 식사 일정이 아직 명확하지 않아요."
                 )
             ))
         }
@@ -1001,7 +1224,10 @@ struct DeterministicTripPlanner {
                 severity: .medium,
                 message: outputLanguage.localized(
                     english: "There is no clear afternoon activity between meals.",
-                    traditionalChinese: "兩餐之間還沒有明確的下午活動。"
+                    traditionalChinese: "兩餐之間還沒有明確的下午活動。",
+                    simplifiedChinese: "两餐之间还没有明确的下午活动。",
+                    japanese: "食事と食事の間に明確な午後の予定がありません。",
+                    korean: "식사 사이에 명확한 오후 일정이 아직 없어요."
                 )
             ))
         }
@@ -1009,11 +1235,17 @@ struct DeterministicTripPlanner {
         let strengths = [
             outputLanguage.localized(
                 english: "Uses confirmed saved Map Stamps first.",
-                traditionalChinese: "優先使用你已確認的地圖章。"
+                traditionalChinese: "優先使用你已確認的地圖章。",
+                simplifiedChinese: "优先使用你已确认的地图章。",
+                japanese: "確認済みのマップスタンプを優先して使用します。",
+                korean: "확인된 맵 스탬프를 우선으로 사용합니다."
             ),
             outputLanguage.localized(
                 english: "Keeps public discovery candidates labeled and approval-gated.",
-                traditionalChinese: "公開探索候選會保留標記，並須由你核准。"
+                traditionalChinese: "公開探索候選會保留標記，並須由你核准。",
+                simplifiedChinese: "公开探索候选会保留标记，并需经你批准。",
+                japanese: "公開探索候補はラベル付きで表示し、承認制を維持します。",
+                korean: "공개 추천 후보는 별도로 표시되며 승인 후에만 반영됩니다."
             )
         ]
 
@@ -1024,11 +1256,17 @@ struct DeterministicTripPlanner {
         TripHealth.aggregating(days, strengths: [
             outputLanguage.localized(
                 english: "Builds from saved Map Stamps and labels public discovery separately.",
-                traditionalChinese: "從已存地圖章生成，並將公開探索分開標記。"
+                traditionalChinese: "從已存地圖章生成，並將公開探索分開標記。",
+                simplifiedChinese: "基于已保存地图章生成，并将公开探索单独标出。",
+                japanese: "保存済みのマップスタンプから構成し、公開スポットは分けて表示します。",
+                korean: "저장된 맵 스탬프로 구성하며 공개 추천은 별도로 표시합니다."
             ),
             outputLanguage.localized(
                 english: "Each stop keeps its source state visible.",
-                traditionalChinese: "每一站都保留來源狀態標籤。"
+                traditionalChinese: "每一站都保留來源狀態標籤。",
+                simplifiedChinese: "每一站都保留来源状态标签。",
+                japanese: "すべてのスポットで出典ステータスを表示します。",
+                korean: "모든 장소에 출처 상태가 표시됩니다."
             )
         ])
     }

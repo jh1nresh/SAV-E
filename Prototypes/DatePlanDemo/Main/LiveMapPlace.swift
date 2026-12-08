@@ -43,22 +43,52 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
     }
 
     func title(language: AppLanguage) -> String {
-        switch (self, language) {
-        case (.saved, .english): "Saved"
-        case (.saved, .traditionalChinese): "收藏"
-        case (.all, .english): "All"
-        case (.all, .traditionalChinese): "全部"
-        case (.friends, .english): "Friends"
-        case (.friends, .traditionalChinese): "朋友"
-        case (.threads, _): "Threads"
-        case (.instagram, _): "Instagram"
-        case (.xiaohongshu, .english): "Xiaohongshu"
-        case (.xiaohongshu, .traditionalChinese): "小紅書"
-        case (.youtube, _): "YouTube"
-        case (.tiktok, _): "TikTok"
-        case (.douyin, .english): "Douyin"
-        case (.douyin, .traditionalChinese): "抖音"
-        case (.x, _): "X"
+        switch self {
+        case .saved:
+            return language.localized(
+                english: "Saved",
+                traditionalChinese: "收藏",
+                simplifiedChinese: "收藏",
+                japanese: "保存済み",
+                korean: "저장됨"
+            )
+        case .all:
+            return language.localized(
+                english: "All",
+                traditionalChinese: "全部",
+                simplifiedChinese: "全部",
+                japanese: "すべて",
+                korean: "전체"
+            )
+        case .friends:
+            return language.localized(
+                english: "Friends",
+                traditionalChinese: "朋友",
+                simplifiedChinese: "朋友",
+                japanese: "友だち",
+                korean: "친구"
+            )
+        case .threads: return "Threads"
+        case .instagram: return "Instagram"
+        case .xiaohongshu:
+            return language.localized(
+                english: "Xiaohongshu",
+                traditionalChinese: "小紅書",
+                simplifiedChinese: "小红书",
+                japanese: "小紅書 (RED)",
+                korean: "샤오홍슈"
+            )
+        case .youtube: return "YouTube"
+        case .tiktok: return "TikTok"
+        case .douyin:
+            return language.localized(
+                english: "Douyin",
+                traditionalChinese: "抖音",
+                simplifiedChinese: "抖音",
+                japanese: "Douyin",
+                korean: "더우인"
+            )
+        case .x: return "X"
         }
     }
 
@@ -66,10 +96,24 @@ enum LiveExploreSourceFilter: String, CaseIterable, Identifiable, Equatable {
         switch platformRaw.lowercased() {
         case "threads": "Threads"
         case "instagram": "IG"
-        case "xiaohongshu": language == .english ? "XHS" : "小紅書"
+        case "xiaohongshu":
+            language.localized(
+                english: "XHS",
+                traditionalChinese: "小紅書",
+                simplifiedChinese: "小红书",
+                japanese: "小紅書",
+                korean: "샤오홍슈"
+            )
         case "youtube": "YouTube"
         case "tiktok": "TikTok"
-        case "douyin": language == .english ? "Douyin" : "抖音"
+        case "douyin":
+            language.localized(
+                english: "Douyin",
+                traditionalChinese: "抖音",
+                simplifiedChinese: "抖音",
+                japanese: "Douyin",
+                korean: "더우인"
+            )
         case "x", "twitter": "X"
         default: platformRaw
         }
@@ -714,6 +758,10 @@ struct LiveMapPlace: Identifiable {
     /// Preserves a deterministic UUID (`stableSavedUUID`) so `CanonicalSocialConsensusStore.resolve(for:)`
     /// resolves 1:1 in O(1) even if the user later saves and renames the place.
     static func canonicalDiscovery(_ resolved: ResolvedPlaceConsensus, chinese: Bool = false) -> LiveMapPlace? {
+        canonicalDiscovery(resolved, language: chinese ? .traditionalChinese : .english)
+    }
+
+    static func canonicalDiscovery(_ resolved: ResolvedPlaceConsensus, language: AppLanguage) -> LiveMapPlace? {
         let record = resolved.place
         guard record.canonicalWgs84.isValid else { return nil }
         let id = "canonical:\(record.savvyPlaceId)"
@@ -737,7 +785,7 @@ struct LiveMapPlace: Identifiable {
             providerPlaceID = record.savvyPlaceId
         }
 
-        let displayName = record.displayName(chinese: chinese)
+        let displayName = record.displayName(language: language)
         let trimmedAddress = record.address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let address = trimmedAddress.isEmpty ? record.formattedCityName : trimmedAddress
         let payload = venuePayload(
@@ -766,7 +814,7 @@ struct LiveMapPlace: Identifiable {
             id: id,
             place: place,
             origin: .publicPost,
-            label: resolved.compactBadgeLabel(chinese: chinese),
+            label: resolved.compactBadgeLabel(language: language),
             payload: payload
         )
         pin?.publicSourceURL = resolved.verifiedSources.first?.externalURL?.absoluteString
@@ -863,9 +911,21 @@ struct LiveMapHeatZone: Identifiable, Equatable, Sendable {
 
     func subtitle(language: AppLanguage) -> String {
         if isSocialBacked {
-            return language.localized(english: "Trending", traditionalChinese: "大家在討論")
+            return language.localized(
+                english: "Trending",
+                traditionalChinese: "大家在討論",
+                simplifiedChinese: "大家在讨论",
+                japanese: "話題のエリア",
+                korean: "화제의 장소"
+            )
         }
-        return language.localized(english: "Hot area", traditionalChinese: "熱門聚集")
+        return language.localized(
+            english: "Hot area",
+            traditionalChinese: "熱門聚集",
+            simplifiedChinese: "热门聚集",
+            japanese: "人気エリア",
+            korean: "인기 지역"
+        )
     }
 }
 
@@ -1301,11 +1361,29 @@ enum LiveMapQuickScope: String, CaseIterable, Identifiable, Equatable, Sendable 
     func title(language: AppLanguage) -> String {
         switch self {
         case .all:
-            return language.localized(english: "All", traditionalChinese: "全部")
+            return language.localized(
+                english: "All",
+                traditionalChinese: "全部",
+                simplifiedChinese: "全部",
+                japanese: "すべて",
+                korean: "전체"
+            )
         case .wantToGo:
-            return language.localized(english: "Want to go", traditionalChinese: "想去")
+            return language.localized(
+                english: "Want to go",
+                traditionalChinese: "想去",
+                simplifiedChinese: "想去",
+                japanese: "行きたい",
+                korean: "가고 싶은 곳"
+            )
         case .hot:
-            return language.localized(english: "Trending", traditionalChinese: "🔥 熱議")
+            return language.localized(
+                english: "Trending",
+                traditionalChinese: "🔥 熱議",
+                simplifiedChinese: "🔥 热议",
+                japanese: "🔥 話題",
+                korean: "🔥 인기"
+            )
         }
     }
 

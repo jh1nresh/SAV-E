@@ -463,7 +463,7 @@ final class SavePlanConversationConditionsTests: XCTestCase {
         var lunch = place("Lunch", address: "Taipei")
         lunch.category = .food
         let saved = [anchor, stay, breakfast, lunch]
-        for language in [AppLanguage.english, .traditionalChinese] {
+        for language in AppLanguage.allCases {
             for day in [1, 2] {
                 let scheduled = SaveDayRhythmScheduler().schedule(orderedPlaces: [breakfast, lunch, anchor],
                     unsavedCandidates: [], lodging: stay, dayNumber: day, dayCount: 2,

@@ -106,10 +106,12 @@ struct TripGapSuggestionEngine {
                         placeId: place.id.uuidString,
                         reviewCandidateId: nil,
                         mapCandidateId: nil,
-                        reason: localized(
+                        reason: outputLanguage.localized(
                             english: "Confirmed saved Map Stamp fits this gap.",
                             traditionalChinese: "已確認地圖章，適合補這個缺口。",
-                            language: outputLanguage
+                            simplifiedChinese: "已确认地图章，适合补上这个空缺。",
+                            japanese: "確認済みのマップスタンプがこの空き時間にぴったりです。",
+                            korean: "확인된 맵 스탬프가 이 빈 일정에 잘 맞아요."
                         ),
                         confidence: place.latitude != 0 || place.longitude != 0 ? .high : .medium,
                         action: .addToPlan
@@ -133,15 +135,19 @@ struct TripGapSuggestionEngine {
                         reviewCandidateId: candidate.id.uuidString,
                         mapCandidateId: nil,
                         reason: hasCoordinates
-                            ? localized(
+                            ? outputLanguage.localized(
                                 english: "Review Candidate has map evidence but still needs confirmation.",
                                 traditionalChinese: "待確認候選已有地圖證據，但仍要你確認。",
-                                language: outputLanguage
+                                simplifiedChinese: "待确认地点已有地图证据，但仍需你确认。",
+                                japanese: "確認待ちの場所には地図の根拠がありますが、まだあなたの確認が必要です。",
+                                korean: "확인 대기 장소에 지도 근거가 있지만 아직 확인이 필요해요."
                             )
-                            : localized(
+                            : outputLanguage.localized(
                                 english: "Source clue needs recovery before it can become a stop.",
                                 traditionalChinese: "來源線索要先查證，不能直接變成行程點。",
-                                language: outputLanguage
+                                simplifiedChinese: "来源线索需先查证，不能直接变成行程点。",
+                                japanese: "元の手がかりは確認してからでないとスポットに追加できません。",
+                                korean: "출처 단서는 먼저 확인해야 일정에 넣을 수 있어요."
                             ),
                         confidence: hasCoordinates ? .medium : .low,
                         action: hasCoordinates ? .reviewThenAdd : .resolveThenAdd
@@ -164,10 +170,12 @@ struct TripGapSuggestionEngine {
                         placeId: nil,
                         reviewCandidateId: nil,
                         mapCandidateId: candidate.id,
-                        reason: localized(
+                        reason: outputLanguage.localized(
                             english: "Public map candidate; approve before adding, and it will not be saved automatically.",
                             traditionalChinese: "公開地圖候選；加入前要先批准，而且不會自動存進記憶。",
-                            language: outputLanguage
+                            simplifiedChinese: "公开地图候选；加入前需先批准，且不会自动存入记忆。",
+                            japanese: "公開地図の候補です。追加前に承認が必要で、自動では保存されません。",
+                            korean: "공개 지도 후보예요. 추가 전 승인이 필요하며 자동으로 저장되지 않아요."
                         ),
                         confidence: candidate.latitude != 0 || candidate.longitude != 0 ? .medium : .low,
                         action: .addExternalWithApproval
@@ -209,15 +217,6 @@ struct TripGapSuggestionEngine {
             return Set(PlaceCategory.allCases)
         case .missingLodging:
             return [.stay]
-        }
-    }
-
-    private func localized(english: String, traditionalChinese: String, language: AppLanguage) -> String {
-        switch language {
-        case .english:
-            return english
-        case .traditionalChinese:
-            return traditionalChinese
         }
     }
 

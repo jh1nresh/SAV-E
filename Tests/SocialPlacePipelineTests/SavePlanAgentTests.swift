@@ -26,10 +26,16 @@ final class SavePlanAgentTests: XCTestCase {
                     for: SAVEGeminiTransportError.upstreamStatus(404), hasDraft: hasDraft, language: language)
                 XCTAssertTrue(message.contains(language.localized(
                     english: "planning service is temporarily unavailable",
-                    traditionalChinese: "規劃服務暫時無法使用")))
+                    traditionalChinese: "規劃服務暫時無法使用",
+                    simplifiedChinese: "规划服务暂时不可用",
+                    japanese: "プラン作成サービスは一時的に利用できません",
+                    korean: "일정 계획 서비스를 일시적으로 이용할 수 없어요")))
                 XCTAssertTrue(message.hasSuffix(language.localized(
                     english: hasDraft ? "Your draft and message are kept." : "Your message is kept.",
-                    traditionalChinese: hasDraft ? "原本草稿和你輸入的訊息都已保留。" : "你輸入的訊息已保留。")))
+                    traditionalChinese: hasDraft ? "原本草稿和你輸入的訊息都已保留。" : "你輸入的訊息已保留。",
+                    simplifiedChinese: hasDraft ? "原有草稿和你输入的消息都已保留。" : "你输入的消息已保留。",
+                    japanese: hasDraft ? "元の下書きとメッセージは保持されています。" : "入力したメッセージは保持されています。",
+                    korean: hasDraft ? "기존 초안과 입력하신 메시지는 그대로 유지되었어요." : "입력하신 메시지는 그대로 유지되었어요.")))
             }
         }
     }

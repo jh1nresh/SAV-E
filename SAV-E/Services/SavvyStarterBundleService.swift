@@ -12,11 +12,29 @@ enum StarterBundleSource: String, Codable, Equatable, Sendable {
     func badgeTitle(language: AppLanguage) -> String {
         switch self {
         case .savvyConsensus:
-            return language.localized(english: "Savvy Zero-Ad Picks", traditionalChinese: "Savvy 無業配精選")
+            return language.localized(
+                english: "Savvy Zero-Ad Picks",
+                traditionalChinese: "Savvy 無業配精選",
+                simplifiedChinese: "Savvy 无广精选",
+                japanese: "Savvy PRなし厳選",
+                korean: "Savvy 광고 없는 추천"
+            )
         case .localFavorites:
-            return language.localized(english: "Local Starter Picks", traditionalChinese: "在地精選入門包")
+            return language.localized(
+                english: "Local Starter Picks",
+                traditionalChinese: "在地精選入門包",
+                simplifiedChinese: "本地精选入门包",
+                japanese: "ローカル厳選スターター",
+                korean: "로컬 추천 스타터"
+            )
         case .appleMapsNearby:
-            return language.localized(english: "Nearby Local Spots", traditionalChinese: "附近在地好店")
+            return language.localized(
+                english: "Nearby Local Spots",
+                traditionalChinese: "附近在地好店",
+                simplifiedChinese: "附近本地好店",
+                japanese: "近くのローカルスポット",
+                korean: "주변 로컬 스팟"
+            )
         }
     }
 
@@ -81,20 +99,79 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
     let id: String
     let englishName: String
     let chineseName: String
+    let simplifiedChineseName: String
+    let japaneseName: String
+    let koreanName: String
     let queryCity: String
     let latitude: Double
     let longitude: Double
 
     func label(language: AppLanguage) -> String {
-        language.localized(english: englishName, traditionalChinese: chineseName)
+        language.localized(
+            english: englishName,
+            traditionalChinese: chineseName,
+            simplifiedChinese: simplifiedChineseName,
+            japanese: japaneseName,
+            korean: koreanName
+        )
     }
 
     static let defaults: [StarterBundleCityPreset] = [
-        StarterBundleCityPreset(id: "austin", englishName: "Austin", chineseName: "奧斯汀", queryCity: "Austin, TX", latitude: 30.2672, longitude: -97.7431),
-        StarterBundleCityPreset(id: "taipei", englishName: "Taipei", chineseName: "台北", queryCity: "Taipei", latitude: 25.0394, longitude: 121.5482),
-        StarterBundleCityPreset(id: "tokyo", englishName: "Tokyo", chineseName: "東京", queryCity: "Tokyo", latitude: 35.6762, longitude: 139.6503),
-        StarterBundleCityPreset(id: "nyc", englishName: "New York", chineseName: "紐約", queryCity: "New York, NY", latitude: 40.7128, longitude: -74.0060),
-        StarterBundleCityPreset(id: "shanghai", englishName: "Shanghai", chineseName: "上海", queryCity: "Shanghai", latitude: 31.2304, longitude: 121.4737),
+        StarterBundleCityPreset(
+            id: "austin",
+            englishName: "Austin",
+            chineseName: "奧斯汀",
+            simplifiedChineseName: "奥斯汀",
+            japaneseName: "オースティン",
+            koreanName: "오스틴",
+            queryCity: "Austin, TX",
+            latitude: 30.2672,
+            longitude: -97.7431
+        ),
+        StarterBundleCityPreset(
+            id: "taipei",
+            englishName: "Taipei",
+            chineseName: "台北",
+            simplifiedChineseName: "台北",
+            japaneseName: "台北",
+            koreanName: "타이베이",
+            queryCity: "Taipei",
+            latitude: 25.0394,
+            longitude: 121.5482
+        ),
+        StarterBundleCityPreset(
+            id: "tokyo",
+            englishName: "Tokyo",
+            chineseName: "東京",
+            simplifiedChineseName: "东京",
+            japaneseName: "東京",
+            koreanName: "도쿄",
+            queryCity: "Tokyo",
+            latitude: 35.6762,
+            longitude: 139.6503
+        ),
+        StarterBundleCityPreset(
+            id: "nyc",
+            englishName: "New York",
+            chineseName: "紐約",
+            simplifiedChineseName: "纽约",
+            japaneseName: "ニューヨーク",
+            koreanName: "뉴욕",
+            queryCity: "New York, NY",
+            latitude: 40.7128,
+            longitude: -74.0060
+        ),
+        StarterBundleCityPreset(
+            id: "shanghai",
+            englishName: "Shanghai",
+            chineseName: "上海",
+            simplifiedChineseName: "上海",
+            japaneseName: "上海",
+            koreanName: "상하이",
+            queryCity: "Shanghai",
+            latitude: 31.2304,
+            longitude: 121.4737
+        ),
     ]
 }
 

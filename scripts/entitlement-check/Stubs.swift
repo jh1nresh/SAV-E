@@ -4,6 +4,9 @@ import Foundation
 enum AppLanguage {
     case english
     case traditionalChinese
+    case simplifiedChinese
+    case japanese
+    case korean
 }
 
 @MainActor final class PrivyAuthService {

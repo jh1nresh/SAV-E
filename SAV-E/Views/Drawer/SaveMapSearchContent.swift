@@ -35,7 +35,13 @@ struct SaveMapSearchContent: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                TextField(localized("Search places", "搜尋地點"), text: $query)
+                TextField(localized(
+                    "Search places",
+                    "搜尋地點",
+                    "搜索地点",
+                    "場所を検索",
+                    "장소 검색"
+                ), text: $query)
                     .font(SaveAtlasType.body(17))
                     .focused($isFocused)
                     .submitLabel(.search)
@@ -45,7 +51,13 @@ struct SaveMapSearchContent: View {
                     Image(systemName: "arrow.right").frame(width: 44, height: 44)
                 }
                 .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel(localized("Search map", "搜尋地圖"))
+                .accessibilityLabel(localized(
+                    "Search map",
+                    "搜尋地圖",
+                    "搜索地图",
+                    "マップを検索",
+                    "지도 검색"
+                ))
                 .accessibilityIdentifier("map.search.submit")
                 Button {
                     isFocused = false
@@ -53,7 +65,13 @@ struct SaveMapSearchContent: View {
                 } label: {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
                 }
-                .accessibilityLabel(localized("Close search", "關閉搜尋"))
+                .accessibilityLabel(localized(
+                    "Close search",
+                    "關閉搜尋",
+                    "关闭搜索",
+                    "検索を閉じる",
+                    "검색 닫기"
+                ))
                 .accessibilityIdentifier("map.search.close")
             }
             .foregroundStyle(SaveAtlasPalette.forest)
@@ -64,7 +82,13 @@ struct SaveMapSearchContent: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(localized("Your Map Stamps", "你的地圖章"))
+                        Text(localized(
+                            "Your Map Stamps",
+                            "你的地圖章",
+                            "你的地图章",
+                            "あなたのマップスタンプ",
+                            "내 맵 스탬프"
+                        ))
                             .font(SaveAtlasType.strong(15))
                         Spacer()
                         Menu {
@@ -84,7 +108,13 @@ struct SaveMapSearchContent: View {
                                 }
                             }
                         } label: {
-                            Label(localized("Filters", "篩選"), systemImage: "slider.horizontal.3")
+                            Label(localized(
+                                "Filters",
+                                "篩選",
+                                "筛选",
+                                "フィルター",
+                                "필터"
+                            ), systemImage: "slider.horizontal.3")
                                 .font(SaveAtlasType.body(14))
                                 .frame(minHeight: 44)
                         }
@@ -95,17 +125,35 @@ struct SaveMapSearchContent: View {
                             isFocused = false
                             onOpenPlace(place)
                         } label: {
-                            resultRow(place.name, detail: place.address, state: localized("Saved", "已存"), tint: SaveAtlasPalette.mint)
+                            resultRow(place.name, detail: place.address, state: localized(
+                                "Saved",
+                                "已存",
+                                "已存",
+                                "保存済み",
+                                "저장됨"
+                            ), tint: SaveAtlasPalette.mint)
                         }
                         .accessibilityIdentifier("map.search.saved.\(place.id.uuidString)")
                     }
                     if savedResults.isEmpty {
-                        Text(localized("No saved places match.", "沒有符合的已存地點。"))
+                        Text(localized(
+                            "No saved places match.",
+                            "沒有符合的已存地點。",
+                            "没有匹配的已存地点。",
+                            "一致する保存済みの場所がありません。",
+                            "일치하는 저장된 장소가 없습니다."
+                        ))
                             .font(SaveAtlasType.body(14))
                             .foregroundStyle(SaveAtlasPalette.muted)
                     }
                     if !submittedQuery.isEmpty && submittedQuery == query.trimmingCharacters(in: .whitespacesAndNewlines) {
-                        Text(localized("Map results · Not saved", "地圖結果 · 尚未儲存"))
+                        Text(localized(
+                            "Map results · Not saved",
+                            "地圖結果 · 尚未儲存",
+                            "地图结果 · 尚未保存",
+                            "マップの結果 · 未保存",
+                            "지도 결과 · 미저장"
+                        ))
                             .font(SaveAtlasType.strong(15))
                             .padding(.top, 12)
                         if mapViewModel.isLoadingMapCandidates {
@@ -115,9 +163,18 @@ struct SaveMapSearchContent: View {
                                 mapViewModel.mapSearchNeedsLocationHint
                                     ? localized(
                                         "Locate yourself or add a city to search this area.",
-                                        "請先定位或加上城市，才能搜尋這個區域。"
+                                        "請先定位或加上城市，才能搜尋這個區域。",
+                                        "请先定位或加上城市，才能搜索这个区域。",
+                                        "このエリアを検索するには、現在地を取得するか都市名を追加してください。",
+                                        "이 지역을 검색하려면 현재 위치를 확인하거나 도시 이름을 추가해 주세요."
                                     )
-                                    : localized("No map results. Try a place name and city.", "沒有地圖結果，試試地點名稱加城市。")
+                                    : localized(
+                                        "No map results. Try a place name and city.",
+                                        "沒有地圖結果，試試地點名稱加城市。",
+                                        "没有地图结果，试试地点名称加城市。",
+                                        "マップの結果が見つかりません。場所名と都市名を入れてみてください。",
+                                        "지도 검색 결과가 없습니다. 장소 이름과 도시를 함께 입력해 보세요."
+                                    )
                             )
                                 .font(SaveAtlasType.body(14))
                                 .foregroundStyle(SaveAtlasPalette.muted)
@@ -127,7 +184,13 @@ struct SaveMapSearchContent: View {
                                     isFocused = false
                                     onOpenCandidate(candidate)
                                 } label: {
-                                    resultRow(candidate.title, detail: candidate.subtitle, state: localized("Not saved", "未儲存"), tint: SaveAtlasPalette.sky)
+                                    resultRow(candidate.title, detail: candidate.subtitle, state: localized(
+                                        "Not saved",
+                                        "未儲存",
+                                        "未保存",
+                                        "未保存",
+                                        "미저장"
+                                    ), tint: SaveAtlasPalette.sky)
                                 }
                                 .accessibilityIdentifier("map.search.candidate.\(candidate.id)")
                             }
@@ -188,8 +251,20 @@ struct SaveMapSearchContent: View {
         .contentShape(Rectangle())
     }
 
-    private func localized(_ english: String, _ chinese: String) -> String {
-        languageSettings.localized(english: english, traditionalChinese: chinese)
+    private func localized(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        languageSettings.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 }
 

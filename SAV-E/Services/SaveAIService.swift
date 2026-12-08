@@ -74,7 +74,10 @@ final class SaveAIService {
                 itineraryDays: [],
                 messageText: outputLanguage.localized(
                     english: "No Map Stamps are loaded yet. Save or import places first, then ask me to plan.",
-                    traditionalChinese: "目前還沒有載入地圖章。先保存或匯入地點，再請我幫你規劃。"
+                    traditionalChinese: "目前還沒有載入地圖章。先保存或匯入地點，再請我幫你規劃。",
+                    simplifiedChinese: "目前还没有加载地图章。请先保存或导入地点，再让我帮你规划。",
+                    japanese: "マップスタンプがまだ読み込まれていません。先に場所を保存またはインポートしてからプランを相談してください。",
+                    korean: "아직 불러온 맵 스탬프가 없어요. 먼저 장소를 저장하거나 가져온 뒤 일정을 요청해 주세요."
                 ),
                 mapAction: nil,
                 aiMessage: nil
@@ -249,7 +252,10 @@ final class SaveAIService {
                 itineraryDays: [],
                 messageText: outputLanguage.localized(
                     english: "No \(category.displayName(language: .english).lowercased()) places saved yet.",
-                    traditionalChinese: "還沒有保存\(category.displayName(language: .traditionalChinese))地點。"
+                    traditionalChinese: "還沒有保存\(category.displayName(language: .traditionalChinese))地點。",
+                    simplifiedChinese: "还没有保存\(category.displayName(language: .simplifiedChinese))地点。",
+                    japanese: "\(category.displayName(language: .japanese))の保存済み場所はまだありません。",
+                    korean: "아직 저장된 \(category.displayName(language: .korean)) 장소가 없어요."
                 ),
                 mapAction: nil,
                 aiMessage: nil
@@ -261,7 +267,10 @@ final class SaveAIService {
             componentType: .placeList,
             title: outputLanguage.localized(
                 english: "\(category.displayName(language: .english)) spots",
-                traditionalChinese: "\(category.displayName(language: .traditionalChinese))地點"
+                traditionalChinese: "\(category.displayName(language: .traditionalChinese))地點",
+                simplifiedChinese: "\(category.displayName(language: .simplifiedChinese))地点",
+                japanese: "\(category.displayName(language: .japanese))スポット",
+                korean: "\(category.displayName(language: .korean)) 장소"
             ),
             placeIds: ids,
             navigationPlaceId: nil,
@@ -271,7 +280,10 @@ final class SaveAIService {
             mapAction: MapActionData(type: .filterPins, placeIds: ids, lat: nil, lng: nil, span: nil),
             aiMessage: outputLanguage.localized(
                 english: "Showing your \(category.displayName(language: .english).lowercased()) spots.",
-                traditionalChinese: "正在顯示你的\(category.displayName(language: .traditionalChinese))地點。"
+                traditionalChinese: "正在顯示你的\(category.displayName(language: .traditionalChinese))地點。",
+                simplifiedChinese: "正在显示你的\(category.displayName(language: .simplifiedChinese))地点。",
+                japanese: "\(category.displayName(language: .japanese))スポットを表示しています。",
+                korean: "저장된 \(category.displayName(language: .korean)) 장소를 보여드리고 있어요."
             )
         )
     }
@@ -380,7 +392,10 @@ final class SaveAIService {
     static func itineraryCandidatePolicyInstruction(outputLanguage: AppLanguage) -> String {
         outputLanguage.localized(
             english: "For trip planning, only use the retrieval candidate set: Map Stamps by exact UUID plus public discovery candidates by exact name with placeId null. Prioritize a reasonable itinerary structure over filling every slot. If saved places are mostly or all food/drink, reserve space for an attraction or public activity candidate when the requested daily pace has capacity; do not output an all-restaurant itinerary by overfilling a day.",
-            traditionalChinese: "行程規劃只能使用檢索候選集合：地圖章必須用正確 UUID，公開活動候選必須用精確名稱且 placeId 維持 null。合理行程結構優先於把所有空格塞滿。如果已存地點多半或全是吃喝，且每日上限仍有空間，行程應保留景點／活動；不可直接輸出全餐廳行程，也不可為了補景點超出每日上限。"
+            traditionalChinese: "行程規劃只能使用檢索候選集合：地圖章必須用正確 UUID，公開活動候選必須用精確名稱且 placeId 維持 null。合理行程結構優先於把所有空格塞滿。如果已存地點多半或全是吃喝，且每日上限仍有空間，行程應保留景點／活動；不可直接輸出全餐廳行程，也不可為了補景點超出每日上限。",
+            simplifiedChinese: "行程规划只能使用检索候选集合：地图章必须使用准确 UUID，公开活动候选必须使用精确名称且 placeId 保持 null。合理的行程结构优先于填满所有时段。如果已保存地点大多或全是餐饮，且每日上限仍有空间，行程应保留景点／活动；不可直接输出纯餐厅行程，也不可为了补景点超出每日上限。",
+            japanese: "行程作成では検索候補セットのみを使用してください。マップスタンプは正確な UUID、公開アクティビティ候補は正確な名称かつ placeId を null にします。すべての枠を埋めることより、無理のない行程構成を優先してください。保存済み場所の大半またはすべてが飲食の場合、1日の上限に余裕があれば観光・アクティビティ枠を確保し、飲食店だけの行程や上限超過の詰め込みは避けてください。",
+            korean: "일정 계획에는 검색 후보 집합만 사용하세요. 맵 스탬프는 정확한 UUID로, 공개 활동 후보는 정확한 이름과 placeId null로 유지합니다. 모든 시간대를 채우는 것보다 합리적인 일정 구성을 우선하세요. 저장된 장소가 대부분 또는 전부 식음료인 경우, 하루 한도에 여유가 있다면 명소나 공개 활동 후보를 위한 자리를 남겨 두고, 음식점만으로 채우거나 하루 한도를 초과하지 마세요."
         )
     }
 
@@ -431,11 +446,17 @@ final class SaveAIService {
                 duration: 90,
                 note: outputLanguage.localized(
                     english: "Public discovery near your saved stops. Approve it to keep it in the plan.",
-                    traditionalChinese: "公開探索候選，在你已存地點附近；核准後才會留在行程裡。"
+                    traditionalChinese: "公開探索候選，在你已存地點附近；核准後才會留在行程裡。",
+                    simplifiedChinese: "公开探索候选，位于你已保存地点附近；批准后才会保留在行程中。",
+                    japanese: "保存済みスポット付近の公開候補です。承認するとプランに残ります。",
+                    korean: "저장된 장소 근처의 공개 추천 후보예요. 승인해야 일정에 남습니다."
                 ),
                 sourceSummary: outputLanguage.localized(
                     english: "Public discovery candidate · not saved to your Savvy",
-                    traditionalChinese: "公開探索候選 · 尚未存進你的 Savvy"
+                    traditionalChinese: "公開探索候選 · 尚未存進你的 Savvy",
+                    simplifiedChinese: "公开探索候选 · 尚未存入你的 Savvy",
+                    japanese: "公開探索候補 · Savvy には未保存",
+                    korean: "공개 추천 후보 · Savvy에 미저장"
                 ),
                 risks: [.externalSuggestion, .hoursUnknown, .bookingUnknown]
             )
@@ -480,7 +501,10 @@ final class SaveAIService {
                             severity: .low,
                             message: outputLanguage.localized(
                                 english: "A public activity candidate is in the afternoon slot — approve it to close this gap.",
-                                traditionalChinese: "下午已放入公開景點候選；核准後這個缺口就補上。"
+                                traditionalChinese: "下午已放入公開景點候選；核准後這個缺口就補上。",
+                                simplifiedChinese: "下午已放入公开景点候选；批准后即可补上这个空缺。",
+                                japanese: "午後の枠に公開アクティビティ候補を入れています。承認するとこの空きが埋まります。",
+                                korean: "오후 시간대에 공개 활동 후보를 넣어 두었어요. 승인하면 이 빈 일정이 채워집니다."
                             )
                         )
                     }
@@ -493,7 +517,10 @@ final class SaveAIService {
 
         let suggestionNote = outputLanguage.localized(
             english: "I added public activity candidates to balance the meals — approve each one to keep it.",
-            traditionalChinese: "我補了公開景點候選來平衡吃喝；每一個都要核准後才會留在行程。"
+            traditionalChinese: "我補了公開景點候選來平衡吃喝；每一個都要核准後才會留在行程。",
+            simplifiedChinese: "我补充了公开景点候选来平衡餐饮安排；每一项都需要批准后才会留在行程中。",
+            japanese: "食事とのバランスを取るため公開アクティビティ候補を追加しました。プランに残すにはそれぞれ承認してください。",
+            korean: "식사 일정과 균형을 맞추기 위해 공개 활동 후보를 추가했어요. 각 후보를 승인해야 일정에 남습니다."
         )
         return SaveAIResponse(
             componentType: draft.componentType,

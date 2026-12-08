@@ -982,7 +982,13 @@ struct LiveSavedPlaceCover: View {
                         Image(uiImage: image).resizable().scaledToFill()
                             .frame(width: size.width, height: size.height)
                             .clipped()
-                            .accessibilityLabel(language.localized(english: "Original post preview image", traditionalChinese: "原文預覽圖片"))
+                            .accessibilityLabel(language.localized(
+                                english: "Original post preview image",
+                                traditionalChinese: "原文預覽圖片",
+                                simplifiedChinese: "原帖预览图片",
+                                japanese: "元投稿のプレビュー画像",
+                                korean: "원본 게시물 미리보기 이미지"
+                            ))
                     case .missing:
                         LiveBusinessPhoto(place: place)
                     }
@@ -1020,7 +1026,13 @@ struct LiveSavedPlaceCover: View {
 
     @ViewBuilder
     private func fullBleedGooglePhoto(url: URL, preferProxy: Bool, size: CGSize) -> some View {
-        let voiceOver = language.localized(english: "Place photo", traditionalChinese: "地點照片")
+        let voiceOver = language.localized(
+            english: "Place photo",
+            traditionalChinese: "地點照片",
+            simplifiedChinese: "地点照片",
+            japanese: "場所の写真",
+            korean: "장소 사진"
+        )
         let resolvedURL: URL = {
             if preferProxy { return url }
             let mustUseProxy = !GoogleMapsPlatformAvailability.isAllowed()
@@ -1060,7 +1072,13 @@ struct LiveSavedPlaceCover: View {
                     .clipped()
                 } else {
                     neutralPlaceholder(
-                        label: language.localized(english: "Loading photo", traditionalChinese: "照片載入中")
+                        label: language.localized(
+                            english: "Loading photo",
+                            traditionalChinese: "照片載入中",
+                            simplifiedChinese: "照片加载中",
+                            japanese: "写真を読み込み中",
+                            korean: "사진 불러오는 중"
+                        )
                     )
                     .frame(width: size.width, height: size.height)
                 }
@@ -1094,10 +1112,22 @@ struct LiveSavedPlaceCover: View {
                     image.resizable().scaledToFill()
                         .frame(width: size.width, height: size.height)
                         .clipped()
-                        .accessibilityLabel(language.localized(english: "Saved source image", traditionalChinese: "收藏來源圖片"))
+                        .accessibilityLabel(language.localized(
+                            english: "Saved source image",
+                            traditionalChinese: "收藏來源圖片",
+                            simplifiedChinese: "收藏来源图片",
+                            japanese: "保存した元画像",
+                            korean: "저장한 출처 이미지"
+                        ))
                 } else if case .failure = phase {
                     neutralPlaceholder(
-                        label: language.localized(english: "Refreshing place photo", traditionalChinese: "正在更新地點照片")
+                        label: language.localized(
+                            english: "Refreshing place photo",
+                            traditionalChinese: "正在更新地點照片",
+                            simplifiedChinese: "正在更新地点照片",
+                            japanese: "場所の写真を更新中",
+                            korean: "장소 사진 새로고침 중"
+                        )
                     )
                     .frame(width: size.width, height: size.height)
                     .onAppear {
@@ -1107,7 +1137,13 @@ struct LiveSavedPlaceCover: View {
                     }
                 } else {
                     neutralPlaceholder(
-                        label: language.localized(english: "Source image unavailable", traditionalChinese: "來源圖片暫時無法顯示")
+                        label: language.localized(
+                            english: "Source image unavailable",
+                            traditionalChinese: "來源圖片暫時無法顯示",
+                            simplifiedChinese: "来源图片暂时无法显示",
+                            japanese: "元画像を表示できません",
+                            korean: "출처 이미지를 표시할 수 없어요"
+                        )
                     )
                     .frame(width: size.width, height: size.height)
                 }
@@ -1120,10 +1156,22 @@ struct LiveSavedPlaceCover: View {
                     image.resizable().scaledToFill()
                         .frame(width: size.width, height: size.height)
                         .clipped()
-                        .accessibilityLabel(language.localized(english: "Place photo", traditionalChinese: "地點照片"))
+                        .accessibilityLabel(language.localized(
+                            english: "Place photo",
+                            traditionalChinese: "地點照片",
+                            simplifiedChinese: "地点照片",
+                            japanese: "場所の写真",
+                            korean: "장소 사진"
+                        ))
                 } else {
                     neutralPlaceholder(
-                        label: language.localized(english: "Photo unavailable", traditionalChinese: "照片暫時無法顯示")
+                        label: language.localized(
+                            english: "Photo unavailable",
+                            traditionalChinese: "照片暫時無法顯示",
+                            simplifiedChinese: "照片暂时无法显示",
+                            japanese: "写真を利用できません",
+                            korean: "사진을 표시할 수 없어요"
+                        )
                     )
                     .frame(width: size.width, height: size.height)
                 }
@@ -1169,7 +1217,13 @@ struct LiveSocialPostPhoto<Fallback: View>: View {
                     Image(uiImage: result.image).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
-                        .accessibilityLabel(language.localized(english: "Original post preview image", traditionalChinese: "原文預覽圖片"))
+                        .accessibilityLabel(language.localized(
+                            english: "Original post preview image",
+                            traditionalChinese: "原文預覽圖片",
+                            simplifiedChinese: "原帖预览图片",
+                            japanese: "元投稿のプレビュー画像",
+                            korean: "원본 게시물 미리보기 이미지"
+                        ))
                         .accessibilityIdentifier("live.post.preview." + result.id)
                 } else { fallback() }
             }
@@ -1212,13 +1266,13 @@ struct LiveBusinessPhoto: View {
                             image.resizable().scaledToFill()
                                 .frame(width: proxy.size.width, height: proxy.size.height)
                                 .clipped()
-                                .accessibilityLabel(copy("Place photo", "地點照片"))
+                                .accessibilityLabel(copy("Place photo", "地點照片", "地点照片", "場所の写真", "장소 사진"))
                         case .failure:
-                            fallback(copy("Photo could not load", "照片暫時無法載入"))
+                            fallback(copy("Photo could not load", "照片暫時無法載入", "照片暂时无法加载", "写真を読み込めませんでした", "사진을 불러오지 못했어요"))
                         case .empty:
-                            fallback(copy("Loading photo", "照片載入中"))
+                            fallback(copy("Loading photo", "照片載入中", "照片加载中", "写真を読み込み中", "사진 불러오는 중"))
                         @unknown default:
-                            fallback(copy("Photo unavailable", "照片暫時無法顯示"))
+                            fallback(copy("Photo unavailable", "照片暫時無法顯示", "照片暂时无法显示", "写真を利用できません", "사진을 표시할 수 없어요"))
                         }
                     }
                 case .bundled(let photo):
@@ -1228,14 +1282,14 @@ struct LiveBusinessPhoto: View {
                             .clipped()
                             .accessibilityLabel(photo.alt)
                     } else {
-                        fallback(copy("Photo could not load", "照片暫時無法載入"))
+                        fallback(copy("Photo could not load", "照片暫時無法載入", "照片暂时无法加载", "写真を読み込めませんでした", "사진을 불러오지 못했어요"))
                     }
                 case .missingMetadata:
-                    fallback(copy("Business photo unavailable", "暫無店家照片"))
+                    fallback(copy("Business photo unavailable", "暫無店家照片", "暂无店家照片", "店舗写真はありません", "매장 사진이 없어요"))
                 case .providerRestricted:
-                    fallback(copy("This photo source is unavailable on this map", "此地圖無法顯示這個來源的照片"))
+                    fallback(copy("This photo source is unavailable on this map", "此地圖無法顯示這個來源的照片", "此地图无法显示该来源的照片", "このマップではこの提供元の写真を表示できません", "이 지도에서는 해당 출처의 사진을 표시할 수 없어요"))
                 case .unsupportedMetadata:
-                    fallback(copy("No supported business photo", "尚無適用的商家照片"))
+                    fallback(copy("No supported business photo", "尚無適用的商家照片", "暂无可用的商家照片", "対応する店舗写真がありません", "지원되는 매장 사진이 없어요"))
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -1250,12 +1304,24 @@ struct LiveBusinessPhoto: View {
             .font(.system(.title2, design: .rounded, weight: .medium))
             .foregroundStyle(Color(hex: "6E6E73"))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityLabel(copy("Place category", "地點分類"))
+            .accessibilityLabel(copy("Place category", "地點分類", "地点分类", "場所カテゴリー", "장소 카테고리"))
             .accessibilityValue(status)
     }
 
-    private func copy(_ english: String, _ chinese: String) -> String {
-        language.localized(english: english, traditionalChinese: chinese)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 }
 /// Public, licensed Pocket City thumbnails. Never uses imported post screenshots or
@@ -2401,7 +2467,10 @@ struct LiveMapPinPhoto: View {
             .animation(reduceMotion ? nil : .spring(selectionSpring), value: isActive)
             .accessibilityLabel(language.localized(
                 english: "Saved post preview",
-                traditionalChinese: "收藏貼文預覽圖"
+                traditionalChinese: "收藏貼文預覽圖",
+                simplifiedChinese: "收藏帖子预览图",
+                japanese: "保存した投稿のプレビュー",
+                korean: "저장한 게시물 미리보기"
             ))
     }
 

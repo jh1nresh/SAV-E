@@ -18,13 +18,33 @@ struct LiveFriendMapPlace: Identifiable {
     }
 
     func localizedAuthorName(_ language: AppLanguage) -> String {
-        hasNamedAuthor ? authorName : language.localized(english: "Friend", traditionalChinese: "朋友")
+        hasNamedAuthor
+            ? authorName
+            : language.localized(
+                english: "Friend",
+                traditionalChinese: "朋友",
+                simplifiedChinese: "朋友",
+                japanese: "友だち",
+                korean: "친구"
+            )
     }
 
     func statusName(_ language: AppLanguage) -> String {
         hasVisited
-            ? language.localized(english: "Visited", traditionalChinese: "去過")
-            : language.localized(english: "Shared", traditionalChinese: "分享")
+            ? language.localized(
+                english: "Visited",
+                traditionalChinese: "去過",
+                simplifiedChinese: "去过",
+                japanese: "訪問済み",
+                korean: "방문함"
+            )
+            : language.localized(
+                english: "Shared",
+                traditionalChinese: "分享",
+                simplifiedChinese: "分享",
+                japanese: "共有",
+                korean: "공유함"
+            )
     }
 
     static func projections(posts: [SharedPlacePost]) -> [LiveFriendMapPlace] {

@@ -13,50 +13,85 @@ struct LivePublicDiscoverySummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(copy("Explore posts", "探索公開貼文"), systemImage: "sparkle.magnifyingglass")
+                Label(copy("Explore posts", "探索公開貼文", "探索公开帖子", "公開投稿を探索", "공개 게시물 탐색"), systemImage: "sparkle.magnifyingglass")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 if model.isLoading || model.isLoadingMore { ProgressView() }
             }
             if model.unavailable {
                 Text(copy("Public posts aren’t available right now. Your saved places are in Mine.",
-                          "公開貼文暫時無法載入。你的收藏仍可在「我的」查看。"))
+                          "公開貼文暫時無法載入。你的收藏仍可在「我的」查看。",
+                          "公开帖子暂时无法加载。你的收藏仍可在“我的”中查看。",
+                          "公開投稿を今読み込めません。保存済みの場所は「マイ」で確認できます。",
+                          "지금은 공개 게시물을 불러올 수 없어요. 저장한 장소는 '내 목록'에서 확인할 수 있어요."))
                     .font(.caption).foregroundStyle(DateTheme.muted)
-                Button(copy("Try again", "重新載入"), action: onRetry).frame(minHeight: 44)
+                Button(copy("Try again", "重新載入", "重新加载", "もう一度試す", "다시 시도"), action: onRetry).frame(minHeight: 44)
             } else if let page = model.page {
                 let postCount = Set(page.posts.map(\.id)).count
                 Text(postCount == 0
-                     ? copy("No indexed posts in this area. Try another area.", "這個範圍還沒有已收錄的貼文，試試其他區域。")
-                     : copy("\(postCount) posts · \(page.venues.count) places", "\(postCount) 篇貼文 · \(page.venues.count) 個地點"))
+                     ? copy("No indexed posts in this area. Try another area.", "這個範圍還沒有已收錄的貼文，試試其他區域。", "此范围内还没有收录的帖子，试试其他区域。", "このエリアにはまだ収録された投稿がありません。別のエリアをお試しください。", "이 지역에 등록된 게시물이 아직 없어요. 다른 지역을 탐색해 보세요.")
+                     : copy("\(postCount) posts · \(page.venues.count) places", "\(postCount) 篇貼文 · \(page.venues.count) 個地點", "\(postCount) 篇帖子 · \(page.venues.count) 个地点", "投稿 \(postCount) 件・場所 \(page.venues.count) 件", "게시물 \(postCount)건 · 장소 \(page.venues.count)곳"))
                     .font(.caption).foregroundStyle(DateTheme.muted)
-                let connected = page.coverage.filter { $0.status == "connected" }.map { Self.platformName($0.platform) }
-                Text(connected.isEmpty ? copy("No platforms connected", "尚未接通平台")
-                     : copy("Indexed sources: ", "已收錄來源：") + connected.joined(separator: " · "))
+                let connected = page.coverage.filter { $0.status == "connected" }.map { Self.platformName($0.platform, language: language.language) }
+                Text(connected.isEmpty ? copy("No platforms connected", "尚未接通平台", "尚未接入平台", "連携中のプラットフォームなし", "연결된 플랫폼 없음")
+                     : copy("Indexed sources: ", "已收錄來源：", "已收录来源：", "収録ソース：", "수록 출처: ") + connected.joined(separator: " · "))
                     .font(.caption2).foregroundStyle(DateTheme.muted)
                 if page.nextCursor != nil {
-                    Button(copy("Show more posts", "顯示更多貼文"), action: onMore)
+                    Button(copy("Show more posts", "顯示更多貼文", "显示更多帖子", "さらに投稿を見る", "게시물 더 보기"), action: onMore)
                         .disabled(model.isLoadingMore).frame(minHeight: 44)
                 }
             } else {
-                Text(copy("Finding public posts in this area…", "正在找這個範圍的公開貼文…"))
+                Text(copy("Finding public posts in this area…", "正在找這個範圍的公開貼文…", "正在查找此范围的公开帖子…", "このエリアの公開投稿を探しています…", "이 지역의 공개 게시물을 찾는 중…"))
                     .font(.caption).foregroundStyle(DateTheme.muted)
             }
         }.accessibilityIdentifier("live.discovery.summary")
     }
 
     static func platformName(_ platform: String) -> String {
+        platformName(platform, language: .traditionalChinese)
+    }
+
+    static func platformName(_ platform: String, language: AppLanguage) -> String {
         switch platform.lowercased() {
         case "instagram": "Instagram"
         case "threads": "Threads"
-        case "xiaohongshu": "小紅書"
+        case "xiaohongshu":
+            language.localized(
+                english: "Xiaohongshu",
+                traditionalChinese: "小紅書",
+                simplifiedChinese: "小红书",
+                japanese: "小紅書 (RED)",
+                korean: "샤오홍슈"
+            )
         case "youtube": "YouTube"
         case "tiktok": "TikTok"
-        case "douyin": "抖音"
+        case "douyin":
+            language.localized(
+                english: "Douyin",
+                traditionalChinese: "抖音",
+                simplifiedChinese: "抖音",
+                japanese: "Douyin",
+                korean: "더우인"
+            )
         case "x", "twitter": "X"
         default: platform
         }
     }
-    private func copy(_ english: String, _ chinese: String) -> String { language.localized(english: english, traditionalChinese: chinese) }
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
+    }
 }
 
 @MainActor
@@ -128,7 +163,7 @@ struct LivePublicDiscoveryDetail: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(copy("Public posts", "公開貼文"), systemImage: "globe.asia.australia")
+                        Label(copy("Public posts", "公開貼文", "公开帖子", "公開投稿", "공개 게시물"), systemImage: "globe.asia.australia")
                             .font(.caption.weight(.semibold)).foregroundStyle(DateTheme.blue)
                         Text(venue.place.name).font(.title2.weight(.bold))
                         Text(venue.place.address).font(.subheadline).foregroundStyle(DateTheme.muted)
@@ -136,18 +171,26 @@ struct LivePublicDiscoveryDetail: View {
                         if let discoveryExpiresAt, discoveryExpiresAt > now,
                            let count = venue.recentTopicAccountCount(at: now) {
                             Label(copy("\(count) accounts posted about this place in the past 30 days",
-                                       "近 30 天有 \(count) 個帳號提到這裡"),
+                                       "近 30 天有 \(count) 個帳號提到這裡",
+                                       "近 30 天有 \(count) 个账号提到这里",
+                                       "過去 30 日間に \(count) 件のアカウントがこの場所を投稿",
+                                       "최근 30일간 \(count)개 계정이 이 장소를 언급했어요"),
                                   systemImage: "flame.fill")
                                 .font(.caption.weight(.semibold)).foregroundStyle(DateTheme.ink)
                                 .accessibilityIdentifier("live.discovery.recentTopic")
                         }
                         Text(copy("Check the place before saving. Posts are their authors’ views.",
-                                  "收藏前請確認地點；貼文內容代表原作者的分享。"))
+                                  "收藏前請確認地點；貼文內容代表原作者的分享。",
+                                  "收藏前请确认地点；帖子内容仅代表原作者观点。",
+                                  "保存前に場所をご確認ください。投稿内容は各投稿者の見解です。",
+                                  "저장 전에 장소를 확인하세요. 게시물 내용은 작성자의 의견입니다."))
                             .font(.caption).foregroundStyle(DateTheme.muted)
                     }
                     HStack(spacing: 12) {
                         Button(action: onSave) {
-                            Label(alreadySaved ? copy("Saved", "已收藏") : copy("Confirm & save", "確認地點並收藏"),
+                            Label(alreadySaved
+                                  ? copy("Saved", "已收藏", "已收藏", "保存済み", "저장됨")
+                                  : copy("Confirm & save", "確認地點並收藏", "确认地点并收藏", "確認して保存", "확인 후 저장"),
                                   systemImage: alreadySaved ? "bookmark.fill" : "bookmark")
                                 .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 48)
                         }.buttonStyle(.plain).foregroundStyle(DateTheme.actionInk)
@@ -155,21 +198,21 @@ struct LivePublicDiscoveryDetail: View {
                         Button(action: onDirections) {
                             Image(systemName: "arrow.turn.up.right").frame(width: 48, height: 48)
                         }.buttonStyle(.plain).background(DateTheme.soft, in: Circle())
-                            .accessibilityLabel(copy("Walking directions", "步行導航"))
+                            .accessibilityLabel(copy("Walking directions", "步行導航", "步行导航", "徒歩ルート", "도보 길찾기"))
                     }
                     if onGuideDestination != nil, discoveryExpiresAt != nil {
                         Button { guidePresented = true } label: {
-                            Label(copy("Plan with friends", "和朋友一起安排"), systemImage: "person.2")
+                            Label(copy("Plan with friends", "和朋友一起安排", "和朋友一起安排", "友だちと計画する", "친구와 함께 계획하기"), systemImage: "person.2")
                                 .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 48)
                         }.buttonStyle(.plain).background(DateTheme.soft, in: Capsule())
                             .disabled(isSaving).accessibilityIdentifier("live.discovery.guide")
                     }
-                    if isSaving { ProgressView(copy("Saving…", "正在收藏…")) }
+                    if isSaving { ProgressView(copy("Saving…", "正在收藏…", "正在收藏…", "保存中…", "저장 중…")) }
                     if let saveError { Text(saveError).font(.caption).foregroundStyle(DateTheme.ink) }
                     if availablePlatforms.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                platformFilterChip(title: copy("All (\(venue.posts.count))", "全部 (\(venue.posts.count))"),
+                                platformFilterChip(title: copy("All (\(venue.posts.count))", "全部 (\(venue.posts.count))", "全部 (\(venue.posts.count))", "すべて (\(venue.posts.count))", "전체 (\(venue.posts.count))"),
                                                    symbol: "globe.asia.australia",
                                                    selected: activePlatformFilter == nil) {
                                     activePlatformFilter = nil
@@ -177,7 +220,7 @@ struct LivePublicDiscoveryDetail: View {
                                 ForEach(availablePlatforms, id: \.self) { platform in
                                     let count = venue.posts.filter { $0.platform.lowercased() == platform }.count
                                     platformFilterChip(
-                                        title: "\(LivePublicDiscoverySummary.platformName(platform)) (\(count))",
+                                        title: "\(LivePublicDiscoverySummary.platformName(platform, language: language.language)) (\(count))",
                                         symbol: LiveExploreSourceFilter.symbol(for: platform),
                                         selected: activePlatformFilter == platform
                                     ) {
@@ -196,13 +239,13 @@ struct LivePublicDiscoveryDetail: View {
                             }
                             HStack(alignment: .top, spacing: 10) {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Label(LivePublicDiscoverySummary.platformName(post.platform),
+                                    Label(LivePublicDiscoverySummary.platformName(post.platform, language: language.language),
                                           systemImage: LiveExploreSourceFilter.symbol(for: post.platform))
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(DateTheme.blue)
                                         .padding(.horizontal, 8).padding(.vertical, 3)
                                         .background(DateTheme.soft, in: Capsule())
-                                    Text(post.authorName ?? post.authorHandle ?? copy("Author unavailable", "作者資料暫缺"))
+                                    Text(post.authorName ?? post.authorHandle ?? copy("Author unavailable", "作者資料暫缺", "作者信息暂缺", "投稿者情報なし", "작성자 정보 없음"))
                                         .font(.subheadline.weight(.semibold))
                                 }
                                 Spacer()
@@ -216,8 +259,9 @@ struct LivePublicDiscoveryDetail: View {
                             .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 22))
                     }
                     if activePlatformFilter == nil, venue.posts.count > LivePublicDiscoveryVenue.highlightLimit {
-                        Button(showAllPosts ? copy("Show highlights", "只看精選")
-                               : copy("Show all \(venue.posts.count) posts", "查看全部 \(venue.posts.count) 篇貼文")) {
+                        Button(showAllPosts
+                               ? copy("Show highlights", "只看精選", "仅看精选", "ハイライトのみ表示", "주요 게시물만 보기")
+                               : copy("Show all \(venue.posts.count) posts", "查看全部 \(venue.posts.count) 篇貼文", "查看全部 \(venue.posts.count) 篇帖子", "全 \(venue.posts.count) 件の投稿を見る", "게시물 \(venue.posts.count)건 모두 보기")) {
                             showAllPosts.toggle()
                         }
                         .font(.subheadline.weight(.semibold))
@@ -227,11 +271,11 @@ struct LivePublicDiscoveryDetail: View {
                     }
                 }.padding(20)
             }.background(Color.clear).foregroundStyle(DateTheme.ink)
-                .navigationTitle(copy("\(venue.posts.count) posts", "\(venue.posts.count) 篇貼文"))
+                .navigationTitle(copy("\(venue.posts.count) posts", "\(venue.posts.count) 篇貼文", "\(venue.posts.count) 篇帖子", "投稿 \(venue.posts.count) 件", "게시물 \(venue.posts.count)건"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(copy("Close", "關閉"), action: onClose)
+                        Button(copy("Close", "關閉", "关闭", "閉じる", "닫기"), action: onClose)
                             .accessibilityIdentifier("live.discovery.detail.close")
                     }
                 }
@@ -266,7 +310,21 @@ struct LivePublicDiscoveryDetail: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func copy(_ english: String, _ chinese: String) -> String { language.localized(english: english, traditionalChinese: chinese) }
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
+    }
 }
 
 private struct LivePublicPostDateLabel: View {
@@ -301,8 +359,14 @@ struct LiveVenueOriginalButton: View {
                 if source != nil { presented = true }
                 else { openURL(url) }
             } label: {
-                let platform = LivePublicDiscoverySummary.platformName(post.platform)
-                Label(language.localized(english: "Read on \(platform)", traditionalChinese: "在 \(platform) 查看原文"),
+                let platform = LivePublicDiscoverySummary.platformName(post.platform, language: language.language)
+                Label(language.localized(
+                    english: "Read on \(platform)",
+                    traditionalChinese: "在 \(platform) 查看原文",
+                    simplifiedChinese: "在 \(platform) 查看原文",
+                    japanese: "\(platform) で元投稿を見る",
+                    korean: "\(platform)에서 원본 보기"
+                ),
                       systemImage: "arrow.up.right")
                     .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
             }
@@ -335,7 +399,13 @@ struct LivePublicPostCover: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(DateTheme.soft)
             }
         }
-        .accessibilityLabel(language.localized(english: "Original post preview", traditionalChinese: "原始貼文預覽"))
+        .accessibilityLabel(language.localized(
+            english: "Original post preview",
+            traditionalChinese: "原始貼文預覽",
+            simplifiedChinese: "原帖预览",
+            japanese: "元投稿のプレビュー",
+            korean: "원본 게시물 미리보기"
+        ))
         .task(id: "\(post.id):\(post.cover?.url ?? ""):\(scenePhase == .active)") {
             image = nil
             guard scenePhase == .active, currentSession, let cover = post.cover,

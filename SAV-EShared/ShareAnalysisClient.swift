@@ -128,35 +128,140 @@ enum ShareAnalysisError: LocalizedError {
         }
     }
 
+}
+
+nonisolated enum ShareExtensionLanguage: String, CaseIterable, Sendable {
+    case english = "en"
+    case traditionalChinese = "zh-Hant"
+    case simplifiedChinese = "zh-Hans"
+    case japanese = "ja"
+    case korean = "ko"
+
+    static func current(preferredLanguages: [String] = Locale.preferredLanguages) -> ShareExtensionLanguage {
+        let supported = Self.allCases.map(\.rawValue)
+        let resolved = Bundle.preferredLocalizations(from: supported, forPreferences: preferredLanguages).first
+        return ShareExtensionLanguage(rawValue: resolved ?? "") ?? .english
+    }
+
+    func localized(
+        english: String,
+        traditionalChinese: String,
+        simplifiedChinese: String,
+        japanese: String,
+        korean: String
+    ) -> String {
+        switch self {
+        case .english: return english
+        case .traditionalChinese: return traditionalChinese
+        case .simplifiedChinese: return simplifiedChinese
+        case .japanese: return japanese
+        case .korean: return korean
+        }
+    }
+}
+
+extension ShareAnalysisError {
     var errorDescription: String? {
-        let zh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let language = ShareExtensionLanguage.current()
         switch self {
         case .sessionUnavailable:
-            return zh ? "請先開啟 Savvy 登入，再回來分享。也可以先保存這個連結。" : "Open Savvy and sign in, then share again. You can also keep this link for later."
+            return language.localized(
+                english: "Open Savvy and sign in, then share again. You can also keep this link for later.",
+                traditionalChinese: "請先開啟 Savvy 登入，再回來分享。也可以先保存這個連結。",
+                simplifiedChinese: "请先打开 Savvy 登录，再回来分享。也可以先保存这个链接。",
+                japanese: "Savvy を開いてサインインしてから、もう一度共有してください。このリンクだけ先に残しておくこともできます。",
+                korean: "Savvy를 열어 로그인한 뒤 다시 공유해 주세요. 이 링크를 먼저 보관해 둘 수도 있어요."
+            )
         case .sessionChanged:
-            return zh ? "帳號已變更，請重新分享以保存在目前帳號。" : "Your account changed. Share again to save to the current account."
+            return language.localized(
+                english: "Your account changed. Share again to save to the current account.",
+                traditionalChinese: "帳號已變更，請重新分享以保存在目前帳號。",
+                simplifiedChinese: "账号已变更，请重新分享以保存到当前账号。",
+                japanese: "アカウントが切り替わりました。現在のアカウントに保存するにはもう一度共有してください。",
+                korean: "계정이 변경되었습니다. 현재 계정에 저장하려면 다시 공유해 주세요."
+            )
         case .serviceUnavailable, .analysisFailed:
-            return zh ? "分析暫時無法完成。請重試，或先保存來源。" : "Analysis is temporarily unavailable. Retry or keep the source."
+            return language.localized(
+                english: "Analysis is temporarily unavailable. Retry or keep the source.",
+                traditionalChinese: "分析暫時無法完成。請重試，或先保存來源。",
+                simplifiedChinese: "分析暂时无法完成。请重试，或先保存来源。",
+                japanese: "現在解析を完了できません。再試行するか、元情報を保存してください。",
+                korean: "지금은 분석을 완료할 수 없습니다. 다시 시도하거나 출처를 먼저 보관해 주세요."
+            )
         case .noPlaceEvidence:
-            return zh ? "這次未能核對到確切地點。可重試，或先保存來源。" : "No exact place could be verified this time. Retry or keep the source."
+            return language.localized(
+                english: "No exact place could be verified this time. Retry or keep the source.",
+                traditionalChinese: "這次未能核對到確切地點。可重試，或先保存來源。",
+                simplifiedChinese: "这次未能核对到确切地点。可以重试，或先保存来源。",
+                japanese: "今回は正確な場所を特定できませんでした。再試行するか、元情報を保存してください。",
+                korean: "이번에는 정확한 장소를 확인하지 못했어요. 다시 시도하거나 출처를 먼저 보관해 주세요."
+            )
         case .usageLimit:
-            return zh ? "目前已達分析用量上限。請先保存來源，稍後再試。" : "The analysis usage limit has been reached. Keep the source and try again later."
+            return language.localized(
+                english: "The analysis usage limit has been reached. Keep the source and try again later.",
+                traditionalChinese: "目前已達分析用量上限。請先保存來源，稍後再試。",
+                simplifiedChinese: "目前已达分析用量上限。请先保存来源，稍后再试。",
+                japanese: "解析の利用上限に達しました。元情報を保存して、後ほどもう一度お試しください。",
+                korean: "분석 사용량 한도에 도달했습니다. 출처를 먼저 보관하고 나중에 다시 시도해 주세요."
+            )
         case .analysisInProgress:
-            return zh ? "這次分析仍在處理中。請稍後重試，或先保存來源。" : "This analysis is still in progress. Retry shortly or keep the source."
+            return language.localized(
+                english: "This analysis is still in progress. Retry shortly or keep the source.",
+                traditionalChinese: "這次分析仍在處理中。請稍後重試，或先保存來源。",
+                simplifiedChinese: "此次分析仍在处理中。请稍后重试，或先保存来源。",
+                japanese: "この解析はまだ処理中です。少ししてから再試行するか、元情報を保存してください。",
+                korean: "이 분석은 아직 진행 중입니다. 잠시 후 다시 시도하거나 출처를 먼저 보관해 주세요."
+            )
         case .timedOut:
-            return zh ? "分析等待逾時。請重試以取得結果，或先保存來源。" : "The analysis request timed out. Retry to retrieve the result or keep the source."
+            return language.localized(
+                english: "The analysis request timed out. Retry to retrieve the result or keep the source.",
+                traditionalChinese: "分析等待逾時。請重試以取得結果，或先保存來源。",
+                simplifiedChinese: "分析等待超时。请重试以获取结果，或先保存来源。",
+                japanese: "解析がタイムアウトしました。再試行して結果を取得するか、元情報を保存してください。",
+                korean: "분석 요청 시간이 초과되었습니다. 다시 시도하거나 출처를 먼저 보관해 주세요."
+            )
         case .networkUnavailable:
-            return zh ? "連線中斷。請檢查網路後重試，或先保存來源。" : "The connection was interrupted. Check your network and retry, or keep the source."
+            return language.localized(
+                english: "The connection was interrupted. Check your network and retry, or keep the source.",
+                traditionalChinese: "連線中斷。請檢查網路後重試，或先保存來源。",
+                simplifiedChinese: "连接中断。请检查网络后重试，或先保存来源。",
+                japanese: "通信が途切れました。ネットワークを確認して再試行するか、元情報を保存してください。",
+                korean: "연결이 끊어졌습니다. 네트워크를 확인한 뒤 다시 시도하거나 출처를 먼저 보관해 주세요."
+            )
         case .sourceUnavailable(let reason):
             switch reason {
             case "login_required":
-                return zh ? "Instagram 等來源平台要求登入，暫時讀不到貼文內容。請先保存來源，再於 Savvy 補上貼文文字或地址。" : "The source platform requires a login, so the post could not be read. Keep the source, then add its caption or address in Savvy."
+                return language.localized(
+                    english: "The source platform requires a login, so the post could not be read. Keep the source, then add its caption or address in Savvy.",
+                    traditionalChinese: "Instagram 等來源平台要求登入，暫時讀不到貼文內容。請先保存來源，再於 Savvy 補上貼文文字或地址。",
+                    simplifiedChinese: "Instagram 等来源平台要求登录，暂时读不到帖子内容。请先保存来源，再在 Savvy 中补上帖子文字或地址。",
+                    japanese: "元のプラットフォームでログインが必要なため投稿を読み込めませんでした。元情報を保存し、Savvy で本文や住所を追加してください。",
+                    korean: "출처 플랫폼에서 로그인이 필요해 게시물을 읽을 수 없습니다. 출처를 먼저 보관한 뒤 Savvy에서 본문이나 주소를 추가해 주세요."
+                )
             case "expired":
-                return zh ? "來源連結已失效或內容已移除。請先保存來源，再於 Savvy 補上貼文文字或地址。" : "The source link has expired or its content was removed. Keep the source, then add its caption or address in Savvy."
+                return language.localized(
+                    english: "The source link has expired or its content was removed. Keep the source, then add its caption or address in Savvy.",
+                    traditionalChinese: "來源連結已失效或內容已移除。請先保存來源，再於 Savvy 補上貼文文字或地址。",
+                    simplifiedChinese: "来源链接已失效或内容已移除。请先保存来源，再在 Savvy 中补上帖子文字或地址。",
+                    japanese: "リンクの有効期限が切れたか、投稿が削除されています。元情報を保存し、Savvy で本文や住所を追加してください。",
+                    korean: "출처 링크가 만료되었거나 콘텐츠가 삭제되었습니다. 출처를 먼저 보관한 뒤 Savvy에서 본문이나 주소를 추가해 주세요."
+                )
             case "source_out_of_bounds":
-                return zh ? "貼文文字超過分析長度上限。請先保存來源，再於 Savvy 補上較短的原文或地址。" : "The post exceeds the analysis text limit. Keep the source, then add a shorter original caption or address in Savvy."
+                return language.localized(
+                    english: "The post exceeds the analysis text limit. Keep the source, then add a shorter original caption or address in Savvy.",
+                    traditionalChinese: "貼文文字超過分析長度上限。請先保存來源，再於 Savvy 補上較短的原文或地址。",
+                    simplifiedChinese: "帖子文字超过分析长度上限。请先保存来源，再在 Savvy 中补上较短的原文或地址。",
+                    japanese: "投稿文が解析の上限文字数を超えています。元情報を保存し、Savvy で短めの本文や住所を追加してください。",
+                    korean: "게시물 길이가 분석 한도를 초과했습니다. 출처를 먼저 보관한 뒤 Savvy에서 더 짧은 본문이나 주소를 추가해 주세요."
+                )
             default:
-                return zh ? "暫時讀不到足夠的貼文內容。請先保存來源，再於 Savvy 補上貼文文字或地址。" : "There is not enough readable post content. Keep the source, then add its caption or address in Savvy."
+                return language.localized(
+                    english: "There is not enough readable post content. Keep the source, then add its caption or address in Savvy.",
+                    traditionalChinese: "暫時讀不到足夠的貼文內容。請先保存來源，再於 Savvy 補上貼文文字或地址。",
+                    simplifiedChinese: "暂时读不到足够的帖子内容。请先保存来源，再在 Savvy 中补上帖子文字或地址。",
+                    japanese: "読み取れる投稿内容が十分ではありません。元情報を保存し、Savvy で本文や住所を追加してください。",
+                    korean: "읽을 수 있는 게시물 내용이 충분하지 않습니다. 출처를 먼저 보관한 뒤 Savvy에서 본문이나 주소를 추가해 주세요."
+                )
             }
         }
     }
@@ -215,15 +320,15 @@ nonisolated struct ShareQuickFactChip: Identifiable, Equatable, Sendable {
 }
 
 nonisolated enum ShareQuickFactsPresenter {
-    static var defaultIsChinese: Bool {
-        Locale.preferredLanguages.first?.hasPrefix("zh") == true
+    static var defaultLanguage: ShareExtensionLanguage {
+        .current()
     }
 
     /// Honest source attribution for quick facts. Never fabricates a source when absent or unknown.
     static func sourceLabel(
         for priceSource: String?,
         needsBranchConfirmation: Bool = false,
-        isChinese: Bool = defaultIsChinese
+        language: ShareExtensionLanguage = defaultLanguage
     ) -> String? {
         guard let normalized = priceSource?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !normalized.isEmpty else {
@@ -231,12 +336,30 @@ nonisolated enum ShareQuickFactsPresenter {
         }
         switch normalized {
         case "screenshot":
-            return isChinese ? "截圖菜單" : "Screenshot menu"
+            return language.localized(
+                english: "Screenshot menu",
+                traditionalChinese: "截圖菜單",
+                simplifiedChinese: "截图菜单",
+                japanese: "スクショメニュー",
+                korean: "스크린샷 메뉴"
+            )
         case "caption":
-            return isChinese ? "公開貼文" : "Public post"
+            return language.localized(
+                english: "Public post",
+                traditionalChinese: "公開貼文",
+                simplifiedChinese: "公开帖子",
+                japanese: "公開投稿",
+                korean: "공개 게시물"
+            )
         case "places":
             if needsBranchConfirmation {
-                return isChinese ? "Google Places（待確認分店）" : "Google Places (confirm branch)"
+                return language.localized(
+                    english: "Google Places (confirm branch)",
+                    traditionalChinese: "Google Places（待確認分店）",
+                    simplifiedChinese: "Google Places（待确认分店）",
+                    japanese: "Google Places（店舗要確認）",
+                    korean: "Google Places(지점 확인 필요)"
+                )
             }
             return "Google Places"
         default:
@@ -244,9 +367,21 @@ nonisolated enum ShareQuickFactsPresenter {
         }
     }
 
+    static func sourceLabel(
+        for priceSource: String?,
+        needsBranchConfirmation: Bool = false,
+        isChinese: Bool
+    ) -> String? {
+        sourceLabel(
+            for: priceSource,
+            needsBranchConfirmation: needsBranchConfirmation,
+            language: isChinese ? .traditionalChinese : .english
+        )
+    }
+
     static func chips(
         for facts: ShareQuickFacts?,
-        isChinese: Bool = defaultIsChinese
+        language: ShareExtensionLanguage = defaultLanguage
     ) -> [ShareQuickFactChip] {
         guard let facts else { return [] }
         let needsBranch = facts.needsBranchConfirmation == true
@@ -258,7 +393,7 @@ nonisolated enum ShareQuickFactsPresenter {
             let source = sourceLabel(
                 for: facts.priceSource,
                 needsBranchConfirmation: needsBranch,
-                isChinese: isChinese
+                language: language
             )
             if facts.priceSource?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "places",
                needsBranch {
@@ -279,8 +414,20 @@ nonisolated enum ShareQuickFactsPresenter {
                 id: "open_status",
                 kind: .openStatus,
                 text: openNow
-                    ? (isChinese ? "營業中" : "Open now")
-                    : (isChinese ? "目前休息" : "Closed now"),
+                    ? language.localized(
+                        english: "Open now",
+                        traditionalChinese: "營業中",
+                        simplifiedChinese: "营业中",
+                        japanese: "営業中",
+                        korean: "영업 중"
+                    )
+                    : language.localized(
+                        english: "Closed now",
+                        traditionalChinese: "目前休息",
+                        simplifiedChinese: "当前休息",
+                        japanese: "営業時間外",
+                        korean: "영업 종료"
+                    ),
                 sourceLabel: nil,
                 systemImage: openNow ? "clock.fill" : "clock",
                 isProminent: openNow
@@ -291,7 +438,13 @@ nonisolated enum ShareQuickFactsPresenter {
             result.append(ShareQuickFactChip(
                 id: "already_saved",
                 kind: .alreadySaved,
-                text: isChinese ? "已收藏" : "Already saved",
+                text: language.localized(
+                    english: "Already saved",
+                    traditionalChinese: "已收藏",
+                    simplifiedChinese: "已收藏",
+                    japanese: "保存済み",
+                    korean: "저장됨"
+                ),
                 sourceLabel: nil,
                 systemImage: "checkmark.circle.fill",
                 isProminent: false
@@ -301,9 +454,21 @@ nonisolated enum ShareQuickFactsPresenter {
         if needsBranch {
             let text: String
             if placesSourceShownWithBranch {
-                text = isChinese ? "待確認分店" : "Confirm branch"
+                text = language.localized(
+                    english: "Confirm branch",
+                    traditionalChinese: "待確認分店",
+                    simplifiedChinese: "待确认分店",
+                    japanese: "店舗を要確認",
+                    korean: "지점 확인 필요"
+                )
             } else {
-                text = isChinese ? "Google Places（待確認分店）" : "Google Places (confirm branch)"
+                text = language.localized(
+                    english: "Google Places (confirm branch)",
+                    traditionalChinese: "Google Places（待確認分店）",
+                    simplifiedChinese: "Google Places（待确认分店）",
+                    japanese: "Google Places（店舗要確認）",
+                    korean: "Google Places(지점 확인 필요)"
+                )
             }
             result.append(ShareQuickFactChip(
                 id: "branch_confirmation",
@@ -316,6 +481,13 @@ nonisolated enum ShareQuickFactsPresenter {
         }
 
         return result
+    }
+
+    static func chips(
+        for facts: ShareQuickFacts?,
+        isChinese: Bool
+    ) -> [ShareQuickFactChip] {
+        chips(for: facts, language: isChinese ? .traditionalChinese : .english)
     }
 
     static func hoursSubtitle(for facts: ShareQuickFacts?) -> String? {
@@ -517,7 +689,7 @@ nonisolated enum ShareHandoffResolver {
         suggestedActions: [String]?,
         quickFacts: ShareQuickFacts?,
         isSourceOnly: Bool,
-        isChinese: Bool = ShareQuickFactsPresenter.defaultIsChinese
+        language: ShareExtensionLanguage = ShareQuickFactsPresenter.defaultLanguage
     ) -> [ShareHandoffAction] {
         let resolved = resolveActions(
             suggestedActions: suggestedActions,
@@ -534,8 +706,20 @@ nonisolated enum ShareHandoffResolver {
                 return ShareHandoffAction(
                     action: .openBooking,
                     title: isBookingIntent
-                        ? (isChinese ? "去訂位" : "Book table")
-                        : (isChinese ? "看官網 / 訂位" : "Website / Book"),
+                        ? language.localized(
+                            english: "Book table",
+                            traditionalChinese: "去訂位",
+                            simplifiedChinese: "去预订",
+                            japanese: "席を予約",
+                            korean: "예약하기"
+                        )
+                        : language.localized(
+                            english: "Website / Book",
+                            traditionalChinese: "看官網 / 訂位",
+                            simplifiedChinese: "看官网 / 预订",
+                            japanese: "公式サイト / 予約",
+                            korean: "웹사이트 / 예약"
+                        ),
                     systemImage: isBookingIntent ? "calendar.badge.clock" : "safari",
                     payload: .openSafari(url)
                 )
@@ -545,8 +729,20 @@ nonisolated enum ShareHandoffResolver {
                 return ShareHandoffAction(
                     action: .callPlace,
                     title: quickFacts?.reservable == true
-                        ? (isChinese ? "撥打電話訂位" : "Call to reserve")
-                        : (isChinese ? "撥打電話" : "Call place"),
+                        ? language.localized(
+                            english: "Call to reserve",
+                            traditionalChinese: "撥打電話訂位",
+                            simplifiedChinese: "致电预订",
+                            japanese: "電話で予約",
+                            korean: "전화로 예약"
+                        )
+                        : language.localized(
+                            english: "Call place",
+                            traditionalChinese: "撥打電話",
+                            simplifiedChinese: "拨打电话",
+                            japanese: "電話をかける",
+                            korean: "전화 걸기"
+                        ),
                     systemImage: "phone.fill",
                     payload: .callPhone(url: telURL, displayNumber: display)
                 )
@@ -555,12 +751,32 @@ nonisolated enum ShareHandoffResolver {
                 guard !links.isEmpty else { return nil }
                 return ShareHandoffAction(
                     action: .openDelivery,
-                    title: isChinese ? "外送找這家" : "Find on delivery",
+                    title: language.localized(
+                        english: "Find on delivery",
+                        traditionalChinese: "外送找這家",
+                        simplifiedChinese: "外卖找这家",
+                        japanese: "デリバリーで探す",
+                        korean: "배달 앱에서 찾기"
+                    ),
                     systemImage: "bag.fill",
                     payload: .openDelivery(links)
                 )
             }
         }
+    }
+
+    static func secondaryHandoffActions(
+        suggestedActions: [String]?,
+        quickFacts: ShareQuickFacts?,
+        isSourceOnly: Bool,
+        isChinese: Bool
+    ) -> [ShareHandoffAction] {
+        secondaryHandoffActions(
+            suggestedActions: suggestedActions,
+            quickFacts: quickFacts,
+            isSourceOnly: isSourceOnly,
+            language: isChinese ? .traditionalChinese : .english
+        )
     }
 }
 
