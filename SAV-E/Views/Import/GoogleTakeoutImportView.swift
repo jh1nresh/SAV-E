@@ -7,6 +7,7 @@ struct GoogleTakeoutImportView: View {
     var onClose: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguageSettings) private var languageSettings
     @State private var isFileImporterPresented = false
     @State private var isParsing = false
     @State private var isSaving = false
@@ -508,7 +509,14 @@ struct GoogleTakeoutImportView: View {
             result = parsed
             selectedDraftIds = Set(readyDrafts(parsed).map(\.id))
         } catch {
-            parseError = error.localizedDescription
+            print("Google Takeout parse failed: \(error.localizedDescription)")
+            parseError = languageSettings.localized(
+                english: "Couldn’t read that file. Choose a Google Takeout ZIP, JSON, GeoJSON, or KML export and try again.",
+                traditionalChinese: "無法讀取這個檔案，請選擇 Google Takeout 匯出的 ZIP、JSON、GeoJSON 或 KML 檔案後再試。",
+                simplifiedChinese: "无法读取此文件，请选择 Google Takeout 导出的 ZIP、JSON、GeoJSON 或 KML 文件后重试。",
+                japanese: "このファイルを読み込めませんでした。Google Takeout の ZIP・JSON・GeoJSON・KML ファイルを選んでお試しください。",
+                korean: "이 파일을 읽을 수 없어요. Google Takeout의 ZIP, JSON, GeoJSON 또는 KML 파일을 선택해 다시 시도해 주세요."
+            )
         }
     }
 
@@ -523,7 +531,14 @@ struct GoogleTakeoutImportView: View {
             saveSummary = summary
             selectedDraftIds.removeAll()
         } catch {
-            saveError = error.localizedDescription
+            print("Google Takeout save failed: \(error.localizedDescription)")
+            saveError = languageSettings.localized(
+                english: "Couldn’t import the selected places right now. Check your connection and try again.",
+                traditionalChinese: "目前無法匯入選取的地點，請檢查網路後再試一次。",
+                simplifiedChinese: "目前无法导入选中的地点，请检查网络后再试一次。",
+                japanese: "選択した場所を現在インポートできませんでした。通信環境を確認してもう一度お試しください。",
+                korean: "선택한 장소를 지금 가져올 수 없어요. 연결을 확인한 뒤 다시 시도해 주세요."
+            )
         }
     }
 }

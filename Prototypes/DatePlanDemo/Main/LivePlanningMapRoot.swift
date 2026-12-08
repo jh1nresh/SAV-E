@@ -637,7 +637,7 @@ struct LivePlanningMapRoot: View {
             if outing.snapshotRevision == previousSnapshot { plan.cancel(); selectedStops = [] }
         }
         .preferredColorScheme(.light)
-        .tint(DateTheme.blue)
+        .tint(EditsPalette.ink)
         .sheet(isPresented: $searchPresented, onDismiss: finishSearchSelection) {
             LiveMapSearch(model: mapSearch, region: searchRegion, detent: $searchDetent) { pin in
                 guard sessionIsCurrent else { return }
@@ -892,8 +892,8 @@ struct LivePlanningMapRoot: View {
             }
         }
         .preferredColorScheme(.light)
-        .tint(DateTheme.blue)
-        .foregroundStyle(DateTheme.ink)
+        .tint(EditsPalette.ink)
+        .foregroundStyle(EditsPalette.ink)
     }
 
     private func clearMapSearch() {
@@ -935,17 +935,18 @@ struct LivePlanningMapRoot: View {
         HStack(spacing: 8) {
             if let category = savedCategory {
                 Button {
+                    SaveHaptics.tap()
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         savedCategory = nil
                     }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: category.iconName)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                         Text(category.displayName(language: language.language))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                         Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(Color.white.opacity(0.8))
                     }
                     .foregroundStyle(Color.white)
@@ -956,24 +957,24 @@ struct LivePlanningMapRoot: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Clear \(category.displayName(language: .english)) filter", "清除 \(category.displayName(language: .traditionalChinese)) 篩選", "清除 \(category.displayName(language: .simplifiedChinese)) 筛选", "\(category.displayName(language: .japanese))のフィルターを解除", "\(category.displayName(language: .korean)) 필터 해제"))
                 .accessibilityIdentifier("live.map.filter.category.clear")
             }
             if let status = statusFilter {
                 Button {
+                    SaveHaptics.tap()
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         statusFilter = nil
                     }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: status == .visited ? "checkmark.circle.fill" : "heart.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                         Text(status == .visited ? copy("Visited", "去過", "去过", "訪問済み", "방문함") : copy("Want to go", "想去", "想去", "行きたい", "가고 싶음"))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                         Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(Color.white.opacity(0.8))
                     }
                     .foregroundStyle(Color.white)
@@ -984,7 +985,6 @@ struct LivePlanningMapRoot: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Clear visit status filter", "清除造訪狀態篩選", "清除到访状态筛选", "訪問状況フィルターを解除", "방문 상태 필터 해제"))
                 .accessibilityIdentifier("live.map.filter.status.clear")
@@ -1208,21 +1208,23 @@ struct LivePlanningMapRoot: View {
     private var rootHeader: some View {
         HStack(alignment: .center, spacing: 8) {
             if destination == .passport {
-                Button { navigate(to: previousRootDestination) } label: {
+                Button {
+                    SaveHaptics.tap()
+                    navigate(to: previousRootDestination)
+                } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(EditsPalette.ink)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Back", "返回", "返回", "戻る", "뒤로"))
                 .accessibilityIdentifier("live.passport.back")
                 Spacer(minLength: 8)
                 Text(copy("Profile", "個人檔案", "个人资料", "プロフィール", "프로필")).font(.system(size: 17, weight: .semibold)).foregroundStyle(EditsPalette.ink)
                 Spacer(minLength: 8)
-                Color.clear.frame(width: 36, height: 36).accessibilityHidden(true)
+                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
             } else {
                 if destination == .mosey || destination == .saved || destination == .trips {
                     Text(sectionHeaderTitle)
@@ -1259,19 +1261,21 @@ struct LivePlanningMapRoot: View {
 
     private var tripsSearchToggleButton: some View {
         Button {
+            SaveHaptics.tap()
             withAnimation(reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring) {
                 bottomDockMode.dismiss()
                 tripsSearchVisible.toggle()
                 if !tripsSearchVisible { tripsQuery = "" }
             }
         } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 18, weight: .medium))
+            Image(systemName: tripsSearchVisible ? "xmark" : "magnifyingglass")
+                .font(.system(size: tripsSearchVisible ? 15 : 18, weight: tripsSearchVisible ? .semibold : .medium))
                 .foregroundStyle(EditsPalette.ink)
+                .frame(width: 34, height: 34)
+                .background(tripsSearchVisible ? EditsPalette.activePill : Color.clear, in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(copy("Search Trips", "搜尋旅程", "搜索旅程", "旅行を検索", "여행 검색"))
         .accessibilityIdentifier("live.trips.search.toggle")
@@ -1279,19 +1283,21 @@ struct LivePlanningMapRoot: View {
 
     private var moseySearchToggleButton: some View {
         Button {
+            SaveHaptics.tap()
             withAnimation(reduceMotion ? .easeOut(duration: 0.2) : SavvyMoseyHomeView.liquidGlassSpring) {
                 bottomDockMode.dismiss()
                 moseySearchVisible.toggle()
                 if !moseySearchVisible { moseyQuery = "" }
             }
         } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 18, weight: .medium))
+            Image(systemName: moseySearchVisible ? "xmark" : "magnifyingglass")
+                .font(.system(size: moseySearchVisible ? 15 : 18, weight: moseySearchVisible ? .semibold : .medium))
                 .foregroundStyle(EditsPalette.ink)
+                .frame(width: 34, height: 34)
+                .background(moseySearchVisible ? EditsPalette.activePill : Color.clear, in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(copy("Search Memory", "搜尋紀錄", "搜索记录", "記録を検索", "기록 검색"))
         .accessibilityIdentifier("live.mosey.search.toggle")
@@ -1299,6 +1305,7 @@ struct LivePlanningMapRoot: View {
 
     private var headerAssistantButton: some View {
         Button {
+            SaveHaptics.tap()
             bottomDockMode.dismiss()
             assistantPresented = true
         } label: {
@@ -1308,7 +1315,6 @@ struct LivePlanningMapRoot: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(copy("Savvy AI assistant", "Savvy AI 助理", "Savvy AI 助手", "Savvy AI アシスタント", "Savvy AI 어시스턴트"))
         .accessibilityIdentifier("live.ai.open")
@@ -1316,19 +1322,21 @@ struct LivePlanningMapRoot: View {
 
     private var savedSearchToggleButton: some View {
         Button {
+            SaveHaptics.tap()
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                 bottomDockMode.dismiss()
                 savedSearchVisible.toggle()
                 if !savedSearchVisible { savedQuery = "" }
             }
         } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 18, weight: .medium))
+            Image(systemName: savedSearchVisible ? "xmark" : "magnifyingglass")
+                .font(.system(size: savedSearchVisible ? 15 : 18, weight: savedSearchVisible ? .semibold : .medium))
                 .foregroundStyle(EditsPalette.ink)
+                .frame(width: 34, height: 34)
+                .background(savedSearchVisible ? EditsPalette.activePill : Color.clear, in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(copy("Search Saved", "搜尋收藏", "搜索收藏", "保存済みを検索", "저장한 장소 검색"))
         .accessibilityIdentifier("live.library.search.toggle")
@@ -1368,12 +1376,12 @@ struct LivePlanningMapRoot: View {
                 Image(systemName: "arrow.up.arrow.down")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(EditsPalette.ink)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                 if pendingReviewCount > 0 {
                     Circle()
                         .fill(EditsPalette.ink)
                         .frame(width: 7, height: 7)
-                        .offset(x: -5, y: 6)
+                        .offset(x: -9, y: 10)
                 }
             }
             .contentShape(Circle())
@@ -1418,10 +1426,11 @@ struct LivePlanningMapRoot: View {
             }
             if destination == .map {
                 Button {
+                    SaveHaptics.select()
                     showsHeatZones.toggle()
                 } label: {
                     Label(
-                        copy("Heat zones", "🔥 熱議區", "🔥 热议区", "🔥 話題エリア", "🔥 인기 구역"),
+                        copy("Heat zones", "熱議區", "热议区", "話題エリア", "인기 구역"),
                         systemImage: showsHeatZones ? "checkmark.circle.fill" : "flame"
                     )
                 }
@@ -1454,7 +1463,7 @@ struct LivePlanningMapRoot: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: destination == .map ? 10 : 11, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .foregroundStyle(EditsPalette.muted)
             }
             .foregroundStyle(EditsPalette.ink)
@@ -1468,7 +1477,8 @@ struct LivePlanningMapRoot: View {
                         .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
                 }
             }
-            .contentShape(Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .accessibilityLabel(sectionHeaderTitle)
         .accessibilityIdentifier("live.filter.city")
@@ -1476,6 +1486,7 @@ struct LivePlanningMapRoot: View {
 
     private func reviewInboxBadgeButton(floating: Bool) -> some View {
         Button {
+            SaveHaptics.tap()
             reviewInboxPresented = true
         } label: {
             ZStack(alignment: .topTrailing) {
@@ -1492,18 +1503,18 @@ struct LivePlanningMapRoot: View {
                         }
                     }
                 Text(min(pendingReviewCount, 99), format: .number)
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .monospacedDigit()
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                    .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
                     .background(EditsPalette.ink, in: Capsule())
                     .offset(x: 4, y: -3)
             }
             .padding(.top, 3).padding(.trailing, 4)
-            .frame(minHeight: 42)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(copy("To review, \(pendingReviewCount) pending clues", "待確認，共 \(pendingReviewCount) 則線索", "待确认，共 \(pendingReviewCount) 条线索", "確認待ち、手がかり \(pendingReviewCount) 件", "확인 대기, 단서 \(pendingReviewCount)개"))
         .accessibilityIdentifier("live.review.inbox.open")
@@ -1515,10 +1526,9 @@ struct LivePlanningMapRoot: View {
             Image(systemName: "square.and.arrow.up")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(EditsPalette.ink)
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(copy("Share profile", "分享個人檔案", "分享个人资料", "プロフィールを共有", "프로필 공유"))
         .accessibilityIdentifier("live.header.share")
@@ -1526,21 +1536,21 @@ struct LivePlanningMapRoot: View {
 
     private var profileAvatarButton: some View {
         Button {
+            SaveHaptics.tap()
             bottomDockMode.dismiss()
             onOpenAccount()
         } label: {
             ZStack {
-                Circle().fill(SaveBrandUI.soft)
-                Text("Savvy")
-                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(SaveBrandUI.accent)
+                Circle().fill(EditsPalette.card)
+                Image(systemName: "person.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
             }
-            .frame(width: 28, height: 28)
-            .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.22), lineWidth: 0.75))
-            .frame(width: 36, height: 36)
+            .frame(width: 30, height: 30)
+            .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+            .frame(width: 44, height: 44)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(copy("Profile and account", "個人檔案與帳號", "个人资料与账号", "プロフィールとアカウント", "프로필 및 계정"))
         .accessibilityIdentifier("demo.tab.passport")
@@ -1578,6 +1588,7 @@ struct LivePlanningMapRoot: View {
             ForEach(tabs, id: \.0) { tab, title, icon, selectedIcon in
                 let isSelected = (destination == tab) || (tab == .trips && destination == .mosey)
                 Button {
+                    SaveHaptics.select()
                     navigate(to: tab)
                 } label: {
                     ZStack {
@@ -1591,10 +1602,10 @@ struct LivePlanningMapRoot: View {
                             .foregroundStyle(isSelected ? EditsPalette.ink : EditsPalette.ink.opacity(0.76))
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 42)
+                    .frame(height: 44)
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback()
                 .accessibilityLabel(title)
                 .accessibilityFocused($focusedDestination, equals: tab)
                 .accessibilityIdentifier("demo.tab.\(tab.key)")
@@ -1803,7 +1814,11 @@ struct LivePlanningMapRoot: View {
     }
 
     private var outingPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let memberCount = outing.members.count
+        let placeCount = outing.items.count
+        let unmappedCount = outing.unmappedItemCount + outing.items.count - groupPlaces.count
+        let stopCount = selectedStops.count
+        return VStack(alignment: .leading, spacing: 10) {
             if canShowPlan {
                 LiveGuidePanel(title: outing.selectedTitle, plan: plan,
                                onManage: { teamPresented = true }, onSelect: selectGuideStop)
@@ -1811,80 +1826,179 @@ struct LivePlanningMapRoot: View {
             else {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(outing.selectedListID == nil ? copy("Plan together", "一起出遊", "一起出游", "一緒に計画", "함께 계획하기") : outing.selectedTitle).font(.system(size: 21, weight: .bold))
-                        Text(outing.selectedListID == nil ? copy("Choose a shared list and invite friends to add places.", "選擇共同清單，邀朋友一起加入地點。", "选择共享清单，邀请朋友一起添加地点。", "共有リストを選んで、友だちを招待して場所を追加しましょう。", "공유 리스트를 선택하고 친구를 초대해 장소를 추가해 보세요.") : copy("\(outing.members.count) members · \(outing.items.count) places", "\(outing.members.count) 位實際加入成員 · \(outing.items.count) 個地點", "\(outing.members.count) 位成员 · \(outing.items.count) 个地点", "メンバー \(outing.members.count) 人・場所 \(outing.items.count) 件", "멤버 \(outing.members.count)명 · 장소 \(outing.items.count)곳"))
-                            .font(.system(size: 11)).foregroundStyle(DateTheme.muted)
+                        Text(outing.selectedListID == nil ? copy("Plan together", "一起出遊", "一起出游", "一緒に計画", "함께 계획하기") : outing.selectedTitle)
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(EditsPalette.ink)
+                        Text(outing.selectedListID == nil
+                             ? copy("Choose a shared list and invite friends to add places.", "選擇共同清單，邀朋友一起加入地點。", "选择共享清单，邀请朋友一起添加地点。", "共有リストを選んで、友だちを招待して場所を追加しましょう。", "공유 리스트를 선택하고 친구를 초대해 장소를 추가해 보세요.")
+                             : copy("\(memberCount) \(memberCount == 1 ? "member" : "members") · \(placeCount) \(placeCount == 1 ? "place" : "places")",
+                                    "\(memberCount) 位成員 · \(placeCount) 個地點",
+                                    "\(memberCount) 位成员 · \(placeCount) 个地点",
+                                    "メンバー \(memberCount) 人・場所 \(placeCount) 件",
+                                    "멤버 \(memberCount)명 · 장소 \(placeCount)곳"))
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(EditsPalette.muted)
                     }
                     Spacer()
-                    Button { teamPresented = true } label: { Image(systemName: "person.badge.plus").frame(width: 44, height: 44) }
-                        .accessibilityLabel(copy("Shared lists and members", "共同清單與成員", "共享清单与成员", "共有リストとメンバー", "공유 리스트 및 멤버")).accessibilityIdentifier("live.team")
+                    Button {
+                        SaveHaptics.tap()
+                        teamPresented = true
+                    } label: {
+                        Image(systemName: "person.badge.plus")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .savvyPressFeedback()
+                    .accessibilityLabel(copy("Shared lists and members", "共同清單與成員", "共享清单与成员", "共有リストとメンバー", "공유 리스트 및 멤버")).accessibilityIdentifier("live.team")
                 }
                 if outing.selectedListID == nil {
                     HStack(spacing: 8) {
                         ForEach([false, true], id: \.self) { visitedOnly in
-                            Button { friendsVisitedOnly = visitedOnly } label: {
+                            let isSelected = friendsVisitedOnly == visitedOnly
+                            Button {
+                                SaveHaptics.select()
+                                friendsVisitedOnly = visitedOnly
+                            } label: {
                                 Label(visitedOnly ? copy("Visited", "朋友去過", "朋友去过", "訪問済み", "방문함") : copy("Shared", "朋友分享", "朋友分享", "共有", "공유됨"),
-                                      systemImage: visitedOnly ? "checkmark.seal" : "person.2")
-                                    .font(.caption.weight(.semibold))
+                                      systemImage: visitedOnly ? (isSelected ? "checkmark.seal.fill" : "checkmark.seal") : (isSelected ? "person.2.fill" : "person.2"))
+                                    .font(.caption.weight(isSelected ? .bold : .semibold))
                                     .frame(maxWidth: .infinity, minHeight: 44)
-                                    .foregroundStyle(friendsVisitedOnly == visitedOnly ? DateTheme.actionInk : DateTheme.ink)
-                                    .background(friendsVisitedOnly == visitedOnly ? DateTheme.action : DateTheme.soft,
-                                                in: RoundedRectangle(cornerRadius: 12))
+                                    .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                                    .background(isSelected ? EditsPalette.ink : EditsPalette.card,
+                                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(isSelected ? Color.clear : EditsPalette.hairline, lineWidth: 0.75)
+                                    )
                             }.savvyPressFeedback()
-                                .accessibilityAddTraits(friendsVisitedOnly == visitedOnly ? .isSelected : [])
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
                 }
                 if outing.isLoading || outing.isWorking { ProgressView(copy("Loading shared lists…", "連線共同清單…", "正在连接共享清单…", "共有リストを読み込み中…", "공유 리스트 불러오는 중…")) }
-                if let error = outing.error {
-                    Text(copy("Couldn’t complete this outing action. Try again.", error, "无法完成此次出游操作，请重试。", "この操作を完了できませんでした。もう一度お試しください。", "이 작업을 완료하지 못했어요. 다시 시도해 주세요.")).font(.caption).foregroundStyle(DateTheme.coral)
-                    Button(copy("Try again", "重新載入", "重新加载", "もう一度試す", "다시 시도")) { performOutingAction { await outing.refresh() } }.frame(minHeight: 44)
+                if outing.error != nil {
+                    Label(copy("Couldn’t complete this outing action. Try again.", "無法完成此次出遊操作，請重試。", "无法完成此次出游操作，请重试。", "この操作を完了できませんでした。もう一度お試しください。", "이 작업을 완료하지 못했어요. 다시 시도해 주세요."), systemImage: "exclamationmark.circle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.saveError)
+                    Button(copy("Try again", "重新載入", "重新加载", "もう一度試す", "다시 시도")) {
+                        SaveHaptics.tap()
+                        performOutingAction { await outing.refresh() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(minHeight: 44)
                 }
-                if let notice = outing.notice {
-                    Text(copy("Your change was submitted. Reload the shared list to confirm it.", notice, "你的更改已提交，请重新加载共享清单以确认。", "変更を送信しました。共有リストを再読み込みして確認してください。", "변경 사항이 제출되었어요. 공유 리스트를 새로고침해 확인하세요.")).font(.caption).foregroundStyle(DateTheme.muted)
-                    Button(copy("Reload shared list", "重新讀取共同清單", "重新加载共享清单", "共有リストを再読み込み", "공유 리스트 새로고침")) { performOutingAction { await outing.refresh() } }
-                        .disabled(outing.isLoading || outing.isWorking).frame(minHeight: 44)
+                if outing.notice != nil {
+                    Text(copy("Your change was submitted. Reload the shared list to confirm it.", "你的變更已提交，請重新讀取共同清單以確認。", "你的更改已提交，请重新加载共享清单以确认。", "変更を送信しました。共有リストを再読み込みして確認してください。", "변경 사항이 제출되었어요. 공유 리스트를 새로고침해 확인하세요."))
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
+                    Button(copy("Reload shared list", "重新讀取共同清單", "重新加载共享清单", "共有リストを再読み込み", "공유 리스트 새로고침")) {
+                        SaveHaptics.tap()
+                        performOutingAction { await outing.refresh() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .disabled(outing.isLoading || outing.isWorking).frame(minHeight: 44)
                 }
-                if outing.selectedListID == nil, let error = outing.feedError {
-                    Text(copy("Couldn’t load friends’ shared places. Try again later.", error, "暂时无法加载朋友分享的地点，请稍后再试。", "友だちが共有した場所を読み込めませんでした。しばらくしてからお試しください。", "친구가 공유한 장소를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.")).font(.caption).foregroundStyle(DateTheme.muted)
+                if outing.selectedListID == nil, outing.feedError != nil {
+                    Label(copy("Couldn’t load friends’ shared places. Try again later.", "暫時無法載入朋友分享的地點，請稍後再試。", "暂时无法加载朋友分享的地点，请稍后再试。", "友だちが共有した場所を読み込めませんでした。しばらくしてからお試しください。", "친구가 공유한 장소를 불러오지 못했어요. 잠시 후 다시 시도해 주세요."), systemImage: "exclamationmark.circle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.saveError)
                 }
-                if outing.unmappedItemCount + outing.items.count - groupPlaces.count > 0 {
-                    Text(copy("\(outing.unmappedItemCount + outing.items.count - groupPlaces.count) places have no supported map coordinates and remain in the list.", "\(outing.unmappedItemCount + outing.items.count - groupPlaces.count) 筆地點尚無可顯示的座標，仍保留於共同清單。", "\(outing.unmappedItemCount + outing.items.count - groupPlaces.count) 个地点暂无可显示的坐标，仍保留在共享清单中。", "\(outing.unmappedItemCount + outing.items.count - groupPlaces.count) 件の場所は地図座標が未対応のため、リスト内に保持されています。", "\(outing.unmappedItemCount + outing.items.count - groupPlaces.count)개 장소는 표시할 지도 좌표가 없어 공유 리스트에 유지됩니다."))
-                        .font(.caption).foregroundStyle(DateTheme.muted)
+                if unmappedCount > 0 {
+                    Text(copy("\(unmappedCount) \(unmappedCount == 1 ? "place has" : "places have") no supported map coordinates and remain in the list.", "\(unmappedCount) 筆地點尚無可顯示的座標，仍保留於共同清單。", "\(unmappedCount) 个地点暂无可显示的坐标，仍保留在共享清单中。", "\(unmappedCount) 件の場所は地図座標が未対応のため、リスト内に保持されています。", "\(unmappedCount)개 장소는 표시할 지도 좌표가 없어 공유 리스트에 유지됩니다."))
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(EditsPalette.muted)
                 }
-                if let error = plan.error { Text(copy("Apple Maps couldn’t find walking routes. Try again or open directions.", error, "Apple 地图未能找到步行路线，请重试或直接打开导航。", "Apple マップで徒歩ルートを見つけられませんでした。再試行するか経路案内を開いてください。", "Apple 지도에서 도보 경로를 찾지 못했어요. 다시 시도하거나 길찾기를 열어 보세요.")).font(.caption).foregroundStyle(DateTheme.coral) }
+                if plan.error != nil {
+                    Label(copy("Apple Maps couldn’t find walking routes. Try again or open directions.", "Apple 地圖無法找到步行路線，請重試或直接開啟導航。", "Apple 地图未能找到步行路线，请重试或直接打开导航。", "Apple マップで徒歩ルートを見つけられませんでした。再試行するか経路案内を開いてください。", "Apple 지도에서 도보 경로를 찾지 못했어요. 다시 시도하거나 길찾기를 열어 보세요."), systemImage: "exclamationmark.circle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.saveError)
+                }
                 if plan.isLoading { ProgressView(copy("Finding walking routes…", "向 Apple Maps 查詢步行路線…", "正在向 Apple 地图查询步行路线…", "Apple マップで徒歩ルートを検索中…", "Apple 지도에서 도보 경로 찾는 중…")) }
                 ScrollView {
                     VStack(spacing: 8) {
                         if outing.selectedListID == nil {
                             ForEach(friendEntries) { friend in
-                                Button { selected = friend.pin } label: { venueRow(name: friend.pin.place.name, address: friend.pin.place.address, symbol: friend.pin.place.category.iconName, suffix: friend.statusTitle(language.language)) }
+                                Button {
+                                    SaveHaptics.tap()
+                                    selected = friend.pin
+                                } label: { venueRow(name: friend.pin.place.name, address: friend.pin.place.address, symbol: friend.pin.place.category.iconName, suffix: friend.statusTitle(language.language)) }
                                     .savvyPressFeedback()
                             }
                             if friendPlaces.isEmpty, !outing.isLoading {
-                                Text(friendsVisitedOnly ? copy("No shared visited places yet.", "還沒有朋友分享去過的地點。", "还没有朋友分享去过的地点。", "友だちが共有した訪問済みの場所はまだありません。", "친구가 공유한 방문 장소가 아직 없어요.") : copy("No shared places yet. Create a list or join with an invite code.", "還沒有可顯示的朋友分享。可先建立共同清單。", "还没有可显示的朋友分享，可以先创建共享清单或用邀请码加入。", "共有された場所はまだありません。リストを作成するか招待コードで参加してください。", "공유된 장소가 아직 없어요. 리스트를 만들거나 초대 코드로 참여해 보세요."))
-                                    .font(.subheadline).foregroundStyle(DateTheme.muted).frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Image(systemName: friendsVisitedOnly ? "checkmark.seal" : "person.2")
+                                        .font(.headline)
+                                        .foregroundStyle(EditsPalette.muted)
+                                    Text(friendsVisitedOnly
+                                         ? copy("No shared visited places yet.", "還沒有朋友分享去過的地點。", "还没有朋友分享去过的地点。", "友だちが共有した訪問済みの場所はまだありません。", "친구가 공유한 방문 장소가 아직 없어요.")
+                                         : copy("No shared places yet. Create a list or join with an invite code.", "還沒有朋友分享的地點。先建立共同清單或用邀請碼加入。", "还没有可显示的朋友分享，可以先创建共享清单或用邀请码加入。", "共有された場所はまだありません。リストを作成するか招待コードで参加してください。", "공유된 장소가 아직 없어요. 리스트를 만들거나 초대 코드로 참여해 보세요."))
+                                        .font(.subheadline)
+                                        .foregroundStyle(EditsPalette.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                                )
                             }
                         } else {
                             ForEach(groupPlaces) { pin in
                                 HStack {
-                                    Button { selected = pin } label: { venueRow(name: pin.place.name, address: pin.place.address, symbol: pin.place.category.iconName, suffix: copy("Group candidate", "隊伍候選", "同行候选", "グループ候補", "그룹 후보")) }
+                                    Button {
+                                        SaveHaptics.tap()
+                                        selected = pin
+                                    } label: { venueRow(name: pin.place.name, address: pin.place.address, symbol: pin.place.category.iconName, suffix: copy("Group candidate", "隊伍候選", "同行候选", "グループ候補", "그룹 후보")) }
                                         .savvyPressFeedback()
-                                    Button { toggleStop(pin.id) } label: {
+                                    Button {
+                                        SaveHaptics.select()
+                                        toggleStop(pin.id)
+                                    } label: {
                                         Image(systemName: selectedStops.contains(pin.id) ? "checkmark.circle.fill" : "plus.circle")
-                                            .font(.system(size: 25)).frame(width: 44, height: 48)
-                                    }.savvyPressFeedback().foregroundStyle(DateTheme.coral).disabled(plan.isLoading)
+                                            .font(.system(size: 24, weight: selectedStops.contains(pin.id) ? .semibold : .regular))
+                                            .frame(width: 44, height: 48)
+                                    }
+                                    .savvyPressFeedback()
+                                    .foregroundStyle(selectedStops.contains(pin.id) ? EditsPalette.ink : EditsPalette.muted)
+                                    .disabled(plan.isLoading)
                                 }
                             }
-                            if groupPlaces.isEmpty { Text(copy("Add places from your collection or search to start planning.", "這份清單還沒有可放上地圖的地點。可從個人收藏或搜尋結果明確加入。", "这份清单还没有可放到地图上的地点，可从个人收藏或搜索结果中添加。", "コレクションや検索から場所を追加して計画を始めましょう。", "저장 목록이나 검색에서 장소를 추가해 계획을 시작해 보세요."))
-                                .font(.subheadline).foregroundStyle(DateTheme.muted) }
+                            if groupPlaces.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Image(systemName: "mappin.and.ellipse")
+                                        .font(.headline)
+                                        .foregroundStyle(EditsPalette.muted)
+                                    Text(copy("Add places from your collection or search to start planning.", "這份清單還沒有可放上地圖的地點。可從個人收藏或搜尋結果加入。", "这份清单还没有可放到地图上的地点，可从个人收藏或搜索结果中添加。", "コレクションや検索から場所を追加して計画を始めましょう。", "저장 목록이나 검색에서 장소를 추가해 계획을 시작해 보세요."))
+                                        .font(.subheadline)
+                                        .foregroundStyle(EditsPalette.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                                )
+                            }
                         }
                     }
                 }.scrollIndicators(.hidden)
             }
             if plan.stops.isEmpty && !outing.isLoading && !outing.isWorking {
-                DemoPrimaryButton(title: selectedStops.isEmpty ? copy("Choose places · up to 6 stops", "選擇出遊地點 · 最多 6 站", "选择出游地点 · 最多 6 站", "場所を選択・最大 6 か所", "장소 선택 · 최대 6곳") : copy("Plan route · \(selectedStops.count) stops", "Guide 排路線 · \(selectedStops.count) 站", "Guide 排路线 · \(selectedStops.count) 站", "ルートを作成・\(selectedStops.count) か所", "경로 계획 · \(selectedStops.count)곳"),
-                                  enabled: selectedStops.count >= 2 && !plan.isLoading) {
+                let canBuildRoute = stopCount >= 2 && !plan.isLoading
+                let ctaTitle = stopCount == 0
+                    ? copy("Choose places · up to 6 stops", "選擇出遊地點 · 最多 6 站", "选择出游地点 · 最多 6 站", "場所を選択・最大 6 か所", "장소 선택 · 최대 6곳")
+                    : copy("Plan route · \(stopCount) \(stopCount == 1 ? "stop" : "stops")", "安排順路路線 · \(stopCount) 站", "安排顺路路线 · \(stopCount) 站", "ルートを作成・\(stopCount) か所", "경로 계획 · \(stopCount)곳")
+                Button {
+                    SaveHaptics.tap()
                     guard let listID = outing.selectedListID else { return }
                     let values = selectedStops.compactMap { id in groupPlaces.first { $0.id == id } }
                     planOperation?.cancel()
@@ -1895,7 +2009,17 @@ struct LivePlanningMapRoot: View {
                         guard shouldRefreshOuting, !Task.isCancelled, sessionIsCurrent else { return }
                         reconcilePlan()
                     }
+                } label: {
+                    Text(ctaTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(canBuildRoute ? Color.white : EditsPalette.muted)
+                        .background(canBuildRoute ? EditsPalette.ink : EditsPalette.card, in: Capsule())
+                        .overlay(Capsule().stroke(canBuildRoute ? Color.clear : EditsPalette.hairline, lineWidth: 0.75))
                 }
+                .savvyPressFeedback(prominent: true)
+                .disabled(!canBuildRoute)
             }
         }
     }
@@ -1907,6 +2031,7 @@ struct LivePlanningMapRoot: View {
 
     private var floatingAddButton: some View {
         Button {
+            SaveHaptics.tap()
             onCapture()
         } label: {
             Image(systemName: "plus")
@@ -1917,7 +2042,6 @@ struct LivePlanningMapRoot: View {
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: true)
         .accessibilityLabel(copy("Add place or clue", "新增地點或線索", "添加地点或线索", "場所や手がかりを追加", "장소 또는 단서 추가"))
         .accessibilityIdentifier("live.library.add")
@@ -2109,6 +2233,7 @@ struct LivePlanningMapRoot: View {
     }
 
     private func deleteSavedChatThread(_ thread: SavvyAIChatThreadRecord) {
+        SaveHaptics.warning()
         let updated = SavvyAIChatHistoryStore.shared.deleteThread(
             id: thread.id,
             for: chatHistoryUserId
@@ -2150,6 +2275,7 @@ struct LivePlanningMapRoot: View {
     ) {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        SaveHaptics.tap()
         unifiedSearchFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         unifiedAITask?.cancel()
@@ -2229,6 +2355,7 @@ struct LivePlanningMapRoot: View {
                         detectedURL: reply.detectedURL
                     )
                 }
+                SaveHaptics.select()
                 persistActiveUnifiedChatThread(turns: unifiedChatTurns, city: effectiveCity)
             } catch is CancellationError {
                 return
@@ -2247,6 +2374,7 @@ struct LivePlanningMapRoot: View {
                         unifiedChatTurns.append(limitTurn)
                         unifiedAIState = .failed(query: trimmed, message: limitMessage)
                     }
+                    SaveHaptics.warning()
                     persistActiveUnifiedChatThread(turns: unifiedChatTurns, city: effectiveCity)
                     return
                 }
@@ -2261,6 +2389,7 @@ struct LivePlanningMapRoot: View {
                     unifiedChatTurns.append(errorTurn)
                     unifiedAIState = .failed(query: trimmed, message: errorMessage)
                 }
+                SaveHaptics.warning()
                 persistActiveUnifiedChatThread(turns: unifiedChatTurns, city: effectiveCity)
             }
         }
@@ -2811,6 +2940,7 @@ struct LivePlanningMapRoot: View {
                 guard sessionIsCurrent else { throw ReviewCandidateError.signInRequired }
                 try await mapVM.deletePlace(place)
                 guard !Task.isCancelled, sessionIsCurrent else { return }
+                SaveHaptics.warning()
                 if let currentSelected = selected,
                    currentSelected.place.id == place.id || currentSelected.place.matches(place) {
                     selected = nil
@@ -2933,9 +3063,11 @@ struct LivePlanningMapRoot: View {
                 var projection = LiveMapPlace.savedDetail(saved)
                 projection.nativeMapItem = pin.nativeMapItem
                 selected = projection
+                SaveHaptics.select()
             } catch {
                 guard !Task.isCancelled, sessionIsCurrent, selected?.id == pin.id else { return }
-                saveError = error.localizedDescription
+                SaveHaptics.warning()
+                saveError = copy("Couldn’t update visit status. Try again.", "暫時無法更新造訪狀態，請再試一次。", "暂时无法更新到访状态，请再试一次。", "訪問状況を更新できませんでした。もう一度お試しください。", "방문 상태를 업데이트하지 못했어요. 다시 시도해 주세요.")
             }
         }
     }
@@ -2956,14 +3088,17 @@ struct LivePlanningMapRoot: View {
                 var projection = LiveMapPlace.saved(place)
                 projection?.nativeMapItem = pin.nativeMapItem
                 selected = projection
+                SaveHaptics.stamp()
             } catch {
                 guard !Task.isCancelled, sessionIsCurrent, selected?.id == pin.id else { return }
                 if case ReviewCandidateError.alreadySavedMapStamp = error,
                    let existing = pin.existingSavedProjection(in: mapVM.places) {
                     searchPin = nil
                     selected = existing
+                    SaveHaptics.select()
                 } else {
-                    saveError = error.localizedDescription
+                    SaveHaptics.warning()
+                    saveError = copy("Couldn’t save this place right now. Try again.", "暫時無法收藏此地點，請再試一次。", "暂时无法收藏此地点，请再试一次。", "この場所を保存できませんでした。もう一度お試しください。", "이 장소를 저장하지 못했어요. 다시 시도해 주세요.")
                 }
             }
         }
@@ -2995,60 +3130,101 @@ struct LivePlanningMapRoot: View {
                 Section(copy("Shared lists", "共同清單", "共享清单", "共有リスト", "공유 리스트")) {
                     ForEach(outing.lists) { list in
                         Button {
+                            SaveHaptics.tap()
                             teamPresented = false
                             openTripListOnMap(list.id)
-                        } label: { HStack { Text(list.title); Spacer(); Text(copy("\(list.itemCount) places", "\(list.itemCount) 個地點", "\(list.itemCount) 个地点", "\(list.itemCount) 件", "장소 \(list.itemCount)곳")).foregroundStyle(.secondary) } }
+                        } label: {
+                            HStack {
+                                Text(list.title)
+                                Spacer()
+                                Text(copy("\(list.itemCount) \(list.itemCount == 1 ? "place" : "places")", "\(list.itemCount) 個地點", "\(list.itemCount) 个地点", "\(list.itemCount) 件", "장소 \(list.itemCount)곳"))
+                                    .monospacedDigit()
+                                    .foregroundStyle(EditsPalette.muted)
+                            }
+                        }
                     }
                     if outing.isLoading { ProgressView() }
-                    if let error = outing.error { Text(copy("Couldn’t complete this outing action. Try again.", error, "无法完成此次出游操作，请重试。", "この操作を完了できませんでした。もう一度お試しください。", "이 작업을 완료하지 못했어요. 다시 시도해 주세요.")).foregroundStyle(DateTheme.coral) }
-                    if let notice = outing.notice { Text(copy("Your change was submitted. Reload the shared list to confirm it.", notice, "你的更改已提交，请重新加载共享清单以确认。", "変更を送信しました。共有リストを再読み込みして確認してください。", "변경 사항이 제출되었어요. 공유 리스트를 새로고침해 확인하세요.")).foregroundStyle(.secondary) }
-                    if outing.error != nil || outing.notice != nil {
-                        Button(copy("Reload shared list", "重新讀取共同清單", "重新加载共享清单", "共有リストを再読み込み", "공유 리스트 새로고침")) { performOutingAction { await outing.refresh() } }
-                            .disabled(outing.isLoading || outing.isWorking)
+                    if outing.error != nil {
+                        Label(copy("Couldn’t complete this outing action. Try again.", "無法完成此次出遊操作，請重試。", "无法完成此次出游操作，请重试。", "この操作を完了できませんでした。もう一度お試しください。", "이 작업을 완료하지 못했어요. 다시 시도해 주세요."), systemImage: "exclamationmark.circle.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.saveError)
                     }
-                }.listRowBackground(DateTheme.ink.opacity(0.04))
+                    if outing.notice != nil {
+                        Text(copy("Your change was submitted. Reload the shared list to confirm it.", "你的變更已提交，請重新讀取共同清單以確認。", "你的更改已提交，请重新加载共享清单以确认。", "変更を送信しました。共有リストを再読み込みして確認してください。", "변경 사항이 제출되었어요. 공유 리스트를 새로고침해 확인하세요."))
+                            .foregroundStyle(EditsPalette.muted)
+                    }
+                    if outing.error != nil || outing.notice != nil {
+                        Button(copy("Reload shared list", "重新讀取共同清單", "重新加载共享清单", "共有リストを再読み込み", "공유 리스트 새로고침")) {
+                            SaveHaptics.tap()
+                            performOutingAction { await outing.refresh() }
+                        }
+                        .disabled(outing.isLoading || outing.isWorking)
+                    }
+                }.listRowBackground(EditsPalette.card)
                 if outing.selectedListID != nil {
                     Section(copy("Members", "已加入成員", "已加入成员", "メンバー", "멤버")) {
                         ForEach(outing.members) { member in
                             Label(member.displayName, systemImage: member.role == .owner ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
                         }
                         if outing.canInviteSelected {
-                            Button(copy("Create an invite", "產生共同加店邀請", "生成邀请链接", "招待を作成", "초대 만들기")) { performOutingAction { await outing.makeInvite() } }.disabled(outing.isWorking)
+                            Button(copy("Create an invite", "產生共同加店邀請", "生成邀请链接", "招待を作成", "초대 만들기")) {
+                                SaveHaptics.tap()
+                                performOutingAction { await outing.makeInvite() }
+                            }.disabled(outing.isWorking)
                         }
                         if let url = outing.shareURL { ShareLink(copy("Share invite link", "分享邀請連結", "分享邀请链接", "招待リンクを共有", "초대 링크 공유"), item: url) }
-                    }.listRowBackground(DateTheme.ink.opacity(0.04))
+                    }.listRowBackground(EditsPalette.card)
                 }
                 Section(copy("Create a shared list", "建立新的出遊清單", "创建新的出游清单", "共有リストを作成", "새 공유 리스트 만들기")) {
                     TextField(copy("For example: Saturday afternoon", "例如：週六下午", "例如：周六下午", "例：土曜日の午後", "예: 토요일 오후"), text: $newListTitle)
-                    Button(copy("Create list", "建立清單", "创建清单", "リストを作成", "리스트 만들기")) { performOutingAction { await outing.createList(title: newListTitle) } }
-                        .disabled(newListTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || outing.isWorking)
-                }.listRowBackground(DateTheme.ink.opacity(0.04))
+                    Button(copy("Create list", "建立清單", "创建清单", "リストを作成", "리스트 만들기")) {
+                        SaveHaptics.tap()
+                        performOutingAction { await outing.createList(title: newListTitle) }
+                    }
+                    .disabled(newListTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || outing.isWorking)
+                }.listRowBackground(EditsPalette.card)
                 Section(copy("Join with an invite code", "用朋友給的邀請碼加入", "用朋友给的邀请码加入", "招待コードで参加", "초대 코드로 참여")) {
                     TextField(copy("Invite code", "邀請碼", "邀请码", "招待コード", "초대 코드"), text: $joinCode).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button(copy("Join list", "加入清單", "加入清单", "リストに参加", "리스트 참여")) { performOutingAction { await outing.join(code: joinCode) } }
-                        .disabled(joinCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || outing.isWorking)
-                }.listRowBackground(DateTheme.ink.opacity(0.04))
+                    Button(copy("Join list", "加入清單", "加入清单", "リストに参加", "리스트 참여")) {
+                        SaveHaptics.tap()
+                        performOutingAction { await outing.join(code: joinCode) }
+                    }
+                    .disabled(joinCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || outing.isWorking)
+                }.listRowBackground(EditsPalette.card)
                 Text(copy("Places sync to the shared list. You arrange this route; it does not cast votes for friends.", "共同清單會同步地點；此版本由你安排路線，不會代替朋友投票。", "共享清单会同步地点；此版本由你安排路线，不会代替朋友投票。", "場所は共有リストに同期されます。ルートの組み立てはあなたが行い、友だちの代わりに投票することはありません。", "장소는 공유 리스트에 동기화됩니다. 경로는 직접 구성하며 친구를 대신해 투표하지 않아요."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(EditsPalette.muted)
             }.scrollContentBackground(.hidden)
+                .background(EditsPalette.canvas)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .navigationTitle(copy("Plan together", "一起出遊", "一起出游", "一緒に計画", "함께 계획하기")).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(copy("Done", "完成", "完成", "完了", "완료")) { teamPresented = false } } }
-        }.tint(DateTheme.blue).foregroundStyle(DateTheme.ink)
+        }
+        .preferredColorScheme(.light)
+        .tint(EditsPalette.ink)
+        .foregroundStyle(EditsPalette.ink)
     }
 
     private func venueRow(name: String, address: String, symbol: String, suffix: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 21)).frame(width: 42, height: 42)
-                .background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 13))
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(EditsPalette.ink)
+                .frame(width: 42, height: 42)
+                .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                Text(address).font(.system(size: 11)).foregroundStyle(DateTheme.muted).lineLimit(2)
-                Text(suffix).font(.system(size: 10)).foregroundStyle(DateTheme.muted)
+                Text(name).font(.system(size: 15, weight: .semibold)).foregroundStyle(EditsPalette.ink).lineLimit(1)
+                Text(address).font(.caption).foregroundStyle(EditsPalette.muted).lineLimit(2)
+                Text(suffix).font(.caption2).foregroundStyle(EditsPalette.muted)
             }
             Spacer(minLength: 0)
-        }.frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .padding(10).background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 17))
+        }
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .padding(10)
+        .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+        )
     }
 
     private func copy(
@@ -3108,69 +3284,117 @@ struct LiveGuideTimeline: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("SAV-E GUIDE").font(.caption.weight(.bold)).tracking(1)
+                Text(copy("SAVVY ROUTE", "SAVVY 順路指南", "SAVVY 顺路指南", "SAVVY ルート", "SAVVY 경로"))
+                    .font(.caption.weight(.bold))
+                    .tracking(1)
                 Spacer()
                 if !plan.started {
                     DatePicker(copy("Departure", "出發", "出发", "出発", "출발"), selection: $plan.beginsAt, displayedComponents: .hourAndMinute)
                         .labelsHidden().accessibilityLabel(copy("Departure time", "出發時間", "出发时间", "出発時刻", "출발 시간"))
-                    Button(copy("Replan", "重排", "重排", "組み直す", "다시 계획")) { plan.cancel() }.frame(minHeight: 44)
+                    Button(copy("Replan", "重排", "重排", "組み直す", "다시 계획")) {
+                        SaveHaptics.tap()
+                        plan.cancel()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(minHeight: 44)
                 } else {
                     Text(copy("\(min(plan.currentIndex + 1, plan.stops.count)) of \(plan.stops.count)", "第 \(min(plan.currentIndex + 1, plan.stops.count))／\(plan.stops.count) 站", "第 \(min(plan.currentIndex + 1, plan.stops.count))/\(plan.stops.count) 站", "\(min(plan.currentIndex + 1, plan.stops.count)) / \(plan.stops.count) か所目", "\(min(plan.currentIndex + 1, plan.stops.count)) / \(plan.stops.count)번째"))
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(DateTheme.blue)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(EditsPalette.ink)
                 }
             }
             Text(copy("Walking routes · \(plan.dwellMinutes) min at each place · budget unconfirmed", "步行路線 · 每站預留 \(plan.dwellMinutes) 分 · 預算待確認", "步行路线 · 每站预留 \(plan.dwellMinutes) 分钟 · 预算待确认", "徒歩ルート・各場所 \(plan.dwellMinutes) 分滞在・予算未確認", "도보 경로 · 장소당 \(plan.dwellMinutes)분 체류 · 예산 미확인"))
-                .font(.caption).foregroundStyle(DateTheme.muted).fixedSize(horizontal: false, vertical: true)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(EditsPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(spacing: 8) {
                     ForEach(Array(plan.stops.enumerated()), id: \.element.id) { index, pin in
-                        Button { onSelect(pin) } label: {
+                        let isCurrent = plan.started && index == plan.currentIndex
+                        Button {
+                            SaveHaptics.tap()
+                            onSelect(pin)
+                        } label: {
                             HStack(alignment: .top, spacing: 12) {
                                 VStack(spacing: 6) {
-                                    Text(plan.arrival(at: index), style: .time).font(.caption.weight(.semibold))
+                                    Text(plan.arrival(at: index), style: .time)
+                                        .font(.caption.weight(.semibold))
+                                        .monospacedDigit()
                                     ZStack {
-                                        Circle().fill(plan.started && index == plan.currentIndex ? DateTheme.action : DateTheme.soft)
+                                        Circle().fill(isCurrent ? EditsPalette.ink : EditsPalette.card)
                                         if plan.started && index < plan.currentIndex { Image(systemName: "checkmark") }
-                                        else { Text("\(index + 1)") }
+                                        else { Text("\(index + 1)").monospacedDigit() }
                                     }
                                     .font(.caption.weight(.bold))
-                                    .foregroundStyle(plan.started && index == plan.currentIndex ? DateTheme.actionInk : DateTheme.blue)
+                                    .foregroundStyle(isCurrent ? Color.white : EditsPalette.ink)
                                     .frame(width: 28, height: 28)
                                 }
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(pin.place.name).font(.subheadline.weight(.semibold)).foregroundStyle(DateTheme.ink)
+                                    Text(pin.place.name).font(.subheadline.weight(.semibold)).foregroundStyle(EditsPalette.ink)
                                         .fixedSize(horizontal: false, vertical: true)
-                                    Text(LivePlaceAddress.display(pin.place.address)).font(.caption).foregroundStyle(DateTheme.muted).lineLimit(2)
+                                    Text(LivePlaceAddress.display(pin.place.address)).font(.caption).foregroundStyle(EditsPalette.muted).lineLimit(2)
                                     if index > 0, plan.routes.indices.contains(index - 1) {
                                         Label(copy("About \(Int(ceil(plan.routes[index - 1].expectedTravelTime / 60))) min walk", "步行約 \(Int(ceil(plan.routes[index - 1].expectedTravelTime / 60))) 分鐘", "步行约 \(Int(ceil(plan.routes[index - 1].expectedTravelTime / 60))) 分钟", "徒歩約 \(Int(ceil(plan.routes[index - 1].expectedTravelTime / 60))) 分", "도보 약 \(Int(ceil(plan.routes[index - 1].expectedTravelTime / 60)))분"), systemImage: "figure.walk")
-                                            .font(.caption).foregroundStyle(DateTheme.muted)
+                                            .font(.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(EditsPalette.muted)
                                     }
-                                    if plan.started && index == plan.currentIndex {
-                                        Text(copy("Current stop", "目前這站", "当前这一站", "現在のスポット", "현재 장소")).font(.caption.weight(.semibold)).foregroundStyle(DateTheme.blue)
+                                    if isCurrent {
+                                        Text(copy("Current stop", "目前這站", "当前这一站", "現在のスポット", "현재 장소"))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(EditsPalette.ink)
                                     }
                                 }
                                 Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(DateTheme.muted)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(EditsPalette.muted)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                            .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(DateTheme.blue.opacity(plan.started && index == plan.currentIndex ? 0.6 : 0.08)))
+                            .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(isCurrent ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isCurrent ? 1.25 : 0.75)
+                            )
                             .contentShape(Rectangle())
                         }.savvyPressFeedback().disabled(!plan.isAccessValidated)
                     }
                 }
             }.scrollIndicators(.hidden)
             if !plan.started {
-                DemoPrimaryButton(title: copy("Start this outing", "開始照行程走", "开始按行程出发", "お出かけを開始", "나들이 시작"), enabled: plan.isAccessValidated) { plan.start() }
+                routePrimaryButton(title: copy("Start this outing", "開始照行程走", "开始按行程出发", "お出かけを開始", "나들이 시작"), enabled: plan.isAccessValidated) {
+                    SaveHaptics.tap()
+                    plan.start()
+                }
             } else if plan.stops.indices.contains(plan.currentIndex) {
-                DemoPrimaryButton(title: copy("Finish stop · \(plan.stops[plan.currentIndex].place.name)", "完成這站 · \(plan.stops[plan.currentIndex].place.name)", "完成这站 · \(plan.stops[plan.currentIndex].place.name)", "このスポットを完了 · \(plan.stops[plan.currentIndex].place.name)", "이 장소 완료 · \(plan.stops[plan.currentIndex].place.name)"), enabled: plan.isAccessValidated) { plan.advance() }
+                routePrimaryButton(title: copy("Finish stop · \(plan.stops[plan.currentIndex].place.name)", "完成這站 · \(plan.stops[plan.currentIndex].place.name)", "完成这站 · \(plan.stops[plan.currentIndex].place.name)", "このスポットを完了 · \(plan.stops[plan.currentIndex].place.name)", "이 장소 완료 · \(plan.stops[plan.currentIndex].place.name)"), enabled: plan.isAccessValidated) {
+                    SaveHaptics.select()
+                    plan.advance()
+                }
             } else {
                 Label(copy("Outing complete", "這次行程已走完", "这次行程已走完", "お出かけ完了", "나들이 완료"), systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(DateTheme.blue)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
             }
             Text(copy("Progress is manual. Your visited places stay unchanged.", "手動記錄這次進度，不會更改地點的去過紀錄。", "进度由你手动记录，不会更改地点的去过状态。", "進捗は手動記録です。訪問済みの場所には反映されません。", "진행 상태는 수동으로 기록되며 방문한 장소 기록은 변경되지 않습니다."))
-                .font(.caption).foregroundStyle(DateTheme.muted).fixedSize(horizontal: false, vertical: true)
-        }.foregroundStyle(DateTheme.ink)
+                .font(.caption).foregroundStyle(EditsPalette.muted).fixedSize(horizontal: false, vertical: true)
+        }.foregroundStyle(EditsPalette.ink)
+    }
+
+    private func routePrimaryButton(title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .padding(.horizontal, 14)
+                .foregroundStyle(enabled ? Color.white : EditsPalette.muted)
+                .background(enabled ? EditsPalette.ink : EditsPalette.card, in: Capsule())
+                .overlay(Capsule().stroke(enabled ? Color.clear : EditsPalette.hairline, lineWidth: 0.75))
+        }
+        .savvyPressFeedback(prominent: true)
+        .disabled(!enabled)
     }
 
     private func copy(
@@ -3300,41 +3524,58 @@ struct LiveMapSearch: View {
                     HStack(spacing: 12) {
                         SavvyLoadingCloud().frame(width: 56, height: 38)
                         Text(copy("Searching…", "搜尋中…", "搜索中…", "検索中…", "검색 중…"))
-                    }.listRowBackground(DateTheme.ink.opacity(0.04))
+                            .foregroundStyle(EditsPalette.ink)
+                    }.listRowBackground(EditsPalette.card)
                         .accessibilityIdentifier("live.map.search.loading")
                 } else if let failure = model.failure {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(failure == .empty
-                             ? copy("No matching places. Try another name or address.", "沒有找到對應地點，可換個店名或地址。", "未找到匹配地点，可换个店名或地址。", "一致する場所が見つかりません。別の名前や住所をお試しください。", "일치하는 장소를 찾지 못했어요. 다른 이름이나 주소를 입력해 보세요.")
-                             : copy("Search is unavailable right now. Try again.", "目前無法完成搜尋，請稍後重試。", "暂时无法完成搜索，请稍后重试。", "現在検索できません。もう一度お試しください。", "지금은 검색할 수 없어요. 다시 시도해 주세요."))
-                        if failure == .unavailable {
-                            Button(copy("Try again", "重試", "重试", "再試行", "다시 시도")) { submit() }
-                                .frame(minHeight: 44).accessibilityIdentifier("live.map.search.retry")
+                        if failure == .empty {
+                            Text(copy("No matching places. Try another name or address.", "沒有找到對應地點，可換個店名或地址。", "未找到匹配地点，可换个店名或地址。", "一致する場所が見つかりません。別の名前や住所をお試しください。", "일치하는 장소를 찾지 못했어요. 다른 이름이나 주소를 입력해 보세요."))
+                                .foregroundStyle(EditsPalette.muted)
+                        } else {
+                            Label(copy("Search is unavailable right now. Try again.", "目前無法完成搜尋，請稍後重試。", "暂时无法完成搜索，请稍后重试。", "現在検索できません。もう一度お試しください。", "지금은 검색할 수 없어요. 다시 시도해 주세요."), systemImage: "exclamationmark.circle.fill")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Color.saveError)
+                            Button {
+                                SaveHaptics.tap()
+                                submit()
+                            } label: {
+                                Text(copy("Try again", "重試", "重试", "再試行", "다시 시도"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .background(EditsPalette.ink, in: Capsule())
+                            }
+                            .savvyPressFeedback(prominent: true)
+                            .accessibilityIdentifier("live.map.search.retry")
                         }
-                    }.foregroundStyle(DateTheme.muted).listRowBackground(DateTheme.ink.opacity(0.04))
+                    }.listRowBackground(EditsPalette.card)
                         .accessibilityIdentifier("live.map.search.message")
                 } else if model.values.isEmpty {
                     Text(copy("Keep typing, or press Search.", "繼續輸入，或按搜尋。", "继续输入，或点击搜索。", "入力を続けるか、検索を押してください。", "계속 입력하거나 검색을 눌러 주세요."))
-                        .foregroundStyle(DateTheme.muted).listRowBackground(Color.clear)
+                        .foregroundStyle(EditsPalette.muted).listRowBackground(Color.clear)
                 }
                 ForEach(model.values) { pin in
                     Button {
+                        SaveHaptics.tap()
                         model.rememberSelection(); onPick(pin); dismiss()
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "mappin.circle.fill").foregroundStyle(DateTheme.blue)
+                            Image(systemName: "mappin.circle.fill").foregroundStyle(EditsPalette.ink)
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(pin.place.name).font(.headline)
-                                Text(LivePlaceAddress.display(pin.place.address)).font(.caption).foregroundStyle(DateTheme.muted)
-                                Text(copy("View on map", "在地圖查看", "在地图查看", "マップで見る", "지도에서 보기")).font(.caption2)
+                                Text(pin.place.name).font(.headline).foregroundStyle(EditsPalette.ink)
+                                Text(LivePlaceAddress.display(pin.place.address)).font(.caption).foregroundStyle(EditsPalette.muted)
+                                Text(copy("View on map", "在地圖查看", "在地图查看", "マップで見る", "지도에서 보기")).font(.caption2).foregroundStyle(EditsPalette.muted)
                             }.frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(DateTheme.muted)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(EditsPalette.muted)
                         }.padding(.vertical, 7).contentShape(Rectangle())
-                    }.savvyPressFeedback().listRowBackground(DateTheme.ink.opacity(0.04))
+                    }.savvyPressFeedback().listRowBackground(EditsPalette.card)
                         .accessibilityIdentifier("live.map.search.result." + pin.id)
                 }
             }
             .scrollContentBackground(.hidden)
+            .background(EditsPalette.canvas)
             .scrollDismissesKeyboard(.interactively)
             .toolbarBackground(.hidden, for: .navigationBar)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always),
@@ -3346,10 +3587,13 @@ struct LiveMapSearch: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Button(copy("Done", "完成", "完成", "完了", "완료")) { dismiss() }.accessibilityIdentifier("live.map.search.close")
             } }
-        }.tint(DateTheme.blue).foregroundStyle(DateTheme.ink)
-            .savvyInputFeedback()
-            .onAppear { model.resume(region: region) }
-            .onDisappear { model.suspend() }
+        }
+        .preferredColorScheme(.light)
+        .tint(EditsPalette.ink)
+        .foregroundStyle(EditsPalette.ink)
+        .savvyInputFeedback()
+        .onAppear { model.resume(region: region) }
+        .onDisappear { model.suspend() }
     }
 
     @ViewBuilder private var initialContent: some View {
@@ -3363,31 +3607,48 @@ struct LiveMapSearch: View {
         if !model.recent.isEmpty {
             Section {
                 ForEach(model.recent, id: \.self) { text in
-                    Button { submit(text) } label: {
+                    Button {
+                        SaveHaptics.tap()
+                        submit(text)
+                    } label: {
                         Label(text, systemImage: "clock").frame(minHeight: 44)
-                    }.listRowBackground(DateTheme.ink.opacity(0.04))
+                    }.listRowBackground(EditsPalette.card)
                         .accessibilityIdentifier("live.map.search.recent." + text)
                 }
             } header: {
                 HStack {
                     Text(copy("Recent searches", "最近搜尋", "最近搜索", "最近の検索", "최근 검색"))
                     Spacer()
-                    Button(copy("Clear", "清除", "清除", "クリア", "지우기")) { model.clearRecent() }
-                        .frame(minHeight: 44).accessibilityIdentifier("live.map.search.clearRecent")
+                    Button(copy("Clear", "清除", "清除", "クリア", "지우기")) {
+                        SaveHaptics.tap()
+                        model.clearRecent()
+                    }
+                    .frame(minHeight: 44).accessibilityIdentifier("live.map.search.clearRecent")
                 }
             }
         }
     }
     private func nearby(_ en: String, _ zhHant: String, _ zhHans: String, _ ja: String, _ ko: String, symbol: String, id: String) -> some View {
         let label = copy(en, zhHant, zhHans, ja, ko)
-        return Button { submit(label) } label: {
+        return Button {
+            SaveHaptics.tap()
+            submit(label)
+        } label: {
             VStack(spacing: 8) {
                 Image(systemName: symbol).font(.title3)
-                Text(label).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            }.frame(maxWidth: .infinity, minHeight: 70)
-                .padding(.vertical, 8).background(DateTheme.soft, in: RoundedRectangle(cornerRadius: 18))
-        }.buttonStyle(.plain).foregroundStyle(DateTheme.blue)
-            .accessibilityIdentifier("live.map.search.nearby." + id)
+                Text(label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 70)
+            .padding(.vertical, 8)
+            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(EditsPalette.hairline, lineWidth: 0.75)
+            )
+        }
+        .savvyPressFeedback()
+        .foregroundStyle(EditsPalette.ink)
+        .accessibilityIdentifier("live.map.search.nearby." + id)
     }
     private func submit(_ text: String? = nil) {
         detent = .large
@@ -3424,7 +3685,7 @@ private struct LivePlaceSheetMaterial: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ViewBuilder func body(content: Content) -> some View {
-        if reduceTransparency { content.presentationBackground(DateTheme.surface) }
+        if reduceTransparency { content.presentationBackground(EditsPalette.canvas) }
         else if #available(iOS 26.0, *) { content }
         else { content.presentationBackground(.regularMaterial) }
     }
@@ -3439,7 +3700,10 @@ private struct LiveMapWeatherCard: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
             let reading = forecast?.current(at: context.date)
-            Button { showsForecast = true } label: {
+            Button {
+                SaveHaptics.tap()
+                showsForecast = true
+            } label: {
                 HStack(spacing: 5) {
                     Image(systemName: reading.map(symbol) ?? "cloud")
                     Text(reading?.celsius.map(degrees) ?? "—")
@@ -3454,7 +3718,8 @@ private struct LiveMapWeatherCard: View {
                 .background(Color.white.opacity(0.94), in: Capsule())
                 .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-                .contentShape(Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
             .savvyPressFeedback()
             .disabled(reading?.celsius == nil)
@@ -3479,7 +3744,7 @@ private struct LiveMapWeatherCard: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text(copy("Hourly forecast", "逐小時預報", "逐小时预报", "1時間ごとの予報", "시간별 예보")).font(.headline)
             Text(taipeiZone == nil ? copy("Device time", "裝置時間", "设备时间", "端末の時刻", "기기 시간") : copy("Taipei time", "台北時間", "台北时间", "台北時間", "타이베이 시간"))
-                .font(.caption).foregroundStyle(DateTheme.muted)
+                .font(.caption).foregroundStyle(EditsPalette.muted)
             ForEach(forecast?.upcoming(at: now) ?? []) { hour in
                 HStack {
                     Text(hour.time.formatted(format))
@@ -3538,7 +3803,7 @@ private struct LiveMapPanelGlass: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        if reduceTransparency { shape.fill(DateTheme.surface) }
+        if reduceTransparency { shape.fill(EditsPalette.canvas) }
         else if #available(iOS 26.0, *) { Color.clear.glassEffect(.regular, in: shape) }
         else { shape.fill(.regularMaterial) }
     }
@@ -3558,15 +3823,15 @@ private struct LiveFloatingGlass<GlassShape: Shape>: ViewModifier {
                 in: shape)
         } else {
             content
-                .background(tint ?? DateTheme.soft, in: shape)
-                .overlay(shape.stroke(DateTheme.ink.opacity(0.08), lineWidth: 1))
+                .background(tint ?? EditsPalette.card, in: shape)
+                .overlay(shape.stroke(EditsPalette.hairline, lineWidth: 1))
         }
     }
 }
 
 extension View {
     func liveFloatingGlass<GlassShape: Shape>(in shape: GlassShape, prominent: Bool = false) -> some View {
-        modifier(LiveFloatingGlass(shape: shape, tint: prominent ? DateTheme.action : nil))
+        modifier(LiveFloatingGlass(shape: shape, tint: prominent ? EditsPalette.ink : nil))
     }
 }
 
@@ -4030,7 +4295,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                     }
                     Spacer(minLength: 4)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 2) {
                         if isKeyboardFocused, let onDismissKeyboard {
                             Button {
                                 SaveHaptics.tap()
@@ -4042,8 +4307,10 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                                     .frame(width: 30, height: 30)
                                     .background(EditsPalette.card, in: Circle())
                                     .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
                             .accessibilityLabel(copy("Hide keyboard", "收起鍵盤", "收起键盘", "キーボードを閉じる", "키보드 숨기기"))
                             .accessibilityIdentifier("live.searchAI.dismissKeyboard")
                         }
@@ -4054,14 +4321,14 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                                 onOpenHistory()
                             } label: {
                                 Image(systemName: "clock.arrow.circlepath")
-                                    .font(.system(size: 12.5, weight: .bold))
+                                    .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(EditsPalette.ink)
                                     .frame(width: 30, height: 30)
                                     .background(EditsPalette.card, in: Circle())
                                     .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                                    .contentShape(Circle())
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback()
                             .accessibilityLabel(copy("Chat history (\(savedHistoryCount))", "歷史對話紀錄（\(savedHistoryCount)）", "历史对话记录（\(savedHistoryCount)）", "チャット履歴（\(savedHistoryCount)）", "채팅 기록 (\(savedHistoryCount))"))
                             .accessibilityIdentifier("live.searchAI.history")
@@ -4074,17 +4341,18 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                             } label: {
                                 HStack(spacing: 3) {
                                     Image(systemName: "magnifyingglass")
-                                        .font(.system(size: 10.5, weight: .bold))
+                                        .font(.caption2.weight(.bold))
                                     Text(copy("Search", "搜尋", "搜索", "検索", "검색"))
                                         .font(.caption.weight(.bold))
                                         .lineLimit(1)
                                 }
                                 .foregroundStyle(EditsPalette.ink)
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, 10)
                                 .frame(height: 30)
                                 .background(EditsPalette.card, in: Capsule())
                                 .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                                .contentShape(Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .fixedSize()
                             .savvyPressFeedback()
@@ -4099,17 +4367,18 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                             } label: {
                                 HStack(spacing: 3) {
                                     Image(systemName: "square.and.pencil")
-                                        .font(.system(size: 10.5, weight: .bold))
+                                        .font(.caption2.weight(.bold))
                                     Text(copy("New", "新對話", "新对话", "新規", "새 채팅"))
                                         .font(.caption.weight(.bold))
                                         .lineLimit(1)
                                 }
                                 .foregroundStyle(EditsPalette.ink)
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, 10)
                                 .frame(height: 30)
                                 .background(EditsPalette.card, in: Capsule())
                                 .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                                .contentShape(Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .fixedSize()
                             .savvyPressFeedback()
@@ -4127,9 +4396,10 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                                     .frame(width: 30, height: 30)
                                     .background(EditsPalette.card, in: Circle())
                                     .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                                    .contentShape(Circle())
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
                             .accessibilityLabel(copy("Close chat", "關閉對話", "关闭对话", "チャットを閉じる", "채팅 닫기"))
                             .accessibilityIdentifier("live.searchAI.collapse")
                         }
@@ -4219,14 +4489,15 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                                     .overlay(
                                         Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1)
                                     )
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback()
                             .accessibilityIdentifier("live.searchAI.chip.\(idx)")
                         }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 5)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("live.searchAI.refinementChips")
@@ -4234,7 +4505,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
 
             if !isFullScreenSheet, let composerQuery {
                 Rectangle()
-                    .fill(Color(hex: "E6E5E2"))
+                    .fill(EditsPalette.hairline)
                     .frame(height: 1)
 
                 LiveUnifiedBottomSearchBar(
@@ -4259,7 +4530,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                         if let composerQuery {
                             VStack(spacing: 0) {
                                 Rectangle()
-                                    .fill(Color(hex: "E6E5E2"))
+                                    .fill(EditsPalette.hairline)
                                     .frame(height: 1)
 
                                 LiveUnifiedBottomSearchBar(
@@ -4361,10 +4632,9 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                                 .font(.subheadline.weight(.bold))
                         }
                         .foregroundStyle(Color.white)
-                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(EditsPalette.ink, in: Capsule())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier("live.searchAI.upgradePro")
                 }
@@ -4379,10 +4649,22 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                 .accessibilityIdentifier("live.searchAI.dailyLimitBanner")
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(LiveAssistantMarkdownRenderer.attributedText(from: turn.text))
-                        .font(.subheadline)
-                        .foregroundStyle(turn.isError ? EditsPalette.muted : EditsPalette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if turn.isError {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.saveError)
+                            Text(LiveAssistantMarkdownRenderer.attributedText(from: turn.text))
+                                .font(.subheadline)
+                                .foregroundStyle(Color.saveError)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text(LiveAssistantMarkdownRenderer.attributedText(from: turn.text))
+                            .font(.subheadline)
+                            .foregroundStyle(EditsPalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     if turn.isError, let retryQuery = turn.retryQuery {
                         Button {
@@ -4392,11 +4674,13 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                             Text(copy("Retry", "重試", "重试", "再試行", "다시 시도"))
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(Color.white)
-                                .padding(.horizontal, 14)
-                                .frame(height: 32)
+                                .padding(.horizontal, 16)
+                                .frame(height: 34)
                                 .background(EditsPalette.ink, in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .savvyPressFeedback(prominent: true)
                         .accessibilityIdentifier("live.searchAI.retry")
                     }
                 }
@@ -4405,7 +4689,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                 .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(turn.isError ? EditsPalette.hairline : EditsPalette.ink, lineWidth: turn.isError ? 1 : 1.25)
+                        .stroke(turn.isError ? Color.saveError.opacity(0.45) : EditsPalette.ink, lineWidth: turn.isError ? 1 : 1.25)
                 )
             }
 
@@ -4420,20 +4704,21 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: place.category.iconName)
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.caption2.weight(.semibold))
                                     Text(place.name)
                                         .font(.caption.weight(.bold))
                                         .lineLimit(1)
                                     Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.caption2.weight(.bold))
                                         .opacity(0.75)
                                 }
                                 .foregroundStyle(Color.white)
                                 .padding(.horizontal, 11)
                                 .frame(height: 34)
                                 .background(EditsPalette.ink, in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback(prominent: true)
                         }
                     }
@@ -4448,15 +4733,15 @@ struct LiveUnifiedSearchAIConversationSheet: View {
             // Verified Google Maps Grounding links
             if !validGrounding.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(copy("Google Maps grounding", "Google Maps 參考地點", "Google Maps 参考地点", "Google マップ参照スポット", "Google 지도 참고 장소"))
+                    Text(copy("From Google Maps", "Google Maps 參考地點", "Google Maps 参考地点", "Google マップ参照スポット", "Google 지도 참고 장소"))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(EditsPalette.muted)
                     ForEach(validGrounding.prefix(3), id: \.place.id) { row in
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Link(destination: row.url) {
                                 HStack(spacing: 8) {
                                     Image(systemName: "mappin.and.ellipse")
-                                        .font(.system(size: 12, weight: .semibold))
+                                        .font(.caption.weight(.semibold))
                                         .foregroundStyle(EditsPalette.ink)
                                         .frame(width: 26, height: 26)
                                         .background(EditsPalette.card, in: Circle())
@@ -4469,22 +4754,25 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(EditsPalette.muted)
                                 }
-                                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             }
                             Button {
                                 SaveHaptics.tap()
                                 onCaptureURL(row.place.uri)
                             } label: {
                                 Image(systemName: "plus")
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                                     .foregroundStyle(Color.white)
                                     .frame(width: 28, height: 28)
                                     .background(EditsPalette.ink, in: Circle())
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .savvyPressFeedback(prominent: true)
+                            .accessibilityLabel(copy("Save \(row.place.title)", "收藏 \(row.place.title)", "收藏 \(row.place.title)", "\(row.place.title)を保存", "\(row.place.title) 저장"))
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .padding(.leading, 10)
+                        .padding(.trailing, 2)
                         .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -4503,10 +4791,10 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                     Label(copy("Extract places from link", "解析此連結中的地點線索", "解析此链接中的地点线索", "リンクから場所の手がかりを抽出", "링크에서 장소 단서 추출"), systemImage: "link.badge.plus")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.white)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(EditsPalette.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
             }
         }
         .accessibilityElement(children: .contain)
@@ -4538,7 +4826,7 @@ struct LiveUnifiedSearchAIConversationSheet: View {
 
             HStack(spacing: 8) {
                 Button {
-                    SaveHaptics.tap()
+                    SaveHaptics.select()
                     UIPasteboard.general.string = card.localAddress
                     copiedTaxiTurnID = turnID
                 } label: {
@@ -4547,11 +4835,10 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                         systemImage: isCopied ? "checkmark" : "doc.on.doc"
                     )
                     .font(.caption.weight(.bold))
-                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .foregroundStyle(Color.white)
                     .background(EditsPalette.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.searchAI.taxiCard.copy")
 
@@ -4561,12 +4848,11 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                 } label: {
                     Text(copy("Open", "查看", "查看", "開く", "열기"))
                         .font(.caption.weight(.bold))
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 36)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
                         .foregroundStyle(EditsPalette.ink)
                         .background(EditsPalette.card, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityIdentifier("live.searchAI.taxiCard.open")
             }
@@ -4611,9 +4897,11 @@ struct LiveUnifiedSearchAIConversationSheet: View {
                     .fill(Color.white)
                     .frame(width: 9, height: 9)
                     .frame(width: 30, height: 30)
-                    .background(Color(hex: "E53935"), in: Circle())
+                    .background(Color.saveError, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .savvyPressFeedback(prominent: true)
             .accessibilityLabel(copy("Stop Savvy AI", "停止 Savvy AI", "停止 Savvy AI", "Savvy AI を停止", "Savvy AI 중지"))
             .accessibilityIdentifier("live.searchAI.thinkingStop")
         }
@@ -4682,7 +4970,12 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
     var onSelectHistoryThread: ((SavvyAIChatThreadRecord) -> Void)? = nil
     var onDeleteHistoryThread: ((SavvyAIChatThreadRecord) -> Void)? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composerFocused: Bool
+
+    private var sheetTransitionAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+    }
 
     private var showsConversation: Bool {
         isChatExpanded || aiState.isThinking
@@ -4695,10 +4988,14 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                     threads: savedThreads,
                     activeThreadID: activeThreadID,
                     onBack: {
-                        isShowingHistory.wrappedValue = false
+                        withAnimation(sheetTransitionAnimation) {
+                            isShowingHistory.wrappedValue = false
+                        }
                     },
                     onNewChat: {
-                        isShowingHistory.wrappedValue = false
+                        withAnimation(sheetTransitionAnimation) {
+                            isShowingHistory.wrappedValue = false
+                        }
                         onNewChat()
                         Task {
                             try? await Task.sleep(for: .milliseconds(120))
@@ -4708,7 +5005,9 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                     onSelectThread: { thread in
                         composerFocused = false
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        isShowingHistory.wrappedValue = false
+                        withAnimation(sheetTransitionAnimation) {
+                            isShowingHistory.wrappedValue = false
+                        }
                         onSelectHistoryThread?(thread)
                     },
                     onDeleteThread: { thread in
@@ -4716,6 +5015,7 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                     },
                     onDismiss: onDismiss
                 )
+                .transition(.opacity)
             } else if showsConversation {
                 LiveUnifiedSearchAIConversationSheet(
                     turns: turns,
@@ -4736,7 +5036,9 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                         }
                     },
                     onSwitchToSearch: {
-                        isChatExpanded = false
+                        withAnimation(sheetTransitionAnimation) {
+                            isChatExpanded = false
+                        }
                         Task {
                             try? await Task.sleep(for: .milliseconds(120))
                             composerFocused = true
@@ -4762,9 +5064,12 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                     onOpenHistory: {
                         composerFocused = false
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        isShowingHistory.wrappedValue = true
+                        withAnimation(sheetTransitionAnimation) {
+                            isShowingHistory.wrappedValue = true
+                        }
                     }
                 )
+                .transition(.opacity)
             } else {
                 LiveUnifiedSearchAIUpwardSheet(
                     query: query,
@@ -4775,7 +5080,9 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                     onResumeChat: {
                         composerFocused = false
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        isChatExpanded = true
+                        withAnimation(sheetTransitionAnimation) {
+                            isChatExpanded = true
+                        }
                     },
                     onSelectPrompt: { prompt in
                         composerFocused = false
@@ -4803,7 +5110,9 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                     onOpenHistory: {
                         composerFocused = false
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        isShowingHistory.wrappedValue = true
+                        withAnimation(sheetTransitionAnimation) {
+                            isShowingHistory.wrappedValue = true
+                        }
                     },
                     onSelectHistoryThread: { thread in
                         composerFocused = false
@@ -4811,6 +5120,7 @@ struct LiveUnifiedFullScreenAISheetContainer: View {
                         onSelectHistoryThread?(thread)
                     }
                 )
+                .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

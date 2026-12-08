@@ -108,23 +108,24 @@ struct LiveFriendPinBadge: View {
                     }
                 } else { avatarFallback }
             }
-            .frame(width: 18, height: 18).background(DateTheme.soft).clipShape(Circle())
+            .frame(width: 18, height: 18).background(EditsPalette.card).clipShape(Circle())
             .accessibilityHidden(true)
             Text(friend.localizedAuthorName(language.language))
                 .lineLimit(1).truncationMode(.tail).frame(maxWidth: 60, alignment: .leading)
             Text("・\(friend.statusName(language.language))")
                 .lineLimit(1).fixedSize().layoutPriority(1)
         }
-        .font(.system(.caption2, design: .rounded, weight: .semibold))
+        .font(.caption2.weight(.semibold))
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .padding(.horizontal, 6).padding(.vertical, 4)
-        .foregroundStyle(DateTheme.ink).background(DateTheme.surface, in: Capsule())
-        .overlay(Capsule().stroke(DateTheme.blue.opacity(0.25)))
+        .foregroundStyle(EditsPalette.ink).background(Color.white.opacity(0.96), in: Capsule())
+        .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
         .accessibilityElement(children: .ignore).accessibilityLabel(friend.statusTitle(language.language))
     }
 
     private var avatarFallback: some View {
-        Image(systemName: "person.fill").font(.system(size: 11, weight: .medium))
-            .foregroundStyle(DateTheme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+        Image(systemName: "person.fill").font(.caption2.weight(.medium))
+            .foregroundStyle(EditsPalette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 #endif

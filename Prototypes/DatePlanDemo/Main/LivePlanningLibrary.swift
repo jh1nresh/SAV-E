@@ -261,6 +261,14 @@ enum LiveSavedViewMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     var iconName: String {
         switch self {
         case .gallery: return "square.grid.2x2"
+        case .bytes: return "circle.grid.3x3"
+        case .rolodex: return "square.stack.3d.up"
+        }
+    }
+
+    var selectedIconName: String {
+        switch self {
+        case .gallery: return "square.grid.2x2.fill"
         case .bytes: return "circle.grid.3x3.fill"
         case .rolodex: return "square.stack.3d.up.fill"
         }
@@ -456,7 +464,6 @@ struct LiveSavedRolodexView: View {
                                 .stroke(Color(hex: "E5E5EA"), lineWidth: 0.5)
                         )
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback()
                     .accessibilityIdentifier("live.library.rolodex.row.\(entry.id.uuidString)")
                 }
@@ -573,7 +580,7 @@ struct LiveSavedRolodexView: View {
 
                     if isVisited {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                             .frame(width: 24, height: 24)
                             .background(EditsPalette.ink, in: Circle())
@@ -653,7 +660,6 @@ struct LiveSavedRolodexView: View {
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier("live.library.rolodex.caption")
 
@@ -714,6 +720,8 @@ struct LivePlanningLibraryView: View {
     let initialRolodexFocusedIndex: Int?
     @AppStorage(LiveSavedViewMode.storageKey) private var savedViewModeRaw: String = LiveSavedViewMode.gallery.rawValue
     @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var viewModeNS
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.liveReviewBulkActions) private var environmentBulkActions
     @State private var query = ""
@@ -879,7 +887,7 @@ struct LivePlanningLibraryView: View {
                 Button(action: onCapture) {
                     Label(dynamicTypeSize.isAccessibilitySize ? copy("Add", "新增", "添加", "追加", "추가") : copy("Add from a post or screenshot", "從貼文或截圖新增", "从帖子或截图添加", "投稿やスクショから追加", "게시물이나 스크린샷에서 추가"),
                           systemImage: "plus")
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 48)
                         .padding(.horizontal, 16)
                         .foregroundStyle(.white).background(EditsPalette.ink, in: Capsule())
@@ -1012,7 +1020,6 @@ struct LivePlanningLibraryView: View {
                 }
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(
             isVisited
@@ -1045,7 +1052,10 @@ struct LivePlanningLibraryView: View {
             japanese: "、",
             korean: ", "
         ))
-        return Button { onOpen(entry.place) } label: {
+        return Button {
+            SaveHaptics.tap()
+            onOpen(entry.place)
+        } label: {
             Color.clear
                 .aspectRatio(3.0 / 4.0, contentMode: .fit)
                 .overlay {
@@ -1103,7 +1113,6 @@ struct LivePlanningLibraryView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(accessibilitySummary)
         .accessibilityIdentifier("live.library.place.\(entry.id.uuidString)")
@@ -1113,15 +1122,16 @@ struct LivePlanningLibraryView: View {
         return VStack(alignment: .leading, spacing: 10) {
             if reviewBatchIDs != nil {
                 Text(copy("To review", "待確認", "待确认", "確認待ち", "확인 대기"))
-                    .font(.system(.headline, design: .rounded)).accessibilityAddTraits(.isHeader)
+                    .font(.headline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("live.library.review.heading")
                 VStack(alignment: .leading, spacing: 4) {
                     Label(copy("This capture · review before saving", "本次線索 · 確認後才會收藏", "本次线索 · 确认后才会收藏", "今回の取り込み・確認してから保存", "이번 수집 · 확인 후 저장"), systemImage: "magnifyingglass")
-                        .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                        .font(.subheadline).foregroundStyle(EditsPalette.muted)
                     Button(copy("Show all to review", "顯示全部待確認", "显示全部待确认", "確認待ちをすべて表示", "확인 대기 모두 보기")) {
+                        SaveHaptics.tap()
                         onClearReviewBatch()
                     }
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                         .accessibilityIdentifier("live.library.review.showAll")
                 }
@@ -1130,7 +1140,7 @@ struct LivePlanningLibraryView: View {
             }
             if let bulkStatusNotice, !bulkStatusNotice.isEmpty {
                 Text(bulkStatusNotice)
-                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(EditsPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12)
@@ -1140,15 +1150,70 @@ struct LivePlanningLibraryView: View {
                     .accessibilityIdentifier("live.review.bulk.status")
             }
             if projection.matches.isEmpty {
-                Text(isLoading ? copy("Loading clues…", "載入線索…", "正在加载线索…", "手がかりを読み込み中…", "단서 불러오는 중…") : reviewEmptyCopy(projection.emptyState))
-                    .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                if isLoading {
+                    Text(copy("Loading clues…", "載入線索…", "正在加载线索…", "手がかりを読み込み中…", "단서 불러오는 중…"))
+                        .font(.subheadline).foregroundStyle(EditsPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("live.library.review.empty")
+                } else {
+                    VStack(spacing: 12) {
+                        Image(systemName: projection.emptyState == .noSearchMatches ? "magnifyingglass" : "tray")
+                            .font(.system(size: 30, weight: .medium))
+                            .foregroundStyle(EditsPalette.muted)
+                            .frame(width: 72, height: 72)
+                            .background(EditsPalette.activePill, in: Circle())
+                            .accessibilityHidden(true)
+
+                        Text(reviewEmptyCopy(projection.emptyState))
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if projection.emptyState == .nonePending {
+                            Text(copy(
+                                "Share a post or link from IG, Threads, or Google Maps to review places here.",
+                                "分享 IG、Threads 或 Google Maps 貼文與連結後，待確認地點會出現在這裡。",
+                                "分享 IG、Threads 或 Google Maps 帖子与链接后，待确认地点会出现在这里。",
+                                "IG・Threads・Google Maps の投稿やリンクを共有すると、確認待ちの場所がここに届きます。",
+                                "IG, Threads 또는 Google Maps 게시물이나 링크를 공유하면 확인할 장소가 여기에 모여요."
+                            ))
+                                .font(.subheadline)
+                                .foregroundStyle(EditsPalette.muted)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 12)
+
+                            Button {
+                                SaveHaptics.tap()
+                                onCapture()
+                            } label: {
+                                Label(
+                                    copy("Paste a link", "貼上連結", "粘贴链接", "リンクを貼り付け", "링크 붙여넣기"),
+                                    systemImage: "link.badge.plus"
+                                )
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 20)
+                                .frame(minHeight: 48)
+                                .background(EditsPalette.ink, in: Capsule())
+                            }
+                            .savvyPressFeedback(prominent: true)
+                            .padding(.top, 4)
+                            .accessibilityIdentifier("live.library.review.emptyCapture")
+                        } else if projection.emptyState == .noSearchMatches {
+                            Button(copy("Clear search", "清除搜尋", "清除搜索", "検索をクリア", "검색 지우기"), action: clearSearch)
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
+                                .accessibilityIdentifier("live.library.review.clearSearch")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .padding(.horizontal, 16)
+                    .modifier(LiveLibraryCard())
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("live.library.review.empty")
-                if projection.emptyState == .noSearchMatches {
-                    Button(copy("Clear search", "清除搜尋", "清除搜索", "検索をクリア", "검색 지우기"), action: clearSearch)
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
-                        .accessibilityIdentifier("live.library.review.clearSearch")
                 }
             } else {
                 if reviewOnly, resolvedBulkActions != nil {
@@ -1205,17 +1270,16 @@ struct LivePlanningLibraryView: View {
                                     .accessibilityHidden(true)
                             }
                             Text(copy("Save ready (\(ready.count))", "全部加入收藏 (\(ready.count))", "全部加入收藏 (\(ready.count))", "確認済みを保存 (\(ready.count))", "준비된 장소 저장 (\(ready.count))"))
-                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
                                 .monospacedDigit()
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
-                        .frame(minHeight: 40)
+                        .frame(minHeight: 44)
                         .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil)
                         .background(EditsPalette.ink, in: Capsule())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .disabled(isBusy)
                     .opacity(isBusy && activeBulkOperation != .saveReady ? 0.45 : 1)
@@ -1223,7 +1287,7 @@ struct LivePlanningLibraryView: View {
                 }
 
                 Button {
-                    SaveHaptics.tap()
+                    SaveHaptics.warning()
                     bulkStatusNotice = nil
                     pendingBulkConfirmation = .clearAll(clearable)
                 } label: {
@@ -1238,16 +1302,15 @@ struct LivePlanningLibraryView: View {
                                 .accessibilityHidden(true)
                         }
                         Text(copy("Clear all", "全部移除", "全部移除", "すべて削除", "모두 삭제"))
-                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(EditsPalette.ink)
                     .padding(.horizontal, 14)
-                    .frame(minHeight: 40)
+                    .frame(minHeight: 44)
                     .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil)
                     .background(EditsPalette.activePill, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .disabled(isBusy)
                 .opacity(isBusy && activeBulkOperation != .clearAll ? 0.45 : 1)
@@ -1315,9 +1378,11 @@ struct LivePlanningLibraryView: View {
                 saveCandidate: actions.saveCandidate
             )
             if summary.hitFreeLimit {
+                SaveHaptics.warning()
+                let savedPhrase = summary.succeeded == 1 ? "Saved 1 place." : "Saved \(summary.succeeded) places."
                 bulkStatusNotice = copy(
                     summary.succeeded > 0
-                        ? "Saved \(summary.succeeded) places. Free \(SAVEProAccessPolicy.freeSavedPlaceLimit)-place limit reached; remaining clues stay in To review."
+                        ? "\(savedPhrase) Free \(SAVEProAccessPolicy.freeSavedPlaceLimit)-place limit reached; remaining clues stay in To review."
                         : "Free \(SAVEProAccessPolicy.freeSavedPlaceLimit)-place limit reached. Remaining clues stay in To review.",
                     summary.succeeded > 0
                         ? "已加入 \(summary.succeeded) 個地點。已達免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個上限，其餘線索保留在待確認。"
@@ -1333,6 +1398,7 @@ struct LivePlanningLibraryView: View {
                         : "무료 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 한도에 도달했어요. 단서는 확인 대기에 남아요."
                 )
             } else if summary.failed > 0 {
+                SaveHaptics.warning()
                 bulkStatusNotice = copy(
                     "Saved \(summary.succeeded) of \(summary.attempted). \(summary.failed) stayed in To review.",
                     "已加入 \(summary.succeeded)／\(summary.attempted) 個地點，另有 \(summary.failed) 筆保留在待確認。",
@@ -1341,6 +1407,7 @@ struct LivePlanningLibraryView: View {
                     "\(summary.attempted)곳 중 \(summary.succeeded)곳을 저장했고, \(summary.failed)건은 확인 대기에 남았어요."
                 )
             } else if summary.succeeded > 0 {
+                SaveHaptics.stamp()
                 bulkStatusNotice = copy(
                     summary.succeeded == 1 ? "Added 1 place to Saved." : "Added \(summary.succeeded) places to Saved.",
                     "已將 \(summary.succeeded) 個地點加入收藏。",
@@ -1391,7 +1458,7 @@ struct LivePlanningLibraryView: View {
     private var emptyState: some View {
         if places.isEmpty {
             LiveStarterEmptyStateCard(
-                title: copy("Your collection starts here", "從第一個收藏開始", "从第一个收藏开始", "ここからコレクションが始まります", "첫 저장 장소부터 시작해 보세요"),
+                title: copy("Save the link. Stamp the map.", "存下連結，蓋上你的地圖章。", "存下链接，盖上你的地图章。", "リンクを保存して、地図にスタンプを。", "링크를 저장하고, 지도에 스탬프를."),
                 subtitle: copy(
                     "Paste a social post or Google Maps link to extract places, or get a starter bundle for where you are.",
                     "貼上社群貼文或 Google Maps 連結快速存店，或依目前所在城市領取在地精選新手包，立即體驗地圖。",
@@ -1407,20 +1474,20 @@ struct LivePlanningLibraryView: View {
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(.title2, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                    .font(.title2).foregroundStyle(EditsPalette.muted)
                     .accessibilityHidden(true)
                 Text(copy("No matching saved places", "沒有符合的收藏", "没有符合的收藏", "一致する保存済みの場所がありません", "일치하는 저장된 장소가 없어요"))
-                    .font(.system(.headline, design: .rounded)).foregroundStyle(EditsPalette.ink)
+                    .font(.headline.weight(.bold)).foregroundStyle(EditsPalette.ink)
                 Text(copy("Try another keyword or clear the filters above.", "試試其他關鍵字，或清除上方的篩選條件。", "试试其他关键词，或清除上方的筛选条件。", "別のキーワードを試すか、上のフィルターをクリアしてください。", "다른 검색어를 입력하거나 위 필터를 지워 보세요."))
-                    .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                    .font(.subheadline).foregroundStyle(EditsPalette.muted)
                 if !searchText.isEmpty {
                     Button(copy("Clear search", "清除搜尋", "清除搜索", "検索をクリア", "검색 지우기"), action: clearSearch)
-                        .font(.system(.body, design: .rounded, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                 }
                 if hasActiveFilters, let onClearFilters {
                     Button(copy("Clear filters", "清除篩選", "清除筛选", "フィルターをクリア", "필터 지우기"), action: onClearFilters)
-                        .font(.system(.body, design: .rounded, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .frame(minHeight: 44).foregroundStyle(EditsPalette.ink)
                         .accessibilityIdentifier("live.library.clearFilters")
                 }
@@ -1469,7 +1536,6 @@ struct LivePlanningLibraryView: View {
                     .padding(.vertical, 5)
                     .background(EditsPalette.ink, in: Capsule())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback()
             .accessibilityIdentifier("live.library.activeFilters.clear")
         }
@@ -1543,7 +1609,6 @@ struct LivePlanningLibraryView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(id)
@@ -1815,9 +1880,9 @@ private struct LiveLibraryReviewRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: state.symbol).font(.system(.title3, design: .rounded))
+            Image(systemName: state.symbol).font(.title3)
                 .foregroundStyle(EditsPalette.ink).frame(width: 44, height: 44)
-                .background(EditsPalette.activePill, in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
+                .background(EditsPalette.activePill, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(candidate.name.isEmpty ? language.localized(
                     english: "Untitled clue",
@@ -1826,14 +1891,14 @@ private struct LiveLibraryReviewRow: View {
                     japanese: "無題の手がかり",
                     korean: "제목 없는 단서"
                 ) : candidate.name)
-                    .font(.system(.headline, design: .rounded)).foregroundStyle(EditsPalette.ink)
-                Text(state.title(language)).font(.system(.caption, design: .rounded, weight: .medium))
+                    .font(.headline.weight(.semibold)).foregroundStyle(EditsPalette.ink)
+                Text(state.title(language)).font(.caption.weight(.medium))
                     .foregroundStyle(EditsPalette.muted)
                 if !candidate.address.isEmpty {
-                    Text(candidate.address).font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                    Text(candidate.address).font(.subheadline).foregroundStyle(EditsPalette.muted)
                 }
                 if let handle = SaveSourceHandle.resolved(candidate.sourceHandle) {
-                    Text(handle).font(.system(.caption, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                    Text(handle).font(.caption).foregroundStyle(EditsPalette.muted)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
             Image(systemName: "chevron.right").font(.system(.caption, weight: .semibold))
@@ -1999,7 +2064,6 @@ private struct LiveActionRowCard: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .padding(14).modifier(LiveLibraryCard()).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
     }
 }
@@ -2038,18 +2102,18 @@ struct LivePlanningPassportView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 14) {
                         ZStack {
-                            Circle().fill(SaveBrandUI.soft)
+                            Circle().fill(EditsPalette.activePill)
                             Image(systemName: "person.fill").font(.system(size: 22, weight: .semibold))
-                                .foregroundStyle(SaveBrandUI.accent)
+                                .foregroundStyle(EditsPalette.ink)
                         }
                         .frame(width: 52, height: 52)
-                        .overlay(Circle().stroke(SaveBrandUI.accent.opacity(0.14), lineWidth: 1))
+                        .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 1))
                         .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(copy("Your place archive", "你的地點檔案", "你的地点档案", "あなたの場所アーカイブ", "나의 장소 아카이브")).font(.system(.title3, design: .rounded, weight: .bold))
+                            Text(copy("Your place archive", "你的地點檔案", "你的地点档案", "あなたの場所アーカイブ", "나의 장소 아카이브")).font(.title3.weight(.bold))
                                 .foregroundStyle(EditsPalette.ink)
                             Text(copy("Saved places, including the ones still on your list.", "已收藏的地方，包含還沒出發的那些。", "已收藏的地方，包括还没出发的那些。", "保存済みの場所（これから行きたい場所も含む）。", "아직 방문하지 않은 곳을 포함해 저장한 모든 장소입니다."))
-                                .font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                                .font(.subheadline).foregroundStyle(EditsPalette.muted)
                         }
                     }
                     let countLayout = dynamicTypeSize.isAccessibilitySize
@@ -2062,7 +2126,7 @@ struct LivePlanningPassportView: View {
                     HStack(spacing: 10) {
                         ShareLink(item: shareSummary, subject: Text(copy("My Savvy Map", "我的 Savvy 地圖", "我的 Savvy 地图", "マイ Savvy マップ", "나의 Savvy 지도"))) {
                             shareButtonLabel(copy("Share profile", "分享個人檔案", "分享个人主页", "プロフィールをシェア", "프로필 공유"), icon: "square.and.arrow.up", prominent: true)
-                        }.buttonStyle(.plain).accessibilityIdentifier("live.passport.shareProfile")
+                        }.savvyPressFeedback(prominent: true).accessibilityIdentifier("live.passport.shareProfile")
                     }
                     Text(copy(
                         "Visited counts reflect your saved status. Private notes are never included when sharing.",
@@ -2071,14 +2135,14 @@ struct LivePlanningPassportView: View {
                         "訪問数は保存ステータスから集計されます。プライベートメモはシェアに含まれません。",
                         "방문 수는 저장 상태를 기준으로 집계되며, 공유 시 개인 메모는 포함되지 않아요."
                     ))
-                        .font(.system(.caption, design: .rounded)).foregroundStyle(EditsPalette.muted)
+                        .font(.caption).foregroundStyle(EditsPalette.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(20).modifier(LiveLibraryCard())
 
                 if pendingReviewCount > 0, let onOpenReviewInbox {
                     LiveActionRowCard(title: copy("To review (\(pendingReviewCount))", "待確認 (\(pendingReviewCount))", "待确认 (\(pendingReviewCount))", "確認待ち (\(pendingReviewCount))", "확인 대기 (\(pendingReviewCount))"),
                                       subtitle: copy("Check imported clues before adding them to Saved", "確認匯入的線索後，才會加入收藏", "确认导入的线索后，才会加入收藏", "取り込んだ手がかりを確認してから保存済みに追加", "가져온 단서를 확인한 뒤 저장 목록에 추가해요"),
-                                      icon: "tray.full", iconTint: SaveBrandUI.accent, iconFill: SaveBrandUI.soft,
+                                      icon: "tray.full", iconTint: EditsPalette.ink, iconFill: EditsPalette.activePill,
                                       action: onOpenReviewInbox)
                         .accessibilityIdentifier("live.passport.review")
                 }
@@ -2095,7 +2159,7 @@ struct LivePlanningPassportView: View {
                                           "無料：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 件・Pro で無制限",
                                           "무료: \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 · Pro에서 무제한"
                                       ),
-                                      icon: "sparkles", iconTint: SaveBrandUI.accent, iconFill: SaveBrandUI.soft,
+                                      icon: "sparkles", iconTint: EditsPalette.ink, iconFill: EditsPalette.activePill,
                                       action: onOpenPro)
                         .accessibilityIdentifier("live.passport.pro")
                 }
@@ -2112,16 +2176,16 @@ struct LivePlanningPassportView: View {
     private func shareButtonLabel(_ title: String, icon: String, prominent: Bool) -> some View {
         Label(title, systemImage: icon)
             .font(.subheadline.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 42)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundStyle(prominent ? Color.white : EditsPalette.ink)
             .background(prominent ? EditsPalette.ink : EditsPalette.activePill, in: Capsule())
     }
 
     private func archiveCount(_ count: Int, title: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(count, format: .number).font(.system(.title, design: .rounded, weight: .bold)).monospacedDigit()
+            Text(count, format: .number).font(.title.weight(.bold)).monospacedDigit()
                 .foregroundStyle(EditsPalette.ink)
-            Text(title).font(.system(.subheadline, design: .rounded)).foregroundStyle(EditsPalette.muted)
+            Text(title).font(.subheadline).foregroundStyle(EditsPalette.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
@@ -2432,29 +2496,35 @@ struct LiveStarterEmptyStateCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 16) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                Circle()
                     .fill(EditsPalette.activePill)
                 Image(systemName: "map.fill")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(EditsPalette.ink)
             }
-            .frame(width: 48, height: 48)
+            .frame(width: 72, height: 72)
             .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(spacing: 6) {
                 Text(title)
-                    .font(.system(.title3, design: .rounded, weight: .bold))
+                    .font(.title3.weight(.bold))
                     .foregroundStyle(EditsPalette.ink)
+                    .multilineTextAlignment(.center)
                 Text(subtitle)
                     .font(.subheadline)
                     .foregroundStyle(EditsPalette.muted)
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
             }
 
             VStack(spacing: 10) {
-                Button(action: onCapture) {
+                Button {
+                    SaveHaptics.tap()
+                    onCapture()
+                } label: {
                     Label(
                         copy("Paste IG / Threads / Google Maps link", "貼上 IG / Threads / Google Maps 連結", "粘贴 IG / Threads / Google Maps 链接", "IG / Threads / Google Maps のリンクを貼り付け", "IG / Threads / Google Maps 링크 붙여넣기"),
                         systemImage: "link.badge.plus"
@@ -2462,17 +2532,19 @@ struct LiveStarterEmptyStateCard: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
-                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .frame(maxWidth: .infinity, minHeight: 48)
                     .padding(.horizontal, 16)
                     .foregroundStyle(Color.white)
                     .background(EditsPalette.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.empty.pasteLink")
 
                 if let onImportStarterPack {
-                    Button(action: onImportStarterPack) {
+                    Button {
+                        SaveHaptics.tap()
+                        onImportStarterPack()
+                    } label: {
                         HStack(spacing: 8) {
                             if isImportingStarterPack {
                                 ProgressView()
@@ -2487,21 +2559,20 @@ struct LiveStarterEmptyStateCard: View {
                                  : copy("Get a starter bundle near you", "領取所在城市精選新手包", "领取所在城市精选新手包", "現在地のスターターパックを受け取る", "내 도시 스타터 팩 받기"))
                                 .font(.subheadline.weight(.semibold))
                         }
-                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                         .padding(.horizontal, 14)
                         .foregroundStyle(EditsPalette.ink)
                         .background(EditsPalette.canvas, in: Capsule())
                         .overlay(Capsule().stroke(EditsPalette.ink.opacity(0.22), lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback()
                     .disabled(isImportingStarterPack)
                     .accessibilityIdentifier("live.empty.importStarterPack")
                 }
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .frame(maxWidth: .infinity)
         .modifier(LiveLibraryCard())
     }
 }
@@ -2664,7 +2735,6 @@ struct LiveStarterBundleSheet: View {
             .background(EditsPalette.ink, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
         .disabled(isLoading || isImporting)
         .savvyPressFeedback(prominent: true)
         .accessibilityIdentifier("live.starterBundle.locate")
@@ -2698,7 +2768,7 @@ struct LiveStarterBundleSheet: View {
                 }
                 .font(.caption.weight(.bold))
                 .foregroundStyle(EditsPalette.ink)
-                .frame(minWidth: 44, minHeight: 36)
+                .frame(minWidth: 44, minHeight: 44)
                 .disabled(isLoading || isImporting)
                 .accessibilityIdentifier("live.starterBundle.search")
             }
@@ -2732,8 +2802,10 @@ struct LiveStarterBundleSheet: View {
                             .frame(minHeight: 34)
                             .background(EditsPalette.card, in: Capsule())
                             .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
                     .disabled(isLoading || isImporting)
                     .accessibilityIdentifier("live.starterBundle.preset.\(preset.id)")
                 }
@@ -2770,7 +2842,7 @@ struct LiveStarterBundleSheet: View {
                             .foregroundStyle(EditsPalette.ink)
                         HStack(spacing: 4) {
                             Image(systemName: bundle.source.isZeroAdConsensus ? "checkmark.shield.fill" : "mappin.and.ellipse")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.caption2.weight(.semibold))
                                 .accessibilityHidden(true)
                             Text(bundle.source.badgeTitle(language: language.language))
                                 .font(.caption2.weight(.semibold))
@@ -2816,14 +2888,19 @@ struct LiveStarterBundleSheet: View {
                         .foregroundStyle(EditsPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
-                        Text(place.placeCategory.rawValue)
+                        Text(place.placeCategory.displayName(language: language.language))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(EditsPalette.muted)
                         if let rating = place.rating {
-                            Text(String(format: "★ %.1f", rating))
-                                .font(.caption2.weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(EditsPalette.muted)
+                            HStack(spacing: 3) {
+                                Image(systemName: "star.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
+                                Text(String(format: "%.1f", rating))
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(EditsPalette.muted)
                         }
                     }
                     Text(place.address)
@@ -2890,7 +2967,6 @@ struct LiveStarterBundleSheet: View {
                 .opacity(selectedPlaces.isEmpty ? 0.4 : 1)
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
             .disabled(selectedPlaces.isEmpty || isImporting)
             .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier("live.starterBundle.confirm")
@@ -3712,7 +3788,6 @@ struct LiveCityDayPlannerSheet: View {
                                     .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
                                     .background(isSelected ? EditsPalette.ink : EditsPalette.card, in: Capsule())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback(prominent: isSelected)
                             .accessibilityIdentifier("live.planner.days.\(count)")
                         }
@@ -3746,7 +3821,6 @@ struct LiveCityDayPlannerSheet: View {
                                     .foregroundStyle(Color.white)
                                     .background(EditsPalette.ink, in: Capsule())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback(prominent: true)
                             .accessibilityIdentifier("live.planner.share")
                         }
@@ -3836,7 +3910,6 @@ struct LiveCityDayPlannerSheet: View {
                                         .frame(minHeight: 52, alignment: .leading)
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
                                     .savvyPressFeedback()
                                     .accessibilityIdentifier("live.planner.stop.\(day.id).\(idx + 1)")
                                 }
@@ -4051,7 +4124,6 @@ struct LiveTripsHomeView: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier("live.trips.search.emptyClear")
         }
@@ -4104,7 +4176,6 @@ struct LiveTripsHomeView: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.trips.reviewBanner.action")
             }
@@ -4132,7 +4203,7 @@ struct LiveTripsHomeView: View {
 
     private var emptyState: some View {
         LiveStarterEmptyStateCard(
-            title: copy("Organize your place lists", "整理你的城市行程", "整理你的城市行程", "都市ごとのリストを整理", "도시별 장소 리스트 정리"),
+            title: copy("Your saves, ready to route.", "你的收藏，一鍵排成順路行程。", "你的收藏，一键排成顺路行程。", "保存した場所から、すぐルートに。", "저장한 장소로 바로 동선 짜기."),
             subtitle: copy(
                 "Saved places group automatically by city for instant 1–3 day route planning and sharing.",
                 "確認收藏地點後會自動依城市整理，並能一鍵排定 1–3 日順路行程與分享連結。",
@@ -4160,7 +4231,7 @@ struct LiveTripsHomeView: View {
 
     private func cityCollectionsSection(_ summaries: [LiveTripCitySummary]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(copy("By city", "城市收藏", "按城市", "都市別", "도시별")).font(.system(.headline, design: .rounded)).accessibilityAddTraits(.isHeader)
+            Text(copy("By city", "城市收藏", "按城市", "都市別", "도시별")).font(.headline.weight(.bold)).accessibilityAddTraits(.isHeader)
             ForEach(summaries) { summary in
                 let cityName = summary.city.displayName(language: language.language)
                 let tripURL = LiveCityTripShareBuilder.shareURL(for: summary.city, places: places, language: language.language)
@@ -4190,7 +4261,6 @@ struct LiveTripsHomeView: View {
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                         .savvyPressFeedback(prominent: true)
                         .accessibilityLabel(copy("Plan \(cityName) route", "排定 \(cityName) 順路行程", "规划 \(cityName) 顺路行程", "\(cityName) のルートを作成", "\(cityName) 동선 일정 짜기"))
                         .accessibilityIdentifier("live.trips.city.plan.\(summary.city.rawValue)")
@@ -4199,7 +4269,6 @@ struct LiveTripsHomeView: View {
                             ShareLink(item: tripURL, subject: Text(cityName)) {
                                 trailingCircleIcon("square.and.arrow.up", tint: EditsPalette.ink)
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback()
                             .accessibilityLabel(copy("Share \(cityName) trip", "分享 \(cityName) 行程連結", "分享 \(cityName) 行程链接", "\(cityName) のプランをシェア", "\(cityName) 일정 공유"))
                             .accessibilityIdentifier("live.trips.city.share.\(summary.city.rawValue)")
@@ -5169,7 +5238,6 @@ struct LiveGroundedAssistantSheet: View {
                                             .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
                                     }
-                                    .buttonStyle(.plain)
                                     .savvyPressFeedback()
                                     .accessibilityIdentifier("live.ai.chip.\(chip.id)")
                                 }
@@ -5334,7 +5402,6 @@ struct LiveGroundedAssistantSheet: View {
                     .foregroundStyle(.white)
                     .background(EditsPalette.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.ai.taxiCard.copy")
 
@@ -5348,7 +5415,6 @@ struct LiveGroundedAssistantSheet: View {
                         .foregroundStyle(EditsPalette.ink)
                         .background(EditsPalette.card, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityIdentifier("live.ai.taxiCard.open")
             }
@@ -5531,7 +5597,6 @@ struct LiveAssistantGroundingPlacesCard: View {
                                     .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback(prominent: true)
                             .accessibilityLabel(copy("Add \(row.place.title) to review", "將 \(row.place.title) 加入待確認線索", "将 \(row.place.title) 加入待确认线索", "\(row.place.title) を確認待ちに追加", "\(row.place.title)을(를) 확인 대기에 추가"))
                             .accessibilityIdentifier("live.ai.groundingPlace.capture.\(row.place.id)")
@@ -5656,7 +5721,6 @@ struct LiveSavedUpwardGlassSheet: View {
                                     .padding(.vertical, 5)
                                     .background(EditsPalette.card, in: Capsule())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback()
                             .accessibilityIdentifier("live.saved.glass.filter.reset")
                         }
@@ -5786,7 +5850,6 @@ struct LiveSavedUpwardGlassSheet: View {
                     Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75)
                 )
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: isSelected)
         .accessibilityIdentifier(id)
     }
@@ -5842,7 +5905,6 @@ struct LiveSavedUpwardGlassSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(id)
     }
@@ -5927,7 +5989,6 @@ struct LiveTripsUpwardGlassSheet: View {
                                             .frame(maxWidth: .infinity, minHeight: 44)
                                             .background(EditsPalette.ink, in: Capsule())
                                     }
-                                    .buttonStyle(.plain)
                                     .savvyPressFeedback(prominent: true)
                                 }
                                 Button(action: onCapture) {
@@ -5938,7 +5999,6 @@ struct LiveTripsUpwardGlassSheet: View {
                                         .background(Color.white, in: Capsule())
                                         .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
                                 }
-                                .buttonStyle(.plain)
                                 .savvyPressFeedback()
                             }
                         }
@@ -5970,7 +6030,6 @@ struct LiveTripsUpwardGlassSheet: View {
                                             .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
                                             .overlay(Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75))
                                         }
-                                        .buttonStyle(.plain)
                                         .savvyPressFeedback(prominent: isSelected)
                                         .accessibilityIdentifier("live.trips.glass.ai.city.\(summary.city.rawValue)")
                                     }
@@ -5998,7 +6057,6 @@ struct LiveTripsUpwardGlassSheet: View {
                                             .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
                                             .overlay(Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75))
                                     }
-                                    .buttonStyle(.plain)
                                     .savvyPressFeedback(prominent: isSelected)
                                     .accessibilityIdentifier("live.trips.glass.ai.days.\(count)")
                                 }
@@ -6026,7 +6084,6 @@ struct LiveTripsUpwardGlassSheet: View {
                                             .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
                                             .overlay(Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75))
                                     }
-                                    .buttonStyle(.plain)
                                     .savvyPressFeedback(prominent: isSelected)
                                     .accessibilityIdentifier("live.trips.glass.ai.pacing.\(option.rawValue)")
                                 }
@@ -6047,7 +6104,6 @@ struct LiveTripsUpwardGlassSheet: View {
                                 .frame(maxWidth: .infinity, minHeight: 48)
                                 .background(EditsPalette.ink, in: Capsule())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback(prominent: true)
                             .accessibilityIdentifier("live.trips.glass.ai.start")
                         }
@@ -6111,7 +6167,6 @@ struct LiveTripsUpwardGlassSheet: View {
         } label: {
             tripsToolRowLabel(icon: icon, title: title, badgeCount: badgeCount)
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(id)
     }
@@ -6168,6 +6223,7 @@ struct LiveMapUpwardGlassSheet: View {
     let onCapturePhotoOrManual: () -> Void
 
     @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func copy(
         _ english: String,
@@ -6204,7 +6260,9 @@ struct LiveMapUpwardGlassSheet: View {
                         if hasActiveFilters {
                             Button {
                                 SaveHaptics.tap()
-                                onResetFilters()
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                    onResetFilters()
+                                }
                             } label: {
                                 Text(copy("Reset", "重設", "重置", "リセット", "초기화"))
                                     .font(.caption.weight(.semibold))
@@ -6212,8 +6270,10 @@ struct LiveMapUpwardGlassSheet: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(EditsPalette.card, in: Capsule())
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
                             .accessibilityIdentifier("live.map.glass.filter.reset")
                         }
                     }
@@ -6291,8 +6351,8 @@ struct LiveMapUpwardGlassSheet: View {
                     // Heat zones glow toggle
                     HStack(spacing: 10) {
                         HStack(spacing: 8) {
-                            Image(systemName: "flame.fill")
-                                .font(.system(size: 13, weight: .semibold))
+                            Image(systemName: showsHeatZones ? "flame.fill" : "flame")
+                                .font(.system(size: 13, weight: showsHeatZones ? .semibold : .regular))
                                 .foregroundStyle(EditsPalette.ink)
                                 .frame(width: 28, height: 28)
                                 .background(EditsPalette.card, in: Circle())
@@ -6331,11 +6391,10 @@ struct LiveMapUpwardGlassSheet: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                                 .foregroundStyle(EditsPalette.ink)
-                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(Color.white.opacity(0.92), in: Capsule())
                                 .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
                         }
-                        .buttonStyle(.plain)
                         .savvyPressFeedback()
                         .accessibilityIdentifier("live.map.glass.filter.paste")
 
@@ -6347,10 +6406,9 @@ struct LiveMapUpwardGlassSheet: View {
                                 .font(.caption.weight(.semibold))
                                 .lineLimit(1)
                                 .foregroundStyle(Color.white)
-                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(EditsPalette.ink, in: Capsule())
                         }
-                        .buttonStyle(.plain)
                         .savvyPressFeedback(prominent: true)
                         .accessibilityIdentifier("live.map.glass.filter.add")
                     }
@@ -6393,43 +6451,49 @@ struct LiveMapUpwardGlassSheet: View {
 
     private func scopeChip(title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button {
-            SaveHaptics.tap()
-            action()
+            SaveHaptics.select()
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                action()
+            }
         } label: {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(selected ? .bold : .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
                 .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: selected ? 1 : 0.75))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: selected)
         .accessibilityIdentifier(id)
     }
 
     private func categoryChip(title: String, icon: String?, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button {
-            SaveHaptics.tap()
-            action()
+            SaveHaptics.select()
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                action()
+            }
         } label: {
             HStack(spacing: 4) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(selected ? .bold : .medium))
                 }
                 Text(title)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(selected ? .bold : .semibold))
             }
             .foregroundStyle(selected ? Color.white : EditsPalette.ink)
             .padding(.horizontal, 12)
             .frame(minHeight: 34)
             .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
             .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: selected ? 1 : 0.75))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: selected)
         .accessibilityIdentifier(id)
     }
@@ -6467,7 +6531,6 @@ struct LiveMapUpwardGlassSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(id)
     }
@@ -6872,9 +6935,10 @@ struct LiveUnifiedBottomSearchBar: View {
                         .fill(Color.white)
                         .frame(width: 11, height: 11)
                         .frame(width: 32, height: 32)
-                        .background(Color(hex: "E53935"), in: Circle())
+                        .background(Color.saveError, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityLabel(copy("Stop Savvy AI", "停止 Savvy AI", "停止 Savvy AI", "Savvy AI を停止", "Savvy AI 중지"))
                 .accessibilityIdentifier("live.searchAI.stop")
@@ -6886,10 +6950,10 @@ struct LiveUnifiedBottomSearchBar: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(EditsPalette.muted)
-                        .frame(width: 28, height: 36)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback()
                 .accessibilityLabel(copy("Clear search", "清除搜尋", "清除搜索", "検索をクリア", "검색 지우기"))
                 .accessibilityIdentifier("live.searchAI.clear")
 
@@ -6899,7 +6963,7 @@ struct LiveUnifiedBottomSearchBar: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.caption2.weight(.bold))
                         Text(copy("Ask AI", "問 Savvy", "问 Savvy", "AI に聞く", "AI에게 묻기"))
                             .font(.caption.weight(.bold))
                             .lineLimit(1)
@@ -6908,8 +6972,9 @@ struct LiveUnifiedBottomSearchBar: View {
                     .padding(.horizontal, 11)
                     .frame(height: 34)
                     .background(EditsPalette.ink, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.searchAI.ask")
             } else if !isEmbeddedInUnifiedSheet, let onDismiss {
@@ -6922,10 +6987,10 @@ struct LiveUnifiedBottomSearchBar: View {
                         .foregroundStyle(EditsPalette.ink)
                         .frame(width: 30, height: 30)
                         .background(EditsPalette.card, in: Circle())
-                        .frame(width: 36, height: 40)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback()
                 .accessibilityLabel(copy("Dismiss search", "關閉搜尋", "关闭搜索", "検索を閉じる", "검색 닫기"))
                 .accessibilityIdentifier("live.searchAI.dismiss")
             }
@@ -7014,9 +7079,9 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                                 .frame(width: 30, height: 30)
                                 .background(EditsPalette.card, in: Circle())
                                 .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                                .contentShape(Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                         .savvyPressFeedback()
                         .accessibilityLabel(copy("Chat history (\(savedThreads.count))", "歷史對話紀錄（\(savedThreads.count)）", "历史对话记录（\(savedThreads.count)）", "チャット履歴（\(savedThreads.count)）", "대화 기록 (\(savedThreads.count))"))
                         .accessibilityIdentifier("live.searchAI.history")
@@ -7033,9 +7098,10 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                                 .frame(width: 30, height: 30)
                                 .background(EditsPalette.card, in: Circle())
                                 .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                                .contentShape(Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
                         .accessibilityLabel(copy("Close search", "關閉搜尋", "关闭搜索", "検索を閉じる", "검색 닫기"))
                         .accessibilityIdentifier("live.searchAI.close")
                     }
@@ -7192,6 +7258,45 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
         let basePrompts = LiveUnifiedSearchEngine.quickPrompts(for: places, language: language.language)
         let prompts: [String] = {
             guard prefersTripPrompts else { return basePrompts }
+            let topCities = LiveTripCitySummary.build(from: places).prefix(2).map(\.city)
+            if let primary = topCities.first {
+                let primaryName = primary.displayName(language: language.language)
+                let secondaryPrompt: String = {
+                    if let second = topCities.dropFirst().first {
+                        let secondName = second.displayName(language: language.language)
+                        return copy(
+                            "\(secondName) 1-day walking route",
+                            "\(secondName)一日散步行程",
+                            "\(secondName)一日散步行程",
+                            "\(secondName)1日散歩ルート",
+                            "\(secondName) 1일 산책 코스"
+                        )
+                    }
+                    return copy(
+                        "Weekend cafe & walk route",
+                        "週末咖啡廳散步路線",
+                        "周末咖啡馆散步路线",
+                        "週末のカフェ＆散歩コース",
+                        "주말 카페 & 산책 코스"
+                    )
+                }()
+                let primaryPrompt = copy(
+                    "\(primaryName) 2-day route plan",
+                    "\(primaryName) 2 天順路行程",
+                    "\(primaryName) 2 天顺路行程",
+                    "\(primaryName)2日間ルートプラン",
+                    "\(primaryName) 2일 동선 일정"
+                )
+                let tailPrompts: [String] = [
+                    copy("Weekend cafe & walk route", "週末咖啡廳散步路線", "周末咖啡馆散步路线", "週末のカフェ＆散歩コース", "주말 카페 & 산책 코스"),
+                    copy("Hidden gems from my saves", "還沒去過的口袋名單", "还没去过的宝藏名单", "保存リストの穴場スポット", "저장 목록 속 숨은 명소"),
+                ]
+                var combined = [primaryPrompt, secondaryPrompt]
+                for item in tailPrompts where !combined.contains(item) && combined.count < 4 {
+                    combined.append(item)
+                }
+                return combined
+            }
             switch language.language {
             case .english:
                 return [
@@ -7262,7 +7367,6 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                                     .stroke(EditsPalette.hairline, lineWidth: 0.75)
                             )
                         }
-                        .buttonStyle(.plain)
                         .savvyPressFeedback()
                     }
                 }
@@ -7378,14 +7482,13 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                             .background(Color.white.opacity(0.90), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
                         }
-                        .buttonStyle(.plain)
                         .savvyPressFeedback()
                     }
                 }
             }
 
             if !result.hasAnyLocalMatch {
-                Text(copy("No local matches for “\(trimmed)” yet.", "本機收藏中尚未找到「\(trimmed)」。", "本地收藏中尚未找到“\(trimmed)”。", "保存済みに「\(trimmed)」の一致はまだありません。", "저장한 장소에서 ‘\(trimmed)’ 검색 결과가 아직 없어요."))
+                Text(copy("Not in your saves yet for “\(trimmed)”.", "你的收藏裡還沒有「\(trimmed)」。", "你的收藏里还没有“\(trimmed)”。", "保存済みに「\(trimmed)」はまだありません。", "저장한 장소에 ‘\(trimmed)’이(가) 아직 없어요."))
                     .font(.caption)
                     .foregroundStyle(EditsPalette.muted)
             }
@@ -7411,7 +7514,6 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 46)
                 .background(EditsPalette.ink, in: Capsule())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier("live.searchAI.escalateRow")
         }
@@ -7462,9 +7564,11 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 12)
                     .frame(height: 32)
-                    .background(Color(hex: "E53935"), in: Capsule())
+                    .background(Color.saveError, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.searchAI.thinkingStop")
             }
         }
@@ -7557,7 +7661,6 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
                                     .frame(height: 36)
                                     .background(EditsPalette.ink, in: Capsule())
                                 }
-                                .buttonStyle(.plain)
                                 .savvyPressFeedback(prominent: true)
                             }
                         }
@@ -7713,7 +7816,6 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier("live.searchAI.recentThread.\(thread.id.uuidString)")
     }
@@ -7751,7 +7853,6 @@ struct LiveUnifiedSearchAIUpwardSheet: View {
             .background(Color.white.opacity(0.90), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
     }
 }
@@ -7871,7 +7972,7 @@ struct LiveUnifiedChatHistoryView: View {
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.caption2.weight(.bold))
                         Text(copy("Back", "返回", "返回", "戻る", "뒤로"))
                             .font(.caption.weight(.bold))
                             .lineLimit(1)
@@ -7881,10 +7982,10 @@ struct LiveUnifiedChatHistoryView: View {
                     .frame(height: 30)
                     .background(EditsPalette.card, in: Capsule())
                     .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                    .contentShape(Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .fixedSize()
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityIdentifier("live.searchAI.history.back")
 
@@ -7917,7 +8018,7 @@ struct LiveUnifiedChatHistoryView: View {
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "square.and.pencil")
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(.caption2.weight(.bold))
                             Text(copy("New", "新對話", "新对话", "新規", "새 대화"))
                                 .font(.caption.weight(.bold))
                                 .lineLimit(1)
@@ -7927,10 +8028,10 @@ struct LiveUnifiedChatHistoryView: View {
                         .frame(height: 30)
                         .background(EditsPalette.card, in: Capsule())
                         .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                        .contentShape(Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .fixedSize()
-                    .buttonStyle(.plain)
                     .savvyPressFeedback()
                     .accessibilityIdentifier("live.searchAI.history.newChat")
 
@@ -7944,9 +8045,10 @@ struct LiveUnifiedChatHistoryView: View {
                             .frame(width: 30, height: 30)
                             .background(EditsPalette.card, in: Circle())
                             .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                            .contentShape(Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
                     .accessibilityLabel(copy("Close history", "關閉歷史紀錄", "关闭历史记录", "履歴を閉じる", "기록 닫기"))
                     .accessibilityIdentifier("live.searchAI.history.close")
                 }
@@ -7990,11 +8092,10 @@ struct LiveUnifiedChatHistoryView: View {
                                 .font(.subheadline.weight(.bold))
                         }
                         .foregroundStyle(Color.white)
-                        .padding(.horizontal, 18)
-                        .frame(height: 40)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 48)
                         .background(EditsPalette.ink, in: Capsule())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier("live.searchAI.history.emptyNewChat")
                     Spacer(minLength: 32)
@@ -8009,7 +8110,7 @@ struct LiveUnifiedChatHistoryView: View {
                             .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
-                                    SaveHaptics.tap()
+                                    SaveHaptics.warning()
                                     onDeleteThread(thread)
                                 } label: {
                                     Label(copy("Delete", "刪除", "删除", "削除", "삭제"), systemImage: "trash")
@@ -8114,11 +8215,11 @@ struct LiveUnifiedChatHistoryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .savvyPressFeedback()
             .accessibilityIdentifier("live.searchAI.history.row.\(thread.id.uuidString)")
 
             Button {
-                SaveHaptics.tap()
+                SaveHaptics.warning()
                 onDeleteThread(thread)
             } label: {
                 Image(systemName: "trash")
@@ -8127,9 +8228,10 @@ struct LiveUnifiedChatHistoryView: View {
                     .frame(width: 32, height: 32)
                     .background(isActive ? Color(hex: "F7F7F5") : Color.white, in: Circle())
                     .overlay(Circle().stroke(Color(hex: "E6E5E2"), lineWidth: 0.75))
-                    .contentShape(Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .savvyPressFeedback()
             .accessibilityLabel(copy("Delete chat", "刪除對話", "删除对话", "チャットを削除", "대화 삭제"))
             .accessibilityIdentifier("live.searchAI.history.delete.\(thread.id.uuidString)")
         }
@@ -8168,6 +8270,8 @@ struct LiveSavedV2ToolsUpwardSheet: View {
 
     @AppStorage(LiveSavedViewMode.storageKey) private var savedViewModeRaw: String = LiveSavedViewMode.gallery.rawValue
     @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var viewModeNS
 
     private func copy(
         _ english: String,
@@ -8297,25 +8401,29 @@ struct LiveSavedV2ToolsUpwardSheet: View {
                 let isSelected = activeViewMode == mode
                 Button {
                     SaveHaptics.select()
-                    savedViewModeRaw = mode.rawValue
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: mode.iconName)
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(mode.title(language: language.language))
-                            .font(.caption.weight(.bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                        savedViewModeRaw = mode.rawValue
                     }
-                    .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
-                    .frame(maxWidth: .infinity, minHeight: 38)
-                    .background(
-                        isSelected ? EditsPalette.ink : Color.clear,
-                        in: Capsule()
-                    )
+                } label: {
+                    ZStack {
+                        if isSelected {
+                            Capsule()
+                                .fill(EditsPalette.ink)
+                                .matchedGeometryEffect(id: "savedViewModePill", in: viewModeNS)
+                        }
+                        HStack(spacing: 5) {
+                            Image(systemName: isSelected ? mode.selectedIconName : mode.iconName)
+                                .font(.caption.weight(isSelected ? .bold : .medium))
+                            Text(mode.title(language: language.language))
+                                .font(.caption.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: isSelected)
                 .accessibilityIdentifier(mode.accessibilityIdentifier)
             }
@@ -8329,19 +8437,22 @@ struct LiveSavedV2ToolsUpwardSheet: View {
 
     private func chip(title: String, isSelected: Bool, expand: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
-            SaveHaptics.tap()
-            action()
+            SaveHaptics.select()
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                action()
+            }
         } label: {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(isSelected ? .bold : .semibold))
                 .lineLimit(1)
                 .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
                 .padding(.horizontal, 12)
                 .frame(maxWidth: expand ? .infinity : nil, minHeight: 34)
                 .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
                 .overlay(Capsule().stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: isSelected)
     }
 
@@ -8352,7 +8463,7 @@ struct LiveSavedV2ToolsUpwardSheet: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.caption2.weight(.bold))
                 Text(title)
                     .font(.caption.weight(.bold))
                     .lineLimit(1)
@@ -8360,11 +8471,10 @@ struct LiveSavedV2ToolsUpwardSheet: View {
             }
             .foregroundStyle(prominent ? Color.white : EditsPalette.ink)
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .background(prominent ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
             .overlay(Capsule().stroke(prominent ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: prominent)
         .accessibilityIdentifier(id)
     }
@@ -8391,6 +8501,7 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
 
     @State private var showingPassportGrid = false
     @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func copy(
         _ english: String,
@@ -8428,7 +8539,9 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
                         active: showingPassportGrid || activeBadge != nil,
                         id: "live.journey.tools.passport"
                     ) {
-                        showingPassportGrid.toggle()
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84)) {
+                            showingPassportGrid.toggle()
+                        }
                     }
                     quickTile(icon: "plus", title: copy("Shared / Add", "共編 / 新增", "共编 / 添加", "共有 / 追加", "공유 / 추가"), active: false, id: "live.journey.tools.add") {
                         onManageTrips()
@@ -8458,12 +8571,22 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
                                 }
                                 .buttonStyle(.plain)
                             }
-                            Button(action: onViewAllBadges) {
-                                Text(copy("All badges →", "全部徽章 →", "全部徽章 →", "すべてのバッジ →", "모든 배지 →"))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(EditsPalette.ink)
+                            Button {
+                                SaveHaptics.tap()
+                                onViewAllBadges()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(copy("All badges", "全部徽章", "全部徽章", "すべてのバッジ", "모든 배지"))
+                                        .font(.caption.weight(.semibold))
+                                    Image(systemName: "arrow.right")
+                                        .font(.caption2.weight(.bold))
+                                        .accessibilityHidden(true)
+                                }
+                                .foregroundStyle(EditsPalette.ink)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
                         }
 
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
@@ -8471,8 +8594,10 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
                                 let isSelected = activeBadge?.id == badge.id
                                 Button {
                                     guard badge.isUnlocked else { return }
-                                    SaveHaptics.tap()
-                                    onSelectCityBadge(isSelected ? nil : badge.id)
+                                    SaveHaptics.select()
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                        onSelectCityBadge(isSelected ? nil : badge.id)
+                                    }
                                 } label: {
                                     HStack(spacing: 6) {
                                         Text(badge.code)
@@ -8481,20 +8606,26 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
                                             .font(.caption.weight(.semibold))
                                             .lineLimit(1)
                                         Spacer(minLength: 2)
-                                        Text(badge.isUnlocked ? "\(badge.visitedCount)" : "🔒")
-                                            .font(.caption2.weight(.bold))
-                                            .monospacedDigit()
+                                        if badge.isUnlocked {
+                                            Text("\(badge.visitedCount)")
+                                                .font(.caption2.weight(.bold))
+                                                .monospacedDigit()
+                                        } else {
+                                            Image(systemName: "lock.fill")
+                                                .font(.caption2.weight(.semibold))
+                                                .accessibilityHidden(true)
+                                        }
                                     }
                                     .foregroundStyle(isSelected ? Color.white : (badge.isUnlocked ? EditsPalette.ink : EditsPalette.muted))
                                     .padding(.horizontal, 10)
-                                    .frame(maxWidth: .infinity, minHeight: 42)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                                     .background(isSelected ? EditsPalette.ink : Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                                             .stroke(isSelected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isSelected ? 1 : 0.75)
                                     )
                                 }
-                                .buttonStyle(.plain)
+                                .savvyPressFeedback(prominent: isSelected)
                                 .disabled(!badge.isUnlocked)
                             }
                         }
@@ -8527,19 +8658,23 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
                                     ForEach(summaries) { summary in
                                         let selected = resolvedCity == summary.city
                                         Button {
-                                            SaveHaptics.tap()
-                                            selectedCity = summary.city
+                                            SaveHaptics.select()
+                                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                                selectedCity = summary.city
+                                            }
                                         } label: {
                                             Text("\(summary.city.displayName(language: language.language)) · \(summary.totalCount)")
-                                                .font(.caption.weight(.semibold))
+                                                .font(.caption.weight(selected ? .bold : .semibold))
                                                 .monospacedDigit()
                                                 .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                                                 .padding(.horizontal, 12)
                                                 .frame(minHeight: 34)
                                                 .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
                                                 .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
+                                                .frame(minHeight: 44)
+                                                .contentShape(Rectangle())
                                         }
-                                        .buttonStyle(.plain)
+                                        .savvyPressFeedback(prominent: selected)
                                     }
                                 }
                             }
@@ -8548,18 +8683,22 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
                                 ForEach([1, 2, 3], id: \.self) { count in
                                     let selected = selectedDays == count
                                     Button {
-                                        SaveHaptics.tap()
-                                        selectedDays = count
+                                        SaveHaptics.select()
+                                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                            selectedDays = count
+                                        }
                                     } label: {
                                         Text(copy("\(count)D", "\(count) 天", "\(count) 天", "\(count)日", "\(count)일"))
-                                            .font(.caption.weight(.semibold))
+                                            .font(.caption.weight(selected ? .bold : .semibold))
                                             .monospacedDigit()
                                             .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                                             .frame(maxWidth: .infinity, minHeight: 34)
                                             .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
                                             .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .savvyPressFeedback(prominent: selected)
                                 }
                             }
 
@@ -8567,19 +8706,23 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
                                 ForEach(LiveTripAIPacing.allCases) { option in
                                     let selected = selectedPacing == option
                                     Button {
-                                        SaveHaptics.tap()
-                                        selectedPacing = option
+                                        SaveHaptics.select()
+                                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                            selectedPacing = option
+                                        }
                                     } label: {
                                         Text(option.title(language: language.language))
-                                            .font(.caption.weight(.semibold))
+                                            .font(.caption.weight(selected ? .bold : .semibold))
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.84)
                                             .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                                             .frame(maxWidth: .infinity, minHeight: 34)
                                             .background(selected ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
                                             .overlay(Capsule().stroke(selected ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .savvyPressFeedback(prominent: selected)
                                 }
                             }
 
@@ -8594,7 +8737,6 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
                                         .frame(maxWidth: .infinity, minHeight: 46)
                                         .background(EditsPalette.ink, in: Capsule())
                                 }
-                                .buttonStyle(.plain)
                                 .savvyPressFeedback(prominent: true)
                                 .accessibilityIdentifier("live.journey.tools.ai.start")
                             }
@@ -8612,7 +8754,7 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.caption2.weight(.bold))
                 Text(title)
                     .font(.caption.weight(.bold))
                     .lineLimit(1)
@@ -8620,11 +8762,10 @@ struct LiveJourneyV2ToolsUpwardSheet: View {
             }
             .foregroundStyle(active ? Color.white : EditsPalette.ink)
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .background(active ? EditsPalette.ink : Color.white.opacity(0.92), in: Capsule())
             .overlay(Capsule().stroke(active ? EditsPalette.ink : EditsPalette.hairline, lineWidth: 0.75))
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: active)
         .accessibilityIdentifier(id)
     }
@@ -8812,7 +8953,6 @@ struct LiveJourneyMenuListSheet: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(id)
     }

@@ -17,6 +17,8 @@ struct LiveMapLocationControl: View {
     @State private var requestTask: Task<Void, Never>?
     @State private var requestID = UUID()
     @State private var isLoading = false
+    @State private var isCenteredOnUser = false
+    @State private var lastCenteredCoordinate: CLLocationCoordinate2D?
     @State private var failure: LocationFailure?
     @State private var activityPhase: ScenePhase = .inactive
     @State private var pendingResult: PendingResult?
@@ -31,20 +33,20 @@ struct LiveMapLocationControl: View {
         Button(action: locate) {
             Group {
                 if isLoading {
-                    ProgressView().tint(Color(hex: "111111"))
+                    ProgressView().tint(isCenteredOnUser ? Color.white : EditsPalette.ink)
                 } else {
-                    Image(systemName: "location.fill")
-                        .font(.system(size: 16, weight: .semibold))
+                    Image(systemName: isCenteredOnUser ? "location.fill" : "location")
+                        .font(.system(size: 16, weight: isCenteredOnUser ? .bold : .semibold))
                 }
             }
-            .foregroundStyle(Color(hex: "111111"))
-            .frame(width: 40, height: 40)
-            .background(Color.white.opacity(0.94), in: Circle())
-            .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+            .foregroundStyle(isCenteredOnUser ? Color.white : EditsPalette.ink)
+            .frame(width: 44, height: 44)
+            .background(isCenteredOnUser ? EditsPalette.ink : Color.white.opacity(0.94), in: Circle())
+            .overlay(Circle().stroke(isCenteredOnUser ? Color.white.opacity(0.22) : Color.black.opacity(0.06), lineWidth: 0.75))
             .contentShape(Circle())
             .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
         }
-        .buttonStyle(.plain)
+        .savvyPressFeedback()
         .disabled(isLoading || scenePhase != .active || !sessionIsCurrent)
         .accessibilityLabel(isLoading
             ? language.localized(
@@ -144,6 +146,16 @@ struct LiveMapLocationControl: View {
         }
         .onChange(of: ownerSubject) { _, _ in cancelRequest() }
         .onChange(of: sessionGeneration) { _, _ in cancelRequest() }
+        .onChange(of: position) { _, next in
+            guard isCenteredOnUser else { return }
+            guard let centered = lastCenteredCoordinate,
+                  let region = next.region,
+                  abs(region.center.latitude - centered.latitude) < 0.0008,
+                  abs(region.center.longitude - centered.longitude) < 0.0008 else {
+                isCenteredOnUser = false
+                return
+            }
+        }
     }
 
     private var sessionIsCurrent: Bool {
@@ -154,9 +166,11 @@ struct LiveMapLocationControl: View {
 
     private func locate() {
         guard sessionIsCurrent, scenePhase == .active, !isLoading else { return }
+        SaveHaptics.tap()
         cancelRequest()
         let service = LocationService.shared
         guard !service.isAuthorizationDenied else {
+            SaveHaptics.warning()
             failure = .permission
             return
         }
@@ -205,16 +219,25 @@ struct LiveMapLocationControl: View {
         pendingResult = nil
         switch pending.result {
         case .failure(let result):
+            isCenteredOnUser = false
+            SaveHaptics.warning()
             failure = result
         case .location(let location, let requestedAt):
             guard !LocationService.shared.isAuthorizationDenied else {
+                isCenteredOnUser = false
+                SaveHaptics.warning()
                 failure = .permission
                 return
             }
             guard isUsable(location, requestedAt: requestedAt) else {
+                isCenteredOnUser = false
+                SaveHaptics.warning()
                 failure = .unavailable
                 return
             }
+            lastCenteredCoordinate = location.coordinate
+            isCenteredOnUser = true
+            SaveHaptics.select()
             position = .region(MKCoordinateRegion(
                 center: location.coordinate,
                 span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
@@ -240,6 +263,8 @@ struct LiveMapLocationControl: View {
         requestTask?.cancel()
         requestTask = nil
         isLoading = false
+        isCenteredOnUser = false
+        lastCenteredCoordinate = nil
         failure = nil
         pendingResult = nil
     }
