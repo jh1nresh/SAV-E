@@ -3885,8 +3885,8 @@ final class LivePlanningSurfaceTests: XCTestCase {
         )
         XCTAssertFalse(detailSource.contains("滴滴"))
         XCTAssertFalse(detailSource.contains("Didi"))
-        XCTAssertTrue(detailSource.contains("copy(\"Copy address\", \"複製地址\")"))
-        XCTAssertTrue(detailSource.contains("copy(\"Copied\", \"已複製\")"))
+        XCTAssertTrue(detailSource.contains("copy(\"Copy address\", \"複製地址\", \"复制地址\", \"住所をコピー\", \"주소 복사\")"))
+        XCTAssertTrue(detailSource.contains("copy(\"Copied\", \"已複製\", \"已复制\", \"コピー済み\", \"복사됨\")"))
     }
 
     func testPlaceDetailCleanPrivateNoteComponentProof() async throws {

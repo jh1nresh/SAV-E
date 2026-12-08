@@ -41,13 +41,37 @@ enum PlaceVisibility: String, Codable, CaseIterable, Hashable {
     func displayName(language: AppLanguage) -> String {
         switch self {
         case .privateMemory:
-            return language.localized(english: "Private", traditionalChinese: "私人")
+            return language.localized(
+                english: "Private",
+                traditionalChinese: "私人",
+                simplifiedChinese: "私密",
+                japanese: "非公開",
+                korean: "비공개"
+            )
         case .friends:
-            return language.localized(english: "Friends", traditionalChinese: "朋友")
+            return language.localized(
+                english: "Friends",
+                traditionalChinese: "朋友",
+                simplifiedChinese: "好友",
+                japanese: "友だち",
+                korean: "친구"
+            )
         case .publicLink:
-            return language.localized(english: "Public link", traditionalChinese: "公開連結")
+            return language.localized(
+                english: "Public link",
+                traditionalChinese: "公開連結",
+                simplifiedChinese: "公开链接",
+                japanese: "公開リンク",
+                korean: "공개 링크"
+            )
         case .publicGuide:
-            return language.localized(english: "Share recommendation", traditionalChinese: "分享推薦")
+            return language.localized(
+                english: "Share recommendation",
+                traditionalChinese: "分享推薦",
+                simplifiedChinese: "分享推荐",
+                japanese: "おすすめを共有",
+                korean: "추천 공유"
+            )
         }
     }
 
@@ -76,15 +100,36 @@ enum PlaceVisibility: String, Codable, CaseIterable, Hashable {
     func detailText(language: AppLanguage) -> String {
         switch self {
         case .privateMemory:
-            return language.localized(english: "Only you can see this memory.", traditionalChinese: "只有你看得到這個記憶。")
+            return language.localized(
+                english: "Only you can see this memory.",
+                traditionalChinese: "只有你看得到這個記憶。",
+                simplifiedChinese: "只有你能看到这条记忆。",
+                japanese: "この記録はあなただけに表示されます。",
+                korean: "이 기억은 나만 볼 수 있어요."
+            )
         case .friends:
-            return language.localized(english: "Followers can see this as a friend signal.", traditionalChinese: "追蹤你的朋友可以把它當成朋友推薦訊號。")
+            return language.localized(
+                english: "Followers can see this as a friend signal.",
+                traditionalChinese: "追蹤你的朋友可以把它當成朋友推薦訊號。",
+                simplifiedChinese: "关注你的好友可以将其视为好友推荐信号。",
+                japanese: "フォロワーに友だちのおすすめシグナルとして表示されます。",
+                korean: "팔로워에게 친구 추천 신호로 표시돼요."
+            )
         case .publicLink:
-            return language.localized(english: "Shareable by link, but not used for trending.", traditionalChinese: "可用連結分享，但不會進入熱門訊號。")
+            return language.localized(
+                english: "Shareable by link, but not used for trending.",
+                traditionalChinese: "可用連結分享，但不會進入熱門訊號。",
+                simplifiedChinese: "可通过链接分享，但不会计入热门趋势。",
+                japanese: "リンクで共有できますが、トレンドには反映されません。",
+                korean: "링크로 공유할 수 있지만 인기 트렌드에는 반영되지 않아요."
+            )
         case .publicGuide:
             return language.localized(
                 english: "Your Savvy place card can appear in Origin. Private notes stay private.",
-                traditionalChinese: "你的 Savvy 地點推薦卡可出現在 Origin；私人筆記不會公開。"
+                traditionalChinese: "你的 Savvy 地點推薦卡可出現在 Origin；私人筆記不會公開。",
+                simplifiedChinese: "你的 Savvy 地点推荐卡可出现在 Origin；私密笔记不会公开。",
+                japanese: "あなたの Savvy 場所カードが Origin に表示されることがあります。非公開メモは公開されません。",
+                korean: "내 Savvy 장소 카드가 Origin에 표시될 수 있어요. 개인 메모는 공개되지 않아요."
             )
         }
     }
@@ -138,11 +183,29 @@ enum SaveSocialLens: String, Codable, CaseIterable, Hashable {
     func title(language: AppLanguage) -> String {
         switch self {
         case .forYou:
-            return language.localized(english: "For You", traditionalChinese: "為你")
+            return language.localized(
+                english: "For You",
+                traditionalChinese: "為你",
+                simplifiedChinese: "为你推荐",
+                japanese: "おすすめ",
+                korean: "추천"
+            )
         case .friends:
-            return language.localized(english: "Friends", traditionalChinese: "朋友")
+            return language.localized(
+                english: "Friends",
+                traditionalChinese: "朋友",
+                simplifiedChinese: "好友",
+                japanese: "友だち",
+                korean: "친구"
+            )
         case .trending:
-            return language.localized(english: "Trending", traditionalChinese: "熱門")
+            return language.localized(
+                english: "Trending",
+                traditionalChinese: "熱門",
+                simplifiedChinese: "热门",
+                japanese: "トレンド",
+                korean: "인기"
+            )
         }
     }
 

@@ -461,13 +461,35 @@ final class PlaceResolverService: PlaceResolverServiceProtocol {
         if mainlandCues.contains(where: { query.contains($0) }) { return false }
         let hasKana = query.unicodeScalars.contains { (0x3040...0x30FF).contains(Int($0.value)) }
         if hasKana { return true }
+        let hasHangul = query.unicodeScalars.contains { (0xAC00...0xD7AF).contains(Int($0.value)) }
+        if hasHangul { return true }
         let traditionalMarkers = "臺灣臺北區縣鎮鄉號樓段巷弄館店燒麵飯湯鍋茶酒廳園場橋街頭門廣萬發來開關點體國樂書學醫機電網線車飛機場"
         if query.contains(where: { traditionalMarkers.contains($0) }) { return true }
-        if Locale.preferredLanguages.first?.hasPrefix("zh-Hant") == true
-            || Locale.preferredLanguages.first?.hasPrefix("zh-TW") == true {
+        switch Self.resolvedLanguageCode() {
+        case "zh-Hant", "ja", "ko":
             return true
+        default:
+            return false
         }
-        return false
+    }
+
+    fileprivate static func resolvedLanguageCode(
+        userDefaults: UserDefaults = .standard,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> String {
+        switch userDefaults.string(forKey: "save.appLanguage") {
+        case "zh-Hant": return "zh-Hant"
+        case "zh-Hans": return "zh-Hans"
+        case "ja": return "ja"
+        case "ko": return "ko"
+        case "en": return "en"
+        default:
+            let supported = ["en", "zh-Hant", "zh-Hans", "ja", "ko"]
+            return Bundle.preferredLocalizations(
+                from: supported,
+                forPreferences: preferredLanguages
+            ).first ?? "en"
+        }
     }
 }
 
@@ -665,10 +687,24 @@ final class GooglePlacesService: GooglePlacesServiceProtocol {
             var body: [String: Any] = ["textQuery": query, "pageSize": 20]
             if query.unicodeScalars.contains(where: { (0x3040...0x30FF).contains(Int($0.value)) }) {
                 body["languageCode"] = "ja"
-            } else if query.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains(Int($0.value)) || (0x3400...0x4DBF).contains(Int($0.value)) })
-                || Locale.preferredLanguages.first?.hasPrefix("zh-Hant") == true
-                || Locale.preferredLanguages.first?.hasPrefix("zh-TW") == true {
-                body["languageCode"] = "zh-TW"
+            } else if query.unicodeScalars.contains(where: { (0xAC00...0xD7AF).contains(Int($0.value)) }) {
+                body["languageCode"] = "ko"
+            } else {
+                let hasHan = query.unicodeScalars.contains(where: {
+                    (0x4E00...0x9FFF).contains(Int($0.value)) || (0x3400...0x4DBF).contains(Int($0.value))
+                })
+                switch PlaceResolverService.resolvedLanguageCode() {
+                case "zh-Hant":
+                    body["languageCode"] = "zh-TW"
+                case "zh-Hans":
+                    body["languageCode"] = "zh-CN"
+                case "ja":
+                    body["languageCode"] = "ja"
+                case "ko":
+                    body["languageCode"] = "ko"
+                default:
+                    body["languageCode"] = hasHan ? "zh-TW" : "en"
+                }
             }
             if let location = near, SaveChromeNavigation.isTrustworthyMapCoordinate(location) {
                 body["locationBias"] = ["circle": ["center": ["latitude": location.latitude,

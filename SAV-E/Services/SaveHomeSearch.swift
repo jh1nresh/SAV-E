@@ -50,42 +50,74 @@ struct SaveHomeSearch {
     }
 
     static func metroName(in address: String, traditionalChinese: Bool) -> String? {
+        metroName(in: address, language: traditionalChinese ? .traditionalChinese : .english)
+    }
+
+    static func metroName(in address: String, language: AppLanguage) -> String? {
         guard let key = metroKey(in: address) else { return nil }
-        return cityLabel(for: key, traditionalChinese: traditionalChinese)
+        return cityLabel(for: key, language: language)
     }
 
     static func cityLabel(for value: String, traditionalChinese: Bool) -> String? {
+        cityLabel(for: value, language: traditionalChinese ? .traditionalChinese : .english)
+    }
+
+    static func cityLabel(for value: String, language: AppLanguage) -> String? {
         guard let city = City(rawValue: value) else { return nil }
-        let labels: (String, String)
         switch city {
-        case .taipei: labels = ("Taipei", "台北")
-        case .newTaipei: labels = ("New Taipei", "新北")
-        case .taoyuan: labels = ("Taoyuan", "桃園")
-        case .taichung: labels = ("Taichung", "台中")
-        case .tainan: labels = ("Tainan", "台南")
-        case .kaohsiung: labels = ("Kaohsiung", "高雄")
-        case .keelung: labels = ("Keelung", "基隆")
-        case .hsinchu: labels = ("Hsinchu", "新竹")
-        case .chiayi: labels = ("Chiayi", "嘉義")
-        case .tokyo: labels = ("Tokyo", "東京")
-        case .losAngeles: labels = ("Los Angeles", "洛杉磯")
-        case .bangkok: labels = ("Bangkok", "曼谷")
-        case .kyoto: labels = ("Kyoto", "京都")
-        case .osaka: labels = ("Osaka", "大阪")
-        case .newYork: labels = ("New York", "紐約")
-        case .sanFrancisco: labels = ("San Francisco", "舊金山")
-        case .seoul: labels = ("Seoul", "首爾")
-        case .singapore: labels = ("Singapore", "新加坡")
-        case .hongKong: labels = ("Hong Kong", "香港")
-        case .paris: labels = ("Paris", "巴黎")
-        case .london: labels = ("London", "倫敦")
-        case .shanghai: labels = ("Shanghai", "上海")
-        case .beijing: labels = ("Beijing", "北京")
-        case .guangzhou: labels = ("Guangzhou", "廣州")
-        case .shenzhen: labels = ("Shenzhen", "深圳")
-        case .chengdu: labels = ("Chengdu", "成都")
+        case .taipei:
+            return language.localized(english: "Taipei", traditionalChinese: "台北", simplifiedChinese: "台北", japanese: "台北", korean: "타이베이")
+        case .newTaipei:
+            return language.localized(english: "New Taipei", traditionalChinese: "新北", simplifiedChinese: "新北", japanese: "新北", korean: "신베이")
+        case .taoyuan:
+            return language.localized(english: "Taoyuan", traditionalChinese: "桃園", simplifiedChinese: "桃园", japanese: "桃園", korean: "타오위안")
+        case .taichung:
+            return language.localized(english: "Taichung", traditionalChinese: "台中", simplifiedChinese: "台中", japanese: "台中", korean: "타이중")
+        case .tainan:
+            return language.localized(english: "Tainan", traditionalChinese: "台南", simplifiedChinese: "台南", japanese: "台南", korean: "타이난")
+        case .kaohsiung:
+            return language.localized(english: "Kaohsiung", traditionalChinese: "高雄", simplifiedChinese: "高雄", japanese: "高雄", korean: "가오슝")
+        case .keelung:
+            return language.localized(english: "Keelung", traditionalChinese: "基隆", simplifiedChinese: "基隆", japanese: "基隆", korean: "지룽")
+        case .hsinchu:
+            return language.localized(english: "Hsinchu", traditionalChinese: "新竹", simplifiedChinese: "新竹", japanese: "新竹", korean: "신주")
+        case .chiayi:
+            return language.localized(english: "Chiayi", traditionalChinese: "嘉義", simplifiedChinese: "嘉义", japanese: "嘉義", korean: "자이")
+        case .tokyo:
+            return language.localized(english: "Tokyo", traditionalChinese: "東京", simplifiedChinese: "东京", japanese: "東京", korean: "도쿄")
+        case .losAngeles:
+            return language.localized(english: "Los Angeles", traditionalChinese: "洛杉磯", simplifiedChinese: "洛杉矶", japanese: "ロサンゼルス", korean: "로스앤젤레스")
+        case .bangkok:
+            return language.localized(english: "Bangkok", traditionalChinese: "曼谷", simplifiedChinese: "曼谷", japanese: "バンコク", korean: "방콕")
+        case .kyoto:
+            return language.localized(english: "Kyoto", traditionalChinese: "京都", simplifiedChinese: "京都", japanese: "京都", korean: "교토")
+        case .osaka:
+            return language.localized(english: "Osaka", traditionalChinese: "大阪", simplifiedChinese: "大阪", japanese: "大阪", korean: "오사카")
+        case .newYork:
+            return language.localized(english: "New York", traditionalChinese: "紐約", simplifiedChinese: "纽约", japanese: "ニューヨーク", korean: "뉴욕")
+        case .sanFrancisco:
+            return language.localized(english: "San Francisco", traditionalChinese: "舊金山", simplifiedChinese: "旧金山", japanese: "サンフランシスコ", korean: "샌프란시스코")
+        case .seoul:
+            return language.localized(english: "Seoul", traditionalChinese: "首爾", simplifiedChinese: "首尔", japanese: "ソウル", korean: "서울")
+        case .singapore:
+            return language.localized(english: "Singapore", traditionalChinese: "新加坡", simplifiedChinese: "新加坡", japanese: "シンガポール", korean: "싱가포르")
+        case .hongKong:
+            return language.localized(english: "Hong Kong", traditionalChinese: "香港", simplifiedChinese: "香港", japanese: "香港", korean: "홍콩")
+        case .paris:
+            return language.localized(english: "Paris", traditionalChinese: "巴黎", simplifiedChinese: "巴黎", japanese: "パリ", korean: "파리")
+        case .london:
+            return language.localized(english: "London", traditionalChinese: "倫敦", simplifiedChinese: "伦敦", japanese: "ロンドン", korean: "런던")
+        case .shanghai:
+            return language.localized(english: "Shanghai", traditionalChinese: "上海", simplifiedChinese: "上海", japanese: "上海", korean: "상하이")
+        case .beijing:
+            return language.localized(english: "Beijing", traditionalChinese: "北京", simplifiedChinese: "北京", japanese: "北京", korean: "베이징")
+        case .guangzhou:
+            return language.localized(english: "Guangzhou", traditionalChinese: "廣州", simplifiedChinese: "广州", japanese: "広州", korean: "광저우")
+        case .shenzhen:
+            return language.localized(english: "Shenzhen", traditionalChinese: "深圳", simplifiedChinese: "深圳", japanese: "深セン", korean: "선전")
+        case .chengdu:
+            return language.localized(english: "Chengdu", traditionalChinese: "成都", simplifiedChinese: "成都", japanese: "成都", korean: "청두")
         }
-        return traditionalChinese ? labels.1 : labels.0
     }
 
     func matchingPlaces(in places: [Place]) -> [Place] {

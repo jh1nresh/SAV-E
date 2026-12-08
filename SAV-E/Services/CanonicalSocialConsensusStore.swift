@@ -1167,14 +1167,67 @@ nonisolated enum PlaceTrustFeedbackSignal: String, CaseIterable, Codable, Equata
     var id: String { rawValue }
 
     func chipTitle(chinese: Bool) -> String {
+        chipTitle(language: chinese ? .traditionalChinese : .english)
+    }
+
+    func chipTitle(language: AppLanguage) -> String {
         switch self {
-        case .helpfulConsensus: return chinese ? "👍 有幫助" : "👍 Helpful"
-        case .suspectedAdShill: return chinese ? "⚠️ 疑似業配" : "⚠️ Suspected ad"
-        case .placeClosed: return chinese ? "❌ 已歇業" : "❌ Closed"
-        case .coordWrong: return chinese ? "📍 定位有誤" : "📍 Wrong pin"
-        case .foreignCardOk: return chinese ? "✅ 可刷外卡" : "✅ Foreign card OK"
-        case .foreignCardFailed: return chinese ? "⚠️ 刷不了外卡" : "⚠️ Foreign card failed"
-        case .englishMenuOk: return chinese ? "🌐 有英文菜單" : "🌐 English menu"
+        case .helpfulConsensus:
+            return language.localized(
+                english: "👍 Helpful",
+                traditionalChinese: "👍 有幫助",
+                simplifiedChinese: "👍 有帮助",
+                japanese: "👍 参考になった",
+                korean: "👍 도움됨"
+            )
+        case .suspectedAdShill:
+            return language.localized(
+                english: "⚠️ Suspected ad",
+                traditionalChinese: "⚠️ 疑似業配",
+                simplifiedChinese: "⚠️ 疑似推广",
+                japanese: "⚠️ PR・ステマの疑い",
+                korean: "⚠️ 광고 의심"
+            )
+        case .placeClosed:
+            return language.localized(
+                english: "❌ Closed",
+                traditionalChinese: "❌ 已歇業",
+                simplifiedChinese: "❌ 已歇业",
+                japanese: "❌ 閉店済み",
+                korean: "❌ 폐업함"
+            )
+        case .coordWrong:
+            return language.localized(
+                english: "📍 Wrong pin",
+                traditionalChinese: "📍 定位有誤",
+                simplifiedChinese: "📍 定位有误",
+                japanese: "📍 位置が違う",
+                korean: "📍 위치 오류"
+            )
+        case .foreignCardOk:
+            return language.localized(
+                english: "✅ Foreign card OK",
+                traditionalChinese: "✅ 可刷外卡",
+                simplifiedChinese: "✅ 可刷外卡",
+                japanese: "✅ 海外カード可",
+                korean: "✅ 해외 카드 가능"
+            )
+        case .foreignCardFailed:
+            return language.localized(
+                english: "⚠️ Foreign card failed",
+                traditionalChinese: "⚠️ 刷不了外卡",
+                simplifiedChinese: "⚠️ 刷不了外卡",
+                japanese: "⚠️ 海外カード不可",
+                korean: "⚠️ 해외 카드 불가"
+            )
+        case .englishMenuOk:
+            return language.localized(
+                english: "🌐 English menu",
+                traditionalChinese: "🌐 有英文菜單",
+                simplifiedChinese: "🌐 有英文菜单",
+                japanese: "🌐 英語メニューあり",
+                korean: "🌐 영어 메뉴 있음"
+            )
         }
     }
 }

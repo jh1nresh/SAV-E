@@ -25,14 +25,20 @@ struct SavedPlaceTripRecommendation: Identifiable, Equatable {
     func title(language: AppLanguage) -> String {
         language.localized(
             english: suggestedDays == 1 ? "A day in \(area)" : "\(suggestedDays) days in \(area)",
-            traditionalChinese: suggestedDays == 1 ? "在\(area)玩一天" : "在\(area)玩 \(suggestedDays) 天"
+            traditionalChinese: suggestedDays == 1 ? "在\(area)玩一天" : "在\(area)玩 \(suggestedDays) 天",
+            simplifiedChinese: suggestedDays == 1 ? "在\(area)玩一天" : "在\(area)玩 \(suggestedDays) 天",
+            japanese: suggestedDays == 1 ? "\(area) 1日プラン" : "\(area) \(suggestedDays)日間プラン",
+            korean: suggestedDays == 1 ? "\(area) 하루 일정" : "\(area) \(suggestedDays)일 일정"
         )
     }
 
     func subtitle(language: AppLanguage) -> String {
         language.localized(
             english: "\(stampCount) Map Stamps ready",
-            traditionalChinese: "\(stampCount) 個地圖章可用"
+            traditionalChinese: "\(stampCount) 個地圖章可用",
+            simplifiedChinese: "\(stampCount) 个地图章可用",
+            japanese: "マップスタンプ \(stampCount) 件で作成可能",
+            korean: "맵 스탬프 \(stampCount)개 준비됨"
         )
     }
 }

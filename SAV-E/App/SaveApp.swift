@@ -674,7 +674,13 @@ struct SaveApp: App {
 
     private func presentListJoinFailure(_ error: Error, incomingURL: URL) {
         openedList = SaveCollaborativeList(
-            title: languageSettings.localized(english: "Could not open list", traditionalChinese: "無法打開清單"),
+            title: languageSettings.localized(
+                english: "Could not open list",
+                traditionalChinese: "無法打開清單",
+                simplifiedChinese: "无法打开清单",
+                japanese: "リストを開けませんでした",
+                korean: "목록을 열 수 없습니다"
+            ),
             note: error.localizedDescription,
             viewerRole: .viewer
         )
@@ -726,7 +732,10 @@ struct SaveApp: App {
         guard let profile else {
             linkErrorMessage = languageSettings.localized(
                 english: "This friend profile could not be loaded right now. Check your connection and try again. If it keeps failing, ask your friend to share a new Savvy profile link.",
-                traditionalChinese: "目前無法載入這位朋友的資料。請檢查網路後再試一次；若持續失敗，再請朋友重新分享 Savvy 個人連結。"
+                traditionalChinese: "目前無法載入這位朋友的資料。請檢查網路後再試一次；若持續失敗，再請朋友重新分享 Savvy 個人連結。",
+                simplifiedChinese: "目前无法加载这位朋友的资料。请检查网络后再试一次；如果仍失败，请让朋友重新分享 Savvy 个人链接。",
+                japanese: "現在この友人のプロフィールを読み込めません。通信状況を確認してもう一度お試しください。解決しない場合は、新しい Savvy プロフィールリンクを共有してもらってください。",
+                korean: "지금은 이 친구의 프로필을 불러올 수 없습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요. 계속 실패하면 친구에게 새 Savvy 프로필 링크를 다시 공유해 달라고 요청해 주세요."
             )
             deferredAccountScopedLink = nil
             return
@@ -763,18 +772,30 @@ struct SaveApp: App {
 
     private var linkAlertTitle: String {
         if linkErrorMessage != nil {
-            return languageSettings.localized(english: "Could not load friend profile", traditionalChinese: "無法載入朋友資料")
+            return languageSettings.localized(
+                english: "Could not load friend profile",
+                traditionalChinese: "無法載入朋友資料",
+                simplifiedChinese: "无法加载朋友资料",
+                japanese: "友人のプロフィールを読み込めませんでした",
+                korean: "친구 프로필을 불러올 수 없음"
+            )
         }
         if openedReferral != nil {
             switch languageSettings.language {
             case .english: return "Referral ready"
             case .traditionalChinese: return "推薦連結準備好了"
+            case .simplifiedChinese: return "推荐链接已就绪"
+            case .japanese: return "紹介リンクの準備ができました"
+            case .korean: return "추천 링크가 준비되었어요"
             }
         }
         if openedList != nil {
             switch languageSettings.language {
             case .english: return "Savvy list ready"
             case .traditionalChinese: return "Savvy 清單準備好了"
+            case .simplifiedChinese: return "Savvy 清单已就绪"
+            case .japanese: return "Savvy リストの準備ができました"
+            case .korean: return "Savvy 목록이 준비되었어요"
             }
         }
         return languageSettings.text(.tripLinkReady)
@@ -786,6 +807,12 @@ struct SaveApp: App {
             return "\(profile.displayName)'s starter map pack is ready. Savvy will finish the follow after install/open and unlock your first AI itinerary from their places."
         case .traditionalChinese:
             return "\(profile.displayName) 的入門地圖包準備好了。安裝或打開後，Savvy 會完成追蹤，並用這些地點解鎖你的第一份 AI 行程。"
+        case .simplifiedChinese:
+            return "\(profile.displayName) 的入门地图包已就绪。安装或打开后，Savvy 会完成关注，并用这些地点解锁你的第一份 AI 行程。"
+        case .japanese:
+            return "\(profile.displayName) さんのスターターマップパックが準備できました。インストールまたは起動後にフォローを完了し、これらの場所から最初の AI 行程を作成できます。"
+        case .korean:
+            return "\(profile.displayName)님의 스타터 맵 팩이 준비되었습니다. 설치 또는 실행 후 팔로우가 완료되며, 이 장소들로 첫 번째 AI 일정을 만들 수 있습니다."
         }
     }
 
@@ -795,6 +822,12 @@ struct SaveApp: App {
             return "\(list.title) joined as \(list.viewerRole.displayName.lowercased()). \(list.items.count) places are ready in Lists."
         case .traditionalChinese:
             return "你已加入「\(list.title)」，目前角色是 \(list.viewerRole.displayName.lowercased())。清單裡有 \(list.items.count) 個地點。"
+        case .simplifiedChinese:
+            return "你已加入“\(list.title)”，当前角色为 \(list.viewerRole.displayName.lowercased())。清单里有 \(list.items.count) 个地点。"
+        case .japanese:
+            return "「\(list.title)」に \(list.viewerRole.displayName.lowercased()) として参加しました。リストに \(list.items.count) 件の場所があります。"
+        case .korean:
+            return "‘\(list.title)’에 \(list.viewerRole.displayName.lowercased()) 역할로 참여했습니다. 목록에 \(list.items.count)곳의 장소가 있습니다."
         }
     }
 
@@ -938,7 +971,10 @@ private struct AuthenticatedRootView: View {
             },
             secondaryTitle: languageSettings.localized(
                 english: "Use a different sign-in",
-                traditionalChinese: "改用其他登入帳號"
+                traditionalChinese: "改用其他登入帳號",
+                simplifiedChinese: "改用其他登录账号",
+                japanese: "別のアカウントでサインイン",
+                korean: "다른 계정으로 로그인"
             ),
             secondaryAccessibilityID: "accountGate.switchGoogle",
             secondaryAction: signOutForGoogleChoice
@@ -958,7 +994,10 @@ private struct AuthenticatedRootView: View {
                     message: recoveryMessage(reason),
                     primaryTitle: languageSettings.localized(
                         english: "Re-link this phone to the current account…",
-                        traditionalChinese: "把這支手機重新連結到現在的帳號…"
+                        traditionalChinese: "把這支手機重新連結到現在的帳號…",
+                        simplifiedChinese: "将这部手机重新关联到当前账号…",
+                        japanese: "この端末を現在のアカウントに再連携…",
+                        korean: "이 기기를 현재 계정에 다시 연결…"
                     ),
                     primaryAccessibilityID: "accountGate.rebindDevice",
                     primaryAction: {
@@ -966,13 +1005,19 @@ private struct AuthenticatedRootView: View {
                     },
                     secondaryTitle: languageSettings.localized(
                         english: "Use a different sign-in",
-                        traditionalChinese: "改用其他登入帳號"
+                        traditionalChinese: "改用其他登入帳號",
+                        simplifiedChinese: "改用其他登录账号",
+                        japanese: "別のアカウントでサインイン",
+                        korean: "다른 계정으로 로그인"
                     ),
                     secondaryAccessibilityID: "accountGate.switchGoogle",
                     secondaryAction: signOutForGoogleChoice,
                     tertiaryTitle: languageSettings.localized(
                         english: "Try again",
-                        traditionalChinese: "再試一次"
+                        traditionalChinese: "再試一次",
+                        simplifiedChinese: "再试一次",
+                        japanese: "もう一度試す",
+                        korean: "다시 시도"
                     ),
                     tertiaryAccessibilityID: "accountGate.retry",
                     tertiaryAction: { Task { await verifyAccount() } }
@@ -984,13 +1029,19 @@ private struct AuthenticatedRootView: View {
                     message: recoveryMessage(reason),
                     primaryTitle: languageSettings.localized(
                         english: "Use a different sign-in",
-                        traditionalChinese: "改用其他登入帳號"
+                        traditionalChinese: "改用其他登入帳號",
+                        simplifiedChinese: "改用其他登录账号",
+                        japanese: "別のアカウントでサインイン",
+                        korean: "다른 계정으로 로그인"
                     ),
                     primaryAccessibilityID: "accountGate.switchGoogle",
                     primaryAction: signOutForGoogleChoice,
                     secondaryTitle: languageSettings.localized(
                         english: "Try again",
-                        traditionalChinese: "再試一次"
+                        traditionalChinese: "再試一次",
+                        simplifiedChinese: "再试一次",
+                        japanese: "もう一度試す",
+                        korean: "다시 시도"
                     ),
                     secondaryAccessibilityID: "accountGate.retry",
                     secondaryAction: verifyAccount
@@ -1000,7 +1051,10 @@ private struct AuthenticatedRootView: View {
         .confirmationDialog(
             languageSettings.localized(
                 english: "Forget the old account link on this phone?",
-                traditionalChinese: "要清除這支手機上的舊帳號連結嗎？"
+                traditionalChinese: "要清除這支手機上的舊帳號連結嗎？",
+                simplifiedChinese: "要清除这部手机上的旧账号关联吗？",
+                japanese: "この端末の古いアカウント連携を解除しますか？",
+                korean: "이 기기의 이전 계정 연결을 해제할까요?"
             ),
             isPresented: $isRebindConfirmationPresented,
             titleVisibility: .visible
@@ -1008,20 +1062,32 @@ private struct AuthenticatedRootView: View {
             Button(
                 languageSettings.localized(
                     english: "Forget old link and continue",
-                    traditionalChinese: "清除舊連結並繼續"
+                    traditionalChinese: "清除舊連結並繼續",
+                    simplifiedChinese: "清除旧关联并继续",
+                    japanese: "古い連携を解除して続ける",
+                    korean: "이전 연결 해제 후 계속"
                 ),
                 role: .destructive
             ) {
                 Task { await resetDeviceBinding() }
             }
             Button(
-                languageSettings.localized(english: "Cancel", traditionalChinese: "取消"),
+                languageSettings.localized(
+                    english: "Cancel",
+                    traditionalChinese: "取消",
+                    simplifiedChinese: "取消",
+                    japanese: "キャンセル",
+                    korean: "취소"
+                ),
                 role: .cancel
             ) {}
         } message: {
             Text(languageSettings.localized(
                 english: "Only this phone's record of the old account link is removed — no saved places or map data are deleted. Next you'll see the current account's contents and confirm it yourself before anything is linked.",
-                traditionalChinese: "只會清除這支手機上舊的帳號連結紀錄，不會刪除任何已存地點或地圖資料。下一步會先顯示現在帳號裡的內容，由你親自確認後才會連結。"
+                traditionalChinese: "只會清除這支手機上舊的帳號連結紀錄，不會刪除任何已存地點或地圖資料。下一步會先顯示現在帳號裡的內容，由你親自確認後才會連結。",
+                simplifiedChinese: "只会清除这部手机上旧的账号关联记录，不会删除任何已存地点或地图数据。下一步会先显示当前账号中的内容，由你亲自确认后才会关联。",
+                japanese: "この端末に残っている古いアカウント連携の記録だけを削除します。保存した場所や地図データは削除されません。次の画面で現在のアカウント内容を確認してから連携できます。",
+                korean: "이 기기에 남아 있는 이전 계정 연결 기록만 제거되며, 저장된 장소나 지도 데이터는 삭제되지 않습니다. 다음 화면에서 현재 계정 내용을 확인한 뒤 직접 연결할 수 있습니다."
             ))
         }
     }
@@ -1040,19 +1106,34 @@ private struct AuthenticatedRootView: View {
             icon: "key.horizontal.fill",
             title: languageSettings.localized(
                 english: "Verify your Savvy account",
-                traditionalChinese: "重新驗證 Savvy 帳號"
+                traditionalChinese: "重新驗證 Savvy 帳號",
+                simplifiedChinese: "重新验证 Savvy 账号",
+                japanese: "Savvy アカウントを再確認",
+                korean: "Savvy 계정 다시 확인"
             ),
             message: languageSettings.localized(
                 english: "Your saved data is unchanged. Sign in again with the exact method and account you used for Savvy.",
-                traditionalChinese: "你的已存資料沒有被刪除。請用原本的登入方式與同一個帳號重新登入 Savvy。"
+                traditionalChinese: "你的已存資料沒有被刪除。請用原本的登入方式與同一個帳號重新登入 Savvy。",
+                simplifiedChinese: "你的已存数据未被删除。请使用原来的登录方式和同一个账号重新登录 Savvy。",
+                japanese: "保存データはそのまま残っています。以前 Savvy で使ったのと同じ方法・アカウントで再度サインインしてください。",
+                korean: "저장된 데이터는 그대로 유지됩니다. 이전에 Savvy에서 사용한 동일한 방식과 계정으로 다시 로그인해 주세요."
             ),
             primaryTitle: languageSettings.localized(
                 english: "Continue to sign-in",
-                traditionalChinese: "前往重新登入"
+                traditionalChinese: "前往重新登入",
+                simplifiedChinese: "前往重新登录",
+                japanese: "サインインへ進む",
+                korean: "로그인으로 이동"
             ),
             primaryAccessibilityID: "accountGate.reauthenticate",
             primaryAction: signOutForGoogleChoice,
-            secondaryTitle: languageSettings.localized(english: "Try again", traditionalChinese: "再試一次"),
+            secondaryTitle: languageSettings.localized(
+                english: "Try again",
+                traditionalChinese: "再試一次",
+                simplifiedChinese: "再试一次",
+                japanese: "もう一度試す",
+                korean: "다시 시도"
+            ),
             secondaryAccessibilityID: "accountGate.retry",
             secondaryAction: verifyAccount
         )
@@ -1063,18 +1144,33 @@ private struct AuthenticatedRootView: View {
             icon: "wifi.exclamationmark",
             title: languageSettings.localized(
                 english: "Couldn’t verify your account",
-                traditionalChinese: "目前無法確認你的帳號"
+                traditionalChinese: "目前無法確認你的帳號",
+                simplifiedChinese: "目前无法验证你的账号",
+                japanese: "アカウントを確認できませんでした",
+                korean: "계정을 확인할 수 없습니다"
             ),
             message: languageSettings.localized(
                 english: "Savvy kept the map locked so data from two accounts cannot mix. Check your connection and try again.",
-                traditionalChinese: "Savvy 已先鎖住地圖，避免兩個帳號的資料混在一起。請檢查網路後再試一次。"
+                traditionalChinese: "Savvy 已先鎖住地圖，避免兩個帳號的資料混在一起。請檢查網路後再試一次。",
+                simplifiedChinese: "Savvy 已先锁定地图，避免两个账号的数据混淆。请检查网络后再试一次。",
+                japanese: "2つのアカウントのデータが混ざらないよう、Savvy は地図をロックしています。通信環境を確認してもう一度お試しください。",
+                korean: "두 계정의 데이터가 섞이지 않도록 Savvy가 지도를 잠가 두었습니다. 네트워크를 확인한 뒤 다시 시도해 주세요."
             ),
-            primaryTitle: languageSettings.localized(english: "Try again", traditionalChinese: "再試一次"),
+            primaryTitle: languageSettings.localized(
+                english: "Try again",
+                traditionalChinese: "再試一次",
+                simplifiedChinese: "再试一次",
+                japanese: "もう一度試す",
+                korean: "다시 시도"
+            ),
             primaryAccessibilityID: "accountGate.retry",
             primaryAction: verifyAccount,
             secondaryTitle: languageSettings.localized(
                 english: "Use a different sign-in",
-                traditionalChinese: "改用其他登入帳號"
+                traditionalChinese: "改用其他登入帳號",
+                simplifiedChinese: "改用其他登录账号",
+                japanese: "別のアカウントでサインイン",
+                korean: "다른 계정으로 로그인"
             ),
             secondaryAccessibilityID: "accountGate.switchGoogle",
             secondaryAction: signOutForGoogleChoice
@@ -1103,17 +1199,26 @@ private struct AuthenticatedRootView: View {
         case .emptyRestoredAccount, .differentAccount:
             return languageSettings.localized(
                 english: "This isn’t your saved Savvy account",
-                traditionalChinese: "這不是你原本有資料的 Savvy 帳號"
+                traditionalChinese: "這不是你原本有資料的 Savvy 帳號",
+                simplifiedChinese: "这不是你原本存有数据的 Savvy 账号",
+                japanese: "以前データを保存した Savvy アカウントではありません",
+                korean: "기존 데이터가 저장된 Savvy 계정이 아닙니다"
             )
         case .unconfirmedRestoredAccount:
             return languageSettings.localized(
                 english: "Confirm your original account",
-                traditionalChinese: "確認你的原本帳號"
+                traditionalChinese: "確認你的原本帳號",
+                simplifiedChinese: "确认你原来的账号",
+                japanese: "元のアカウントを確認してください",
+                korean: "원래 계정을 확인해 주세요"
             )
         case .splitProfileBinding, .conflictingProfileBinding, .missingConfirmedProfile:
             return languageSettings.localized(
                 english: "Your account needs recovery",
-                traditionalChinese: "你的帳號需要恢復確認"
+                traditionalChinese: "你的帳號需要恢復確認",
+                simplifiedChinese: "你的账号需要恢复确认",
+                japanese: "アカウントの復旧確認が必要です",
+                korean: "계정 복구 확인이 필요합니다"
             )
         }
     }
@@ -1123,27 +1228,42 @@ private struct AuthenticatedRootView: View {
         case .emptyRestoredAccount:
             return languageSettings.localized(
                 english: "This login has no Map Stamps or Review items. Your original data has not been deleted. Sign out and use the exact method and account you used before.",
-                traditionalChinese: "這個登入沒有地圖章或 Review 紀錄。你的原始資料沒有被刪除；請登出並用之前的登入方式與同一個帳號重新登入。"
+                traditionalChinese: "這個登入沒有地圖章或 Review 紀錄。你的原始資料沒有被刪除；請登出並用之前的登入方式與同一個帳號重新登入。",
+                simplifiedChinese: "该登录账号没有地图章或待确认记录。你的原始数据未被删除；请退出登录，并使用之前的登录方式和同一个账号重新登录。",
+                japanese: "このログインにはマップスタンプも確認待ちもありません。元のデータは削除されていません。サインアウトして以前と同じ方法・アカウントでサインインしてください。",
+                korean: "이 로그인에는 맵 스탬프나 확인 대기 항목이 없습니다. 기존 데이터는 삭제되지 않았으니 로그아웃 후 이전과 동일한 방식과 계정으로 다시 로그인해 주세요."
             )
         case .differentAccount:
             return languageSettings.localized(
                 english: "Savvy stopped before opening a different account, so saved and local data cannot mix. Use your original sign-in and account.",
-                traditionalChinese: "Savvy 已在打開不同帳號前停止，避免已存與本機資料混在一起。請使用原本的登入方式與帳號。"
+                traditionalChinese: "Savvy 已在打開不同帳號前停止，避免已存與本機資料混在一起。請使用原本的登入方式與帳號。",
+                simplifiedChinese: "Savvy 已在打开不同账号前停止，避免云端与本地数据混淆。请使用原来的登录方式和账号。",
+                japanese: "保存データと端末内データが混ざるのを防ぐため、別アカウントを開く前に停止しました。元のサインイン方法とアカウントをお使いください。",
+                korean: "저장 데이터와 기기 데이터가 섞이지 않도록 다른 계정을 열기 전에 중단했습니다. 원래 로그인 방식과 계정을 사용해 주세요."
             )
         case .unconfirmedRestoredAccount:
             return languageSettings.localized(
                 english: "Before this update can attach the map stored on this phone, sign out and use the exact method and account you used before. You’ll confirm it once after sign-in.",
-                traditionalChinese: "這次更新在連結手機上的舊地圖前，會先請你登出並用之前的登入方式與同一個帳號重新登入；登入後只需確認一次。"
+                traditionalChinese: "這次更新在連結手機上的舊地圖前，會先請你登出並用之前的登入方式與同一個帳號重新登入；登入後只需確認一次。",
+                simplifiedChinese: "在关联这部手机上的本地地图前，请先退出登录并使用之前的登录方式和同一个账号重新登录；登录后只需确认一次。",
+                japanese: "端末内の地図を連携する前に、一度サインアウトして以前と同じ方法・アカウントでサインインしてください。サインイン後に一度だけ確認します。",
+                korean: "이 기기에 저장된 지도를 연결하기 전에 로그아웃 후 이전과 동일한 방식과 계정으로 다시 로그인해 주세요. 로그인 후 한 번만 확인하면 됩니다."
             )
         case .splitProfileBinding, .conflictingProfileBinding:
             return languageSettings.localized(
                 english: "Savvy found conflicting account records and did not choose one. Your data is unchanged; verify the original sign-in and account before continuing.",
-                traditionalChinese: "Savvy 發現互相衝突的帳號紀錄，因此沒有擅自選擇。你的資料未被更動；請先驗證原本的登入方式與帳號。"
+                traditionalChinese: "Savvy 發現互相衝突的帳號紀錄，因此沒有擅自選擇。你的資料未被更動；請先驗證原本的登入方式與帳號。",
+                simplifiedChinese: "Savvy 发现相互冲突的账号记录，因此未自动选择。你的数据未被改动；继续前请先验证原来的登录方式与账号。",
+                japanese: "競合するアカウント記録が見つかったため、自動選択を行いませんでした。データは変更されていません。続ける前に元のアカウントを確認してください。",
+                korean: "충돌하는 계정 기록이 발견되어 자동으로 선택하지 않았습니다. 데이터는 변경되지 않았으며, 계속하기 전에 원래 로그인 방식과 계정을 확인해 주세요."
             )
         case .missingConfirmedProfile:
             return languageSettings.localized(
                 english: "The previously confirmed account record is unavailable. Savvy stopped before loading or syncing any data.",
-                traditionalChinese: "先前已確認的帳號紀錄目前不存在。Savvy 已在載入或同步任何資料前停止。"
+                traditionalChinese: "先前已確認的帳號紀錄目前不存在。Savvy 已在載入或同步任何資料前停止。",
+                simplifiedChinese: "此前已确认的账号记录当前不可用。Savvy 已在加载或同步任何数据前停止。",
+                japanese: "以前確認したアカウント記録が見つかりません。読み込みや同期を行う前に Savvy を停止しました。",
+                korean: "이전에 확인된 계정 기록을 찾을 수 없습니다. 데이터를 불러오거나 동기화하기 전에 중단했습니다."
             )
         }
     }
@@ -1153,17 +1273,26 @@ private struct AuthenticatedRootView: View {
         case .newAccount:
             return languageSettings.localized(
                 english: "Start a new Savvy account?",
-                traditionalChinese: "要建立新的 Savvy 帳號嗎？"
+                traditionalChinese: "要建立新的 Savvy 帳號嗎？",
+                simplifiedChinese: "要创建新的 Savvy 账号吗？",
+                japanese: "新しい Savvy アカウントを作成しますか？",
+                korean: "새 Savvy 계정을 시작할까요?"
             )
         case .existingAccount:
             return languageSettings.localized(
                 english: "Is this your original Savvy account?",
-                traditionalChinese: "這是你原本的 Savvy 帳號嗎？"
+                traditionalChinese: "這是你原本的 Savvy 帳號嗎？",
+                simplifiedChinese: "这是你原本的 Savvy 账号吗？",
+                japanese: "これは元の Savvy アカウントですか？",
+                korean: "원래 사용하던 Savvy 계정이 맞나요?"
             )
         case .emptyAccount:
             return languageSettings.localized(
                 english: "Use this empty Savvy account?",
-                traditionalChinese: "要使用這個空白 Savvy 帳號嗎？"
+                traditionalChinese: "要使用這個空白 Savvy 帳號嗎？",
+                simplifiedChinese: "要使用这个空白 Savvy 账号吗？",
+                japanese: "この空の Savvy アカウントを使いますか？",
+                korean: "이 빈 Savvy 계정을 사용할까요?"
             )
         }
     }
@@ -1173,17 +1302,26 @@ private struct AuthenticatedRootView: View {
         case .newAccount:
             return languageSettings.localized(
                 english: "This sign-in has no Savvy profile yet. Continue only if this is the account you want to bind to this phone’s map.",
-                traditionalChinese: "這個登入帳號尚未有 Savvy 資料。只有在你確定要把這支手機的地圖連結到此帳號時才繼續。"
+                traditionalChinese: "這個登入帳號尚未有 Savvy 資料。只有在你確定要把這支手機的地圖連結到此帳號時才繼續。",
+                simplifiedChinese: "该登录账号尚无 Savvy 资料。请仅在你确认要将这部手机的地图关联到此账号时继续。",
+                japanese: "このログインにはまだ Savvy プロフィールがありません。この端末の地図をこのアカウントに連携する場合のみ続けてください。",
+                korean: "이 로그인에는 아직 Savvy 프로필이 없습니다. 이 기기의 지도를 이 계정에 연결하려는 경우에만 계속해 주세요."
             )
         case .existingAccount(let stamps, let reviewItems):
             return languageSettings.localized(
                 english: "Savvy found \(stamps) Map Stamps and \(reviewItems) Review items. Confirm once before this phone’s local map is attached.",
-                traditionalChinese: "Savvy 找到 \(stamps) 個地圖章與 \(reviewItems) 筆 Review。請先確認一次，才會連結這支手機上的本機地圖。"
+                traditionalChinese: "Savvy 找到 \(stamps) 個地圖章與 \(reviewItems) 筆 Review。請先確認一次，才會連結這支手機上的本機地圖。",
+                simplifiedChinese: "Savvy 找到 \(stamps) 个地图章和 \(reviewItems) 条待确认记录。请先确认一次，再关联这部手机的本地地图。",
+                japanese: "マップスタンプ \(stamps) 件と確認待ち \(reviewItems) 件が見つかりました。この端末の地図を連携する前に一度ご確認ください。",
+                korean: "맵 스탬프 \(stamps)개와 확인 대기 \(reviewItems)건을 찾았습니다. 이 기기의 로컬 지도를 연결하기 전에 한 번 확인해 주세요."
             )
         case .emptyAccount:
             return languageSettings.localized(
                 english: "This existing profile has 0 Map Stamps and 0 Review items. Continue only if you intentionally want this account on this phone.",
-                traditionalChinese: "這個既有帳號目前有 0 個地圖章與 0 筆 Review。只有在你確定要在這支手機使用此帳號時才繼續。"
+                traditionalChinese: "這個既有帳號目前有 0 個地圖章與 0 筆 Review。只有在你確定要在這支手機使用此帳號時才繼續。",
+                simplifiedChinese: "该已有账号目前有 0 个地图章和 0 条待确认记录。请仅在你确定要在这部手机使用此账号时继续。",
+                japanese: "この既存プロフィールにはマップスタンプ 0 件、確認待ち 0 件です。この端末でこのアカウントを使う場合のみ続けてください。",
+                korean: "이 기존 프로필에는 맵 스탬프 0개와 확인 대기 0건이 있습니다. 이 기기에서 이 계정을 사용하려는 경우에만 계속해 주세요."
             )
         }
     }
@@ -1191,11 +1329,29 @@ private struct AuthenticatedRootView: View {
     private func confirmationPrimaryTitle(_ kind: AccountConfirmationKind) -> String {
         switch kind {
         case .newAccount:
-            return languageSettings.localized(english: "Start with this account", traditionalChinese: "用這個帳號開始")
+            return languageSettings.localized(
+                english: "Start with this account",
+                traditionalChinese: "用這個帳號開始",
+                simplifiedChinese: "用这个账号开始",
+                japanese: "このアカウントで始める",
+                korean: "이 계정으로 시작하기"
+            )
         case .existingAccount:
-            return languageSettings.localized(english: "Confirm original account", traditionalChinese: "確認原本帳號")
+            return languageSettings.localized(
+                english: "Confirm original account",
+                traditionalChinese: "確認原本帳號",
+                simplifiedChinese: "确认原账号",
+                japanese: "元のアカウントを確認",
+                korean: "원래 계정 확인"
+            )
         case .emptyAccount:
-            return languageSettings.localized(english: "Use this empty account", traditionalChinese: "使用這個空白帳號")
+            return languageSettings.localized(
+                english: "Use this empty account",
+                traditionalChinese: "使用這個空白帳號",
+                simplifiedChinese: "使用这个空白账号",
+                japanese: "この空のアカウントを使う",
+                korean: "이 빈 계정 사용하기"
+            )
         }
     }
 }
@@ -1566,13 +1722,22 @@ struct SavvyOneLineOpeningView: View {
     }
 
     private var getStartedTitle: String {
-        languageSettings.localized(english: "Get started", traditionalChinese: "開始使用")
+        languageSettings.localized(
+            english: "Get started",
+            traditionalChinese: "開始使用",
+            simplifiedChinese: "开始使用",
+            japanese: "はじめる",
+            korean: "시작하기"
+        )
     }
 
     private var taglineText: String {
         languageSettings.localized(
             english: "Save the link. Stamp the map.",
-            traditionalChinese: "存下心動的店，走進你的地圖。"
+            traditionalChinese: "存下心動的店，走進你的地圖。",
+            simplifiedChinese: "存下心动的店，走进你的地图。",
+            japanese: "リンクを保存して、地図にスタンプを。",
+            korean: "링크를 저장하고, 지도에 스탬프를 찍어 보세요."
         )
     }
 
@@ -1705,7 +1870,7 @@ struct SavvyOneLineOpeningView: View {
                             Image(systemName: "globe")
                                 .font(.system(size: 13, weight: .semibold))
                                 .accessibilityHidden(true)
-                            Text(languageSettings.language == .english ? "EN" : "繁中")
+                            Text(languageBadgeText)
                                 .font(.system(size: 12, weight: .bold))
                         }
                         .foregroundStyle(AuthEditsPalette.ink)
@@ -1718,7 +1883,13 @@ struct SavvyOneLineOpeningView: View {
                     .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
                     .padding(.trailing, 20)
                     .padding(.top, 8)
-                    .accessibilityLabel(languageSettings.localized(english: "Choose language", traditionalChinese: "選擇語言"))
+                    .accessibilityLabel(languageSettings.localized(
+                        english: "Choose language",
+                        traditionalChinese: "選擇語言",
+                        simplifiedChinese: "选择语言",
+                        japanese: "言語を選択",
+                        korean: "언어 선택"
+                    ))
                     .accessibilityIdentifier("onboarding.language")
                 }
             }
@@ -1741,61 +1912,77 @@ struct SavvyOneLineOpeningView: View {
         }
     }
 
-    private var oneLineLanguageSheet: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(languageSettings.text(.chooseLanguage))
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(AuthEditsPalette.ink)
-                Spacer()
-                Button {
-                    showsLanguageSheet = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(AuthEditsPalette.ink)
-                        .frame(width: 36, height: 36)
-                        .background(AuthEditsPalette.field, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(languageSettings.localized(english: "Close", traditionalChinese: "關閉"))
-            }
-
-            ForEach(AppLanguagePreference.allCases) { choice in
-                let selected = languageSettings.preference == choice
-                Button {
-                    SaveHaptics.select()
-                    languageSettings.preference = choice
-                    showsLanguageSheet = false
-                } label: {
-                    HStack {
-                        Text(choice.displayName(language: languageSettings.language))
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(AuthEditsPalette.ink)
-                        Spacer()
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(selected ? AuthEditsPalette.ink : AuthEditsPalette.muted.opacity(0.45))
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(selected ? AuthEditsPalette.ink : AuthEditsPalette.hairline, lineWidth: selected ? 1.5 : 0.75)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("onboarding.language.\(choice.rawValue)")
-            }
-
-            Spacer(minLength: 0)
+    private var languageBadgeText: String {
+        switch languageSettings.language {
+        case .english: return "EN"
+        case .traditionalChinese: return "繁中"
+        case .simplifiedChinese: return "简中"
+        case .japanese: return "日本語"
+        case .korean: return "한국어"
         }
-        .padding(24)
+    }
+
+    private var oneLineLanguageSheet: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(languageSettings.text(.chooseLanguage))
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(AuthEditsPalette.ink)
+                    Spacer()
+                    Button {
+                        showsLanguageSheet = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(AuthEditsPalette.ink)
+                            .frame(width: 36, height: 36)
+                            .background(AuthEditsPalette.field, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(languageSettings.localized(
+                        english: "Close",
+                        traditionalChinese: "關閉",
+                        simplifiedChinese: "关闭",
+                        japanese: "閉じる",
+                        korean: "닫기"
+                    ))
+                }
+
+                ForEach(AppLanguagePreference.allCases) { choice in
+                    let selected = languageSettings.preference == choice
+                    Button {
+                        SaveHaptics.select()
+                        languageSettings.preference = choice
+                        showsLanguageSheet = false
+                    } label: {
+                        HStack {
+                            Text(choice.displayName(language: languageSettings.language))
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(AuthEditsPalette.ink)
+                            Spacer()
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(selected ? AuthEditsPalette.ink : AuthEditsPalette.muted.opacity(0.45))
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(selected ? AuthEditsPalette.ink : AuthEditsPalette.hairline, lineWidth: selected ? 1.5 : 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("onboarding.language.\(choice.rawValue)")
+                }
+            }
+            .padding(24)
+        }
         .background(AuthEditsPalette.canvas.ignoresSafeArea())
         .preferredColorScheme(.light)
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -1886,7 +2073,13 @@ struct SignInView: View {
     }
 
     private var signingInLabel: String {
-        languageSettings.localized(english: "Signing in…", traditionalChinese: "正在登入…")
+        languageSettings.localized(
+            english: "Signing in…",
+            traditionalChinese: "正在登入…",
+            simplifiedChinese: "正在登录…",
+            japanese: "サインイン中…",
+            korean: "로그인 중…"
+        )
     }
 
     private var collapsesHeroStage: Bool {
@@ -1914,8 +2107,20 @@ struct SignInView: View {
                             if collapsesHeroStage {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(showEmailCode
-                                         ? languageSettings.localized(english: "Enter your code", traditionalChinese: "輸入驗證碼")
-                                         : languageSettings.localized(english: "Continue with Email", traditionalChinese: "使用電子信箱登入"))
+                                         ? languageSettings.localized(
+                                             english: "Enter your code",
+                                             traditionalChinese: "輸入驗證碼",
+                                             simplifiedChinese: "输入验证码",
+                                             japanese: "認証コードを入力",
+                                             korean: "인증 코드 입력"
+                                         )
+                                         : languageSettings.localized(
+                                             english: "Continue with Email",
+                                             traditionalChinese: "使用電子信箱登入",
+                                             simplifiedChinese: "使用电子邮箱登录",
+                                             japanese: "メールで続ける",
+                                             korean: "이메일로 계속하기"
+                                         ))
                                         .font(.system(size: 24, weight: .bold))
                                         .tracking(-0.3)
                                         .foregroundStyle(SavvyCutoutEditorialPalette.ink)
@@ -1942,7 +2147,13 @@ struct SignInView: View {
                                         showEmailCode = false
                                     }
                                 } label: {
-                                    Text(languageSettings.localized(english: "Back to sign-in options", traditionalChinese: "返回登入選項"))
+                                    Text(languageSettings.localized(
+                                        english: "Back to sign-in options",
+                                        traditionalChinese: "返回登入選項",
+                                        simplifiedChinese: "返回登录选项",
+                                        japanese: "サインイン方法に戻る",
+                                        korean: "로그인 옵션으로 돌아가기"
+                                    ))
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(SavvyCutoutEditorialPalette.muted)
                                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -2020,7 +2231,13 @@ struct SignInView: View {
                 .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
                 .padding(.leading, 20)
                 .padding(.top, 8)
-                .accessibilityLabel(languageSettings.localized(english: "Back", traditionalChinese: "返回"))
+                .accessibilityLabel(languageSettings.localized(
+                    english: "Back",
+                    traditionalChinese: "返回",
+                    simplifiedChinese: "返回",
+                    japanese: "戻る",
+                    korean: "뒤로"
+                ))
                 .accessibilityIdentifier("signin.back")
             }
         }
@@ -2094,7 +2311,10 @@ struct SignInView: View {
             VStack(spacing: 6) {
                 Text(languageSettings.localized(
                     english: "Keep every spot worth going back to",
-                    traditionalChinese: "存下每一間不想忘記的好店"
+                    traditionalChinese: "存下每一間不想忘記的好店",
+                    simplifiedChinese: "存下每一家不想忘记的好店",
+                    japanese: "また行きたい場所を、ぜんぶ残そう",
+                    korean: "다시 가고 싶은 모든 장소를 남겨 두세요"
                 ))
                 .font(.system(size: compact ? 23 : 26, weight: .bold))
                 .tracking(-0.4)
@@ -2105,7 +2325,10 @@ struct SignInView: View {
 
                 Text(languageSettings.localized(
                     english: "Sync your private map, notes & saved links across devices.",
-                    traditionalChinese: "同步你的私人地圖、筆記與收藏連結。"
+                    traditionalChinese: "同步你的私人地圖、筆記與收藏連結。",
+                    simplifiedChinese: "同步你的私人地图、笔记与收藏链接。",
+                    japanese: "プライベート地図・メモ・保存リンクをすべてのデバイスで同期します。",
+                    korean: "나만의 지도, 메모, 저장한 링크를 모든 기기에서 동기화하세요."
                 ))
                 .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(SavvyCutoutEditorialPalette.muted)
@@ -2132,7 +2355,10 @@ struct SignInView: View {
             errorTitle = languageSettings.text(.authSetupNeeded)
             errorMessage = languageSettings.localized(
                 english: "Check the iOS client ID in Privy and try again.",
-                traditionalChinese: "請檢查 Privy 裡的 iOS client ID，然後再試一次。"
+                traditionalChinese: "請檢查 Privy 裡的 iOS client ID，然後再試一次。",
+                simplifiedChinese: "请检查 Privy 中的 iOS client ID，然后重试。",
+                japanese: "Privy の iOS クライアント ID を確認してもう一度お試しください。",
+                korean: "Privy의 iOS 클라이언트 ID를 확인한 뒤 다시 시도해 주세요."
             )
         } else if rawMessage.contains("Missing Privy config") {
             errorTitle = languageSettings.text(.authSetupNeeded)
@@ -2206,7 +2432,10 @@ struct SignInView: View {
                             .foregroundStyle(SavvyCutoutEditorialPalette.muted)
                         Text(languageSettings.localized(
                             english: "Continue with Email",
-                            traditionalChinese: "使用電子信箱繼續"
+                            traditionalChinese: "使用電子信箱繼續",
+                            simplifiedChinese: "使用电子邮箱继续",
+                            japanese: "メールで続ける",
+                            korean: "이메일로 계속하기"
                         ))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(SavvyCutoutEditorialPalette.ink)
@@ -2236,7 +2465,10 @@ struct SignInView: View {
                     if focusedActionID == nil {
                         Text(languageSettings.localized(
                             english: "Enter the code sent to",
-                            traditionalChinese: "輸入寄到以下信箱的驗證碼"
+                            traditionalChinese: "輸入寄到以下信箱的驗證碼",
+                            simplifiedChinese: "输入发送到以下邮箱的验证码",
+                            japanese: "次のアドレスに届いた認証コードを入力",
+                            korean: "다음 주소로 전송된 인증 코드를 입력하세요"
                         ))
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2372,7 +2604,13 @@ private struct SignInInputRow: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .keyboard) {
                         Spacer()
-                        Button(languageSettings.localized(english: "Done", traditionalChinese: "完成")) {
+                        Button(languageSettings.localized(
+                            english: "Done",
+                            traditionalChinese: "完成",
+                            simplifiedChinese: "完成",
+                            japanese: "完了",
+                            korean: "완료"
+                        )) {
                             isFocused = false
                         }
                         .accessibilityIdentifier("signin.keyboardDone")

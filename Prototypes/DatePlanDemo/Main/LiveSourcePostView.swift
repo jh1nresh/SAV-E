@@ -21,7 +21,7 @@ struct LiveSourcePostView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Button(action: close) {
-                    Text(copy("Done", "完成")).font(.subheadline.weight(.semibold))
+                    Text(copy("Done", "完成", "完成", "完了", "완료")).font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 12)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
@@ -38,13 +38,13 @@ struct LiveSourcePostView: View {
                     .accessibilityIdentifier("live.sourcePost.web")
             } else {
                 if model.state == .failed {
-                    Text(copy("This post is unavailable here.", "暫時無法顯示此貼文。"))
+                    Text(copy("This post is unavailable here.", "暫時無法顯示此貼文。", "暂时无法在此显示该帖子。", "この投稿はここで表示できません。", "여기서는 이 게시물을 표시할 수 없어요."))
                         .accessibilityIdentifier("live.sourcePost.unavailable")
-                    Button(copy("Try again", "再試一次")) { attempt &+= 1 }
+                    Button(copy("Try again", "再試一次", "再试一次", "もう一度試す", "다시 시도")) { attempt &+= 1 }
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("live.sourcePost.retry")
                 } else {
-                    ProgressView(copy("Loading original post…", "正在載入原始貼文…"))
+                    ProgressView(copy("Loading original post…", "正在載入原始貼文…", "正在加载原帖…", "元の投稿を読み込み中…", "원본 게시물 불러오는 중…"))
                 }
                 Spacer()
             }
@@ -53,7 +53,7 @@ struct LiveSourcePostView: View {
                 guard canRead() else { close(); return }
                 openURL(source.originalURL)
             } label: {
-                Label(copy("Open original link", "開啟原始連結"), systemImage: "arrow.up.right")
+                Label(copy("Open original link", "開啟原始連結", "打开原始链接", "元のリンクを開く", "원본 링크 열기"), systemImage: "arrow.up.right")
                     .frame(minHeight: 44)
             }
             .accessibilityIdentifier("live.sourcePost.original")
@@ -79,8 +79,20 @@ struct LiveSourcePostView: View {
     private func canRead() -> Bool { Date() < expiresAt && isCurrent() }
     private func close() { onClose(); model.cancel() }
 
-    private func copy(_ english: String, _ chinese: String) -> String {
-        language.localized(english: english, traditionalChinese: chinese)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 }
 

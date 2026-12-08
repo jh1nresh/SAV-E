@@ -302,7 +302,8 @@ private struct LivePlanningReviewFixtureContent: View {
     init(fixture: LivePlanningReviewFixture) {
         self.fixture = fixture
         let language = AppLanguageSettings(userDefaults: fixture.defaults, preferredLanguages: { ["en"] })
-        language.preference = ProcessInfo.processInfo.environment["SAVE_UI_TEST_LANGUAGE"] == "zh-Hant" ? .traditionalChinese : .english
+        let rawTestLanguage = ProcessInfo.processInfo.environment["SAVE_UI_TEST_LANGUAGE"] ?? ""
+        language.preference = AppLanguagePreference(rawValue: rawTestLanguage) ?? .english
         self.language = language
         let arguments = ProcessInfo.processInfo.arguments
         self.colorScheme = arguments.contains("--uitest-force-dark") ? .dark

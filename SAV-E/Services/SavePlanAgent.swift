@@ -179,23 +179,43 @@ struct SavePlanAgent {
         case SAVEGeminiTransportError.upstreamStatus(let status) where status == 404 || status == 429 || (500...599).contains(status):
             reason = language.localized(
                 english: "The planning service is temporarily unavailable. Please try again later.",
-                traditionalChinese: "規劃服務暫時無法使用，請稍後再試。")
+                traditionalChinese: "規劃服務暫時無法使用，請稍後再試。",
+                simplifiedChinese: "规划服务暂时不可用，请稍后再试。",
+                japanese: "プラン作成サービスは一時的に利用できません。しばらくしてからもう一度お試しください。",
+                korean: "일정 계획 서비스를 일시적으로 이용할 수 없어요. 잠시 후 다시 시도해 주세요."
+            )
         case SAVEGeminiTransportError.notConfigured, SAVEGeminiTransportError.unsupportedModel:
             reason = language.localized(
                 english: "The planning service is unavailable right now. Please try again later.",
-                traditionalChinese: "規劃服務目前無法使用，請稍後再試。")
+                traditionalChinese: "規劃服務目前無法使用，請稍後再試。",
+                simplifiedChinese: "规划服务当前不可用，请稍后再试。",
+                japanese: "現在プラン作成サービスを利用できません。しばらくしてからもう一度お試しください。",
+                korean: "지금은 일정 계획 서비스를 이용할 수 없어요. 잠시 후 다시 시도해 주세요."
+            )
         case is URLError:
             reason = language.localized(
                 english: "Couldn’t connect to the planning service. Check your connection or try again later.",
-                traditionalChinese: "無法連線至規劃服務。請檢查網路連線，或稍後再試。")
+                traditionalChinese: "無法連線至規劃服務。請檢查網路連線，或稍後再試。",
+                simplifiedChinese: "无法连接到规划服务。请检查网络连接，或稍后再试。",
+                japanese: "プラン作成サービスに接続できませんでした。通信環境をご確認のうえ、しばらくしてからもう一度お試しください。",
+                korean: "일정 계획 서비스에 연결할 수 없어요. 네트워크 연결을 확인하거나 잠시 후 다시 시도해 주세요."
+            )
         default:
             reason = language.localized(
                 english: hasDraft ? "Savvy couldn’t finish this change. Please try again." : "Savvy couldn’t finish this plan. Please try again.",
-                traditionalChinese: hasDraft ? "Savvy 這次沒能完成調整，請再試一次。" : "Savvy 這次沒能完成規劃，請再試一次。")
+                traditionalChinese: hasDraft ? "Savvy 這次沒能完成調整，請再試一次。" : "Savvy 這次沒能完成規劃，請再試一次。",
+                simplifiedChinese: hasDraft ? "Savvy 这次没能完成调整，请再试一次。" : "Savvy 这次没能完成规划，请再试一次。",
+                japanese: hasDraft ? "Savvy がこの変更を完了できませんでした。もう一度お試しください。" : "Savvy がこのプランを作成できませんでした。もう一度お試しください。",
+                korean: hasDraft ? "Savvy가 이 변경을 완료하지 못했어요. 다시 시도해 주세요." : "Savvy가 이 일정을 완성하지 못했어요. 다시 시도해 주세요."
+            )
         }
         let preserved = language.localized(
             english: hasDraft ? "Your draft and message are kept." : "Your message is kept.",
-            traditionalChinese: hasDraft ? "原本草稿和你輸入的訊息都已保留。" : "你輸入的訊息已保留。")
+            traditionalChinese: hasDraft ? "原本草稿和你輸入的訊息都已保留。" : "你輸入的訊息已保留。",
+            simplifiedChinese: hasDraft ? "原有草稿和你输入的消息都已保留。" : "你输入的消息已保留。",
+            japanese: hasDraft ? "元の下書きとメッセージは保持されています。" : "入力したメッセージは保持されています。",
+            korean: hasDraft ? "기존 초안과 입력하신 메시지는 그대로 유지되었어요." : "입력하신 메시지는 그대로 유지되었어요."
+        )
         return reason + " " + preserved
     }
 
@@ -309,8 +329,13 @@ struct SavePlanAgent {
                         result.message += "\n" + gapNote
                     }
                     if checked.itineraryDays.contains(where: { $0.stops.contains { $0.risks.contains(.tooFarFromPrevious) } }) {
-                        result.message += language.localized(english: "\nSome transfers still need more time; review the marked legs before using this draft.",
-                            traditionalChinese: "\n部分交通仍需要更多時間，請先查看草稿標出的路段。")
+                        result.message += language.localized(
+                            english: "\nSome transfers still need more time; review the marked legs before using this draft.",
+                            traditionalChinese: "\n部分交通仍需要更多時間，請先查看草稿標出的路段。",
+                            simplifiedChinese: "\n部分交通仍需要更多时间，请先查看草稿中标出的路段。",
+                            japanese: "\n一部の移動にはさらに時間が必要です。この下書きを使う前に印のついた区間をご確認ください。",
+                            korean: "\n일부 이동 구간에 시간이 더 필요해요. 이 초안을 사용하기 전에 표시된 구간을 확인해 주세요."
+                        )
                     }
                 }
                 return result
@@ -571,7 +596,13 @@ struct SavePlanAgent {
                     placeState: place == nil ? .externalSuggestion : .confirmedMapStamp,
                     placeName: place?.name ?? candidate!.title, time: TripClock.display(from: planned.start),
                     duration: planned.duration, note: nil,
-                    sourceSummary: place == nil ? language.localized(english: "Public place · confirm before saving", traditionalChinese: "公開地點 · 確認後才能儲存") : nil,
+                    sourceSummary: place == nil ? language.localized(
+                        english: "Public place · confirm before saving",
+                        traditionalChinese: "公開地點 · 確認後才能儲存",
+                        simplifiedChinese: "公开地点 · 确认后才能保存",
+                        japanese: "公開スポット · 保存前に確認が必要",
+                        korean: "공개 장소 · 저장 전 확인 필요"
+                    ) : nil,
                     risks: place == nil ? [.externalSuggestion, .hoursUnknown, .bookingUnknown] : [.hoursUnknown, .bookingUnknown],
                     mapCandidate: candidate
                 ))
@@ -579,10 +610,21 @@ struct SavePlanAgent {
             let health = DeterministicTripPlanner().tripHealth(for: stops, savedPlaces: Array(inventory.saved.values),
                 dayNumber: number, maxStopsPerDay: pace.maxStopsPerDay, outputLanguage: language)
             days.append(ItineraryDay(dayNumber: number,
-                label: language.localized(english: "Day \(number)", traditionalChinese: "第 \(number) 天"),
+                label: language.localized(
+                    english: "Day \(number)",
+                    traditionalChinese: "第 \(number) 天",
+                    simplifiedChinese: "第 \(number) 天",
+                    japanese: "\(number)日目",
+                    korean: "\(number)일차"
+                ),
                 stops: stops, health: health,
-                windowNote: language.localized(english: "\(TripClock.display(from: number == 1 ? decision.startMinutes ?? 540 : 540)) – \(TripClock.display(from: latest)) · draft window",
-                    traditionalChinese: "\(TripClock.display(from: number == 1 ? decision.startMinutes ?? 540 : 540)) – \(TripClock.display(from: latest)) · 草稿時段")))
+                windowNote: language.localized(
+                    english: "\(TripClock.display(from: number == 1 ? decision.startMinutes ?? 540 : 540)) – \(TripClock.display(from: latest)) · draft window",
+                    traditionalChinese: "\(TripClock.display(from: number == 1 ? decision.startMinutes ?? 540 : 540)) – \(TripClock.display(from: latest)) · 草稿時段",
+                    simplifiedChinese: "\(TripClock.display(from: number == 1 ? decision.startMinutes ?? 540 : 540)) – \(TripClock.display(from: latest)) · 草稿时段",
+                    japanese: "\(TripClock.display(from: number == 1 ? decision.startMinutes ?? 540 : 540)) – \(TripClock.display(from: latest)) · 下書きの時間枠",
+                    korean: "\(TripClock.display(from: number == 1 ? decision.startMinutes ?? 540 : 540)) – \(TripClock.display(from: latest)) · 초안 시간대"
+                )))
         }
         let stops = days.flatMap(\.stops)
         guard !stops.isEmpty else { throw reject("An empty trip is not a draft. Explain the missing places instead.") }
@@ -646,9 +688,21 @@ struct SavePlanAgent {
             }
         }
         let assumptions = (decision.assumptions ?? []).filter { !$0.isEmpty }.prefix(4).map { String($0.prefix(180)) }
-        let reply = message + (assumptions.isEmpty ? "" : "\n" + language.localized(english: "For this draft: ", traditionalChinese: "這版先採用：") + assumptions.joined(separator: "；"))
+        let reply = message + (assumptions.isEmpty ? "" : "\n" + language.localized(
+            english: "For this draft: ",
+            traditionalChinese: "這版先採用：",
+            simplifiedChinese: "本草稿先采用：",
+            japanese: "この下書きの前提：",
+            korean: "이 초안 기준: "
+        ) + assumptions.joined(separator: "；"))
         let draft = SaveAIResponse(componentType: .tripItinerary,
-            title: language.localized(english: "\(area) · \(count) \(count == 1 ? "day" : "days")", traditionalChinese: "\(area) · \(count) 天"),
+            title: language.localized(
+                english: "\(area) · \(count) \(count == 1 ? "day" : "days")",
+                traditionalChinese: "\(area) · \(count) 天",
+                simplifiedChinese: "\(area) · \(count) 天",
+                japanese: "\(area) · \(count)日間",
+                korean: "\(area) · \(count)일"
+            ),
             placeIds: stops.compactMap(\.placeId), navigationPlaceId: nil, transportMode: transport,
             itineraryDays: days, tripHealth: DeterministicTripPlanner().overallTripHealth(for: days, outputLanguage: language),
             messageText: nil, mapAction: nil, aiMessage: nil)
@@ -740,16 +794,28 @@ struct SavePlanAgent {
         if needsActivities && needsFood {
             return language.localized(
                 english: "No nearby public sights or restaurants were found to fill the gaps; this draft uses your saved places for now.",
-                traditionalChinese: "附近暫時找不到合適的公開景點或餐廳可補位，這版先依你已存的地點安排。")
+                traditionalChinese: "附近暫時找不到合適的公開景點或餐廳可補位，這版先依你已存的地點安排。",
+                simplifiedChinese: "附近暂时找不到合适的公开景点或餐厅来补位，这版先按你已保存的地点安排。",
+                japanese: "空きを埋める近くの公開スポットや飲食店が見つかりませんでした。ひとまず保存済みの場所で組んでいます。",
+                korean: "빈 일정을 채울 근처 공개 명소나 음식점을 찾지 못했어요. 우선 저장된 장소들로 구성했습니다."
+            )
         }
         if needsActivities {
             return language.localized(
                 english: "No nearby public sights or activities were found to balance the meals; this draft uses your saved places for now.",
-                traditionalChinese: "附近暫時找不到合適的公開景點可搭配餐飲，這版先依你已存的地點安排。")
+                traditionalChinese: "附近暫時找不到合適的公開景點可搭配餐飲，這版先依你已存的地點安排。",
+                simplifiedChinese: "附近暂时找不到合适的公开景点来搭配餐饮，这版先按你已保存的地点安排。",
+                japanese: "食事と組み合わせる近くの公開スポットやアクティビティが見つかりませんでした。ひとまず保存済みの場所で組んでいます。",
+                korean: "식사 일정과 균형을 맞출 근처 공개 명소나 활동을 찾지 못했어요. 우선 저장된 장소들로 구성했습니다."
+            )
         }
         return language.localized(
             english: "No nearby public restaurants were found for meals; this draft uses your saved places for now.",
-            traditionalChinese: "附近暫時找不到合適的公開餐廳可補位，這版先依你已存的地點安排。")
+            traditionalChinese: "附近暫時找不到合適的公開餐廳可補位，這版先依你已存的地點安排。",
+            simplifiedChinese: "附近暂时找不到合适的公开餐厅来补位，这版先按你已保存的地点安排。",
+            japanese: "食事枠に合う近くの公開飲食店が見つかりませんでした。ひとまず保存済みの場所で組んでいます。",
+            korean: "식사 일정에 맞는 근처 공개 음식점을 찾지 못했어요. 우선 저장된 장소들로 구성했습니다."
+        )
     }
 
     static func safeArea(for place: Place) -> String {
@@ -806,7 +872,7 @@ struct SavePlanAgent {
         ]
         let context = String(decoding: try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), as: UTF8.self)
         return """
-        You are Savvy's trip planning agent. Reply in \(language == .traditionalChinese ? "Traditional Chinese" : "English"), concise and specific.
+        You are Savvy's trip planning agent. Reply in \(language.serviceOutputInstruction), concise and specific.
         Every turn output ONLY JSON for one action: draft, ask, or search. Never run a questionnaire for pace or clocks.
         Clear destination -> draft now (defaults if unspecified: 1 day, balanced, 09:00–21:00, walking; list assumptions). Ambiguous/country-only -> ask ONE question. Remember history, including bare numbers.
         NL cues: 多一點=packed, 都可以=defaults, 第二天太累=lighten day 2, 換一家咖啡店=swap cafe, 離太遠=cluster/change transport.
@@ -840,7 +906,12 @@ extension SavePlanAgent {
                       start: $0.time.flatMap(TripClock.minutes(fromDisplay:)) ?? 600, duration: min(45, $0.duration ?? 60))
             })
             let decision = SavePlanAgentDecision(action: "draft", message: language.localized(
-                english: "I’ve made day two lighter and kept day one unchanged.", traditionalChinese: "第二天減少站點，第一天保持原樣。"),
+                english: "I’ve made day two lighter and kept day one unchanged.",
+                traditionalChinese: "第二天減少站點，第一天保持原樣。",
+                simplifiedChinese: "第二天减少了站点，第一天保持不变。",
+                japanese: "2日目をゆとりのある内容にし、1日目はそのまま維持しました。",
+                korean: "2일차 일정을 가볍게 줄이고 1일차는 그대로 유지했어요."
+            ),
                 area: request.area, days: request.days, pace: request.pace.rawValue,
                 startMinutes: request.arrivalMinutes, endMinutes: request.departureMinutes,
                 transport: draft.transportMode.rawValue, changedDays: [patch])
@@ -849,11 +920,23 @@ extension SavePlanAgent {
         }
         guard var next = conditions.provisionalRequest(language: language) else {
             return SavePlanAgentResult(message: conditions.clarification(language: language)
-                ?? language.localized(english: "Which city would you like?", traditionalChinese: "想去哪個城市？"))
+                ?? language.localized(
+                    english: "Which city would you like?",
+                    traditionalChinese: "想去哪個城市？",
+                    simplifiedChinese: "想去哪个城市？",
+                    japanese: "どの都市にしますか？",
+                    korean: "어느 도시로 계획할까요?"
+                ))
         }
         next.anchorPlaceID = anchorID
         guard let local = SavePlanDraftBuilder.draft(request: next, savedPlaces: savedPlaces) else {
-            return SavePlanAgentResult(message: language.localized(english: "There aren’t enough saved places in that area yet.", traditionalChinese: "這個區域還沒有足夠的已存地點。"))
+            return SavePlanAgentResult(message: language.localized(
+                english: "There aren’t enough saved places in that area yet.",
+                traditionalChinese: "這個區域還沒有足夠的已存地點。",
+                simplifiedChinese: "这个区域还没有足够的已保存地点。",
+                japanese: "このエリアにはまだ十分な保存済み場所がありません。",
+                korean: "이 지역에는 아직 저장된 장소가 충분하지 않아요."
+            ))
         }
         var candidates: [SaveMapCandidate] = []
         if ProcessInfo.processInfo.arguments.contains("--uitest-plan-candidate") {
@@ -881,11 +964,21 @@ extension SavePlanAgent {
             return .init(day: day.dayNumber, stops: stops)
         }
         let decision = SavePlanAgentDecision(action: "draft", message: language.localized(
-            english: "Here’s a first draft. Tell me what you’d like to change.", traditionalChinese: "先排好這版草稿，想調整哪裡直接跟我說。"),
+            english: "Here’s a first draft. Tell me what you’d like to change.",
+            traditionalChinese: "先排好這版草稿，想調整哪裡直接跟我說。",
+            simplifiedChinese: "先排好这版草稿，想调整哪里直接告诉我。",
+            japanese: "まずは初版の下書きを作成しました。変更したい点があれば教えてください。",
+            korean: "첫 초안을 만들어 두었어요. 바꾸고 싶은 부분을 말씀해 주세요."
+        ),
             area: next.area, days: next.days, pace: next.pace.rawValue,
             startMinutes: next.arrivalMinutes, endMinutes: next.departureMinutes, transport: "walking",
-            assumptions: [language.localized(english: "\(next.days) \(next.days == 1 ? "day" : "days"), \(next.pace.rawValue) pace; flexible clocks unless specified",
-                traditionalChinese: "\(next.days) 天；未指定時間先彈性安排")], changedDays: patches)
+            assumptions: [language.localized(
+                english: "\(next.days) \(next.days == 1 ? "day" : "days"), \(next.pace.rawValue) pace; flexible clocks unless specified",
+                traditionalChinese: "\(next.days) 天；未指定時間先彈性安排",
+                simplifiedChinese: "\(next.days) 天；未指定时间先灵活安排",
+                japanese: "\(next.days)日間・未指定の時刻は柔軟に調整",
+                korean: "\(next.days)일 · 미지정 시간은 유연하게 배치"
+            )], changedDays: patches)
         return try validate(decision, request: request, draft: draft,
             inventory: Inventory(savedPlaces: savedPlaces, candidates: candidates, draft: draft, anchorID: anchorID), anchorID: anchorID, language: language)
     }

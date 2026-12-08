@@ -116,7 +116,13 @@ struct SavvyOriginalOpening: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         context.coordinator.state = ["dark": scheme == .dark, "active": scene == .active,
             "reduced": reduced, "elapsed": max(0, CACurrentMediaTime() - (startedAt ?? CACurrentMediaTime())),
-            "label": language.localized(english: "Opening animation", traditionalChinese: "開場動畫")]
+            "label": language.localized(
+                english: "Opening animation",
+                traditionalChinese: "開場動畫",
+                simplifiedChinese: "开场动画",
+                japanese: "オープニングアニメーション",
+                korean: "오프닝 애니메이션"
+            )]
         context.coordinator.update(view)
     }
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
@@ -169,7 +175,13 @@ struct SavvyLoadingCloud: UIViewRepresentable {
     @Environment(\.scenePhase) private var scene
     func makeUIView(context:Context)->SakugaProgressCanvas {SakugaProgressCanvas()}
     func updateUIView(_ view:SakugaProgressCanvas,context:Context) {
-        view.accessibilityLabel = language.localized(english: "Opening animation", traditionalChinese: "開場動畫")
+        view.accessibilityLabel = language.localized(
+            english: "Opening animation",
+            traditionalChinese: "開場動畫",
+            simplifiedChinese: "开场动画",
+            japanese: "オープニングアニメーション",
+            korean: "오프닝 애니메이션"
+        )
         view.configure(startedAt: openingStartedAt, reducedMotion: reduceMotion)
         view.setActive(!reduceMotion && scene == .active)
     }

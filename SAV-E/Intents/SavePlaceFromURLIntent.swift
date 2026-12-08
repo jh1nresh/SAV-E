@@ -22,6 +22,7 @@ struct SavePlaceFromURLIntent: AppIntent {
         let auth = PrivyAuthService.shared
         let snapshot = try await auth.resolvedActiveOwner()
         let startedBy = snapshot.ownerSubject
+        let language = resolvedIntentLanguage()
         let candidates: [PendingReviewCandidate]
         do {
             candidates = try await SocialLinkReviewCandidateService.shared.reviewCandidates(from: url)
@@ -33,7 +34,13 @@ struct SavePlaceFromURLIntent: AppIntent {
                 note: note.trimmingCharacters(in: .whitespacesAndNewlines),
                 ownerSubject: startedBy
             )
-            return .result(dialog: "Saved \(record.displayTitle) as a Savvy source clue. Open Savvy to review it.")
+            return .result(dialog: IntentDialog(stringLiteral: language.localized(
+                english: "Saved \(record.displayTitle) as a Savvy source clue. Open Savvy to review it.",
+                traditionalChinese: "已將「\(record.displayTitle)」存為 Savvy 來源線索，開啟 Savvy 即可確認。",
+                simplifiedChinese: "已将“\(record.displayTitle)”存为 Savvy 来源线索，打开 Savvy 即可确认。",
+                japanese: "「\(record.displayTitle)」を Savvy の手がかりとして保存しました。Savvy を開いて確認してください。",
+                korean: "‘\(record.displayTitle)’을(를) Savvy 출처 단서로 저장했어요. Savvy를 열어 확인해 주세요."
+            )))
         }
 
         try auth.revalidateActiveOwner(snapshot)
@@ -55,14 +62,32 @@ struct SavePlaceFromURLIntent: AppIntent {
 
         if failedCount == 0 {
             let countLabel = candidates.count == 1 ? "1 review candidate" : "\(candidates.count) review candidates"
-            return .result(dialog: "Saved \(countLabel) to Savvy Review.")
+            return .result(dialog: IntentDialog(stringLiteral: language.localized(
+                english: "Saved \(countLabel) to Savvy Review.",
+                traditionalChinese: "已將 \(candidates.count) 個待確認地點加入 Savvy 待確認清單。",
+                simplifiedChinese: "已将 \(candidates.count) 个待确认地点加入 Savvy 待确认清单。",
+                japanese: "確認待ちの場所 \(candidates.count) 件を Savvy の確認リストに保存しました。",
+                korean: "확인 대기 장소 \(candidates.count)곳을 Savvy 확인 목록에 저장했어요."
+            )))
         }
 
         if savedCount > 0 {
-            return .result(dialog: "Saved \(savedCount) review candidates to Savvy Review. \(failedCount) could not be saved.")
+            return .result(dialog: IntentDialog(stringLiteral: language.localized(
+                english: "Saved \(savedCount) review candidates to Savvy Review. \(failedCount) could not be saved.",
+                traditionalChinese: "已將 \(savedCount) 個待確認地點加入 Savvy 待確認清單，另有 \(failedCount) 個無法儲存。",
+                simplifiedChinese: "已将 \(savedCount) 个待确认地点加入 Savvy 待确认清单，另有 \(failedCount) 个无法保存。",
+                japanese: "\(savedCount) 件を Savvy の確認リストに保存しました（\(failedCount) 件は保存できませんでした）。",
+                korean: "\(savedCount)곳을 Savvy 확인 목록에 저장했어요. \(failedCount)곳은 저장하지 못했어요."
+            )))
         }
 
-        return .result(dialog: "Savvy found review candidates but could not save them. Open Savvy and try again.")
+        return .result(dialog: IntentDialog(stringLiteral: language.localized(
+            english: "Savvy found review candidates but could not save them. Open Savvy and try again.",
+            traditionalChinese: "Savvy 找到了待確認地點，但無法儲存。請開啟 Savvy 再試一次。",
+            simplifiedChinese: "Savvy 找到了待确认地点，但无法保存。请打开 Savvy 再试一次。",
+            japanese: "確認待ちの場所を見つけましたが保存できませんでした。Savvy を開いてもう一度お試しください。",
+            korean: "Savvy가 확인 대기 장소를 찾았지만 저장하지 못했어요. Savvy를 열어 다시 시도해 주세요."
+        )))
     }
 
     /// A late analysis result must not persist into a different signed-in account.
@@ -278,7 +303,7 @@ nonisolated enum ScreenshotPromptCaptureClient {
             }
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = true
-            request.recognitionLanguages = ["zh-Hant", "zh-Hans", "en-US"]
+            request.recognitionLanguages = ["zh-Hant", "zh-Hans", "ja-JP", "ko-KR", "en-US"]
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             do {
                 try handler.perform([request])
@@ -350,6 +375,22 @@ nonisolated enum ScreenshotPromptCaptureClient {
     }
 }
 
+nonisolated func resolvedIntentLanguage(
+    userDefaults: UserDefaults = .standard,
+    preferredLanguages: [String] = Locale.preferredLanguages
+) -> AppLanguage {
+    if let stored = userDefaults.string(forKey: "save.appLanguage"),
+       let explicit = AppLanguage(rawValue: stored) {
+        return explicit
+    }
+    let supported = ["en", "zh-Hant", "zh-Hans", "ja", "ko"]
+    let resolved = Bundle.preferredLocalizations(
+        from: supported,
+        forPreferences: preferredLanguages
+    ).first
+    return AppLanguage(rawValue: resolved ?? "") ?? .english
+}
+
 // MARK: - Build 237 Action Button / Shortcuts "Screenshot is the Prompt" Intent
 
 struct SaveScreenshotIntent: AppIntent {
@@ -368,25 +409,53 @@ struct SaveScreenshotIntent: AppIntent {
         let auth = PrivyAuthService.shared
         let snapshot = try await auth.resolvedActiveOwner()
         let startedBy = snapshot.ownerSubject
-        let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-        let locale = isChinese ? "zh-Hant" : "en"
+        let language = resolvedIntentLanguage()
+        let locale = language.rawValue
+        let screenshotLabel = language.localized(
+            english: "Screenshot",
+            traditionalChinese: "截圖",
+            simplifiedChinese: "截图",
+            japanese: "スクリーンショット",
+            korean: "스크린샷"
+        )
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let rawData = screenshot.data
         guard let jpegData = ScreenshotPromptCaptureClient.compressedJPEGData(from: rawData) else {
             let emptyPlan = ScreenshotPromptPlan(
                 intent: "save_place",
-                headline: isChinese ? "無法讀取這張截圖" : "Couldn't read screenshot",
-                suggestedSteps: [isChinese ? "請改用較清晰的截圖再試一次" : "Try sharing a clearer screenshot"],
+                headline: language.localized(
+                    english: "Couldn't read screenshot",
+                    traditionalChinese: "無法讀取這張截圖",
+                    simplifiedChinese: "无法读取这张截图",
+                    japanese: "スクリーンショットを読み取れませんでした",
+                    korean: "스크린샷을 읽을 수 없어요"
+                ),
+                suggestedSteps: [language.localized(
+                    english: "Try sharing a clearer screenshot",
+                    traditionalChinese: "請改用較清晰的截圖再試一次",
+                    simplifiedChinese: "请换一张更清晰的截图再试一次",
+                    japanese: "より鮮明なスクリーンショットでもう一度お試しください",
+                    korean: "더 선명한 스크린샷으로 다시 시도해 주세요"
+                )],
                 places: [],
                 mode: "fallback",
                 model: nil
             )
             return .result(
-                dialog: IntentDialog(stringLiteral: isChinese
-                    ? "Savvy 無法讀取這張截圖，請再試一次。"
-                    : "Savvy couldn't read that screenshot. Please try again."),
-                view: SavvyPlanToReviewCard(plan: emptyPlan, sourceLabel: isChinese ? "截圖" : "Screenshot", showActionBar: false)
+                dialog: IntentDialog(stringLiteral: language.localized(
+                    english: "Savvy couldn't read that screenshot. Please try again.",
+                    traditionalChinese: "Savvy 無法讀取這張截圖，請再試一次。",
+                    simplifiedChinese: "Savvy 无法读取这张截图，请再试一次。",
+                    japanese: "Savvy はこのスクリーンショットを読み取れませんでした。もう一度お試しください。",
+                    korean: "Savvy가 이 스크린샷을 읽지 못했어요. 다시 시도해 주세요."
+                )),
+                view: SavvyPlanToReviewCard(
+                    plan: emptyPlan,
+                    sourceLabel: screenshotLabel,
+                    language: language,
+                    showActionBar: false
+                )
             )
         }
 
@@ -440,10 +509,28 @@ struct SaveScreenshotIntent: AppIntent {
                 candidates = [fallbackCandidate]
                 resolvedPlan = ScreenshotPromptPlan(
                     intent: "save_place",
-                    headline: isChinese ? "儲存「\(ocrMatch.name)」" : "Save \(ocrMatch.name)",
+                    headline: language.localized(
+                        english: "Save \(ocrMatch.name)",
+                        traditionalChinese: "儲存「\(ocrMatch.name)」",
+                        simplifiedChinese: "保存“\(ocrMatch.name)”",
+                        japanese: "「\(ocrMatch.name)」を保存",
+                        korean: "‘\(ocrMatch.name)’ 저장"
+                    ),
                     suggestedSteps: [
-                        isChinese ? "已透過離線辨識加入 Savvy 待確認清單" : "Queued via on-device OCR into Savvy Review",
-                        isChinese ? "開啟 Savvy 確認地址後即可釘上地圖" : "Open Savvy to confirm the address before pinning"
+                        language.localized(
+                            english: "Queued via on-device OCR into Savvy Review",
+                            traditionalChinese: "已透過離線辨識加入 Savvy 待確認清單",
+                            simplifiedChinese: "已通过离线识别加入 Savvy 待确认清单",
+                            japanese: "オフライン文字認識で Savvy の確認リストに追加しました",
+                            korean: "온디바이스 OCR로 Savvy 확인 목록에 추가했어요"
+                        ),
+                        language.localized(
+                            english: "Open Savvy to confirm the address before pinning",
+                            traditionalChinese: "開啟 Savvy 確認地址後即可釘上地圖",
+                            simplifiedChinese: "打开 Savvy 确认地址后即可钉在地图上",
+                            japanese: "Savvy を開いて住所を確認してから地図にピン留めできます",
+                            korean: "Savvy를 열어 주소를 확인한 뒤 지도에 핀으로 고정하세요"
+                        )
                     ],
                     places: [
                         ScreenshotPromptPlace(
@@ -471,7 +558,13 @@ struct SaveScreenshotIntent: AppIntent {
         if candidates.isEmpty {
             let clue = PendingReviewCandidate(
                 ownerSubject: startedBy,
-                candidateName: isChinese ? "截圖靈感線索" : "Screenshot clue",
+                candidateName: language.localized(
+                    english: "Screenshot clue",
+                    traditionalChinese: "截圖靈感線索",
+                    simplifiedChinese: "截图灵感线索",
+                    japanese: "スクリーンショットの手がかり",
+                    korean: "스크린샷 단서"
+                ),
                 address: "",
                 category: "food",
                 sourceURL: nil,
@@ -489,20 +582,47 @@ struct SaveScreenshotIntent: AppIntent {
             _ = try SaveLocalVaultService.shared.saveReviewCandidate(clue)
             let fallbackPlan = ScreenshotPromptPlan(
                 intent: "trip_inspiration",
-                headline: isChinese ? "未自動辨識到店名" : "No venue name detected",
+                headline: language.localized(
+                    english: "No venue name detected",
+                    traditionalChinese: "未自動辨識到店名",
+                    simplifiedChinese: "未自动识别到店名",
+                    japanese: "店名を自動認識できませんでした",
+                    korean: "장소 이름을 자동으로 찾지 못했어요"
+                ),
                 suggestedSteps: [
-                    isChinese ? "已先記下一筆待補線索到 Savvy 待確認清單" : "Saved a placeholder clue in Savvy Review",
-                    isChinese ? "建議用更清晰的截圖重試，或在 Savvy 補上店名" : "Retry with a clearer screenshot or add the venue name in Savvy"
+                    language.localized(
+                        english: "Saved a placeholder clue in Savvy Review",
+                        traditionalChinese: "已先記下一筆待補線索到 Savvy 待確認清單",
+                        simplifiedChinese: "已先记下一条待补线索到 Savvy 待确认清单",
+                        japanese: "仮の手がかりを Savvy の確認リストに保存しました",
+                        korean: "임시 단서를 Savvy 확인 목록에 먼저 저장했어요"
+                    ),
+                    language.localized(
+                        english: "Retry with a clearer screenshot or add the venue name in Savvy",
+                        traditionalChinese: "建議用更清晰的截圖重試，或在 Savvy 補上店名",
+                        simplifiedChinese: "建议用更清晰的截图重试，或在 Savvy 补上店名",
+                        japanese: "より鮮明なスクリーンショットで再試行するか、Savvy で店名を追加してください",
+                        korean: "더 선명한 스크린샷으로 다시 시도하거나 Savvy에서 장소 이름을 추가해 주세요"
+                    )
                 ],
                 places: [],
                 mode: "fallback",
                 model: nil
             )
             return .result(
-                dialog: IntentDialog(stringLiteral: isChinese
-                    ? "Savvy 尚未從這張截圖辨識到店名，已先記下一筆待補線索，可改用更清晰的截圖重試或在 Savvy 補上店名。"
-                    : "Savvy couldn't detect a venue name from this screenshot. Retry with a clearer screenshot or add the venue name in Savvy."),
-                view: SavvyPlanToReviewCard(plan: fallbackPlan, sourceLabel: isChinese ? "截圖" : "Screenshot", showActionBar: false)
+                dialog: IntentDialog(stringLiteral: language.localized(
+                    english: "Savvy couldn't detect a venue name from this screenshot. Retry with a clearer screenshot or add the venue name in Savvy.",
+                    traditionalChinese: "Savvy 尚未從這張截圖辨識到店名，已先記下一筆待補線索，可改用更清晰的截圖重試或在 Savvy 補上店名。",
+                    simplifiedChinese: "Savvy 暂未从这张截图识别到店名，已先记下一条待补线索，可换一张更清晰的截图重试或在 Savvy 补上店名。",
+                    japanese: "Savvy はこのスクリーンショットから店名を検出できませんでした。仮の手がかりを保存したので、より鮮明な画像で再試行するか Savvy で店名を追加してください。",
+                    korean: "Savvy가 이 스크린샷에서 장소 이름을 찾지 못해 임시 단서로 저장했어요. 더 선명한 스크린샷으로 다시 시도하거나 Savvy에서 장소 이름을 추가해 주세요."
+                )),
+                view: SavvyPlanToReviewCard(
+                    plan: fallbackPlan,
+                    sourceLabel: screenshotLabel,
+                    language: language,
+                    showActionBar: false
+                )
             )
         }
 
@@ -532,8 +652,20 @@ struct SaveScreenshotIntent: AppIntent {
 
         let displayPlan = resolvedPlan ?? ScreenshotPromptPlan(
             intent: candidates.count > 1 ? "save_list" : "save_place",
-            headline: isChinese ? "已加入 \(savedCount) 個待確認地點" : "Queued \(savedCount) places for review",
-            suggestedSteps: [isChinese ? "開啟 Savvy 核對並釘上地圖" : "Open Savvy to confirm and pin on your map"],
+            headline: language.localized(
+                english: "Queued \(savedCount) places for review",
+                traditionalChinese: "已加入 \(savedCount) 個待確認地點",
+                simplifiedChinese: "已加入 \(savedCount) 个待确认地点",
+                japanese: "\(savedCount) 件の場所を確認リストに追加しました",
+                korean: "확인 대기 장소 \(savedCount)곳을 추가했어요"
+            ),
+            suggestedSteps: [language.localized(
+                english: "Open Savvy to confirm and pin on your map",
+                traditionalChinese: "開啟 Savvy 核對並釘上地圖",
+                simplifiedChinese: "打开 Savvy 核对并钉在地图上",
+                japanese: "Savvy を開いて確認し、地図にピン留めしてください",
+                korean: "Savvy를 열어 확인하고 지도에 핀으로 고정하세요"
+            )],
             places: candidates.map {
                 ScreenshotPromptPlace(
                     name: $0.candidateName,
@@ -553,17 +685,29 @@ struct SaveScreenshotIntent: AppIntent {
 
         let dialogText: String
         if failedCount > 0 {
-            dialogText = isChinese
-                ? "已將 \(savedCount) 個地點加入 Savvy 待確認清單，另有 \(failedCount) 個無法儲存。"
-                : "Added \(savedCount) places to Savvy Review. \(failedCount) could not be saved."
-        } else if isChinese {
-            dialogText = savedCount == 1
-                ? "已將「\(savedCandidateNames[0])」加入 Savvy 待確認清單。"
-                : "已將 \(savedCount) 個地點加入 Savvy 待確認清單。"
+            dialogText = language.localized(
+                english: "Added \(savedCount) places to Savvy Review. \(failedCount) could not be saved.",
+                traditionalChinese: "已將 \(savedCount) 個地點加入 Savvy 待確認清單，另有 \(failedCount) 個無法儲存。",
+                simplifiedChinese: "已将 \(savedCount) 个地点加入 Savvy 待确认清单，另有 \(failedCount) 个无法保存。",
+                japanese: "\(savedCount) 件の場所を Savvy の確認リストに追加しました（\(failedCount) 件は保存できませんでした）。",
+                korean: "\(savedCount)곳을 Savvy 확인 목록에 추가했어요. \(failedCount)곳은 저장하지 못했어요."
+            )
+        } else if savedCount == 1 {
+            dialogText = language.localized(
+                english: "Added \(savedCandidateNames[0]) to Savvy Review.",
+                traditionalChinese: "已將「\(savedCandidateNames[0])」加入 Savvy 待確認清單。",
+                simplifiedChinese: "已将“\(savedCandidateNames[0])”加入 Savvy 待确认清单。",
+                japanese: "「\(savedCandidateNames[0])」を Savvy の確認リストに追加しました。",
+                korean: "‘\(savedCandidateNames[0])’을(를) Savvy 확인 목록에 추가했어요."
+            )
         } else {
-            dialogText = savedCount == 1
-                ? "Added \(savedCandidateNames[0]) to Savvy Review."
-                : "Added \(savedCount) places to Savvy Review."
+            dialogText = language.localized(
+                english: "Added \(savedCount) places to Savvy Review.",
+                traditionalChinese: "已將 \(savedCount) 個地點加入 Savvy 待確認清單。",
+                simplifiedChinese: "已将 \(savedCount) 个地点加入 Savvy 待确认清单。",
+                japanese: "\(savedCount) 件の場所を Savvy の確認リストに追加しました。",
+                korean: "\(savedCount)곳을 Savvy 확인 목록에 추가했어요."
+            )
         }
 
         return .result(
@@ -571,7 +715,8 @@ struct SaveScreenshotIntent: AppIntent {
             view: SavvyPlanToReviewCard(
                 plan: displayPlan,
                 thumbnailImage: UIImage(data: jpegData),
-                sourceLabel: isChinese ? "截圖" : "Screenshot",
+                sourceLabel: screenshotLabel,
+                language: language,
                 showActionBar: false
             )
         )
@@ -583,12 +728,60 @@ struct SaveScreenshotIntent: AppIntent {
 struct SavvyPlanToReviewCard: View {
     let plan: ScreenshotPromptPlan
     var thumbnailImage: UIImage? = nil
-    var sourceLabel: String = "截圖"
+    var sourceLabel: String
     var sourceSystemImage: String = "photo"
-    var isChinese: Bool = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+    var language: AppLanguage
     var showQuickControls: Bool = true
     var showActionBar: Bool = true
     var selectedIndices: Set<Int>? = nil
+
+    init(
+        plan: ScreenshotPromptPlan,
+        thumbnailImage: UIImage? = nil,
+        sourceLabel: String? = nil,
+        sourceSystemImage: String = "photo",
+        language: AppLanguage = resolvedIntentLanguage(),
+        showQuickControls: Bool = true,
+        showActionBar: Bool = true,
+        selectedIndices: Set<Int>? = nil
+    ) {
+        self.plan = plan
+        self.thumbnailImage = thumbnailImage
+        self.language = language
+        self.sourceLabel = sourceLabel ?? language.localized(
+            english: "Screenshot",
+            traditionalChinese: "截圖",
+            simplifiedChinese: "截图",
+            japanese: "スクリーンショット",
+            korean: "스크린샷"
+        )
+        self.sourceSystemImage = sourceSystemImage
+        self.showQuickControls = showQuickControls
+        self.showActionBar = showActionBar
+        self.selectedIndices = selectedIndices
+    }
+
+    init(
+        plan: ScreenshotPromptPlan,
+        thumbnailImage: UIImage? = nil,
+        sourceLabel: String? = nil,
+        sourceSystemImage: String = "photo",
+        isChinese: Bool,
+        showQuickControls: Bool = true,
+        showActionBar: Bool = true,
+        selectedIndices: Set<Int>? = nil
+    ) {
+        self.init(
+            plan: plan,
+            thumbnailImage: thumbnailImage,
+            sourceLabel: sourceLabel,
+            sourceSystemImage: sourceSystemImage,
+            language: isChinese ? .traditionalChinese : .english,
+            showQuickControls: showQuickControls,
+            showActionBar: showActionBar,
+            selectedIndices: selectedIndices
+        )
+    }
 
     private static let canvas = Color(red: 1, green: 1, blue: 1)
     private static let surface = Color(red: 242 / 255, green: 242 / 255, blue: 245 / 255)
@@ -617,20 +810,32 @@ struct SavvyPlanToReviewCard: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text("Plan to review")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Self.muted)
-                            .lineLimit(1)
-                            .fixedSize()
+                        Text(language.localized(
+                            english: "Plan to review",
+                            traditionalChinese: "待確認整理",
+                            simplifiedChinese: "待确认整理",
+                            japanese: "確認待ちプラン",
+                            korean: "확인할 항목"
+                        ))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Self.muted)
+                        .lineLimit(1)
+                        .fixedSize()
                         if plan.mode == "gemini" {
-                            Text(isChinese ? "AI 辨識" : "AI parsed")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Self.ink)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Self.surface, in: Capsule())
-                                .overlay(Capsule().stroke(Self.hairline, lineWidth: 0.5))
-                                .fixedSize()
+                            Text(language.localized(
+                                english: "AI parsed",
+                                traditionalChinese: "AI 辨識",
+                                simplifiedChinese: "AI 识别",
+                                japanese: "AI 解析",
+                                korean: "AI 분석"
+                            ))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Self.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Self.surface, in: Capsule())
+                            .overlay(Capsule().stroke(Self.hairline, lineWidth: 0.5))
+                            .fixedSize()
                         }
                         Spacer(minLength: 4)
                         HStack(spacing: 4) {
@@ -702,8 +907,14 @@ struct SavvyPlanToReviewCard: View {
                         HStack(spacing: 4) {
                             Image(systemName: "bookmark")
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text(isChinese ? "想去" : "Want to go")
-                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(language.localized(
+                                english: "Want to go",
+                                traditionalChinese: "想去",
+                                simplifiedChinese: "想去",
+                                japanese: "行ってみたい",
+                                korean: "가고 싶음"
+                            ))
+                            .font(.system(size: 11.5, weight: .semibold))
                         }
                         .foregroundStyle(Self.canvas)
                         .padding(.horizontal, 10)
@@ -713,8 +924,14 @@ struct SavvyPlanToReviewCard: View {
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark.circle")
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text(isChinese ? "去過" : "Been here")
-                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(language.localized(
+                                english: "Been here",
+                                traditionalChinese: "去過",
+                                simplifiedChinese: "去过",
+                                japanese: "行ったことがある",
+                                korean: "가봤어요"
+                            ))
+                            .font(.system(size: 11.5, weight: .semibold))
                         }
                         .foregroundStyle(Self.ink)
                         .padding(.horizontal, 10)
@@ -729,8 +946,14 @@ struct SavvyPlanToReviewCard: View {
                     HStack(spacing: 4) {
                         Image(systemName: "plus.bubble")
                             .font(.system(size: 10.5, weight: .semibold))
-                        Text(isChinese ? "補一句備註" : "Add note")
-                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(language.localized(
+                            english: "Add note",
+                            traditionalChinese: "補一句備註",
+                            simplifiedChinese: "补一句备注",
+                            japanese: "メモを追加",
+                            korean: "메모 추가"
+                        ))
+                        .font(.system(size: 11.5, weight: .semibold))
                     }
                     .foregroundStyle(Self.ink)
                     .padding(.horizontal, 10)
@@ -788,9 +1011,15 @@ struct SavvyPlanToReviewCard: View {
                                             HStack(spacing: 3) {
                                                 Image(systemName: "person.2")
                                                     .font(.system(size: 9.5, weight: .semibold))
-                                                Text(isChinese ? "\(party) 人" : "\(party) ppl")
-                                                    .font(.system(size: 10.5, weight: .semibold))
-                                                    .monospacedDigit()
+                                                Text(language.localized(
+                                                    english: "\(party) ppl",
+                                                    traditionalChinese: "\(party) 人",
+                                                    simplifiedChinese: "\(party) 人",
+                                                    japanese: "\(party)名",
+                                                    korean: "\(party)명"
+                                                ))
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .monospacedDigit()
                                             }
                                             .foregroundStyle(Self.ink)
                                             .padding(.horizontal, 7)
@@ -826,23 +1055,35 @@ struct SavvyPlanToReviewCard: View {
             // 2-button monochrome bottom bar: 編輯 + 確認儲存
             if showActionBar {
                 HStack(spacing: 10) {
-                    Text(isChinese ? "編輯" : "Edit")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Self.ink)
-                        .frame(minWidth: 88, minHeight: 46)
-                        .padding(.horizontal, 14)
-                        .background(Self.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(Self.hairline, lineWidth: 0.5)
-                        )
+                    Text(language.localized(
+                        english: "Edit",
+                        traditionalChinese: "編輯",
+                        simplifiedChinese: "编辑",
+                        japanese: "編集",
+                        korean: "편집"
+                    ))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Self.ink)
+                    .frame(minWidth: 88, minHeight: 46)
+                    .padding(.horizontal, 14)
+                    .background(Self.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Self.hairline, lineWidth: 0.5)
+                    )
 
                     let countSuffix = plan.places.count > 1 ? " (\(activeSelection.count))" : ""
-                    Text((isChinese ? "確認儲存" : "Confirm & Save") + countSuffix)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Self.canvas)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(Self.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    Text(language.localized(
+                        english: "Confirm & Save",
+                        traditionalChinese: "確認儲存",
+                        simplifiedChinese: "确认保存",
+                        japanese: "確認して保存",
+                        korean: "확인 후 저장"
+                    ) + countSuffix)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Self.canvas)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(Self.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .padding(.top, 2)
             }

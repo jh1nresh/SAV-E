@@ -151,7 +151,10 @@ struct SaveProPaywallView: View {
         SaveDisplayTitle(
             text: languageSettings.localized(
                 english: "Save every place you love",
-                traditionalChinese: "想去的地方，全部存下"
+                traditionalChinese: "想去的地方，全部存下",
+                simplifiedChinese: "想去的地方，全部存下",
+                japanese: "好きな場所を、すべて残そう",
+                korean: "마음에 든 모든 장소를 저장하세요"
             ),
             pointSize: 34,
             relativeTo: .title
@@ -172,7 +175,10 @@ struct SaveProPaywallView: View {
     private var freeTierLine: some View {
         Text(languageSettings.localized(
             english: "Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
-            traditionalChinese: "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點"
+            traditionalChinese: "免費：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點",
+            simplifiedChinese: "免费：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点",
+            japanese: "無料：\(SAVEProAccessPolicy.freeSavedPlaceLimit) 件まで",
+            korean: "무료: \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳"
         ))
         .font(SaveAtlasType.body(15))
         .foregroundStyle(PaywallEditsPalette.muted)
@@ -182,7 +188,10 @@ struct SaveProPaywallView: View {
     private var benefitRow: some View {
         let title = languageSettings.localized(
             english: "Unlimited saved places",
-            traditionalChinese: "無限收藏地點"
+            traditionalChinese: "無限收藏地點",
+            simplifiedChinese: "无限收藏地点",
+            japanese: "場所を無制限に保存",
+            korean: "장소 무제한 저장"
         )
         return HStack(spacing: SaveLayout.stickerToText) {
             Image(systemName: "bookmark.fill")
@@ -212,17 +221,17 @@ struct SaveProPaywallView: View {
         if trigger == .savedPlaceLimit {
             Text(languageSettings.localized(
                 english: "You've saved \(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going.",
-                traditionalChinese: "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去"
+                traditionalChinese: "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去",
+                simplifiedChinese: "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点，继续存下去",
+                japanese: "すでに \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件保存しています。このまま続けましょう。",
+                korean: "장소 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳을 저장했어요. 계속 모아 보세요."
             ))
             .font(SaveAtlasType.body(15))
             .foregroundStyle(PaywallEditsPalette.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("paywall.savedNote")
         } else if trigger == .savedPlacesCap {
-            Text(languageSettings.localized(
-                english: SaveProPaywallCopy.savedNote(for: trigger, english: true),
-                traditionalChinese: SaveProPaywallCopy.savedNote(for: trigger, english: false)
-            ))
+            Text(SaveProPaywallCopy.savedNote(for: trigger, language: languageSettings.language))
             .font(SaveAtlasType.body(15))
             .foregroundStyle(PaywallEditsPalette.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,7 +246,10 @@ struct SaveProPaywallView: View {
             retryOffers(
                 message: languageSettings.localized(
                     english: "Couldn't load subscription options.",
-                    traditionalChinese: "無法載入訂閱方案。"
+                    traditionalChinese: "無法載入訂閱方案。",
+                    simplifiedChinese: "无法加载订阅方案。",
+                    japanese: "サブスクリプションの選択肢を読み込めませんでした。",
+                    korean: "구독 옵션을 불러올 수 없습니다."
                 )
             )
         } else {
@@ -270,7 +282,10 @@ struct SaveProPaywallView: View {
         VStack(alignment: .leading, spacing: SaveSpace.sm) {
             Text(languageSettings.localized(
                 english: "Plans are unavailable right now.",
-                traditionalChinese: "目前無法載入方案"
+                traditionalChinese: "目前無法載入方案",
+                simplifiedChinese: "目前无法加载方案",
+                japanese: "現在プランを読み込めません。",
+                korean: "지금은 플랜을 불러올 수 없습니다."
             ))
             .font(SaveAtlasType.body(15))
             .foregroundStyle(PaywallEditsPalette.muted)
@@ -280,7 +295,13 @@ struct SaveProPaywallView: View {
             Button {
                 Task { await refreshProducts() }
             } label: {
-                Text(languageSettings.localized(english: "Retry", traditionalChinese: "再試一次"))
+                Text(languageSettings.localized(
+                    english: "Retry",
+                    traditionalChinese: "再試一次",
+                    simplifiedChinese: "重试",
+                    japanese: "再試行",
+                    korean: "다시 시도"
+                ))
                     .font(SaveAtlasType.strong(17))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -307,7 +328,13 @@ struct SaveProPaywallView: View {
             Button {
                 Task { await refreshProducts() }
             } label: {
-                Text(languageSettings.localized(english: "Try again", traditionalChinese: "再試一次"))
+                Text(languageSettings.localized(
+                    english: "Try again",
+                    traditionalChinese: "再試一次",
+                    simplifiedChinese: "再试一次",
+                    japanese: "もう一度試す",
+                    korean: "다시 시도"
+                ))
                     .font(SaveAtlasType.strong(17))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -337,7 +364,13 @@ struct SaveProPaywallView: View {
         VStack(spacing: SaveSpace.sm) {
             planCard(
                 id: SAVEProAccessPolicy.ProductID.annual,
-                title: languageSettings.localized(english: "Yearly", traditionalChinese: "年費"),
+                title: languageSettings.localized(
+                    english: "Yearly",
+                    traditionalChinese: "年費",
+                    simplifiedChinese: "年付",
+                    japanese: "年額",
+                    korean: "연간"
+                ),
                 price: priceText(
                     for: SAVEProAccessPolicy.ProductID.annual,
                     products: products
@@ -348,7 +381,13 @@ struct SaveProPaywallView: View {
             )
             planCard(
                 id: SAVEProAccessPolicy.ProductID.monthly,
-                title: languageSettings.localized(english: "Monthly", traditionalChinese: "月費"),
+                title: languageSettings.localized(
+                    english: "Monthly",
+                    traditionalChinese: "月費",
+                    simplifiedChinese: "月付",
+                    japanese: "月額",
+                    korean: "월간"
+                ),
                 price: priceText(
                     for: SAVEProAccessPolicy.ProductID.monthly,
                     products: products
@@ -399,7 +438,13 @@ struct SaveProPaywallView: View {
                 Spacer(minLength: 0)
 
                 if showsBestValue {
-                    Text(languageSettings.localized(english: "Best value", traditionalChinese: "最划算"))
+                    Text(languageSettings.localized(
+                        english: "Best value",
+                        traditionalChinese: "最划算",
+                        simplifiedChinese: "最划算",
+                        japanese: "最もお得",
+                        korean: "최고 혜택"
+                    ))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
@@ -438,37 +483,82 @@ struct SaveProPaywallView: View {
         if productID == SAVEProAccessPolicy.ProductID.annual {
             return languageSettings.localized(
                 english: "Auto-renews every 1 year. Cancel anytime.",
-                traditionalChinese: "每 1 年自動續訂，可隨時取消。"
+                traditionalChinese: "每 1 年自動續訂，可隨時取消。",
+                simplifiedChinese: "每 1 年自动续订，可随时取消。",
+                japanese: "1 年ごとに自動更新。いつでも解約できます。",
+                korean: "1년마다 자동 갱신됩니다. 언제든지 취소할 수 있습니다."
             )
         }
         return languageSettings.localized(
             english: "Auto-renews every 1 month. Cancel anytime.",
-            traditionalChinese: "每 1 個月自動續訂，可隨時取消。"
+            traditionalChinese: "每 1 個月自動續訂，可隨時取消。",
+            simplifiedChinese: "每 1 个月自动续订，可随时取消。",
+            japanese: "1 か月ごとに自動更新。いつでも解約できます。",
+            korean: "1개월마다 자동 갱신됩니다. 언제든지 취소할 수 있습니다."
         )
     }
 
     private func renewalDescription(for product: Product) -> String {
         guard let subscription = product.subscription else {
-            return languageSettings.localized(english: "One-time", traditionalChinese: "一次性")
+            return languageSettings.localized(
+                english: "One-time",
+                traditionalChinese: "一次性",
+                simplifiedChinese: "一次性",
+                japanese: "買い切り",
+                korean: "일회성"
+            )
         }
         let period = subscription.subscriptionPeriod
         let unit: String
         switch period.unit {
         case .day:
-            unit = languageSettings.localized(english: "day", traditionalChinese: "天")
+            unit = languageSettings.localized(
+                english: "day",
+                traditionalChinese: "天",
+                simplifiedChinese: "天",
+                japanese: "日",
+                korean: "일"
+            )
         case .week:
-            unit = languageSettings.localized(english: "week", traditionalChinese: "週")
+            unit = languageSettings.localized(
+                english: "week",
+                traditionalChinese: "週",
+                simplifiedChinese: "周",
+                japanese: "週間",
+                korean: "주"
+            )
         case .month:
-            unit = languageSettings.localized(english: "month", traditionalChinese: "個月")
+            unit = languageSettings.localized(
+                english: "month",
+                traditionalChinese: "個月",
+                simplifiedChinese: "个月",
+                japanese: "か月",
+                korean: "개월"
+            )
         case .year:
-            unit = languageSettings.localized(english: "year", traditionalChinese: "年")
+            unit = languageSettings.localized(
+                english: "year",
+                traditionalChinese: "年",
+                simplifiedChinese: "年",
+                japanese: "年",
+                korean: "년"
+            )
         @unknown default:
-            unit = languageSettings.localized(english: "period", traditionalChinese: "期")
+            unit = languageSettings.localized(
+                english: "period",
+                traditionalChinese: "期",
+                simplifiedChinese: "期",
+                japanese: "期間",
+                korean: "기간"
+            )
         }
         let count = period.value
         return languageSettings.localized(
             english: "Auto-renews every \(count) \(unit). Cancel anytime.",
-            traditionalChinese: "每 \(count) \(unit)自動續訂，可隨時取消。"
+            traditionalChinese: "每 \(count) \(unit)自動續訂，可隨時取消。",
+            simplifiedChinese: "每 \(count) \(unit)自动续订，可随时取消。",
+            japanese: "\(count) \(unit)ごとに自動更新。いつでも解約できます。",
+            korean: "\(count)\(unit)마다 자동 갱신됩니다. 언제든지 취소할 수 있습니다."
         )
     }
 
@@ -480,7 +570,13 @@ struct SaveProPaywallView: View {
                 if isPurchasing {
                     ProgressView().tint(.white)
                 } else {
-                    Text(languageSettings.localized(english: "Continue", traditionalChinese: "繼續"))
+                    Text(languageSettings.localized(
+                        english: "Continue",
+                        traditionalChinese: "繼續",
+                        simplifiedChinese: "继续",
+                        japanese: "続ける",
+                        korean: "계속하기"
+                    ))
                         .font(SaveAtlasType.strong(17))
                         .foregroundStyle(.white)
                 }
@@ -502,7 +598,10 @@ struct SaveProPaywallView: View {
         VStack(spacing: SaveSpace.xs) {
             Text(languageSettings.localized(
                 english: "Payment is charged to your Apple Account. Subscriptions renew automatically unless cancelled at least 24 hours before the period ends. Manage or cancel in Settings.",
-                traditionalChinese: "款項由你的 Apple 帳戶扣款。除非在到期前至少 24 小時取消，否則訂閱會自動續訂。可在「設定」中管理或取消。"
+                traditionalChinese: "款項由你的 Apple 帳戶扣款。除非在到期前至少 24 小時取消，否則訂閱會自動續訂。可在「設定」中管理或取消。",
+                simplifiedChinese: "款项将通过你的 Apple 账户扣除。除非在当前订阅期结束前至少 24 小时取消，否则订阅将自动续订。可在“设置”中管理或取消。",
+                japanese: "料金は Apple Account に請求されます。現在の期間が終了する少なくとも 24 時間前までに解約しない限り、サブスクリプションは自動更新されます。「設定」から管理・解約できます。",
+                korean: "결제는 Apple 계정으로 청구됩니다. 구독 기간 종료 최소 24시간 전에 취소하지 않으면 자동으로 갱신됩니다. ‘설정’에서 관리하거나 취소할 수 있습니다."
             ))
             .font(SaveAtlasType.body(11))
             .foregroundStyle(PaywallEditsPalette.muted)
@@ -513,18 +612,36 @@ struct SaveProPaywallView: View {
                 Button {
                     Task { await restore() }
                 } label: {
-                    Text(languageSettings.localized(english: "Restore", traditionalChinese: "恢復購買"))
+                    Text(languageSettings.localized(
+                        english: "Restore",
+                        traditionalChinese: "恢復購買",
+                        simplifiedChinese: "恢复购买",
+                        japanese: "購入を復元",
+                        korean: "구매 복원"
+                    ))
                 }
                 .accessibilityIdentifier("paywall.restore")
 
                 footerDot
                 if let terms = URL(string: SAVEProAccessPolicy.Legal.termsURL) {
-                    Link(languageSettings.localized(english: "Terms", traditionalChinese: "使用條款"), destination: terms)
+                    Link(languageSettings.localized(
+                        english: "Terms",
+                        traditionalChinese: "使用條款",
+                        simplifiedChinese: "使用条款",
+                        japanese: "利用規約",
+                        korean: "이용약관"
+                    ), destination: terms)
                         .accessibilityIdentifier("paywall.terms")
                 }
                 footerDot
                 if let privacy = URL(string: SAVEProAccessPolicy.Legal.privacyURL) {
-                    Link(languageSettings.localized(english: "Privacy", traditionalChinese: "隱私政策"), destination: privacy)
+                    Link(languageSettings.localized(
+                        english: "Privacy",
+                        traditionalChinese: "隱私政策",
+                        simplifiedChinese: "隐私政策",
+                        japanese: "プライバシーポリシー",
+                        korean: "개인정보 처리방침"
+                    ), destination: privacy)
                         .accessibilityIdentifier("paywall.privacy")
                 }
             }
@@ -557,7 +674,10 @@ struct SaveProPaywallView: View {
         case .pending:
             statusMessage = languageSettings.localized(
                 english: "Waiting for approval. You'll get access once it's confirmed.",
-                traditionalChinese: "等待核准中。核准後就會開通。"
+                traditionalChinese: "等待核准中。核准後就會開通。",
+                simplifiedChinese: "正在等待批准。批准后即会开通。",
+                japanese: "承認を待っています。確認され次第ご利用いただけます。",
+                korean: "승인을 기다리는 중입니다. 확인되면 바로 이용하실 수 있어요."
             )
         case .failed(let message):
             SaveHaptics.warning()
@@ -565,7 +685,10 @@ struct SaveProPaywallView: View {
         case .unavailable:
             statusMessage = languageSettings.localized(
                 english: "Not available yet.",
-                traditionalChinese: "尚未開放。"
+                traditionalChinese: "尚未開放。",
+                simplifiedChinese: "暂未开放。",
+                japanese: "まだ利用できません。",
+                korean: "아직 이용할 수 없습니다."
             )
         }
     }
@@ -577,14 +700,20 @@ struct SaveProPaywallView: View {
             await SaveEntitlementStore.shared.refresh()
             statusMessage = languageSettings.localized(
                 english: "Purchases restored.",
-                traditionalChinese: "已恢復購買。"
+                traditionalChinese: "已恢復購買。",
+                simplifiedChinese: "已恢复购买。",
+                japanese: "購入を復元しました。",
+                korean: "구매가 복원되었습니다."
             )
         case .failed(let message):
             statusMessage = message
         case .unavailable:
             statusMessage = languageSettings.localized(
                 english: "Nothing to restore yet.",
-                traditionalChinese: "目前沒有可恢復的購買。"
+                traditionalChinese: "目前沒有可恢復的購買。",
+                simplifiedChinese: "目前没有可恢复的购买。",
+                japanese: "復元できる購入はまだありません。",
+                korean: "복원할 구매 내역이 아직 없습니다."
             )
         case .userCancelled, .pending:
             break
@@ -693,6 +822,22 @@ nonisolated enum SaveProPaywallCopy {
             return english
                 ? "You've saved \(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going."
                 : "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去"
+        case .settings, .passport:
+            return ""
+        }
+    }
+
+    @MainActor
+    static func savedNote(for trigger: SaveProPaywallView.Trigger, language: AppLanguage) -> String {
+        switch trigger {
+        case .savedPlacesCap, .savedPlaceLimit:
+            return language.localized(
+                english: "You've saved \(SAVEProAccessPolicy.freeSavedPlaceLimit) places. Keep going.",
+                traditionalChinese: "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點，繼續存下去",
+                simplifiedChinese: "已存 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点，继续存下去",
+                japanese: "すでに \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件保存しています。このまま続けましょう。",
+                korean: "장소 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳을 저장했어요. 계속 모아 보세요."
+            )
         case .settings, .passport:
             return ""
         }

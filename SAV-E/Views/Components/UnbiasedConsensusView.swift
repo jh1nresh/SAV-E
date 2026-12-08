@@ -13,14 +13,24 @@ enum ConsensusCardStyle {
 /// Lightweight badge shown on Saved cards when unbiased cross-platform insights exist.
 struct ConsensusIndicatorPill: View {
     let resolved: ResolvedPlaceConsensus
-    let chinese: Bool
+    let language: AppLanguage
     var isDarkSurface: Bool = false
+
+    init(resolved: ResolvedPlaceConsensus, language: AppLanguage, isDarkSurface: Bool = false) {
+        self.resolved = resolved
+        self.language = language
+        self.isDarkSurface = isDarkSurface
+    }
+
+    init(resolved: ResolvedPlaceConsensus, chinese: Bool, isDarkSurface: Bool = false) {
+        self.init(resolved: resolved, language: chinese ? .traditionalChinese : .english, isDarkSurface: isDarkSurface)
+    }
 
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "checkmark.shield.fill")
                 .font(.system(size: 9, weight: .bold))
-            Text(resolved.compactBadgeLabel(chinese: chinese))
+            Text(resolved.compactBadgeLabel(language: language))
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                 .lineLimit(1)
         }
@@ -42,7 +52,7 @@ struct ConsensusIndicatorPill: View {
                 lineWidth: 0.8
             )
         )
-        .accessibilityLabel(resolved.compactBadgeLabel(chinese: chinese))
+        .accessibilityLabel(resolved.compactBadgeLabel(language: language))
     }
 }
 
@@ -85,12 +95,12 @@ struct UnbiasedConsensusSection: View {
         return chips
     }
 
-    private var isChinese: Bool { language.language == .traditionalChinese }
+    private var activeLanguage: AppLanguage { language.language }
     private var consensus: CanonicalSocialConsensus { liveResolved.consensus }
     private var verifiedSources: [PlaceSocialSource] { liveResolved.verifiedSources }
-    private var displaySummaryText: String { consensus.displaySummary(chinese: isChinese) }
-    private var displayHighlightsList: [String] { consensus.displayHighlights(chinese: isChinese) }
-    private var displayCaveatsList: [String] { consensus.displayCaveats(chinese: isChinese) }
+    private var displaySummaryText: String { consensus.displaySummary(language: activeLanguage) }
+    private var displayHighlightsList: [String] { consensus.displayHighlights(language: activeLanguage) }
+    private var displayCaveatsList: [String] { consensus.displayCaveats(language: activeLanguage) }
     private var mustOrderDishes: [CanonicalMustOrderDish] { consensus.validMustOrder }
     private var isRefreshingReviews: Bool {
         consensusStore.refreshingPlaceIDs.contains(liveResolved.place.savvyPlaceId)
@@ -104,7 +114,7 @@ struct UnbiasedConsensusSection: View {
         VStack(alignment: .leading, spacing: 14) {
             sectionHeader
 
-            if !isChinese && consensus.hasEnglishConsensus {
+            if !activeLanguage.isChinese && consensus.hasEnglishConsensus {
                 englishDistillationNote
             }
 
@@ -121,7 +131,7 @@ struct UnbiasedConsensusSection: View {
 
             if !displayHighlightsList.isEmpty {
                 bulletBlock(
-                    title: copy("Real highlights", "真實亮點"),
+                    title: copy("Real highlights", "真實亮點", "真实亮点", "良いポイント", "실제 장점"),
                     icon: "hand.thumbsup.fill",
                     headerTint: Color(red: 0.10, green: 0.48, blue: 0.30),
                     dotTint: Color(red: 0.14, green: 0.58, blue: 0.36),
@@ -133,7 +143,7 @@ struct UnbiasedConsensusSection: View {
 
             if !displayCaveatsList.isEmpty {
                 bulletBlock(
-                    title: copy("Honest watch-outs", "避雷提醒"),
+                    title: copy("Honest watch-outs", "避雷提醒", "避坑提醒", "注意点", "솔직한 주의사항"),
                     icon: "exclamationmark.triangle.fill",
                     headerTint: Color(red: 0.72, green: 0.38, blue: 0.06),
                     dotTint: Color(red: 0.84, green: 0.48, blue: 0.10),
@@ -147,7 +157,7 @@ struct UnbiasedConsensusSection: View {
                 InboundChinaSurvivalStrip(
                     place: liveResolved.place,
                     kit: chinaKit,
-                    isChinese: isChinese,
+                    language: activeLanguage,
                     style: style,
                     onOpenTaxiCard: { showTaxiCard = true }
                 )
@@ -181,7 +191,7 @@ struct UnbiasedConsensusSection: View {
                 ChinaTaxiCardSheet(
                     place: liveResolved.place,
                     kit: chinaKit,
-                    isChinese: isChinese,
+                    language: activeLanguage,
                     onClose: { showTaxiCard = false }
                 )
             }
@@ -201,7 +211,7 @@ struct UnbiasedConsensusSection: View {
     private var sectionHeader: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(copy("What people say", "別人怎麼說"))
+                Text(copy("What people say", "別人怎麼說", "大家怎么说", "みんなのリアル評価", "사람들의 실제 후기"))
                     .font(.headline)
                     .foregroundStyle(primaryInk)
                     .accessibilityAddTraits(.isHeader)
@@ -219,7 +229,10 @@ struct UnbiasedConsensusSection: View {
                         .foregroundStyle(secondaryInk)
                     Text(copy(
                         "\(consensus.antiAdBadge.quarantinedCount) promo filtered",
-                        "已過濾 \(consensus.antiAdBadge.quarantinedCount) 則業配"
+                        "已過濾 \(consensus.antiAdBadge.quarantinedCount) 則業配",
+                        "已过滤 \(consensus.antiAdBadge.quarantinedCount) 条推广",
+                        "PR投稿 \(consensus.antiAdBadge.quarantinedCount) 件を除外",
+                        "광고 \(consensus.antiAdBadge.quarantinedCount)건 제외"
                     ))
                     .font(.caption)
                     .foregroundStyle(secondaryInk)
@@ -229,11 +242,23 @@ struct UnbiasedConsensusSection: View {
     }
 
     private var zeroAdPill: some View {
-        let badgeText = isChinese ? consensus.antiAdBadge.labelZh : consensus.antiAdBadge.labelEn
+        let badgeText: String
+        switch activeLanguage {
+        case .traditionalChinese:
+            badgeText = consensus.antiAdBadge.labelZh.isEmpty ? "無業配共識" : consensus.antiAdBadge.labelZh
+        case .english:
+            badgeText = consensus.antiAdBadge.labelEn.isEmpty ? "Zero paid ads" : consensus.antiAdBadge.labelEn
+        case .simplifiedChinese:
+            badgeText = "无广真实口碑"
+        case .japanese:
+            badgeText = "PRなしのリアル評価"
+        case .korean:
+            badgeText = "광고 없는 진짜 후기"
+        }
         return HStack(spacing: 4) {
             Image(systemName: "checkmark.shield.fill")
                 .font(.caption2.weight(.bold))
-            Text(badgeText.isEmpty ? copy("Zero paid ads", "無業配共識") : badgeText)
+            Text(badgeText)
                 .font(.caption2.weight(.semibold))
                 .lineLimit(1)
         }
@@ -247,7 +272,8 @@ struct UnbiasedConsensusSection: View {
     private var consensusMetaLine: String {
         let sourceCount = liveResolved.effectiveSourceCount
         let creatorCount = liveResolved.effectiveCreatorCount
-        if isChinese {
+        switch activeLanguage {
+        case .traditionalChinese:
             if sourceCount == 0 {
                 return "尚無 2025–2026 公開分享 · 可即時查詢"
             }
@@ -255,7 +281,31 @@ struct UnbiasedConsensusSection: View {
                 return "無業配共識 · \(sourceCount) 則跨平台分享 · \(creatorCount) 位創作者"
             }
             return "無業配共識 · \(sourceCount) 則跨平台分享"
-        } else {
+        case .simplifiedChinese:
+            if sourceCount == 0 {
+                return "暂无 2025–2026 公开分享 · 可实时查询"
+            }
+            if creatorCount > 1 {
+                return "无广真实口碑 · \(sourceCount) 条跨平台分享 · \(creatorCount) 位创作者"
+            }
+            return "无广真实口碑 · \(sourceCount) 条跨平台分享"
+        case .japanese:
+            if sourceCount == 0 {
+                return "2025–2026 年の公開投稿はまだありません · 下から最新検索できます"
+            }
+            if creatorCount > 1 {
+                return "PRなし評価 · 投稿 \(sourceCount) 件 · 投稿者 \(creatorCount) 人"
+            }
+            return "PRなし評価 · 投稿 \(sourceCount) 件"
+        case .korean:
+            if sourceCount == 0 {
+                return "2025–2026 공개 후기가 아직 없어요 · 아래에서 실시간 조회"
+            }
+            if creatorCount > 1 {
+                return "광고 없는 후기 · 게시물 \(sourceCount)개 · 작성자 \(creatorCount)명"
+            }
+            return "광고 없는 후기 · 게시물 \(sourceCount)개"
+        case .english:
             if sourceCount == 0 {
                 return "No cached 2025–2026 posts yet · check live below"
             }
@@ -268,42 +318,68 @@ struct UnbiasedConsensusSection: View {
     }
 
     private var englishDistillationNote: some View {
-        let regionScope: String
+        let regionScopeEn: String
+        let regionScopeJa: String
+        let regionScopeKo: String
         switch liveResolved.place.regionJurisdiction {
         case .tw:
-            regionScope = "Taiwan"
+            regionScopeEn = "Taiwan"
+            regionScopeJa = "台湾"
+            regionScopeKo = "대만"
         case .cnMainland:
-            regionScope = "China"
+            regionScopeEn = "China"
+            regionScopeJa = "中国本土"
+            regionScopeKo = "중국 본토"
         case .hkMo:
-            regionScope = "Hong Kong & Macau"
+            regionScopeEn = "Hong Kong & Macau"
+            regionScopeJa = "香港・マカオ"
+            regionScopeKo = "홍콩·마카오"
         case .global:
             let cityLabel = liveResolved.place.formattedCityName
-            regionScope = cityLabel.isEmpty ? "local" : cityLabel
+            regionScopeEn = cityLabel.isEmpty ? "local" : cityLabel
+            regionScopeJa = cityLabel.isEmpty ? "現地" : cityLabel
+            regionScopeKo = cityLabel.isEmpty ? "현지" : cityLabel
         }
-        let prefix = regionScope == "local" ? "local 2025–2026" : "local 2025–2026 \(regionScope)"
+        let prefixEn = regionScopeEn == "local" ? "local 2025–2026" : "local 2025–2026 \(regionScopeEn)"
         return HStack(alignment: .top, spacing: 6) {
             Image(systemName: "sparkles")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(secondaryInk)
                 .padding(.top, 1)
-            Text("Distilled from \(prefix) social posts · zero paid ads.")
-                .font(.caption2)
-                .foregroundStyle(secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(copy(
+                "Distilled from \(prefixEn) social posts · zero paid ads.",
+                "整理自當地 2025–2026 社群貼文 · 無業配。",
+                "整理自当地 2025–2026 社交帖子 · 无广真实口碑。",
+                "\(regionScopeJa)の 2025–2026 年 SNS 投稿から要約 · PRなし。",
+                "\(regionScopeKo) 2025–2026 SNS 게시물에서 요약 · 광고 없음."
+            ))
+            .font(.caption2)
+            .foregroundStyle(secondaryInk)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityIdentifier("savvy.consensus.englishNote")
     }
 
     private var mustOrderBlock: some View {
         let isEnglishCity = liveResolved.place.isEnglishSpeakingCity
-        let copyHint: String? = isChinese ? nil : (
-            liveResolved.place.regionJurisdiction == .global
-                ? (isEnglishCity ? "· Tap to copy" : "· Tap to copy local name")
-                : "· Tap to copy Chinese"
-        )
+        let copyHint: String?
+        switch activeLanguage {
+        case .traditionalChinese, .simplifiedChinese:
+            copyHint = nil
+        case .english, .japanese, .korean:
+            if liveResolved.place.regionJurisdiction == .global {
+                if isEnglishCity {
+                    copyHint = copy("· Tap to copy", "", "", "· タップしてコピー", "· 탭하여 복사")
+                } else {
+                    copyHint = copy("· Tap to copy local name", "", "", "· タップして現地名をコピー", "· 탭하여 현지 이름 복사")
+                }
+            } else {
+                copyHint = copy("· Tap to copy Chinese", "", "", "· タップして中国語名をコピー", "· 탭하여 중국어 이름 복사")
+            }
+        }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Label(copy("Point & Order", "必點招牌"), systemImage: "fork.knife")
+                Label(copy("Point & Order", "必點招牌", "必点招牌", "定番メニュー", "추천 메뉴"), systemImage: "fork.knife")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(primaryInk)
                 if let copyHint {
@@ -319,7 +395,7 @@ struct UnbiasedConsensusSection: View {
                         copiedDishID = dish.id
                     } label: {
                         HStack(spacing: 5) {
-                            Text(dish.displayLabel(chinese: isChinese, isEnglishSpeakingCity: isEnglishCity))
+                            Text(dish.displayLabel(language: activeLanguage, isEnglishSpeakingCity: isEnglishCity))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(primaryInk)
                                 .lineLimit(2)
@@ -366,10 +442,22 @@ struct UnbiasedConsensusSection: View {
                 HStack(spacing: 7) {
                     if isRefreshingReviews {
                         ProgressView().controlSize(.small).tint(primaryInk)
-                        Text(copy("Checking 2025–2026 posts…", "正在查 2025–2026 最新評價…"))
+                        Text(copy(
+                            "Checking 2025–2026 posts…",
+                            "正在查 2025–2026 最新評價…",
+                            "正在查 2025–2026 最新评价…",
+                            "2025–2026 年の最新投稿を確認中…",
+                            "2025–2026 최신 후기 확인 중…"
+                        ))
                     } else {
                         Image(systemName: "arrow.clockwise").font(.caption.weight(.bold))
-                        Text(copy("Fetch 2025–2026 reviews", "即時查 2025–2026 大家怎麼說"))
+                        Text(copy(
+                            "Fetch 2025–2026 reviews",
+                            "即時查 2025–2026 大家怎麼說",
+                            "实时查 2025–2026 大家怎么说",
+                            "2025–2026 年の最新評価を検索",
+                            "2025–2026 최신 후기 조회"
+                        ))
                     }
                 }
                 .font(.caption.weight(.semibold))
@@ -405,17 +493,53 @@ struct UnbiasedConsensusSection: View {
         let amber = Color(red: 0.72, green: 0.38, blue: 0.06)
         switch status {
         case .updated(let added) where added > 0:
-            return (copy("Updated · +\(added) new 2025–2026 \(added == 1 ? "review" : "reviews")", "已更新 · 新增 \(added) 則 2025–2026 公開評價"), green)
+            return (copy(
+                "Updated · +\(added) new 2025–2026 \(added == 1 ? "review" : "reviews")",
+                "已更新 · 新增 \(added) 則 2025–2026 公開評價",
+                "已更新 · 新增 \(added) 条 2025–2026 公开评价",
+                "更新しました · 2025–2026 年の公開評価 +\(added) 件",
+                "업데이트됨 · 2025–2026 공개 후기 +\(added)건"
+            ), green)
         case .updated:
-            return (copy("Updated with fresh 2025–2026 consensus", "已更新最新 2025–2026 口碑共識"), green)
+            return (copy(
+                "Updated with fresh 2025–2026 consensus",
+                "已更新最新 2025–2026 口碑共識",
+                "已更新最新 2025–2026 口碑共识",
+                "最新の 2025–2026 年評価に更新しました",
+                "최신 2025–2026 후기로 업데이트했어요"
+            ), green)
         case .cached24h:
-            return (copy("Already refreshed in the last 24h — up to date", "24 小時內已更新過，目前為最新口碑"), secondaryInk)
+            return (copy(
+                "Already refreshed in the last 24h — up to date",
+                "24 小時內已更新過，目前為最新口碑",
+                "24 小时内已更新过，当前为最新口碑",
+                "24時間以内に更新済みです（最新状態）",
+                "최근 24시간 내 업데이트된 최신 정보예요"
+            ), secondaryInk)
         case .noneFound:
-            return (copy("No newer 2025–2026 public reviews found yet", "目前尚未找到更新的 2025–2026 公開討論"), secondaryInk)
+            return (copy(
+                "No newer 2025–2026 public reviews found yet",
+                "目前尚未找到更新的 2025–2026 公開討論",
+                "目前尚未找到更新的 2025–2026 公开讨论",
+                "これ以上新しい 2025–2026 年の公開投稿はまだありません",
+                "더 새로운 2025–2026 공개 후기를 아직 찾지 못했어요"
+            ), secondaryInk)
         case .rateLimited:
-            return (copy("Too many live checks right now — try again shortly", "即時查詢太頻繁，請稍後再試"), amber)
+            return (copy(
+                "Too many live checks right now — try again shortly",
+                "即時查詢太頻繁，請稍後再試",
+                "实时查询过于频繁，请稍后再试",
+                "検索が集中しています。少ししてからもう一度お試しください",
+                "실시간 조회 요청이 많아요. 잠시 후 다시 시도해 주세요"
+            ), amber)
         case .failed:
-            return (copy("Live review check unavailable — try again later", "暫時無法連線即時查詢，請稍後再試"), amber)
+            return (copy(
+                "Live review check unavailable — try again later",
+                "暫時無法連線即時查詢，請稍後再試",
+                "暂时无法连接实时查询，请稍后再试",
+                "現在リアルタイム検索を利用できません。後ほどお試しください",
+                "실시간 후기 조회에 연결할 수 없어요. 나중에 다시 시도해 주세요"
+            ), amber)
         }
     }
 
@@ -455,7 +579,7 @@ struct UnbiasedConsensusSection: View {
     private var sourcesBlock: some View {
         let visibleSources = showAllSources ? verifiedSources : Array(verifiedSources.prefix(3))
         return VStack(alignment: .leading, spacing: 10) {
-            Text(copy("Attributed public sources", "跨平台公開來源"))
+            Text(copy("Attributed public sources", "跨平台公開來源", "跨平台公开来源", "出典元の公開投稿", "출처가 표기된 공개 후기"))
                 .font(.caption.weight(.bold))
                 .foregroundStyle(secondaryInk)
 
@@ -471,7 +595,7 @@ struct UnbiasedConsensusSection: View {
                                         .font(.caption2.weight(.semibold))
                                     Text(source.attributionHandleLabel)
                                         .font(.caption.weight(.semibold))
-                                    Text("· \(source.platformDisplayName)")
+                                    Text("· \(source.platformDisplayName(language: activeLanguage))")
                                         .font(.caption2)
                                         .foregroundStyle(secondaryInk)
                                     Image(systemName: "arrow.up.right")
@@ -507,11 +631,11 @@ struct UnbiasedConsensusSection: View {
                                         Text(source.attributionHandleLabel)
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(primaryInk)
-                                        Text(source.platformDisplayName)
+                                        Text(source.platformDisplayName(language: activeLanguage))
                                             .font(.caption2)
                                             .foregroundStyle(secondaryInk)
                                         if source.trustTier == "verified_viral" {
-                                            Text(copy("Popular", "熱門討論"))
+                                            Text(copy("Popular", "熱門討論", "热门讨论", "話題", "인기"))
                                                 .font(.caption2.weight(.medium))
                                                 .foregroundStyle(Color.accentColor)
                                         }
@@ -543,8 +667,8 @@ struct UnbiasedConsensusSection: View {
                 } label: {
                     Label(
                         showAllSources
-                            ? copy("Show fewer sources", "收合部分來源")
-                            : copy("Show all \(verifiedSources.count) sources", "查看全部 \(verifiedSources.count) 則來源"),
+                            ? copy("Show fewer sources", "收合部分來源", "收起部分来源", "出典を折りたたむ", "출처 접기")
+                            : copy("Show all \(verifiedSources.count) sources", "查看全部 \(verifiedSources.count) 則來源", "查看全部 \(verifiedSources.count) 条来源", "全 \(verifiedSources.count) 件の出典を見る", "출처 \(verifiedSources.count)개 모두 보기"),
                         systemImage: showAllSources ? "chevron.up" : "chevron.down"
                     )
                     .font(.caption.weight(.semibold))
@@ -562,21 +686,27 @@ struct UnbiasedConsensusSection: View {
             || feedbackChips.contains { consensusStore.hasSubmittedFeedback(savvyPlaceId: placeID, signal: $0) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(copy("Report reality", "回報實況"))
+                Text(copy("Report reality", "回報實況", "反馈实况", "現地の状況を報告", "현장 상황 제보"))
                     .font(.caption.weight(.bold))
                     .foregroundStyle(secondaryInk)
                 if anySubmitted {
                     Spacer(minLength: 4)
-                    Text(copy("Recorded, thank you ✓", "已記錄，感謝回饋 ✓"))
+                    Text(copy("Recorded, thank you ✓", "已記錄，感謝回饋 ✓", "已记录，感谢反馈 ✓", "記録しました。ありがとうございます ✓", "기록되었습니다. 감사합니다 ✓"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
                         .accessibilityIdentifier("savvy.consensus.feedbackConfirmation")
                 } else if feedbackFailed {
                     Spacer(minLength: 4)
-                    Text(copy("Couldn't send — tap to retry", "傳送失敗，請再點一次重試"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.72, green: 0.38, blue: 0.06))
-                        .accessibilityIdentifier("savvy.consensus.feedbackError")
+                    Text(copy(
+                        "Couldn't send — tap to retry",
+                        "傳送失敗，請再點一次重試",
+                        "发送失败，请再点一次重试",
+                        "送信できませんでした — タップして再試行",
+                        "전송하지 못했어요 — 탭해서 다시 시도"
+                    ))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.72, green: 0.38, blue: 0.06))
+                    .accessibilityIdentifier("savvy.consensus.feedbackError")
                 }
             }
 
@@ -603,7 +733,7 @@ struct UnbiasedConsensusSection: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Text(signal.chipTitle(chinese: isChinese))
+                                Text(signal.chipTitle(language: activeLanguage))
                                     .font(.caption2.weight(.semibold))
                                 if submitted {
                                     Image(systemName: "checkmark")
@@ -647,15 +777,30 @@ struct UnbiasedConsensusSection: View {
     private var transparencyFooter: some View {
         Text(copy(
             "Filtered to remove sponsored posts & ads. Facts are attributed to public posts — tap any source to read the original.",
-            "已自動排除業配與廣告貼文；僅整理公開來源之客觀重點與提醒，點擊來源可前往原文。"
+            "已自動排除業配與廣告貼文；僅整理公開來源之客觀重點與提醒，點擊來源可前往原文。",
+            "已自动排除推广与广告帖子；仅整理公开来源的客观要点与提醒，点击来源可前往原文。",
+            "PR投稿や広告を除外し、公開投稿から客観的な要点と注意点のみを整理しています。出典をタップすると元投稿を読めます。",
+            "협찬과 광고 게시물을 제외하고 공개 후기의 핵심과 주의점만 정리했습니다. 출처를 탭하면 원문을 볼 수 있어요."
         ))
         .font(.caption2)
         .foregroundStyle(secondaryInk)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ en: String,
+        _ zhHant: String,
+        _ zhHans: String,
+        _ ja: String,
+        _ ko: String
+    ) -> String {
+        language.localized(
+            english: en,
+            traditionalChinese: zhHant,
+            simplifiedChinese: zhHans,
+            japanese: ja,
+            korean: ko
+        )
     }
 }
 
@@ -726,9 +871,39 @@ private struct ConsensusChipFlowLayout: Layout {
 struct InboundChinaSurvivalStrip: View {
     let place: CanonicalPlaceRecord
     let kit: InboundChinaKit
-    let isChinese: Bool
+    let language: AppLanguage
     let style: ConsensusCardStyle
     let onOpenTaxiCard: () -> Void
+
+    init(
+        place: CanonicalPlaceRecord,
+        kit: InboundChinaKit,
+        language: AppLanguage,
+        style: ConsensusCardStyle,
+        onOpenTaxiCard: @escaping () -> Void
+    ) {
+        self.place = place
+        self.kit = kit
+        self.language = language
+        self.style = style
+        self.onOpenTaxiCard = onOpenTaxiCard
+    }
+
+    init(
+        place: CanonicalPlaceRecord,
+        kit: InboundChinaKit,
+        isChinese: Bool,
+        style: ConsensusCardStyle,
+        onOpenTaxiCard: @escaping () -> Void
+    ) {
+        self.init(
+            place: place,
+            kit: kit,
+            language: isChinese ? .traditionalChinese : .english,
+            style: style,
+            onOpenTaxiCard: onOpenTaxiCard
+        )
+    }
 
     @Environment(\.openURL) private var openURL
 
@@ -737,8 +912,14 @@ struct InboundChinaSurvivalStrip: View {
             HStack(spacing: 6) {
                 Image(systemName: "airplane.arrival")
                     .font(.caption.weight(.bold))
-                Text(isChinese ? "進大陸安心條" : "Mainland China essentials")
-                    .font(.caption.weight(.bold))
+                Text(language.localized(
+                    english: "Mainland China essentials",
+                    traditionalChinese: "進大陸安心條",
+                    simplifiedChinese: "实用出行提示",
+                    japanese: "中国本土お役立ち情報",
+                    korean: "중국 본토 필수 정보"
+                ))
+                .font(.caption.weight(.bold))
                 Spacer()
                 Text(place.formattedCityName)
                     .font(.caption2.weight(.semibold))
@@ -749,39 +930,69 @@ struct InboundChinaSurvivalStrip: View {
             VStack(alignment: .leading, spacing: 6) {
                 if kit.hasVerifiedMetroExit {
                     Label(
-                        (isChinese ? "地鐵出口：" : "Metro: ") + kit.nearestMetroExit,
+                        language.localized(
+                            english: "Metro: ",
+                            traditionalChinese: "地鐵出口：",
+                            simplifiedChinese: "地铁出口：",
+                            japanese: "最寄り地下鉄：",
+                            korean: "지하철 출구: "
+                        ) + kit.nearestMetroExit,
                         systemImage: "tram.fill"
                     )
                     .font(.caption)
                 }
 
                 if !kit.verifiedPayments.isEmpty {
-                    let labels = kit.verifiedPayments.map { kit.displayPaymentLabel($0, chinese: isChinese) }
+                    let labels = kit.verifiedPayments.map { kit.displayPaymentLabel($0, language: language) }
                     Label(
-                        (isChinese ? "支付：" : "Pay: ") + labels.joined(separator: " · "),
+                        language.localized(
+                            english: "Pay: ",
+                            traditionalChinese: "支付：",
+                            simplifiedChinese: "支付：",
+                            japanese: "支払い：",
+                            korean: "결제: "
+                        ) + labels.joined(separator: " · "),
                         systemImage: "creditcard.fill"
                     )
                     .font(.caption)
                 } else {
                     Label(
-                        isChinese ? "支付：外卡支援度待現場確認" : "Pay: foreign card support unverified",
+                        language.localized(
+                            english: "Pay: foreign card support unverified",
+                            traditionalChinese: "支付：外卡支援度待現場確認",
+                            simplifiedChinese: "支付：外卡支持情况待现场确认",
+                            japanese: "支払い：海外カード対応は現地要確認",
+                            korean: "결제: 해외 카드 지원 여부 미확인"
+                        ),
                         systemImage: "creditcard"
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
 
-                if let ordering = kit.displayOrderingMode(chinese: isChinese) {
+                if let ordering = kit.displayOrderingMode(language: language) {
                     Label(
-                        (isChinese ? "點餐：" : "Order: ") + ordering,
+                        language.localized(
+                            english: "Order: ",
+                            traditionalChinese: "點餐：",
+                            simplifiedChinese: "点餐：",
+                            japanese: "注文：",
+                            korean: "주문: "
+                        ) + ordering,
                         systemImage: "qrcode"
                     )
                     .font(.caption)
                 }
 
-                if let friction = kit.displayBookingFriction(chinese: isChinese) {
+                if let friction = kit.displayBookingFriction(language: language) {
                     Label(
-                        (isChinese ? "排隊／預約：" : "Booking: ") + friction,
+                        language.localized(
+                            english: "Booking: ",
+                            traditionalChinese: "排隊／預約：",
+                            simplifiedChinese: "排队／预约：",
+                            japanese: "行列・予約：",
+                            korean: "대기/예약: "
+                        ) + friction,
                         systemImage: "clock.badge.checkmark"
                     )
                     .font(.caption)
@@ -792,7 +1003,13 @@ struct InboundChinaSurvivalStrip: View {
             HStack(spacing: 8) {
                 Button(action: onOpenTaxiCard) {
                     Label(
-                        isChinese ? "中文打車卡" : "Chinese Taxi Card",
+                        language.localized(
+                            english: "Chinese Taxi Card",
+                            traditionalChinese: "中文打車卡",
+                            simplifiedChinese: "中文打车卡",
+                            japanese: "中国語タクシーカード",
+                            korean: "중국어 택시 카드"
+                        ),
                         systemImage: "car.fill"
                     )
                     .font(.caption.weight(.bold))
@@ -807,12 +1024,21 @@ struct InboundChinaSurvivalStrip: View {
                     Button {
                         openURL(amapURL)
                     } label: {
-                        Label(isChinese ? "高德" : "Amap", systemImage: "map.fill")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 40)
-                            .foregroundStyle(Color(red: 0.13, green: 0.36, blue: 0.68))
-                            .background(Color(red: 0.13, green: 0.36, blue: 0.68).opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        Label(
+                            language.localized(
+                                english: "Amap",
+                                traditionalChinese: "高德",
+                                simplifiedChinese: "高德",
+                                japanese: "高徳地図",
+                                korean: "고덕지도"
+                            ),
+                            systemImage: "map.fill"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+                        .foregroundStyle(Color(red: 0.13, green: 0.36, blue: 0.68))
+                        .background(Color(red: 0.13, green: 0.36, blue: 0.68).opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("savvy.china.amapButton")
@@ -839,8 +1065,34 @@ struct InboundChinaSurvivalStrip: View {
 struct ChinaTaxiCardSheet: View {
     let place: CanonicalPlaceRecord
     let kit: InboundChinaKit
-    let isChinese: Bool
+    let language: AppLanguage
     let onClose: () -> Void
+
+    init(
+        place: CanonicalPlaceRecord,
+        kit: InboundChinaKit,
+        language: AppLanguage,
+        onClose: @escaping () -> Void
+    ) {
+        self.place = place
+        self.kit = kit
+        self.language = language
+        self.onClose = onClose
+    }
+
+    init(
+        place: CanonicalPlaceRecord,
+        kit: InboundChinaKit,
+        isChinese: Bool,
+        onClose: @escaping () -> Void
+    ) {
+        self.init(
+            place: place,
+            kit: kit,
+            language: isChinese ? .traditionalChinese : .english,
+            onClose: onClose
+        )
+    }
 
     @State private var copiedAddress = false
 
@@ -860,9 +1112,18 @@ struct ChinaTaxiCardSheet: View {
 
             VStack(alignment: .leading, spacing: 24) {
                 HStack {
-                    Label(isChinese ? "中文打車卡 · 出示給司機看" : "Taxi Card · Show to Driver", systemImage: "car.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.13, green: 0.36, blue: 0.68))
+                    Label(
+                        language.localized(
+                            english: "Taxi Card · Show to Driver",
+                            traditionalChinese: "中文打車卡 · 出示給司機看",
+                            simplifiedChinese: "中文打车卡 · 出示给司机看",
+                            japanese: "タクシーカード · 運転手に見せる",
+                            korean: "택시 카드 · 기사님께 보여주세요"
+                        ),
+                        systemImage: "car.fill"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.13, green: 0.36, blue: 0.68))
                     Spacer()
                     Button(action: onClose) {
                         Image(systemName: "xmark.circle.fill")
@@ -920,8 +1181,20 @@ struct ChinaTaxiCardSheet: View {
                     } label: {
                         Label(
                             copiedAddress
-                                ? (isChinese ? "已複製中文地址" : "Address copied")
-                                : (isChinese ? "複製中文地址" : "Copy Chinese address"),
+                                ? language.localized(
+                                    english: "Address copied",
+                                    traditionalChinese: "已複製中文地址",
+                                    simplifiedChinese: "已复制中文地址",
+                                    japanese: "住所をコピーしました",
+                                    korean: "중국어 주소 복사됨"
+                                )
+                                : language.localized(
+                                    english: "Copy Chinese address",
+                                    traditionalChinese: "複製中文地址",
+                                    simplifiedChinese: "复制中文地址",
+                                    japanese: "中国語の住所をコピー",
+                                    korean: "중국어 주소 복사"
+                                ),
                             systemImage: copiedAddress ? "checkmark" : "doc.on.doc"
                         )
                         .font(.body.weight(.semibold))
@@ -932,12 +1205,18 @@ struct ChinaTaxiCardSheet: View {
                     .buttonStyle(.plain)
 
                     Button(action: onClose) {
-                        Text(isChinese ? "關閉" : "Done")
-                            .font(.body.weight(.semibold))
-                            .padding(.horizontal, 22)
-                            .frame(minHeight: 52)
-                            .foregroundStyle(Color.black)
-                            .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        Text(language.localized(
+                            english: "Done",
+                            traditionalChinese: "關閉",
+                            simplifiedChinese: "关闭",
+                            japanese: "閉じる",
+                            korean: "닫기"
+                        ))
+                        .font(.body.weight(.semibold))
+                        .padding(.horizontal, 22)
+                        .frame(minHeight: 52)
+                        .foregroundStyle(Color.black)
+                        .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }

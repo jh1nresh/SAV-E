@@ -403,9 +403,18 @@ final class SavvyPaywallViewModel {
         let kind: BannerKind
         let english: String
         let traditionalChinese: String
+        let simplifiedChinese: String
+        let japanese: String
+        let korean: String
 
         func localized(for language: AppLanguage) -> String {
-            language.localized(english: english, traditionalChinese: traditionalChinese)
+            language.localized(
+                english: english,
+                traditionalChinese: traditionalChinese,
+                simplifiedChinese: simplifiedChinese,
+                japanese: japanese,
+                korean: korean
+            )
         }
     }
 
@@ -477,7 +486,10 @@ final class SavvyPaywallViewModel {
     func headline(language: AppLanguage) -> String {
         language.localized(
             english: "Save every place you love",
-            traditionalChinese: "想去的地方，全部存下"
+            traditionalChinese: "想去的地方，全部存下",
+            simplifiedChinese: "想去的地方，全部存下",
+            japanese: "好きな場所を、ぜんぶ保存",
+            korean: "좋아하는 곳을 모두 저장하세요"
         )
     }
 
@@ -486,24 +498,36 @@ final class SavvyPaywallViewModel {
         case .onboardingOffer:
             return language.localized(
                 english: "Start free with \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places & \(SAVEProAccessPolicy.freeDailyAILimit) AI/day, or unlock unlimited Pro.",
-                traditionalChinese: "免費版享 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點與每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI；升級 Pro 全面無限使用。"
+                traditionalChinese: "免費版享 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點與每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI；升級 Pro 全面無限使用。",
+                simplifiedChinese: "免费版享 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点与每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI；升级 Pro 全面无限使用。",
+                japanese: "無料版では \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件の保存と1日 \(SAVEProAccessPolicy.freeDailyAILimit) 回の AI が利用可能。Pro ならすべて無制限です。",
+                korean: "무료로 장소 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳과 하루 AI \(SAVEProAccessPolicy.freeDailyAILimit)회를 이용하거나, Pro로 무제한 잠금 해제하세요."
             )
         case .passport:
             return language.localized(
                 english: "Free includes \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places & \(SAVEProAccessPolicy.freeDailyAILimit) Savvy AI/day. Upgrade anytime for unlimited access.",
-                traditionalChinese: "免費版可收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點、每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI，隨時升級無限解鎖。"
+                traditionalChinese: "免費版可收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點、每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI，隨時升級無限解鎖。",
+                simplifiedChinese: "免费版可收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点、每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI，随时升级无限解锁。",
+                japanese: "無料版には \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件の保存と1日 \(SAVEProAccessPolicy.freeDailyAILimit) 回の Savvy AI が含まれます。いつでも無制限へアップグレードできます。",
+                korean: "무료 플랜에는 장소 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳과 하루 Savvy AI \(SAVEProAccessPolicy.freeDailyAILimit)회가 포함됩니다. 언제든 업그레이드해 무제한으로 이용하세요."
             )
         case .savedPlaceLimit(let currentCount):
             let displayCount = currentCount > 0 ? currentCount : SAVEProAccessPolicy.freeSavedPlaceLimit
             return language.localized(
                 english: "You've saved \(displayCount) places. Keep going.",
-                traditionalChinese: "已存 \(displayCount) 個地點，繼續存下去"
+                traditionalChinese: "已存 \(displayCount) 個地點，繼續存下去",
+                simplifiedChinese: "已存 \(displayCount) 个地点，继续存下去",
+                japanese: "\(displayCount) 件保存しました。このまま続けましょう。",
+                korean: "\(displayCount)곳을 저장했어요. 계속 모아 보세요."
             )
         case .dailyAILimitReached(let limit):
             let effectiveLimit = limit > 0 ? limit : SAVEProAccessPolicy.freeDailyAILimit
             return language.localized(
                 english: "You've used today's \(effectiveLimit) free Savvy AI assists. Upgrade to Savvy Pro for unlimited trip planning.",
-                traditionalChinese: "今日免費 \(effectiveLimit) 次 Savvy AI 已用完，升級 Savvy Pro 即可無限討論行程與推薦。"
+                traditionalChinese: "今日免費 \(effectiveLimit) 次 Savvy AI 已用完，升級 Savvy Pro 即可無限討論行程與推薦。",
+                simplifiedChinese: "今日免费 \(effectiveLimit) 次 Savvy AI 已用完，升级 Savvy Pro 即可无限讨论行程与推荐。",
+                japanese: "本日の無料 Savvy AI（\(effectiveLimit) 回）を使い切りました。Savvy Pro で無制限にプラン相談できます。",
+                korean: "오늘의 무료 Savvy AI \(effectiveLimit)회를 모두 사용했어요. Savvy Pro로 업그레이드해 무제한으로 일정을 계획해 보세요."
             )
         }
     }
@@ -514,13 +538,19 @@ final class SavvyPaywallViewModel {
             let displayCount = currentCount > 0 ? currentCount : SAVEProAccessPolicy.freeSavedPlaceLimit
             return language.localized(
                 english: "\(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) free places",
-                traditionalChinese: "已使用 \(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個免費名額"
+                traditionalChinese: "已使用 \(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個免費名額",
+                simplifiedChinese: "已使用 \(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个免费名额",
+                japanese: "無料枠 \(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件を使用中",
+                korean: "무료 저장 \(displayCount) / \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 사용 중"
             )
         case .dailyAILimitReached(let limit):
             let effectiveLimit = limit > 0 ? limit : SAVEProAccessPolicy.freeDailyAILimit
             return language.localized(
                 english: "\(effectiveLimit) / \(effectiveLimit) daily AI used",
-                traditionalChinese: "今日 AI 額度 \(effectiveLimit) / \(effectiveLimit)"
+                traditionalChinese: "今日 AI 額度 \(effectiveLimit) / \(effectiveLimit)",
+                simplifiedChinese: "今日 AI 额度 \(effectiveLimit) / \(effectiveLimit)",
+                japanese: "本日の AI 利用 \(effectiveLimit) / \(effectiveLimit)",
+                korean: "오늘 AI 사용량 \(effectiveLimit) / \(effectiveLimit)"
             )
         case .onboardingOffer, .passport:
             return nil
@@ -531,10 +561,19 @@ final class SavvyPaywallViewModel {
         if let trialDays = selectedPlan?.freeTrialDays, trialDays > 0 {
             return language.localized(
                 english: "Start \(trialDays)-day free trial",
-                traditionalChinese: "開始 \(trialDays) 天免費試用"
+                traditionalChinese: "開始 \(trialDays) 天免費試用",
+                simplifiedChinese: "开始 \(trialDays) 天免费试用",
+                japanese: "\(trialDays)日間の無料トライアルを始める",
+                korean: "\(trialDays)일 무료 체험 시작"
             )
         }
-        return language.localized(english: "Continue", traditionalChinese: "繼續")
+        return language.localized(
+            english: "Continue",
+            traditionalChinese: "繼續",
+            simplifiedChinese: "继续",
+            japanese: "続ける",
+            korean: "계속하기"
+        )
     }
 
     // MARK: - Actions
@@ -629,17 +668,22 @@ final class SavvyPaywallViewModel {
             statusBanner = StatusBanner(
                 kind: .info,
                 english: "Waiting for approval. Savvy Pro will unlock once confirmed.",
-                traditionalChinese: "等待核准中。核准後將自動開通 Savvy Pro。"
+                traditionalChinese: "等待核准中。核准後將自動開通 Savvy Pro。",
+                simplifiedChinese: "等待批准中。批准后将自动开通 Savvy Pro。",
+                japanese: "承認待ちです。確認され次第 Savvy Pro が有効になります。",
+                korean: "승인 대기 중입니다. 확인되면 Savvy Pro가 자동으로 열립니다."
             )
             state = .loaded(plans: plans, selectedPlanID: selectedPlanID)
             return false
         case .failed(let message):
             let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallback = trimmed.isEmpty ? "Purchase could not be completed." : trimmed
             statusBanner = StatusBanner(
                 kind: .error,
-                english: fallback,
-                traditionalChinese: fallback
+                english: trimmed.isEmpty ? "Purchase could not be completed." : trimmed,
+                traditionalChinese: trimmed.isEmpty ? "無法完成購買。" : trimmed,
+                simplifiedChinese: trimmed.isEmpty ? "无法完成购买。" : trimmed,
+                japanese: trimmed.isEmpty ? "購入を完了できませんでした。" : trimmed,
+                korean: trimmed.isEmpty ? "구매를 완료할 수 없습니다." : trimmed
             )
             state = .loaded(plans: plans, selectedPlanID: selectedPlanID)
             return false
@@ -657,7 +701,10 @@ final class SavvyPaywallViewModel {
             statusBanner = StatusBanner(
                 kind: .info,
                 english: "Nothing to restore yet. Purchases are not open in this build.",
-                traditionalChinese: "目前沒有可恢復的購買，此版本尚未開放訂閱購買。"
+                traditionalChinese: "目前沒有可恢復的購買，此版本尚未開放訂閱購買。",
+                simplifiedChinese: "目前没有可恢复的购买，此版本尚未开放订阅购买。",
+                japanese: "復元できる購入はありません。このビルドでは購入機能が無効です。",
+                korean: "복원할 구매 내역이 없습니다. 이 빌드에서는 구독 구매가 열려 있지 않습니다."
             )
             return false
         }
@@ -674,25 +721,33 @@ final class SavvyPaywallViewModel {
             return true
         case .failed(let message):
             let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallback = trimmed.isEmpty ? "Restore could not be completed. Please try again." : trimmed
             statusBanner = StatusBanner(
                 kind: .error,
-                english: fallback,
-                traditionalChinese: fallback
+                english: trimmed.isEmpty ? "Restore could not be completed. Please try again." : trimmed,
+                traditionalChinese: trimmed.isEmpty ? "無法完成恢復購買，請再試一次。" : trimmed,
+                simplifiedChinese: trimmed.isEmpty ? "无法完成恢复购买，请再试一次。" : trimmed,
+                japanese: trimmed.isEmpty ? "購入の復元を完了できませんでした。もう一度お試しください。" : trimmed,
+                korean: trimmed.isEmpty ? "구매 복원을 완료할 수 없습니다. 다시 시도해 주세요." : trimmed
             )
             return false
         case .unavailable:
             statusBanner = StatusBanner(
                 kind: .info,
                 english: "Nothing to restore yet.",
-                traditionalChinese: "目前沒有可恢復的購買。"
+                traditionalChinese: "目前沒有可恢復的購買。",
+                simplifiedChinese: "目前没有可恢复的购买。",
+                japanese: "復元できる購入はありません。",
+                korean: "복원할 구매 내역이 없습니다."
             )
             return false
         case .pending:
             statusBanner = StatusBanner(
                 kind: .info,
                 english: "Waiting for approval. Savvy Pro will unlock once confirmed.",
-                traditionalChinese: "等待核准中。核准後將自動開通 Savvy Pro。"
+                traditionalChinese: "等待核准中。核准後將自動開通 Savvy Pro。",
+                simplifiedChinese: "等待批准中。批准后将自动开通 Savvy Pro。",
+                japanese: "承認待ちです。確認され次第 Savvy Pro が有効になります。",
+                korean: "승인 대기 중입니다. 확인되면 Savvy Pro가 자동으로 열립니다."
             )
             return false
         case .userCancelled:
@@ -705,7 +760,10 @@ final class SavvyPaywallViewModel {
         StatusBanner(
             kind: .warning,
             english: "Savvy Pro isn't available for purchase yet. Your \(SAVEProAccessPolicy.freeSavedPlaceLimit) free places are ready to use.",
-            traditionalChinese: "Savvy Pro 尚未開放購買，你可以先免費收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點。"
+            traditionalChinese: "Savvy Pro 尚未開放購買，你可以先免費收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點。",
+            simplifiedChinese: "Savvy Pro 尚未开放购买，你可以先免费收藏 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点。",
+            japanese: "Savvy Pro はまだ購入できません。まずは無料枠の \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件をご利用いただけます。",
+            korean: "Savvy Pro는 아직 구매할 수 없습니다. 무료 저장 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳을 먼저 이용해 보세요."
         )
     }
 }

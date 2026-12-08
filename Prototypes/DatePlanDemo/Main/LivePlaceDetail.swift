@@ -151,16 +151,16 @@ struct LivePlaceDetail: View {
                 }
             }
             .confirmationDialog(
-                copy("Remove \(displayIdentity.name)?", "從收藏移除「\(displayIdentity.name)」？"),
+                copy("Remove \(displayIdentity.name)?", "從收藏移除「\(displayIdentity.name)」？", "从收藏移除“\(displayIdentity.name)”？", "「\(displayIdentity.name)」を保存から削除しますか？", "'\(displayIdentity.name)'을(를) 저장 목록에서 삭제할까요?"),
                 isPresented: $deleteConfirmationPresented,
                 titleVisibility: .visible
             ) {
-                Button(copy("Remove from Saved", "取消收藏"), role: .destructive) {
+                Button(copy("Remove from Saved", "取消收藏", "取消收藏", "保存から削除", "저장 취소"), role: .destructive) {
                     performDeletePlace()
                 }
-                Button(copy("Cancel", "取消"), role: .cancel) {}
+                Button(copy("Cancel", "取消", "取消", "キャンセル", "취소"), role: .cancel) {}
             } message: {
-                Text(copy("This removes the saved place from your collection.", "這會將這個地點從你的收藏中移除。"))
+                Text(copy("This removes the saved place from your collection.", "這會將這個地點從你的收藏中移除。", "这会将该地点从你的收藏中移除。", "この場所を保存リストから削除します。", "저장한 목록에서 이 장소가 삭제됩니다."))
             }
     }
 
@@ -241,10 +241,10 @@ struct LivePlaceDetail: View {
                             Image(systemName: "square.and.arrow.up")
                                 .font(.system(size: 15, weight: .semibold))
                         }
-                        .accessibilityLabel(copy("Share place", "分享地點連結"))
+                        .accessibilityLabel(copy("Share place", "分享地點連結", "分享地点链接", "場所を共有", "장소 공유"))
                         .accessibilityIdentifier("live.place.share")
                     }
-                    Button(copy("Done", "完成"), action: onClose)
+                    Button(copy("Done", "完成", "完成", "完了", "완료"), action: onClose)
                         .font(.system(size: 16, weight: .semibold))
                         .accessibilityIdentifier("live.place.close")
                 }
@@ -254,7 +254,7 @@ struct LivePlaceDetail: View {
     }
 
     private var taxiCardModel: LivePlaceTaxiCardModel? {
-        LivePlaceTaxiCardModel.make(name: displayIdentity.name, address: displayIdentity.address)
+        LivePlaceTaxiCardModel.make(name: displayIdentity.name, address: displayIdentity.address, language: language.language)
     }
 
     private var socialSummary: LivePlaceSocialSummary? {
@@ -292,11 +292,11 @@ struct LivePlaceDetail: View {
                             .foregroundStyle(EditsPalette.muted)
                             .padding(.top, 2)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(copy("Personal note", "個人備註"))
+                            Text(copy("Personal note", "個人備註", "个人备注", "個人メモ", "개인 메모"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(EditsPalette.muted)
                             Text(displayedNote.isEmpty
-                                 ? copy("Add a note…", "新增備註…")
+                                 ? copy("Add a note…", "新增備註…", "添加备注…", "メモを追加…", "메모 추가…")
                                  : displayedNote)
                                 .font(.subheadline)
                                 .foregroundStyle(displayedNote.isEmpty ? EditsPalette.muted : EditsPalette.ink)
@@ -322,7 +322,7 @@ struct LivePlaceDetail: View {
             }
             if isSaving || isDeleting {
                 ProgressView()
-                    .accessibilityLabel(isDeleting ? copy("Removing…", "移除中…") : copy("Saving…", "儲存中…"))
+                    .accessibilityLabel(isDeleting ? copy("Removing…", "移除中…", "移除中…", "削除中…", "삭제 중…") : copy("Saving…", "儲存中…", "保存中…", "保存中…", "저장 중…"))
             }
             if let errorMessage = actionError ?? saveError, !errorMessage.isEmpty {
                 Label(errorMessage, systemImage: "exclamationmark.circle")
@@ -341,12 +341,12 @@ struct LivePlaceDetail: View {
                 Image(systemName: "bubble.left.and.text.bubble.right.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(EditsPalette.ink)
-                Text(copy("From social", "社群怎麼說"))
+                Text(copy("From social", "社群怎麼說", "大家怎么说", "SNSの投稿", "소셜 반응"))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(EditsPalette.ink)
                 Spacer(minLength: 8)
                 if summary.items.count > 1 {
-                    Text(copy("\(summary.items.count) posts", "\(summary.items.count) 則分享"))
+                    Text(copy("\(summary.items.count) posts", "\(summary.items.count) 則分享", "\(summary.items.count) 条分享", "投稿 \(summary.items.count) 件", "게시물 \(summary.items.count)건"))
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(EditsPalette.muted)
@@ -391,7 +391,7 @@ struct LivePlaceDetail: View {
                     if let url = item.sourceURL {
                         Link(destination: url) {
                             HStack(spacing: 6) {
-                                Text(copy("Open original", "開啟原文"))
+                                Text(copy("Open original", "開啟原文", "打开原文", "元の投稿を開く", "원본 열기"))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(EditsPalette.ink)
                                 Spacer(minLength: 8)
@@ -420,7 +420,7 @@ struct LivePlaceDetail: View {
                 Image(systemName: "sparkles")
                     .font(.caption)
                     .foregroundStyle(EditsPalette.muted)
-                Text(copy("Community notes coming soon", "Savvy 社群心得即將開放"))
+                Text(copy("Community notes coming soon", "Savvy 社群心得即將開放", "Savvy 社区心得即将开放", "Savvy コミュニティノートは近日公開", "Savvy 커뮤니티 노트 곧 공개 예정"))
                     .font(.caption)
                     .foregroundStyle(EditsPalette.muted)
             }
@@ -454,10 +454,10 @@ struct LivePlaceDetail: View {
         }()
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(copy("Address", "地址"))
+                Text(copy("Address", "地址", "地址", "住所", "주소"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(EditsPalette.muted)
-                Text(verbatim: cleanAddress.isEmpty ? copy("Address unavailable", "尚無地址") : LivePlaceAddress.display(cleanAddress))
+                Text(verbatim: cleanAddress.isEmpty ? copy("Address unavailable", "尚無地址", "暂无地址", "住所なし", "주소 정보 없음") : LivePlaceAddress.display(cleanAddress))
                     .font(.subheadline)
                     .foregroundStyle(EditsPalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -466,7 +466,7 @@ struct LivePlaceDetail: View {
             if let hours, !hours.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(copy("Hours", "營業時間"))
+                    Text(copy("Hours", "營業時間", "营业时间", "営業時間", "영업시간"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(EditsPalette.muted)
                     Text(hours)
@@ -486,7 +486,7 @@ struct LivePlaceDetail: View {
                 Divider()
                 Link(destination: website) {
                     HStack {
-                        Label(website.host ?? copy("Website", "店家網站"), systemImage: "globe")
+                        Label(website.host ?? copy("Website", "店家網站", "店家官网", "公式サイト", "웹사이트"), systemImage: "globe")
                             .font(.subheadline)
                             .lineLimit(1)
                         Spacer(minLength: 8)
@@ -501,7 +501,7 @@ struct LivePlaceDetail: View {
             if let onShowOnMap, pin.place.isMapKitMappable {
                 Divider()
                 Button(action: onShowOnMap) {
-                    Label(copy("Show on map", "在地圖顯示"), systemImage: "map")
+                    Label(copy("Show on map", "在地圖顯示", "在地图上显示", "地図で表示", "지도에서 보기"), systemImage: "map")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -512,7 +512,7 @@ struct LivePlaceDetail: View {
                 Divider()
                 Button { activeChildSheet = .nativeCard } label: {
                     HStack {
-                        Label(copy("More in Apple Maps", "Apple Maps 詳細資訊"), systemImage: "info.circle")
+                        Label(copy("More in Apple Maps", "Apple Maps 詳細資訊", "Apple Maps 详细信息", "Apple マップで詳細を見る", "Apple 지도에서 더 보기"), systemImage: "info.circle")
                             .font(.subheadline)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right")
@@ -602,7 +602,7 @@ struct LivePlaceDetail: View {
                                 .frame(width: 46, height: 46)
                                 .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
-                        .accessibilityLabel(copy("Call", "撥打電話"))
+                        .accessibilityLabel(copy("Call", "撥打電話", "拨打电话", "電話する", "전화 걸기"))
                     }
                     if webURL != nil && taxiCardModel == nil, let webURL {
                         Link(destination: webURL) {
@@ -612,14 +612,14 @@ struct LivePlaceDetail: View {
                                 .frame(width: 46, height: 46)
                                 .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
-                        .accessibilityLabel(copy("Website", "開啟網站"))
+                        .accessibilityLabel(copy("Website", "開啟網站", "打开网站", "ウェブサイトを開く", "웹사이트 열기"))
                     }
                 }
                 if taxiCardModel != nil && (phoneURL != nil || webURL != nil) {
                     HStack(spacing: 8) {
                         if let phoneURL {
                             Link(destination: phoneURL) {
-                                Label(copy("Call", "撥打電話"), systemImage: "phone.fill")
+                                Label(copy("Call", "撥打電話", "拨打电话", "電話する", "전화 걸기"), systemImage: "phone.fill")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(EditsPalette.ink)
                                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -628,7 +628,7 @@ struct LivePlaceDetail: View {
                         }
                         if let webURL {
                             Link(destination: webURL) {
-                                Label(copy("Website", "開啟網站"), systemImage: "safari.fill")
+                                Label(copy("Website", "開啟網站", "打开网站", "ウェブサイトを開く", "웹사이트 열기"), systemImage: "safari.fill")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(EditsPalette.ink)
                                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -648,7 +648,7 @@ struct LivePlaceDetail: View {
             HStack(spacing: 5) {
                 Image(systemName: "car.fill")
                     .font(.system(size: 13, weight: .semibold))
-                Text(copy("Show Driver", "給司機看"))
+                Text(copy("Show Driver", "給司機看", "给司机看", "運転手に見せる", "기사님께 보여주기"))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             }
@@ -660,7 +660,7 @@ struct LivePlaceDetail: View {
         }
         .buttonStyle(.plain)
         .savvyPressFeedback()
-        .accessibilityLabel(copy("Show driver full-screen address card", "打開給司機看的大字地址卡"))
+        .accessibilityLabel(copy("Show driver full-screen address card", "打開給司機看的大字地址卡", "打开给司机看的大字地址卡", "運転手向けの大画面住所カードを開く", "기사님께 보여줄 큰 글씨 주소 카드 열기"))
         .accessibilityIdentifier("live.place.showDriver")
     }
 
@@ -686,7 +686,7 @@ struct LivePlaceDetail: View {
                             SaveHaptics.tap()
                             activeChildSheet = .edit
                         } label: {
-                            Label(copy("Edit details", "編輯地點"), systemImage: "pencil")
+                            Label(copy("Edit details", "編輯地點", "编辑地点", "詳細を編集", "정보 편집"), systemImage: "pencil")
                         }
                         .accessibilityIdentifier("live.place.savedMenu.edit")
                     }
@@ -695,7 +695,7 @@ struct LivePlaceDetail: View {
                             SaveHaptics.tap()
                             activeChildSheet = .addToList
                         } label: {
-                            Label(copy("Add to shared list", "加入共同清單"), systemImage: "person.2.badge.plus")
+                            Label(copy("Add to shared list", "加入共同清單", "加入共享清单", "共有リストに追加", "공유 리스트에 추가"), systemImage: "person.2.badge.plus")
                         }
                         .accessibilityIdentifier("live.place.savedMenu.addToList")
                     }
@@ -705,7 +705,7 @@ struct LivePlaceDetail: View {
                             SaveHaptics.tap()
                             deleteConfirmationPresented = true
                         } label: {
-                            Label(copy("Remove from Saved", "取消收藏"), systemImage: "trash")
+                            Label(copy("Remove from Saved", "取消收藏", "取消收藏", "保存から削除", "저장 취소"), systemImage: "trash")
                         }
                         .accessibilityIdentifier("live.place.savedMenu.delete")
                     }
@@ -717,7 +717,7 @@ struct LivePlaceDetail: View {
                             Image(systemName: "bookmark.fill")
                                 .font(.system(size: 13, weight: .semibold))
                         }
-                        Text(copy("Saved", "已收藏"))
+                        Text(copy("Saved", "已收藏", "已收藏", "保存済み", "저장됨"))
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                         Image(systemName: "chevron.down")
@@ -735,7 +735,7 @@ struct LivePlaceDetail: View {
                 HStack(spacing: 5) {
                     Image(systemName: "bookmark.fill")
                         .font(.system(size: 13, weight: .semibold))
-                    Text(copy("Saved", "已收藏"))
+                    Text(copy("Saved", "已收藏", "已收藏", "保存済み", "저장됨"))
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
@@ -756,7 +756,7 @@ struct LivePlaceDetail: View {
                         Image(systemName: "bookmark")
                             .font(.system(size: 13, weight: .semibold))
                     }
-                    Text(isSaving ? copy("Saving…", "儲存中…") : copy("Save", "收藏"))
+                    Text(isSaving ? copy("Saving…", "儲存中…", "保存中…", "保存中…", "저장 중…") : copy("Save", "收藏", "收藏", "保存", "저장"))
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
@@ -796,7 +796,7 @@ struct LivePlaceDetail: View {
         return Button {
             handleVisitStatusToggle(status)
         } label: {
-            Label(status == .visited ? copy("Visited", "去過") : copy("Want to go", "想去"),
+            Label(status == .visited ? copy("Visited", "去過", "去过", "訪問済み", "방문함") : copy("Want to go", "想去", "想去", "行きたい", "가고 싶음"),
                   systemImage: selected ? "checkmark.circle.fill" : "circle")
                 .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
@@ -816,7 +816,7 @@ struct LivePlaceDetail: View {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.turn.up.right")
                     .font(.system(size: 13, weight: .semibold))
-                Text(copy("Directions", "路線"))
+                Text(copy("Directions", "路線", "路线", "経路", "길찾기"))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             }
@@ -898,7 +898,7 @@ struct LivePlaceDetail: View {
                     .frame(maxWidth: .infinity).frame(height: 196).clipped()
                     .background(EditsPalette.searchField)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Label(copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+                    Label(copy("Saved source image", "收藏來源圖片", "收藏来源图片", "保存した元画像", "저장한 출처 이미지"), systemImage: "link")
                         .font(.caption).foregroundStyle(EditsPalette.muted)
                         .accessibilityIdentifier("live.place.sourcePhotoLabel")
                 }
@@ -907,7 +907,7 @@ struct LivePlaceDetail: View {
                     LiveSavedPlaceCover(place: pin.place)
                         .frame(maxWidth: .infinity).frame(height: 196)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Label(copy("Original post preview image", "原文預覽圖片"), systemImage: "link")
+                    Label(copy("Original post preview image", "原文預覽圖片", "原帖预览图片", "元投稿のプレビュー画像", "원본 게시물 미리보기 이미지"), systemImage: "link")
                         .font(.caption).foregroundStyle(EditsPalette.muted)
                         .accessibilityIdentifier("live.place.sourcePhotoLabel")
                 }
@@ -930,7 +930,7 @@ struct LivePlaceDetail: View {
                     .frame(maxWidth: .infinity).frame(height: 196).clipped()
                     .background(EditsPalette.searchField)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Label(copy("Saved source image", "收藏來源圖片"), systemImage: "link")
+                    Label(copy("Saved source image", "收藏來源圖片", "收藏来源图片", "保存した元画像", "저장한 출처 이미지"), systemImage: "link")
                         .font(.caption).foregroundStyle(EditsPalette.muted)
                         .accessibilityIdentifier("live.place.sourcePhotoLabel")
                 }
@@ -940,7 +940,7 @@ struct LivePlaceDetail: View {
                         .frame(maxWidth: .infinity).frame(height: 196).clipped()
                         .background(EditsPalette.searchField)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Label(copy("Original post preview image", "原文預覽圖片"), systemImage: "link")
+                    Label(copy("Original post preview image", "原文預覽圖片", "原帖预览图片", "元投稿のプレビュー画像", "원본 게시물 미리보기 이미지"), systemImage: "link")
                         .font(.caption).foregroundStyle(EditsPalette.muted)
                         .accessibilityIdentifier("live.place.sourcePhotoLabel")
                 }
@@ -949,9 +949,9 @@ struct LivePlaceDetail: View {
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(maxWidth: .infinity).frame(height: 196).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .accessibilityLabel(copy("Business website image", "店家網站圖片"))
+                        .accessibilityLabel(copy("Business website image", "店家網站圖片", "店家官网图片", "店舗サイトの画像", "매장 웹사이트 이미지"))
                     if let source = websitePhoto.sourceURL {
-                        Link(copy("Image · business website", "圖片來源・店家網站"), destination: source)
+                        Link(copy("Image · business website", "圖片來源・店家網站", "图片来源 · 店家官网", "画像提供・店舗サイト", "이미지 출처 · 매장 웹사이트"), destination: source)
                             .font(.caption).foregroundStyle(EditsPalette.muted)
                     }
                 }.accessibilityIdentifier("live.place.businessPhoto")
@@ -970,7 +970,7 @@ struct LivePlaceDetail: View {
                     Image(systemName: pin.place.category.iconName)
                         .font(.system(size: 24, weight: .medium))
                         .foregroundStyle(EditsPalette.muted)
-                    Text(copy("No photos yet", "暫無店家照片"))
+                    Text(copy("No photos yet", "暫無店家照片", "暂无店家照片", "写真はまだありません", "아직 사진이 없어요"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(EditsPalette.muted)
                 }
@@ -1048,7 +1048,7 @@ struct LivePlaceDetail: View {
                             LiveAuthenticatedPhotoView(
                                 url: proxied,
                                 fallbackCategory: pin.place.category,
-                                accessibilityLabelText: copy("Place photo", "地點照片"),
+                                accessibilityLabelText: copy("Place photo", "地點照片", "地点照片", "場所の写真", "장소 사진"),
                                 onFailure: {
                                     failedPhotoItemIDs.insert(item.id)
                                 }
@@ -1066,7 +1066,7 @@ struct LivePlaceDetail: View {
                 LiveAuthenticatedPhotoView(
                     url: url,
                     fallbackCategory: pin.place.category,
-                    accessibilityLabelText: copy("Place photo", "地點照片"),
+                    accessibilityLabelText: copy("Place photo", "地點照片", "地点照片", "場所の写真", "장소 사진"),
                     onFailure: {
                         failedPhotoItemIDs.insert(item.id)
                     }
@@ -1088,8 +1088,20 @@ struct LivePlaceDetail: View {
             .background(EditsPalette.searchField)
     }
 
-    private func copy(_ english: String, _ traditionalChinese: String) -> String {
-        language.localized(english: english, traditionalChinese: traditionalChinese)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 }
 
@@ -1302,12 +1314,12 @@ struct LivePlaceTaxiCardModel: Equatable, Sendable {
         return address.isEmpty ? name : address
     }
 
-    static func make(name: String, address: String) -> Self? {
+    static func make(name: String, address: String, language: AppLanguage = .traditionalChinese) -> Self? {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAddress = LivePlaceAddress.display(address).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty || !cleanAddress.isEmpty else { return nil }
         let cityHint = LiveCityFilter.detect(address: cleanAddress, coordinate: nil)?
-            .displayName(language: .traditionalChinese)
+            .displayName(language: language)
         return Self(name: cleanName, address: cleanAddress, cityHint: cityHint)
     }
 }
@@ -1336,10 +1348,10 @@ struct LivePlaceTaxiCardSheet: View {
         VStack(alignment: .leading, spacing: 24) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(copy("Show Driver", "給司機看"))
+                    Text(copy("Show Driver", "給司機看", "给司机看", "運転手に見せる", "기사님께 보여주기"))
                         .font(.headline.weight(.bold))
                         .foregroundStyle(EditsPalette.ink)
-                    Text(copy("Please take me here", "麻煩載我到這裡"))
+                    Text(copy("Please take me here", "麻煩載我到這裡", "麻烦带我到这里", "ここへお願いします", "여기로 가 주세요"))
                         .font(.subheadline)
                         .foregroundStyle(EditsPalette.muted)
                 }
@@ -1353,7 +1365,7 @@ struct LivePlaceTaxiCardSheet: View {
                 }
                 .buttonStyle(.plain)
                 .savvyPressFeedback()
-                .accessibilityLabel(copy("Close driver card", "關閉給司機看"))
+                .accessibilityLabel(copy("Close driver card", "關閉給司機看", "关闭给司机看", "運転手向けカードを閉じる", "기사님용 카드 닫기"))
                 .accessibilityIdentifier("live.place.taxi.close")
             }
 
@@ -1411,8 +1423,8 @@ struct LivePlaceTaxiCardSheet: View {
                     Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc.fill")
                         .font(.system(size: 16, weight: .semibold))
                     Text(copied
-                         ? copy("Copied", "已複製")
-                         : copy("Copy address", "複製地址"))
+                         ? copy("Copied", "已複製", "已复制", "コピー済み", "복사됨")
+                         : copy("Copy address", "複製地址", "复制地址", "住所をコピー", "주소 복사"))
                         .font(.headline.weight(.semibold))
                 }
                 .foregroundStyle(Color.white)
@@ -1432,8 +1444,20 @@ struct LivePlaceTaxiCardSheet: View {
         .accessibilityIdentifier("live.place.taxi.sheet")
     }
 
-    private func copy(_ english: String, _ traditionalChinese: String) -> String {
-        language.localized(english: english, traditionalChinese: traditionalChinese)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 }
 
@@ -1459,7 +1483,7 @@ struct LivePlaceSocialSummary: Equatable, Sendable {
     ) -> Self? {
         var entries: [Entry] = []
         var seenURLs = Set<String>()
-        let locale = language == .english ? Locale(identifier: "en_US") : Locale(identifier: "zh_Hant_TW")
+        let locale = Locale(identifier: language.localeIdentifier)
 
         if let publicVenue {
             for post in publicVenue.postsByHighlight.prefix(3) {
@@ -1499,7 +1523,13 @@ struct LivePlaceSocialSummary: Equatable, Sendable {
                 if let host = sourceURL.host?.lowercased(), host.contains("google.") || host == "maps.app.goo.gl" {
                     return "Google Maps"
                 }
-                return language.localized(english: "Web source", traditionalChinese: "網頁來源")
+                return language.localized(
+                    english: "Web source",
+                    traditionalChinese: "網頁來源",
+                    simplifiedChinese: "网页来源",
+                    japanese: "Web ソース",
+                    korean: "웹 출처"
+                )
             }()
             let symbol = platformKey.map(LiveExploreSourceFilter.symbol(for:)) ?? "link"
             let rawHandle = pin.place.savedSourceHandle?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1519,8 +1549,21 @@ struct LivePlaceSocialSummary: Equatable, Sendable {
                     return highlightLines.prefix(2).joined(separator: " · ")
                 }
                 if !dishes.isEmpty {
-                    let prefix = language.localized(english: "Recommended: ", traditionalChinese: "推薦：")
-                    return prefix + dishes.prefix(3).joined(separator: "、")
+                    let prefix = language.localized(
+                    english: "Recommended: ",
+                    traditionalChinese: "推薦：",
+                    simplifiedChinese: "推荐：",
+                    japanese: "おすすめ：",
+                    korean: "추천: "
+                )
+                    let separator = language.localized(
+                        english: ", ",
+                        traditionalChinese: "、",
+                        simplifiedChinese: "、",
+                        japanese: "・",
+                        korean: ", "
+                    )
+                    return prefix + dishes.prefix(3).joined(separator: separator)
                 }
                 return nil
             }()
@@ -1744,17 +1787,29 @@ struct LiveCreatorSourceSection: View {
     let entry: LiveCreatorCatalog.Entry
     @Environment(\.appLanguageSettings) private var language
     @State private var otherMentionsExpanded = false
-    private func copy(_ en: String, _ zh: String) -> String {
-        language.localized(english: en, traditionalChinese: zh)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(copy("Lala’s public list", "拉拉熊公開清單")).font(.subheadline.weight(.semibold))
+            Text(copy("Lala’s public list", "拉拉熊公開清單", "拉拉熊公开清单", "Lala の公開リスト", "Lala의 공개 리스트")).font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("live.place.creatorSources")
-            Text(entry.lists.map { $0 == "visited" ? copy("Creator visited", "作者去過") : copy("Creator wants to go", "作者想去") }.joined(separator: " · "))
+            Text(entry.lists.map { $0 == "visited" ? copy("Creator visited", "作者去過", "作者去过", "作成者が訪問済み", "작성자 방문함") : copy("Creator wants to go", "作者想去", "作者想去", "作成者が行きたい", "작성자 가고 싶음") }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(.secondary)
             if let url = URL(string: "https://www.google.com/maps?cid=" + entry.cid) {
-                Link(copy("View list place", "查看清單地點"), destination: url).frame(minHeight: 44)
+                Link(copy("View list place", "查看清單地點", "查看清单地点", "リストの場所を見る", "리스트 장소 보기"), destination: url).frame(minHeight: 44)
             }
             if let first = entry.posts.first {
                 sourcePost(first)
@@ -1763,18 +1818,18 @@ struct LiveCreatorSourceSection: View {
                 Button {
                     otherMentionsExpanded.toggle()
                 } label: {
-                    Label(copy("Other mentions (\(entry.posts.count - 1))", "其他提及（\(entry.posts.count - 1)）"),
+                    Label(copy("Other mentions (\(entry.posts.count - 1))", "其他提及（\(entry.posts.count - 1)）", "其他提及（\(entry.posts.count - 1)）", "その他の言及（\(entry.posts.count - 1)）", "다른 언급 (\(entry.posts.count - 1))"),
                           systemImage: otherMentionsExpanded ? "chevron.up" : "chevron.down")
                         .font(.subheadline).frame(minHeight: 44, alignment: .leading)
                 }
                 .buttonStyle(.plain).foregroundStyle(EditsPalette.ink)
                 .accessibilityIdentifier("live.place.otherMentions")
-                .accessibilityValue(otherMentionsExpanded ? copy("Expanded", "已展開") : copy("Collapsed", "已收起"))
+                .accessibilityValue(otherMentionsExpanded ? copy("Expanded", "已展開", "已展开", "展開済み", "펼쳐짐") : copy("Collapsed", "已收起", "已收起", "折りたたみ済み", "접힘"))
                 if otherMentionsExpanded {
                     ForEach(Array(entry.posts.dropFirst())) { sourcePost($0) }
                 }
             }
-            Text(copy("Transcribed from the public list; originals may change.", "公開清單轉錄 · 原文可能更新"))
+            Text(copy("Transcribed from the public list; originals may change.", "公開清單轉錄 · 原文可能更新", "转录自公开清单 · 原文可能会更新", "公開リストから転記・元投稿は変更される場合があります", "공개 리스트에서 옮겨 적음 · 원본은 변경될 수 있어요"))
                 .font(.caption2).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
             .onChange(of: entry.id) { _, _ in otherMentionsExpanded = false }
@@ -1787,7 +1842,7 @@ struct LiveCreatorSourceSection: View {
                 Text("Threads · @\(post.author) · \(post.date)")
                     .font(.caption).foregroundStyle(EditsPalette.muted)
                 Link(destination: url) {
-                    Label(copy("Open original in Threads", "在 Threads 開啟原文"), systemImage: "arrow.up.right.square")
+                    Label(copy("Open original in Threads", "在 Threads 開啟原文", "在 Threads 中打开原文", "Threads で元の投稿を開く", "Threads에서 원본 열기"), systemImage: "arrow.up.right.square")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .padding(.horizontal, 14).padding(.vertical, 4)
@@ -2009,8 +2064,8 @@ struct LiveSavedPlaceEditorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    fieldGroup(title: copy("Place name", "地點名稱")) {
-                        TextField(copy("Place name", "地點名稱"), text: $nameDraft)
+                    fieldGroup(title: copy("Place name", "地點名稱", "地点名称", "場所名", "장소 이름")) {
+                        TextField(copy("Place name", "地點名稱", "地点名称", "場所名", "장소 이름"), text: $nameDraft)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
                             .padding(.horizontal, 14)
@@ -2019,8 +2074,8 @@ struct LiveSavedPlaceEditorSheet: View {
                             .accessibilityIdentifier("live.place.editor.name")
                     }
 
-                    fieldGroup(title: copy("Address", "地址")) {
-                        TextField(copy("Address", "地址"), text: $addressDraft)
+                    fieldGroup(title: copy("Address", "地址", "地址", "住所", "주소")) {
+                        TextField(copy("Address", "地址", "地址", "住所", "주소"), text: $addressDraft)
                             .autocorrectionDisabled()
                             .padding(.horizontal, 14)
                             .frame(minHeight: 46)
@@ -2028,7 +2083,7 @@ struct LiveSavedPlaceEditorSheet: View {
                             .accessibilityIdentifier("live.place.editor.address")
                     }
 
-                    fieldGroup(title: copy("Category", "分類")) {
+                    fieldGroup(title: copy("Category", "分類", "分类", "カテゴリ", "카테고리")) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(PlaceCategory.allCases, id: \.self) { category in
@@ -2050,8 +2105,8 @@ struct LiveSavedPlaceEditorSheet: View {
                         }
                     }
 
-                    fieldGroup(title: copy("Personal note", "個人備註")) {
-                        TextField(copy("What to order, who recommended it…", "必點、誰推薦的、想記下來的細節…"),
+                    fieldGroup(title: copy("Personal note", "個人備註", "个人备注", "個人メモ", "개인 메모")) {
+                        TextField(copy("What to order, who recommended it…", "必點、誰推薦的、想記下來的細節…", "必点菜、谁推荐的、想记下的细节…", "おすすめのメニュー、紹介してくれた人、覚えておきたいこと…", "추천 메뉴, 누가 추천했는지, 기억할 메모…"),
                                   text: $personalNoteDraft,
                                   axis: .vertical)
                             .lineLimit(3...6)
@@ -2072,15 +2127,15 @@ struct LiveSavedPlaceEditorSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .background(EditsPalette.canvas.ignoresSafeArea())
             .foregroundStyle(EditsPalette.ink)
-            .navigationTitle(copy("Edit place", "編輯地點"))
+            .navigationTitle(copy("Edit place", "編輯地點", "编辑地点", "場所を編集", "장소 편집"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(copy("Cancel", "取消")) { dismiss() }
+                    Button(copy("Cancel", "取消", "取消", "キャンセル", "취소")) { dismiss() }
                         .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(copy("Save", "儲存")) { saveChanges() }
+                    Button(copy("Save", "儲存", "保存", "保存", "저장")) { saveChanges() }
                         .font(.body.weight(.semibold))
                         .disabled(isSaving || trimmedName.isEmpty)
                         .accessibilityIdentifier("live.place.editor.save")
@@ -2127,8 +2182,20 @@ struct LiveSavedPlaceEditorSheet: View {
         }
     }
 
-    private func copy(_ english: String, _ chinese: String) -> String {
-        language.localized(english: english, traditionalChinese: chinese)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 }
 
@@ -2175,7 +2242,7 @@ struct LiveAddToSharedListSheet: View {
                         .foregroundStyle(EditsPalette.ink)
 
                     HStack(spacing: 8) {
-                        TextField(copy("New shared list name", "新共同清單名稱"), text: $newListTitle)
+                        TextField(copy("New shared list name", "新共同清單名稱", "新共享清单名称", "新しい共有リスト名", "새 공유 리스트 이름"), text: $newListTitle)
                             .padding(.horizontal, 14)
                             .frame(minHeight: 44)
                             .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -2187,7 +2254,7 @@ struct LiveAddToSharedListSheet: View {
                             newListTitle = ""
                             add(to: created)
                         } label: {
-                            Text(copy("Create & Add", "建立並加入"))
+                            Text(copy("Create & Add", "建立並加入", "创建并加入", "作成して追加", "만들고 추가"))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Color.white)
                                 .padding(.horizontal, 14)
@@ -2199,7 +2266,7 @@ struct LiveAddToSharedListSheet: View {
                     }
 
                     if editableLists.isEmpty {
-                        Text(copy("Create a list above to organize places or share with friends.", "在上方建立一份清單，就能整理地點或與朋友共享。"))
+                        Text(copy("Create a list above to organize places or share with friends.", "在上方建立一份清單，就能整理地點或與朋友共享。", "在上方创建一份清单，就能整理地点或与朋友共享。", "上でリストを作成すると、場所を整理したり友だちと共有したりできます。", "위에서 리스트를 만들면 장소를 정리하거나 친구와 공유할 수 있어요."))
                             .font(.subheadline)
                             .foregroundStyle(EditsPalette.muted)
                             .padding(.top, 4)
@@ -2216,7 +2283,7 @@ struct LiveAddToSharedListSheet: View {
                                             Text(list.title)
                                                 .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(EditsPalette.ink)
-                                            Text(copy("\(list.items.count) places", "\(list.items.count) 個地點"))
+                                            Text(copy("\(list.items.count) places", "\(list.items.count) 個地點", "\(list.items.count) 个地点", "\(list.items.count) 件", "장소 \(list.items.count)곳"))
                                                 .font(.caption)
                                                 .foregroundStyle(EditsPalette.muted)
                                         }
@@ -2245,11 +2312,11 @@ struct LiveAddToSharedListSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .background(EditsPalette.canvas.ignoresSafeArea())
             .foregroundStyle(EditsPalette.ink)
-            .navigationTitle(copy("Add to shared list", "加入共同清單"))
+            .navigationTitle(copy("Add to shared list", "加入共同清單", "加入共享清单", "共有リストに追加", "공유 리스트에 추가"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(copy("Done", "完成")) { dismiss() }
+                    Button(copy("Done", "完成", "完成", "完了", "완료")) { dismiss() }
                         .font(.body.weight(.semibold))
                 }
             }
@@ -2261,14 +2328,26 @@ struct LiveAddToSharedListSheet: View {
         do {
             try onAddToList(list.id)
             addedListIDs.insert(list.id)
-            statusMessage = copy("Added to \(list.title).", "已加入「\(list.title)」。")
+            statusMessage = copy("Added to \(list.title).", "已加入「\(list.title)」。", "已加入“\(list.title)”。", "「\(list.title)」に追加しました。", "'\(list.title)'에 추가했어요.")
         } catch {
             statusMessage = error.localizedDescription
         }
     }
 
-    private func copy(_ english: String, _ chinese: String) -> String {
-        language.localized(english: english, traditionalChinese: chinese)
+    private func copy(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        language.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 }
 #endif

@@ -74,7 +74,7 @@ enum ClipDisplayType {
 
     static var placeName: Font {
         title(
-            ClipCopy.usesTraditionalChinese ? ClipJournalLayout.namePointCJK : ClipJournalLayout.namePointLatin,
+            ClipCopy.usesCJK ? ClipJournalLayout.namePointCJK : ClipJournalLayout.namePointLatin,
             relativeTo: .title
         )
     }
@@ -85,14 +85,26 @@ enum ClipDisplayType {
 }
 
 enum ClipCopy {
+    static let supportedLanguageCodes = ["en", "zh-Hant", "zh-Hans", "ja", "ko"]
+
+    static var resolvedLanguageCode: String {
+        Bundle.preferredLocalizations(
+            from: supportedLanguageCodes,
+            forPreferences: Locale.preferredLanguages
+        ).first ?? "en"
+    }
+
     static var usesTraditionalChinese: Bool {
-        let preferred = Locale.preferredLanguages.first ?? Locale.current.identifier
-        return preferred.hasPrefix("zh-Hant")
-            || preferred.hasPrefix("zh-TW")
-            || preferred.hasPrefix("zh-HK")
-            || preferred.hasPrefix("zh_Hant")
-            || preferred.hasPrefix("zh_TW")
-            || preferred.hasPrefix("zh_HK")
+        resolvedLanguageCode == "zh-Hant"
+    }
+
+    static var usesCJK: Bool {
+        switch resolvedLanguageCode {
+        case "zh-Hant", "zh-Hans", "ja", "ko":
+            return true
+        default:
+            return false
+        }
     }
 
     static func string(_ key: String.LocalizationValue) -> String {

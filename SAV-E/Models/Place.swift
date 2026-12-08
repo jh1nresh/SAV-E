@@ -897,17 +897,53 @@ enum PlaceCategory: String, Codable, CaseIterable, Hashable {
     func displayName(language: AppLanguage) -> String {
         switch self {
         case .food:
-            return language.localized(english: "Food", traditionalChinese: "美食")
+            return language.localized(
+                english: "Food",
+                traditionalChinese: "美食",
+                simplifiedChinese: "美食",
+                japanese: "グルメ",
+                korean: "맛집"
+            )
         case .cafe:
-            return language.localized(english: "Cafe", traditionalChinese: "咖啡")
+            return language.localized(
+                english: "Cafe",
+                traditionalChinese: "咖啡",
+                simplifiedChinese: "咖啡",
+                japanese: "カフェ",
+                korean: "카페"
+            )
         case .bar:
-            return language.localized(english: "Bar", traditionalChinese: "酒吧")
+            return language.localized(
+                english: "Bar",
+                traditionalChinese: "酒吧",
+                simplifiedChinese: "酒吧",
+                japanese: "バー",
+                korean: "바"
+            )
         case .attraction:
-            return language.localized(english: "Attraction", traditionalChinese: "景點")
+            return language.localized(
+                english: "Attraction",
+                traditionalChinese: "景點",
+                simplifiedChinese: "景点",
+                japanese: "スポット",
+                korean: "명소"
+            )
         case .stay:
-            return language.localized(english: "Stay", traditionalChinese: "住宿")
+            return language.localized(
+                english: "Stay",
+                traditionalChinese: "住宿",
+                simplifiedChinese: "住宿",
+                japanese: "宿泊",
+                korean: "숙소"
+            )
         case .shopping:
-            return language.localized(english: "Shopping", traditionalChinese: "購物")
+            return language.localized(
+                english: "Shopping",
+                traditionalChinese: "購物",
+                simplifiedChinese: "购物",
+                japanese: "ショッピング",
+                korean: "쇼핑"
+            )
         }
     }
 
@@ -943,9 +979,21 @@ enum PlaceStatus: String, Codable, Hashable {
     func memoryCardLabel(language: AppLanguage) -> String {
         switch self {
         case .wantToGo:
-            return language.localized(english: "Map Stamp", traditionalChinese: "地圖章")
+            return language.localized(
+                english: "Map Stamp",
+                traditionalChinese: "地圖章",
+                simplifiedChinese: "地图章",
+                japanese: "マップスタンプ",
+                korean: "맵 스탬프"
+            )
         case .visited:
-            return language.localized(english: "Visited", traditionalChinese: "去過")
+            return language.localized(
+                english: "Visited",
+                traditionalChinese: "去過",
+                simplifiedChinese: "去过",
+                japanese: "訪問済み",
+                korean: "방문함"
+            )
         }
     }
 
@@ -953,9 +1001,21 @@ enum PlaceStatus: String, Codable, Hashable {
     func visitIntentLabel(language: AppLanguage) -> String {
         switch self {
         case .wantToGo:
-            return language.localized(english: "Want to try", traditionalChinese: "想找時間去")
+            return language.localized(
+                english: "Want to try",
+                traditionalChinese: "想找時間去",
+                simplifiedChinese: "想找时间去",
+                japanese: "行ってみたい",
+                korean: "가보고 싶음"
+            )
         case .visited:
-            return language.localized(english: "Visited", traditionalChinese: "去過")
+            return language.localized(
+                english: "Visited",
+                traditionalChinese: "去過",
+                simplifiedChinese: "去过",
+                japanese: "訪問済み",
+                korean: "방문함"
+            )
         }
     }
 
