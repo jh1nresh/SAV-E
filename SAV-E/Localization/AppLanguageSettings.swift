@@ -214,7 +214,7 @@ final class AppLanguageSettings: ObservableObject {
     func savedCountText(_ count: Int) -> String {
         switch language {
         case .english:
-            return "\(count) Map Stamps"
+            return count == 1 ? "1 Map Stamp" : "\(count) Map Stamps"
         case .traditionalChinese:
             return "\(count) 個地圖章"
         case .simplifiedChinese:
@@ -259,7 +259,7 @@ final class AppLanguageSettings: ObservableObject {
     func cityCountText(_ count: Int) -> String {
         switch language {
         case .english:
-            return "\(count) city stamps"
+            return count == 1 ? "1 city stamp" : "\(count) city stamps"
         case .traditionalChinese:
             return "\(count) 個城市章"
         case .simplifiedChinese:
@@ -401,11 +401,11 @@ enum SaveText {
             )
         case .tripLinkMessage:
             return language.localized(
-                english: "%@ has %d stops. Full trip import is outside this public test; save individual places as Map Stamps for now.",
-                traditionalChinese: "「%@」有 %d 個地點。完整行程匯入不在這次 public test 內；目前請先把單一地點保存成地圖章。",
-                simplifiedChinese: "“%@”包含 %d 个地点。完整行程导入暂不在本次公测范围内；目前请先将单个地点保存为地图章。",
-                japanese: "「%@」には %d 件の場所があります。行程全体の一括インポートは今回の公開テスト対象外です。まずは個別の場所をマップスタンプとして保存してください。",
-                korean: "‘%@’에 %d개의 장소가 있습니다. 전체 일정 가져오기는 이번 공개 테스트에 포함되지 않습니다. 당분간 개별 장소를 맵 스탬프로 저장해 주세요."
+                english: "%@ has %d stops. Full trip import is coming soon; save individual places to your map for now.",
+                traditionalChinese: "「%@」有 %d 個地點。完整行程匯入即將推出，目前請先把個別地點存到地圖。",
+                simplifiedChinese: "“%@”包含 %d 个地点。完整行程导入即将推出，目前请先将单个地点存到地图。",
+                japanese: "「%@」には %d 件の場所があります。行程の一括インポートは近日対応予定です。今は個別の場所をマップに保存してください。",
+                korean: "‘%@’에 %d개의 장소가 있습니다. 전체 일정 가져오기는 곧 지원될 예정이며, 지금은 개별 장소를 지도에 저장해 주세요."
             )
         case .ok:
             return language.localized(
@@ -433,27 +433,27 @@ enum SaveText {
             )
         case .googleNotEnabledMessage:
             return language.localized(
-                english: "Turn on Google in Privy, or use email sign-in for now.",
-                traditionalChinese: "請在 Privy 啟用 Google，或先用電子信箱登入。",
-                simplifiedChinese: "请在 Privy 中启用 Google，或先使用电子邮箱登录。",
-                japanese: "Privy で Google を有効にするか、今はメールでサインインしてください。",
-                korean: "Privy에서 Google을 활성화하거나, 지금은 이메일로 로그인해 주세요."
+                english: "Google sign-in isn’t available right now. Use Apple or email instead.",
+                traditionalChinese: "目前暫時無法使用 Google 登入，請改用 Apple 或電子信箱登入。",
+                simplifiedChinese: "目前暂时无法使用 Google 登录，请改用 Apple 或电子邮箱登录。",
+                japanese: "現在 Google サインインは利用できません。Apple またはメールでお試しください。",
+                korean: "지금은 Google 로그인을 사용할 수 없어요. Apple 또는 이메일로 로그인해 주세요."
             )
         case .appNotAllowed:
             return language.localized(
-                english: "App Not Allowed",
-                traditionalChinese: "App 尚未允許",
-                simplifiedChinese: "App 尚未允许",
-                japanese: "アプリが許可されていません",
-                korean: "허용되지 않은 앱"
+                english: "Sign-in unavailable",
+                traditionalChinese: "暫時無法登入",
+                simplifiedChinese: "暂时无法登录",
+                japanese: "サインインできません",
+                korean: "로그인할 수 없음"
             )
         case .appNotAllowedMessage:
             return language.localized(
-                english: "Add com.wanderly.app to the allowed app identifiers in Privy.",
-                traditionalChinese: "請把 com.wanderly.app 加到 Privy 允許的 app identifiers。",
-                simplifiedChinese: "请将 com.wanderly.app 添加到 Privy 允许的 app identifiers 中。",
-                japanese: "Privy の許可済みアプリ識別子に com.wanderly.app を追加してください。",
-                korean: "Privy의 허용된 앱 식별자에 com.wanderly.app을 추가해 주세요."
+                english: "Sign-in isn’t available right now. Please try again in a moment.",
+                traditionalChinese: "登入服務暫時無法使用，請稍後再試一次。",
+                simplifiedChinese: "登录服务暂时不可用，请稍后再试一次。",
+                japanese: "現在サインインを利用できません。少ししてからもう一度お試しください。",
+                korean: "지금은 로그인을 이용할 수 없어요. 잠시 후 다시 시도해 주세요."
             )
         case .authSetupNeeded:
             return language.localized(
@@ -665,11 +665,11 @@ enum SaveText {
             )
         case .memoHelper:
             return language.localized(
-                english: "MEMO HELPER",
-                traditionalChinese: "MEMO 助手",
-                simplifiedChinese: "MEMO 助手",
-                japanese: "MEMO ヘルパー",
-                korean: "MEMO 도우미"
+                english: "SAVVY HELPER",
+                traditionalChinese: "Savvy 助手",
+                simplifiedChinese: "Savvy 助手",
+                japanese: "Savvy ヘルパー",
+                korean: "Savvy 도우미"
             )
         case .reviewFirst:
             return language.localized(
@@ -697,11 +697,11 @@ enum SaveText {
             )
         case .memoBook:
             return language.localized(
-                english: "MEMO BOOK",
-                traditionalChinese: "MEMO 記憶本",
-                simplifiedChinese: "MEMO 记忆本",
-                japanese: "MEMO ブック",
-                korean: "MEMO 북"
+                english: "SAVVY ARCHIVE",
+                traditionalChinese: "Savvy 收藏冊",
+                simplifiedChinese: "Savvy 收藏册",
+                japanese: "Savvy アーカイブ",
+                korean: "Savvy 아카이브"
             )
         case .memoryCards:
             return language.localized(

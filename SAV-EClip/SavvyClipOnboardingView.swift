@@ -69,7 +69,7 @@ struct SavvyClipOnboardingView: View {
                     bottomActionDock
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
-                .blur(radius: saveState.showsHandoffSheet ? 2.5 : 0)
+                .blur(radius: (saveState.showsHandoffSheet && !reduceMotion) ? 2.5 : 0)
                 .animation(
                     reduceMotion ? nil : .easeInOut(duration: 0.24),
                     value: saveState.showsHandoffSheet
@@ -261,7 +261,7 @@ struct SavvyClipOnboardingView: View {
             // Crisp emerald Zero-Ad Consensus pill
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.caption2.weight(.bold))
                 Text(place.consensusBadgeText(language: language))
                     .font(SavvyClipBrandType.caption)
                     .lineLimit(1)
@@ -340,7 +340,7 @@ struct SavvyClipOnboardingView: View {
                     .frame(maxWidth: .infinity, minHeight: SavvyClipBrandLayout.minTap)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SavvyClipPressButtonStyle(reduceMotion: reduceMotion))
                 .accessibilityIdentifier("clipInstant.mapsButton")
             }
         }

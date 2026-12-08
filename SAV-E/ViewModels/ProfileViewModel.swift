@@ -97,15 +97,34 @@ final class ProfileViewModel: ObservableObject {
                 try await finishLocalAccountDeletion(pending, sessionGeneration: generation)
                 hasPendingAccountDeletion = false
                 errorMessage = pending.remoteOutcome == .succeeded
-                    ? "Previous account’s local cleanup is complete."
-                    : "Local cleanup is complete. The remote account deletion result could not be confirmed."
+                    ? localized(
+                        english: "Previous account’s local data has been cleared.",
+                        traditionalChinese: "先前帳號的本機資料已清除完成。",
+                        simplifiedChinese: "先前账号的本地数据已清除完成。",
+                        japanese: "以前のアカウントの端末データを削除しました。",
+                        korean: "이전 계정의 기기 데이터를 정리했어요."
+                    )
+                    : localized(
+                        english: "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try again if needed.",
+                        traditionalChinese: "這支手機上的資料已清除，但尚未確認帳號是否完全刪除，如有需要請再試一次。",
+                        simplifiedChinese: "这部手机上的数据已清除，但尚未确认账号是否完全删除，如有需要请重试。",
+                        japanese: "この端末のデータは削除されましたが、アカウント削除の確認がまだ完了していません。必要に応じて再度お試しください。",
+                        korean: "이 기기의 데이터는 삭제되었지만 계정 삭제 확인이 아직 끝나지 않았어요. 필요하면 다시 시도해 주세요."
+                    )
                 return true
             }
             hasPendingAccountDeletion = false
             return false
         } catch {
+            print("Pending local account cleanup failed: \(error.localizedDescription)")
             hasPendingAccountDeletion = true
-            errorMessage = "Local account cleanup could not finish. Retry to remove the hidden data from this device. \(error.localizedDescription)"
+            errorMessage = localized(
+                english: "Couldn’t finish clearing data on this device. Please try again.",
+                traditionalChinese: "未能完成清除這支手機上的資料，請再試一次。",
+                simplifiedChinese: "未能完成清除这部手机上的数据，请再试一次。",
+                japanese: "この端末のデータ削除を完了できませんでした。もう一度お試しください。",
+                korean: "이 기기의 데이터 삭제를 완료하지 못했어요. 다시 시도해 주세요."
+            )
             return true
         }
     }
@@ -125,7 +144,13 @@ final class ProfileViewModel: ObservableObject {
         resetForCurrentSession()
         guard !isDeletingAccount, !reviewerDemoProvider() else { return }
         guard supabaseService.isConfigured else {
-            errorMessage = "Account details are unavailable. Your saved places are unchanged."
+            errorMessage = localized(
+                english: "Account details aren’t available right now. Your saved places are safe.",
+                traditionalChinese: "目前暫時無法讀取帳號資料，你的收藏地點都安全保留著。",
+                simplifiedChinese: "目前暂时无法读取账号资料，你的收藏地点都安全保留着。",
+                japanese: "現在アカウント情報を読み込めません。保存した場所はそのまま残っています。",
+                korean: "지금은 계정 정보를 불러올 수 없어요. 저장한 장소는 안전하게 보관되어 있습니다."
+            )
             return
         }
         await fetchIdentity(migratingLegacyAvatar: false)
@@ -164,7 +189,13 @@ final class ProfileViewModel: ObservableObject {
                 return
             }
             guard identityLoadID == requestID, currentUserIDProvider() == userId, !reviewerDemoProvider() else { return }
-            errorMessage = error.localizedDescription
+            errorMessage = localized(
+                english: "Couldn’t load your profile right now. Check your connection and try again.",
+                traditionalChinese: "目前無法載入個人資料，請檢查網路後再試一次。",
+                simplifiedChinese: "目前无法加载个人资料，请检查网络后再试一次。",
+                japanese: "現在プロフィールを読み込めませんでした。通信環境を確認してもう一度お試しください。",
+                korean: "지금은 프로필을 불러올 수 없어요. 연결을 확인한 뒤 다시 시도해 주세요."
+            )
             print("Failed to load profile: \(error)")
         }
     }
@@ -176,7 +207,13 @@ final class ProfileViewModel: ObservableObject {
     func updateProfile(displayName: String, avatarData: Data?) async -> Bool {
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
-            errorMessage = "Name cannot be empty."
+            errorMessage = localized(
+                english: "Please enter a name.",
+                traditionalChinese: "請輸入名稱。",
+                simplifiedChinese: "请输入名称。",
+                japanese: "名前を入力してください。",
+                korean: "이름을 입력해 주세요."
+            )
             return false
         }
 
@@ -186,7 +223,14 @@ final class ProfileViewModel: ObservableObject {
         do {
             pendingAvatarData = try avatarData.map(normalizedAvatarData)
         } catch {
-            errorMessage = error.localizedDescription
+            print("Failed to prepare profile photo: \(error.localizedDescription)")
+            errorMessage = localized(
+                english: "Couldn’t use that photo. Please choose another image.",
+                traditionalChinese: "無法使用這張照片，請換一張試試。",
+                simplifiedChinese: "无法使用这张照片，请换一张试试。",
+                japanese: "その写真を使用できませんでした。別の画像をお選びください。",
+                korean: "이 사진은 사용할 수 없어요. 다른 사진을 선택해 주세요."
+            )
             return false
         }
         isSaving = true
@@ -207,7 +251,14 @@ final class ProfileViewModel: ObservableObject {
                 localAvatarData = pendingAvatarData
             }
         } catch {
-            errorMessage = error.localizedDescription
+            print("Failed to save profile photo locally: \(error.localizedDescription)")
+            errorMessage = localized(
+                english: "Couldn’t save your photo right now. Please try again.",
+                traditionalChinese: "目前無法儲存照片，請再試一次。",
+                simplifiedChinese: "目前无法保存照片，请再试一次。",
+                japanese: "写真を保存できませんでした。もう一度お試しください。",
+                korean: "사진을 저장하지 못했어요. 다시 시도해 주세요."
+            )
             return false
         }
 
@@ -235,12 +286,24 @@ final class ProfileViewModel: ObservableObject {
                 return false
             }
             profile = previousProfile
+            print("Failed to update profile: \(error)")
             if pendingAvatarData != nil {
-                errorMessage = "Photo saved on this device. Couldn’t update your Passport name: \(error.localizedDescription)"
+                errorMessage = localized(
+                    english: "Photo saved on this device. Couldn’t update your name right now—try again in a moment.",
+                    traditionalChinese: "照片已保存在這支手機上，但暫時無法更新名稱，請稍後再試。",
+                    simplifiedChinese: "照片已保存在这部手机上，但暂时无法更新名称，请稍后再试。",
+                    japanese: "写真はこの端末に保存されましたが、名前を更新できませんでした。少ししてからもう一度お試しください。",
+                    korean: "사진은 이 기기에 저장되었지만 이름은 아직 변경하지 못했어요. 잠시 후 다시 시도해 주세요."
+                )
                 return true
             }
-            errorMessage = error.localizedDescription
-            print("Failed to update profile: \(error)")
+            errorMessage = localized(
+                english: "Couldn’t update your profile right now. Check your connection and try again.",
+                traditionalChinese: "目前無法更新個人資料，請檢查網路後再試一次。",
+                simplifiedChinese: "目前无法更新个人资料，请检查网络后再试一次。",
+                japanese: "プロフィールを更新できませんでした。通信環境を確認してもう一度お試しください。",
+                korean: "프로필을 업데이트하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요."
+            )
             return false
         }
     }
@@ -268,7 +331,13 @@ final class ProfileViewModel: ObservableObject {
             let isRecovery: Bool
             if let pending = try saveLocalVaultService.pendingAccountDeletionIntent() {
                 guard !Self.inFlightAccountDeletionIDs.contains(pending.id) else {
-                    errorMessage = "Account deletion is already in progress. Retry after it finishes."
+                    errorMessage = localized(
+                        english: "Account deletion is already in progress. Please wait a moment.",
+                        traditionalChinese: "正在刪除帳號中，請稍候再試。",
+                        simplifiedChinese: "正在删除账号中，请稍后再试。",
+                        japanese: "アカウント削除が進行中です。少しお待ちください。",
+                        korean: "계정 삭제가 이미 진행 중이에요. 잠시 후 다시 시도해 주세요."
+                    )
                     return false
                 }
                 cleanup = pending
@@ -304,22 +373,63 @@ final class ProfileViewModel: ObservableObject {
             }
             try await finishLocalAccountDeletion(cleanup, sessionGeneration: sessionGeneration)
             if cleanup.remoteOutcome != .succeeded {
-                errorMessage = "Local cleanup is complete. The remote account deletion result could not be confirmed. Retry only to request account deletion again."
+                errorMessage = localized(
+                    english: "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try deleting again.",
+                    traditionalChinese: "這支手機上的資料已清除，但尚未確認帳號是否完全刪除，請再試一次。",
+                    simplifiedChinese: "这部手机上的数据已清除，但尚未确认账号是否完全删除，请重试。",
+                    japanese: "この端末のデータは削除されましたが、アカウント削除の確認ができませんでした。もう一度お試しください。",
+                    korean: "이 기기의 데이터는 삭제되었지만 계정 삭제 확인이 끝나지 않았어요. 다시 시도해 주세요."
+                )
                 return false
             }
             if isRecovery, let currentOwner, currentOwner != cleanup.owner {
-                errorMessage = "Previous account’s local cleanup is complete. Retry to delete this account."
+                errorMessage = localized(
+                    english: "Previous account’s local data is cleared. Tap again to delete this account.",
+                    traditionalChinese: "先前帳號的本機資料已清除，請再按一次以刪除目前帳號。",
+                    simplifiedChinese: "先前账号的本地数据已清除，请再点一次以删除当前账号。",
+                    japanese: "以前のアカウントの端末データを削除しました。現在のアカウントを削除するにはもう一度タップしてください。",
+                    korean: "이전 계정의 기기 데이터를 정리했어요. 현재 계정을 삭제하려면 다시 탭해 주세요."
+                )
                 return false
             }
             return true
         } catch {
+            print("Account deletion failed: \(error.localizedDescription)")
             if remoteSuccessObserved {
-                errorMessage = "Account deleted, but local data cleanup failed. Retry to finish removing data from this device. \(error.localizedDescription)"
+                errorMessage = localized(
+                    english: "Your account was deleted, but we couldn’t finish clearing data on this device. Please try again.",
+                    traditionalChinese: "帳號已刪除，但未能完成清除這支手機上的資料，請再試一次。",
+                    simplifiedChinese: "账号已删除，但未能完成清除这部手机上的数据，请重试。",
+                    japanese: "アカウントは削除されましたが、端末データの削除を完了できませんでした。もう一度お試しください。",
+                    korean: "계정은 삭제되었지만 이 기기의 데이터 정리를 마치지 못했어요. 다시 시도해 주세요."
+                )
             } else {
-                errorMessage = "Account deletion or local cleanup could not be completed. Any pending local data remains hidden; retry to finish cleanup. \(error.localizedDescription)"
+                errorMessage = localized(
+                    english: "Couldn’t complete account deletion right now. Please try again.",
+                    traditionalChinese: "目前無法完成刪除帳號，請稍後再試一次。",
+                    simplifiedChinese: "目前无法完成删除账号，请稍后再试一次。",
+                    japanese: "現在アカウント削除を完了できませんでした。もう一度お試しください。",
+                    korean: "지금은 계정 삭제를 완료하지 못했어요. 다시 시도해 주세요."
+                )
             }
             return false
         }
+    }
+
+    private func localized(
+        english: String,
+        traditionalChinese: String,
+        simplifiedChinese: String,
+        japanese: String,
+        korean: String
+    ) -> String {
+        AppLanguageSettings().localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     private func finishLocalAccountDeletion(

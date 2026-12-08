@@ -228,6 +228,7 @@ struct ContentView: View {
     private let rootAuthGeneration: Int
 #endif
     @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var isRootSheetPresented: Bool
     @State private var isPassportPresented = false
@@ -596,7 +597,7 @@ struct ContentView: View {
             mapDetailDrawerItem = nil
             mapVM.clearSelectedMapObject()
             drawerVM.returnToCommands()
-            withAnimation(SaveTheme.Motion.standardSpring) {
+            withAnimation(reduceMotion ? nil : SaveTheme.Motion.standardSpring) {
                 drawerDetent = .large
             }
             presentExclusiveRootSheet()
@@ -1222,7 +1223,7 @@ struct ContentView: View {
         } else {
             // Trip surfaces keep the presented sheet: their close/return
             // semantics (and the UI tests encoding them) expect a modal.
-            withAnimation(SaveTheme.Motion.standardSpring) {
+            withAnimation(reduceMotion ? nil : SaveTheme.Motion.standardSpring) {
                 drawerDetent = .medium
             }
             presentExclusiveRootSheet()
@@ -1516,7 +1517,7 @@ struct ContentView: View {
                 if let actionCapture, !actionCapture.allowsCompletion(current: liveCaptureSession,
                     startedRouteID: actionRouteID, currentRouteID: fullScreenRoute?.id) { return }
 #endif
-                fullScreenActionError = error.localizedDescription
+                fullScreenActionError = friendlyFullScreenActionError(error)
             }
         }
     }
@@ -1569,7 +1570,7 @@ struct ContentView: View {
                     korean: "이 출처는 이미 저장되었거나 확인 완료되었어요. 새로운 확인 대기 장소가 추가되지 않았습니다."
                 )
             } catch {
-                fullScreenActionError = error.localizedDescription
+                fullScreenActionError = friendlyFullScreenActionError(error)
             }
         }
     }
@@ -1620,7 +1621,7 @@ struct ContentView: View {
                 if let actionCapture, !actionCapture.allowsCompletion(current: liveCaptureSession,
                     startedRouteID: actionRouteID, currentRouteID: fullScreenRoute?.id) { return }
 #endif
-                fullScreenActionError = error.localizedDescription
+                fullScreenActionError = friendlyFullScreenActionError(error)
             }
         }
     }
@@ -1631,9 +1632,47 @@ struct ContentView: View {
                 _ = try await mapVM.saveSocialPlaceToMySave(place)
                 fullScreenRoute = nil
             } catch {
-                fullScreenActionError = error.localizedDescription
+                fullScreenActionError = friendlyFullScreenActionError(error)
             }
         }
+    }
+
+    private func friendlyFullScreenActionError(_ error: Error) -> String {
+        print("Savvy full-screen action failed: \(error.localizedDescription)")
+        if case ReviewCandidateError.alreadySavedMapStamp(let name) = error {
+            return languageSettings.localized(
+                english: "“\(name)” is already in your Saved places.",
+                traditionalChinese: "「\(name)」已在你的收藏中。",
+                simplifiedChinese: "“\(name)”已在你的收藏中。",
+                japanese: "「\(name)」はすでに保存済みです。",
+                korean: "‘\(name)’은(는) 이미 저장한 장소에 있어요."
+            )
+        }
+        if case SavePlaceLimitError.parkedInUnplacedInbox = error {
+            return languageSettings.localized(
+                english: "You’ve reached the free \(SAVEProAccessPolicy.freeSavedPlaceLimit)-place limit. Kept in To review so nothing is lost.",
+                traditionalChinese: "已達免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點上限，已先保留在待確認清單。",
+                simplifiedChinese: "已达免费 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点上限，已先保留在待确认列表。",
+                japanese: "無料枠の \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件に達しました。失われないよう確認待ちに残しています。",
+                korean: "무료 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 한도에 도달해 확인 대기에 보관해 두었어요."
+            )
+        }
+        if case ReviewCandidateError.signInRequired = error {
+            return languageSettings.localized(
+                english: "Sign in again to finish this action.",
+                traditionalChinese: "請重新登入後再試一次。",
+                simplifiedChinese: "请重新登录后再试一次。",
+                japanese: "この操作を完了するには再度サインインしてください。",
+                korean: "이 작업을 완료하려면 다시 로그인해 주세요."
+            )
+        }
+        return languageSettings.localized(
+            english: "Couldn’t finish that right now. Check your connection and try again.",
+            traditionalChinese: "暫時無法完成這個動作，請檢查網路後再試一次。",
+            simplifiedChinese: "暂时无法完成这个操作，请检查网络后再试一次。",
+            japanese: "現在この操作を完了できませんでした。通信環境を確認してもう一度お試しください。",
+            korean: "지금은 작업을 완료하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요."
+        )
     }
 
     /// Home / saved-place detail "View on map". Focuses that stamp on Map
@@ -2453,7 +2492,6 @@ struct FriendShareReceiptView: View {
                         .frame(minHeight: 46)
                         .background(ShareEdits.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
             }
         }
@@ -2655,7 +2693,6 @@ struct FriendShareReceiptView: View {
                         )
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .disabled(saveState != .idle)
                     .accessibilityIdentifier("friendShareReceipt.save")
@@ -2686,7 +2723,6 @@ struct FriendShareReceiptView: View {
                                 .overlay(Capsule().stroke(ShareEdits.hairline, lineWidth: 0.75))
                                 .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                         .savvyPressFeedback()
                         .accessibilityIdentifier("friendShareReceipt.openMaps")
                     }

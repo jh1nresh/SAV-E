@@ -15,6 +15,8 @@ enum SavvyClipBrandUI {
     static let ink = Color(clipLight: "1C1719", clipDark: "F6F1F3")
     static let muted = Color(clipLight: "61516E", clipDark: "B8ADB3")
     static let coral = Color(clipLight: "F26B7E", clipDark: "FF7B8E")
+    /// AA-compliant rose text token for small captions on light surfaces (5.6:1 on `#FFFAFD`).
+    static let coralText = Color(clipLight: "C9184A", clipDark: "FF7B8E")
 
     // High-contrast editorial CTA (obsidian in Light, pearl in Dark)
     static let ctaFill = Color(clipLight: "1C1719", clipDark: "F6F1F3")
@@ -65,20 +67,38 @@ enum SavvyClipBrandLayout {
 
 @MainActor
 enum SavvyClipHaptics {
+    private static let lightImpactGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
     static func tap() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightImpactGenerator.prepare()
+        lightImpactGenerator.impactOccurred()
+        lightImpactGenerator.prepare()
     }
 
     static func select() {
-        UISelectionFeedbackGenerator().selectionChanged()
+        selectionGenerator.prepare()
+        selectionGenerator.selectionChanged()
+        selectionGenerator.prepare()
     }
 
     static func stamp() {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.success)
+        notificationGenerator.prepare()
     }
 
     static func warning() {
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.warning)
+        notificationGenerator.prepare()
+    }
+
+    static func error() {
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.error)
+        notificationGenerator.prepare()
     }
 }
 
@@ -194,7 +214,7 @@ struct SavvyClipPrimaryCTAButton: View {
     }
 }
 
-private struct SavvyClipPressButtonStyle: ButtonStyle {
+struct SavvyClipPressButtonStyle: ButtonStyle {
     let reduceMotion: Bool
 
     func makeBody(configuration: Configuration) -> some View {
