@@ -4303,8 +4303,7 @@ enum LiveGroundedAssistantClient {
         guard looksLikeEnvelope || leaksEnvelopeKeys else { return trimmed }
 
         var candidate = trimmed
-        if let fenceRegex = try? NSRegularExpression(pattern: #"```(?:json)?\s*([\s\S]*?)```"#, options: [.caseInsensitive]),
-           let match = fenceRegex.firstMatch(in: candidate, range: NSRange(candidate.startIndex..., in: candidate)),
+        if let match = Self.markdownFenceRegex.firstMatch(in: candidate, range: NSRange(candidate.startIndex..., in: candidate)),
            match.numberOfRanges > 1,
            let range = Range(match.range(at: 1), in: candidate) {
             candidate = String(candidate[range]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4378,33 +4377,63 @@ enum LiveGroundedAssistantClient {
         return result
     }
 
+    nonisolated private static let markdownFenceRegex = try! NSRegularExpression(
+        pattern: #"```(?:json)?\s*([\s\S]*?)```"#,
+        options: [.caseInsensitive]
+    )
+    nonisolated private static let answerKeyRegex = try! NSRegularExpression(pattern: #""answer"\s*:\s*""#)
+    nonisolated private static let answerBoundaryRegex = try! NSRegularExpression(
+        pattern: #""\s*(?:,\s*"(?:matchedPlaceIds|taxiCard|detectedUrl|groundingPlaces|mode|model)"|\})"#
+    )
+
     private static func extractAnswerFieldFallback(from input: String) -> String? {
-        guard let keyRegex = try? NSRegularExpression(pattern: #""answer"\s*:\s*""#),
-              let keyMatch = keyRegex.firstMatch(in: input, range: NSRange(input.startIndex..., in: input)),
+        guard let keyMatch = Self.answerKeyRegex.firstMatch(in: input, range: NSRange(input.startIndex..., in: input)),
               let valueStart = Range(keyMatch.range, in: input)?.upperBound else { return nil }
 
         let tail = String(input[valueStart...])
-        let boundaryPattern = #""\s*(?:,\s*"(?:matchedPlaceIds|taxiCard|detectedUrl|groundingPlaces|mode|model)"|\})"#
         let rawSegment: String
-        if let boundaryRegex = try? NSRegularExpression(pattern: boundaryPattern),
-           let boundaryMatch = boundaryRegex.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
+        if let boundaryMatch = Self.answerBoundaryRegex.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
            let boundaryRange = Range(boundaryMatch.range, in: tail) {
             rawSegment = String(tail[..<boundaryRange.lowerBound])
         } else {
             rawSegment = tail.trimmingCharacters(in: CharacterSet(charactersIn: "\" \n\r\t}"))
         }
 
-        let unescaped = rawSegment
-            .replacingOccurrences(of: "\\n", with: "\n")
-            .replacingOccurrences(of: "\\r", with: "\r")
-            .replacingOccurrences(of: "\\t", with: "\t")
-            .replacingOccurrences(of: "\\\"", with: "\"")
-            .replacingOccurrences(of: "\\\\", with: "\\")
+        // Single-pass JSON escape decoder so `\\n` becomes literal `\n` (not `\` + newline).
+        let unescaped = unescapeJSONStringSegment(rawSegment)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !unescaped.isEmpty,
               !unescaped.contains("\"matchedPlaceIds\""),
               !unescaped.contains("\"taxiCard\"") else { return nil }
         return unescaped
+    }
+
+    private static func unescapeJSONStringSegment(_ raw: String) -> String {
+        var out = String()
+        out.reserveCapacity(raw.count)
+        var iter = raw.makeIterator()
+        while let ch = iter.next() {
+            guard ch == "\\" else {
+                out.append(ch)
+                continue
+            }
+            guard let next = iter.next() else {
+                out.append("\\")
+                break
+            }
+            switch next {
+            case "n": out.append("\n")
+            case "r": out.append("\r")
+            case "t": out.append("\t")
+            case "\"": out.append("\"")
+            case "\\": out.append("\\")
+            case "/": out.append("/")
+            default:
+                out.append("\\")
+                out.append(next)
+            }
+        }
+        return out
     }
 
     /// Defense-in-depth grounding: drops any `matchedPlaceId` or `taxiCard.placeId`

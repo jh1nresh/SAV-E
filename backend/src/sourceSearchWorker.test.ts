@@ -17,6 +17,7 @@ import {
   resolveSourceDocument,
   runLegacySourceSearchRecovery as runSourceSearchRecovery,
   runSourceSearchRecovery as runSemanticSourceSearchRecovery,
+  sourceMetadataFromHTML,
   sourceResolutionResponseBody,
   searchPublicWebResults,
 } from "./sourceSearchWorker.js";
@@ -1777,4 +1778,52 @@ test("multi-venue social extraction enriches missing placeIds via a single $0 Ma
   assert.equal(fallback.candidates.length, 6);
   assert.equal(fallback.candidates[0]!.placeId, undefined);
   assert.equal(fallback.candidates[5]!.placeId, "ChIJ_existing_verified_dtf");
+});
+
+test("property: single-pass sourceMetadataFromHTML preserves key priority, skips empty content, and handles mixed quotes/casing", () => {
+  // Deterministic PRNG (SplitMix32)
+  let state = 0x5a771208;
+  const nextInt = (max: number) => {
+    state = (state + 0x9e3779b9) >>> 0;
+    let z = state;
+    z = Math.imul(z ^ (z >>> 16), 0x85ebca6b) >>> 0;
+    z = Math.imul(z ^ (z >>> 13), 0xc2b2ae35) >>> 0;
+    return ((z ^ (z >>> 16)) >>> 0) % max;
+  };
+
+  for (let trial = 0; trial < 50; trial++) {
+    const q = trial % 2 === 0 ? '"' : "'";
+    const propAttr = trial % 3 === 0 ? "PROPERTY" : "property";
+    const nameAttr = trial % 3 === 1 ? "NaMe" : "name";
+    const contentAttr = trial % 2 === 0 ? "CONTENT" : "content";
+    const ogTitle = `OgTitle_${trial} &amp; Cafe`;
+    const twTitle = `TwTitle_${trial}`;
+    const ogDesc = `OgDesc_${trial}`;
+    const metaDesc = `MetaDesc_${trial}`;
+    const secureImg = `https://cdn.example.com/secure_${trial}.jpg`;
+    const plainImg = `https://cdn.example.com/plain_${trial}.jpg`;
+
+    const tags = [
+      // Empty og:title MUST be skipped so later non-empty og:title still wins over twitter:title
+      `<meta ${propAttr}=${q}og:title${q} ${contentAttr}=${q}   ${q}>`,
+      `<meta ${nameAttr}=${q}twitter:title${q} ${contentAttr}=${q}${twTitle}${q}>`,
+      `<meta ${propAttr}=${q}OG:TITLE${q} ${contentAttr}=${q}${ogTitle}${q}>`,
+      `<meta ${nameAttr}=${q}description${q} ${contentAttr}=${q}${metaDesc}${q}>`,
+      `<meta ${propAttr}=${q}og:description${q} ${contentAttr}=${q}${ogDesc}${q}>`,
+      `<meta ${propAttr}=${q}og:image${q} ${contentAttr}=${q}${plainImg}${q}>`,
+      `<meta ${propAttr}=${q}og:image:secure_url${q} ${contentAttr}=${q}${secureImg}${q}>`,
+    ];
+    // Shuffle tags while keeping empty og:title before non-empty og:title
+    for (let i = tags.length - 1; i > 0; i--) {
+      const j = nextInt(i + 1);
+      if ((i === 0 && j === 2) || (i === 2 && j === 0)) continue;
+      [tags[i], tags[j]] = [tags[j]!, tags[i]!];
+    }
+
+    const html = `<html><head><title>Fallback ${trial}</title>${tags.join("\n")}</head><body>ok</body></html>`;
+    const meta = sourceMetadataFromHTML(html, "https://example.com/post/" + trial);
+    assert.equal(meta.title, `OgTitle_${trial} & Cafe`, `trial ${trial}: og:title must win over twitter:title regardless of tag order`);
+    assert.equal(meta.description, ogDesc, `trial ${trial}: og:description must win over description`);
+    assert.equal(meta.imageURL, secureImg, `trial ${trial}: og:image:secure_url must win over og:image`);
+  }
 });

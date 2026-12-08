@@ -768,3 +768,132 @@ test(
     }
   },
 );
+
+test("upsertEditorialDiscoveryBatch batches 600 places and 1200 links into chunked unnest SQL queries with strict dedup", async () => {
+  const queries: Array<{ sql: string; values: unknown[] }> = [];
+  const mockDb = {
+    async query(sql: string, values: unknown[] = []) {
+      queries.push({ sql, values });
+      if (sql.includes("insert into canonical_places")) {
+        const providers = values[0] as string[];
+        const providerPlaceIDs = values[1] as string[];
+        // Invariant: zero duplicate (provider, provider_place_id) within a single unnest batch
+        const keys = new Set<string>();
+        const rows = providers.map((provider, i) => {
+          const key = `${provider}:${providerPlaceIDs[i]}`;
+          assert.ok(!keys.has(key), `duplicate place key inside single unnest batch: ${key}`);
+          keys.add(key);
+          return { id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, provider, provider_place_id: providerPlaceIDs[i] };
+        });
+        return { rows };
+      }
+      if (sql.includes("insert into place_social_links")) {
+        const placeIds = values[0] as string[];
+        const platforms = values[1] as string[];
+        const postIds = values[2] as string[];
+        const keys = new Set<string>();
+        for (let i = 0; i < placeIds.length; i++) {
+          const key = `${placeIds[i]}|${platforms[i]}|${postIds[i]}`;
+          assert.ok(!keys.has(key), `duplicate link key inside single unnest batch: ${key}`);
+          keys.add(key);
+        }
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const places: CanonicalPlaceUpsert[] = [];
+  for (let i = 0; i < 600; i++) {
+    places.push({
+      provider: "google_places",
+      providerPlaceID: `ChIJ_batch_${i}`,
+      name: `Venue ${i}`,
+      address: `Taipei ${i}`,
+      city: "taipei",
+      category: "food",
+      latitude: 25.03 + (i % 100) * 0.0001,
+      longitude: 121.54 + Math.floor(i / 100) * 0.0001,
+      coordinateSystem: "WGS84",
+    });
+  }
+  // Inject 25 duplicate places to verify dedup before batching
+  places.push(...places.slice(0, 25));
+
+  const links: PlaceSocialLinkUpsert[] = [];
+  for (let i = 0; i < 600; i++) {
+    links.push({
+      placeProvider: "google_places",
+      placeProviderID: `ChIJ_batch_${i}`,
+      platform: "threads",
+      externalPostID: `post_a_${i}`,
+      sourceURL: `https://www.threads.net/@savvy/post/post_a_${i}`,
+      title: `Post A ${i}`,
+    });
+    links.push({
+      placeProvider: "google_places",
+      placeProviderID: `ChIJ_batch_${i}`,
+      platform: "instagram",
+      externalPostID: `post_b_${i}`,
+      sourceURL: `https://www.instagram.com/p/post_b_${i}/`,
+      title: `Post B ${i}`,
+    });
+  }
+  // Inject duplicates + orphan links referencing non-existent place
+  links.push(...links.slice(0, 40));
+  links.push({
+    placeProvider: "google_places",
+    placeProviderID: "ChIJ_missing_orphan",
+    platform: "threads",
+    externalPostID: "orphan_1",
+    sourceURL: "https://www.threads.net/@savvy/post/orphan_1",
+    title: "Orphan",
+  });
+
+  const result = await upsertEditorialDiscoveryBatch(mockDb, { places, links });
+  assert.equal(result.placesUpserted, 600);
+  assert.equal(result.linksUpserted, 1200);
+  // 600 places -> 2 unnest queries (500 + 100); 1200 links -> 3 unnest queries (500 + 500 + 200) + begin/commit = 7 total instead of 1,802!
+  const unnestQueries = queries.filter((q) => q.sql.includes("unnest("));
+  assert.equal(unnestQueries.length, 5, `expected 5 batched unnest queries instead of 1800 N+1 queries, got ${unnestQueries.length}`);
+  assert.equal(queries.length, 7);
+});
+
+test("property: validateCanonicalPlaceUpsert rejects non-finite, out-of-range, null-island, and datum-mismatched inputs", () => {
+  const base: CanonicalPlaceUpsert = {
+    provider: "google_places",
+    providerPlaceID: "ChIJ_valid_001",
+    name: "Valid Shop",
+    address: "Taipei",
+    city: "taipei",
+    category: "food",
+    latitude: 25.033,
+    longitude: 121.565,
+    coordinateSystem: "WGS84",
+  };
+  const badCoords: Array<[number | null, number | null]> = [
+    [Number.NaN, 121.56],
+    [25.03, Number.NaN],
+    [Number.POSITIVE_INFINITY, 121.56],
+    [25.03, Number.NEGATIVE_INFINITY],
+    [0, 0],
+    [90.0001, 121.56],
+    [-90.0001, 121.56],
+    [25.03, 180.0001],
+    [25.03, -180.0001],
+    [25.03, null],
+    [null, 121.56],
+  ];
+  for (const [latitude, longitude] of badCoords) {
+    assert.throws(() => validateCanonicalPlaceUpsert({ ...base, latitude, longitude }), `must reject (${latitude}, ${longitude})`);
+  }
+  assert.throws(() => validateCanonicalPlaceUpsert({ ...base, providerPlaceID: "   " }));
+  assert.throws(() => validateCanonicalPlaceUpsert({ ...base, providerPlaceID: "x".repeat(201) }));
+  assert.throws(() => validateCanonicalPlaceUpsert({ ...base, name: "   " }));
+  assert.throws(() => validateCanonicalPlaceUpsert({ ...base, provider: "google_places", coordinateSystem: "GCJ02" }));
+
+  // Valid boundary & null-pair acceptance
+  assert.equal(validateCanonicalPlaceUpsert({ ...base, latitude: null, longitude: null }).latitude, null);
+  assert.equal(validateCanonicalPlaceUpsert({ ...base, latitude: -90, longitude: 180 }).latitude, -90);
+  assert.equal(validateCanonicalPlaceUpsert({ ...base, provider: "amap", coordinateSystem: "GCJ02" }).amapID, "ChIJ_valid_001");
+});

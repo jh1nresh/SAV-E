@@ -271,19 +271,32 @@ final class LiveSocialPreviewStore {
         return parts.url == requested.canonicalURL
     }
 
+    nonisolated private static let metaTagRegex = try! NSRegularExpression(
+        pattern: #"<meta\b[^>]{0,32768}>"#,
+        options: .caseInsensitive
+    )
+    nonisolated private static let metaAttrRegex = try! NSRegularExpression(
+        pattern: #"\b(property|content)\s*=\s*(["'])(.*?)\2"#,
+        options: [.caseInsensitive, .dotMatchesLineSeparators]
+    )
+    nonisolated private static let htmlEntityRegex = try! NSRegularExpression(
+        pattern: #"&(amp|quot|apos|lt|gt|#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7});"#
+    )
+    nonisolated private static let namedEntities: [String: String] = [
+        "amp": "&", "quot": "\"", "apos": "'", "lt": "<", "gt": ">"
+    ]
+
     nonisolated static func previewURL(html: String, source: LiveSourcePostURL) -> URL? {
-        guard html.utf8.count <= 1_500_000,
-              let tags = try? NSRegularExpression(pattern: #"<meta\b[^>]{0,32768}>"#, options: .caseInsensitive),
-              let attributes = try? NSRegularExpression(pattern: #"\b(property|content)\s*=\s*(["'])(.*?)\2"#,
-                                                        options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return nil }
+        guard html.utf8.count <= 1_500_000 else { return nil }
+        let tags = Self.metaTagRegex
+        let attributes = Self.metaAttrRegex
         func unescape(_ value: String) -> String {
-            guard let entities = try? NSRegularExpression(pattern: #"&(amp|quot|apos|lt|gt|#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7});"#) else { return value }
+            let entities = Self.htmlEntityRegex
             let result = NSMutableString(string: value)
             for match in entities.matches(in: value, range: NSRange(value.startIndex..., in: value)).reversed() {
                 guard let range = Range(match.range(at: 1), in: value) else { continue }
                 let entity = String(value[range])
-                let named = ["amp": "&", "quot": "\"", "apos": "'", "lt": "<", "gt": ">"]
-                if let replacement = named[entity] { result.replaceCharacters(in: match.range, with: replacement) }
+                if let replacement = Self.namedEntities[entity] { result.replaceCharacters(in: match.range, with: replacement) }
                 else {
                     let hexadecimal = entity.lowercased().hasPrefix("#x")
                     let digits = entity.dropFirst(hexadecimal ? 2 : 1)
