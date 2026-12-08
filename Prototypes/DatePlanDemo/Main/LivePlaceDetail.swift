@@ -33,6 +33,7 @@ struct LivePlaceDetail: View {
     let onCreateList: ((String) -> SaveCollaborativeList)?
     let onAddPlaceToList: ((UUID) throws -> Void)?
     let publicVenue: LivePublicDiscoveryVenue?
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -96,7 +97,8 @@ struct LivePlaceDetail: View {
             .task(id: pin.id) {
                 async let infoTask: Void = loadInformation()
                 async let shareTask: Void = prefetchShortShareURL()
-                _ = await (infoTask, shareTask)
+                async let consensusTask: Void = consensusStore.fetchMatchIfNeeded(for: pin.place)
+                _ = await (infoTask, shareTask, consensusTask)
             }
             .onChange(of: pin.id) { _, _ in
                 currentStatus = pin.place.status
@@ -209,6 +211,13 @@ struct LivePlaceDetail: View {
                     if let summary = socialSummary {
                         fromSocialCard(summary)
                     }
+                    if let consensus = resolvedConsensus {
+                        UnbiasedConsensusSection(
+                            resolved: consensus,
+                            style: .liveCard,
+                            clientSurface: pin.origin == .saved ? .iosSaved : .iosMap
+                        )
+                    }
                     infoCard
                     if let creator = LiveCreatorCatalog.shared.match(pin.place) {
                         LiveCreatorSourceSection(entry: creator)
@@ -250,6 +259,10 @@ struct LivePlaceDetail: View {
 
     private var socialSummary: LivePlaceSocialSummary? {
         LivePlaceSocialSummary.build(pin: pin, publicVenue: publicVenue, language: language.language)
+    }
+
+    private var resolvedConsensus: ResolvedPlaceConsensus? {
+        consensusStore.resolve(for: pin.place)
     }
 
     private var personalStatusAndNoteSection: some View {

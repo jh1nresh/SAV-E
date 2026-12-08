@@ -12,6 +12,7 @@ struct LivePlanningDependencies {
     let discovery: LivePublicDiscoveryModel
     let sessionIsCurrent: @MainActor () -> Bool
     var mapSearch: LiveMapSearchModel? = nil
+    var consensusStore: CanonicalSocialConsensusStore? = nil
 }
 
 enum LiveJourneySubmode: String, Equatable, CaseIterable {
@@ -31,10 +32,12 @@ struct LivePlanningMapRoot: View {
     let onCapture: () -> Void
     let onCaptureLink: ((String) -> Void)?
     private let usesCustomDependencies: Bool
+    private let usesCanonicalConsensusDiscovery: Bool
     private let currentSession: @MainActor () -> Bool
     @StateObject private var outing: LiveOutingModel
     @StateObject private var plan: LiveRoutePlan
     @StateObject private var discovery: LivePublicDiscoveryModel
+    @ObservedObject private var consensusStore: CanonicalSocialConsensusStore
     @State private var destination = DemoDestination.saved
     @State private var previousRootDestination = DemoDestination.saved
     @State private var savedCategory: PlaceCategory? = nil
@@ -138,6 +141,8 @@ struct LivePlanningMapRoot: View {
         self.onOpenAccount = onOpenAccount; self.onSignOut = onSignOut
         self.onCapture = onCapture; self.onCaptureLink = onCaptureLink
         self.usesCustomDependencies = (dependencies != nil)
+        self.usesCanonicalConsensusDiscovery = (dependencies == nil || dependencies?.consensusStore != nil)
+        _consensusStore = ObservedObject(wrappedValue: dependencies?.consensusStore ?? CanonicalSocialConsensusStore.shared)
         _mapSearch = StateObject(wrappedValue: dependencies?.mapSearch ?? LiveMapSearchModel())
         _outing = StateObject(wrappedValue: dependencies?.outing
             ?? LiveOutingModel(ownerSubject: ownerSubject, sessionGeneration: sessionGeneration))
@@ -178,10 +183,58 @@ struct LivePlanningMapRoot: View {
     private var isActiveListIsolated: Bool {
         exploreState.isActiveListIsolated(hasSelectedList: outing.selectedListID != nil)
     }
+    private var mergedDiscoveryPins: [LiveMapPlace] {
+        var combined = discovery.page?.venues.compactMap(LiveMapPlace.discovery) ?? []
+        guard usesCanonicalConsensusDiscovery,
+              exploreState.wantsDiscovery(hasSelectedList: outing.selectedListID != nil),
+              let viewport = discoveryViewport else {
+            return combined
+        }
+        let isChinese = language.language == .traditionalChinese
+        let canonicalHits = consensusStore.discoveryPlaces(
+            in: (minLat: viewport.south, minLng: viewport.west, maxLat: viewport.north, maxLng: viewport.east),
+            limit: 60
+        )
+        guard !canonicalHits.isEmpty else { return combined }
+
+        var seenGoogleIDs = Set<String>()
+        var seenCoords: [(nameKey: String, lat: Double, lng: Double)] = []
+        seenGoogleIDs.reserveCapacity(combined.count)
+        seenCoords.reserveCapacity(combined.count)
+        for pin in combined {
+            if let gid = pin.place.googlePlaceId, !gid.isEmpty { seenGoogleIDs.insert(gid) }
+            seenCoords.append((
+                CanonicalSocialConsensusStore.normalizedMatchKey(pin.place.name),
+                pin.coordinate.latitude,
+                pin.coordinate.longitude
+            ))
+        }
+
+        for resolved in canonicalHits {
+            if let gid = resolved.place.externalRefs.googlePlaceId, !gid.isEmpty, seenGoogleIDs.contains(gid) {
+                continue
+            }
+            let key = CanonicalSocialConsensusStore.normalizedMatchKey(resolved.place.canonicalName)
+            let lat = resolved.place.canonicalWgs84.lat
+            let lng = resolved.place.canonicalWgs84.lng
+            let duplicatesPublic = seenCoords.contains { entry in
+                !key.isEmpty && entry.nameKey == key
+                    && CanonicalSocialConsensusStore.metersDistance(lat1: entry.lat, lng1: entry.lng, lat2: lat, lng2: lng) < 120
+            }
+            if duplicatesPublic { continue }
+            if let pin = LiveMapPlace.canonicalDiscovery(resolved, chinese: isChinese) {
+                combined.append(pin)
+                if let gid = pin.place.googlePlaceId, !gid.isEmpty { seenGoogleIDs.insert(gid) }
+                seenCoords.append((key, lat, lng))
+            }
+        }
+        return combined
+    }
+
     private var pins: [LiveMapPlace] {
         LiveMapPinScope.resolve(
             saved: saved,
-            discovery: discovery.page?.venues.compactMap(LiveMapPlace.discovery) ?? [],
+            discovery: mergedDiscoveryPins,
             friendEntries: [],
             groupPlaces: [],
             savedPlaces: mapVM.places,
@@ -553,7 +606,17 @@ struct LivePlanningMapRoot: View {
             guard discoveryQuery != "inactive", let viewport = discoveryViewport, sessionIsCurrent else {
                 discovery.clear(); return
             }
-            await discovery.refreshMap(viewport)
+            async let publicTask: Void = discovery.refreshMap(viewport)
+            async let canonicalTask: Void = {
+                guard usesCanonicalConsensusDiscovery else { return }
+                await consensusStore.refreshViewport(
+                    minLat: viewport.south,
+                    minLng: viewport.west,
+                    maxLat: viewport.north,
+                    maxLng: viewport.east
+                )
+            }()
+            _ = await (publicTask, canonicalTask)
         }
         .onChange(of: discovery.page?.indexRevision) { _, _ in
             if selected?.origin == .publicPost { selected = nil }
