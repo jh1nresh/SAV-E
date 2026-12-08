@@ -886,6 +886,7 @@ struct LiveAuthenticatedPhotoView: View {
     let fallbackCategory: PlaceCategory
     let accessibilityLabelText: String
     var onFailure: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
     @State private var loadedURL: URL?
 
@@ -907,10 +908,12 @@ struct LiveAuthenticatedPhotoView: View {
     }
 
     var body: some View {
+        let displayImage: UIImage? = (loadedURL == url ? image : nil)
+            ?? LiveRailwayPlacePhotoClient.cachedProxiedImage(for: url)
         GeometryReader { proxy in
             Group {
-                if let image, loadedURL == url {
-                    Image(uiImage: image).resizable().scaledToFill()
+                if let displayImage {
+                    Image(uiImage: displayImage).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                         .accessibilityLabel(accessibilityLabelText)
@@ -929,14 +932,23 @@ struct LiveAuthenticatedPhotoView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: url) {
             if let cached = LiveRailwayPlacePhotoClient.cachedProxiedImage(for: url) {
-                image = cached
-                loadedURL = url
+                if loadedURL != url || image == nil {
+                    image = cached
+                    loadedURL = url
+                }
                 return
             }
             let fetched = await Self.loadWithRetry(url: url)
             guard !Task.isCancelled else { return }
-            image = fetched
-            loadedURL = url
+            if reduceMotion {
+                image = fetched
+                loadedURL = url
+            } else {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    image = fetched
+                    loadedURL = url
+                }
+            }
             if fetched == nil {
                 onFailure?()
             }

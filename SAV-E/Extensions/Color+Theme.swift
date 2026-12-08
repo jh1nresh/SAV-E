@@ -98,24 +98,56 @@ enum SaveTheme {
     }
 }
 
-/// Centralized haptics so key Savvy actions feel consistent.
+/// Centralized haptics with cached, prepared generators so key Savvy actions
+/// feel immediate and consistent without Taptic Engine wake latency.
 /// `stamp()` is reserved for the save moment (clue -> Map Stamp).
 @MainActor
 enum SaveHaptics {
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+    private static let lightImpactGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumImpactGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+
+    static func prepare() {
+        lightImpactGenerator.prepare()
+        selectionGenerator.prepare()
+        notificationGenerator.prepare()
+    }
+
     static func stamp() {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.success)
+        notificationGenerator.prepare()
     }
 
     static func tap() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightImpactGenerator.prepare()
+        lightImpactGenerator.impactOccurred()
+        lightImpactGenerator.prepare()
+    }
+
+    static func medium() {
+        mediumImpactGenerator.prepare()
+        mediumImpactGenerator.impactOccurred()
+        mediumImpactGenerator.prepare()
     }
 
     static func select() {
-        UISelectionFeedbackGenerator().selectionChanged()
+        selectionGenerator.prepare()
+        selectionGenerator.selectionChanged()
+        selectionGenerator.prepare()
     }
 
     static func warning() {
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.warning)
+        notificationGenerator.prepare()
+    }
+
+    static func error() {
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.error)
+        notificationGenerator.prepare()
     }
 }
 
@@ -123,6 +155,7 @@ struct SaveBrandPrimaryButtonStyle: ButtonStyle {
     var fill: Color = SaveTheme.Colors.cream
     var foreground: Color = SaveTheme.Colors.nearBlack
     var cornerRadius: CGFloat = 12
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -132,7 +165,7 @@ struct SaveBrandPrimaryButtonStyle: ButtonStyle {
             .frame(height: 38)
             .background(fill.opacity(configuration.isPressed ? 0.82 : 1))
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .animation(SaveTheme.Motion.standardSpring, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : SaveTheme.Motion.standardSpring, value: configuration.isPressed)
     }
 }
 

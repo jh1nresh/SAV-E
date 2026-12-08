@@ -326,7 +326,8 @@ struct CachedAsyncImage<Content: View>: View {
     private let url: URL?
     private let content: (AsyncImagePhase) -> Content
 
-    @State private var phase: AsyncImagePhase = .empty
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase: AsyncImagePhase
     @State private var loadedURL: URL?
 
     init(
@@ -335,6 +336,13 @@ struct CachedAsyncImage<Content: View>: View {
     ) {
         self.url = url
         self.content = content
+        if let url, let cached = CachedImageStore.shared.image(for: url) {
+            _phase = State(initialValue: .success(Image(uiImage: cached)))
+            _loadedURL = State(initialValue: url)
+        } else {
+            _phase = State(initialValue: .empty)
+            _loadedURL = State(initialValue: nil)
+        }
     }
 
     var body: some View {
@@ -345,14 +353,20 @@ struct CachedAsyncImage<Content: View>: View {
     }
 
     /// Drop a previous URL's decoded image the moment this view is asked to
-    /// paint a different URL. Lazy stacks reuse `@State`; without this check
-    /// one place card can keep showing another place's photo.
+    /// paint a different URL, while serving warm memory-cache hits synchronously
+    /// on frame 0 so LazyVGrid scroll-in and cell reuse never flicker.
     private var displayPhase: AsyncImagePhase {
-        CachedAsyncImageDisplay.phase(
+        let resolved = CachedAsyncImageDisplay.phase(
             requestedURL: url,
             loadedURL: loadedURL,
             loadedPhase: phase
         )
+        if case .empty = resolved,
+           let url,
+           let cached = CachedImageStore.shared.image(for: url) {
+            return .success(Image(uiImage: cached))
+        }
+        return resolved
     }
 
     private func load() async {
@@ -363,8 +377,14 @@ struct CachedAsyncImage<Content: View>: View {
         }
 
         if let cached = CachedImageStore.shared.image(for: url) {
-            loadedURL = url
-            phase = .success(Image(uiImage: cached))
+            if loadedURL != url {
+                loadedURL = url
+                phase = .success(Image(uiImage: cached))
+            } else if case .success = phase {
+                return
+            } else {
+                phase = .success(Image(uiImage: cached))
+            }
             return
         }
 
@@ -375,7 +395,13 @@ struct CachedAsyncImage<Content: View>: View {
             let image = try await CachedImageStore.shared.loadImage(for: url)
             guard !Task.isCancelled else { return }
             loadedURL = url
-            phase = .success(Image(uiImage: image))
+            if reduceMotion {
+                phase = .success(Image(uiImage: image))
+            } else {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    phase = .success(Image(uiImage: image))
+                }
+            }
         } catch {
             guard !Task.isCancelled else { return }
             loadedURL = url
