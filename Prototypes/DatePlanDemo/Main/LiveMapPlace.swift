@@ -707,6 +707,71 @@ struct LiveMapPlace: Identifiable {
         return pin
     }
 
+    /// Projects a 73-city canonical social-consensus place into a map discovery pin (`.publicPost`).
+    /// Preserves a deterministic UUID (`stableSavedUUID`) so `CanonicalSocialConsensusStore.resolve(for:)`
+    /// resolves 1:1 in O(1) even if the user later saves and renames the place.
+    static func canonicalDiscovery(_ resolved: ResolvedPlaceConsensus, chinese: Bool = false) -> LiveMapPlace? {
+        let record = resolved.place
+        guard record.canonicalWgs84.isValid else { return nil }
+        let id = "canonical:\(record.savvyPlaceId)"
+        let googleID = record.externalRefs.googlePlaceId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let amapID = record.externalRefs.amapId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appleMuid = record.externalRefs.appleMuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let provider: PlaceMatchProvider?
+        let providerPlaceID: String
+        if let googleID, !googleID.isEmpty {
+            provider = .googlePlaces
+            providerPlaceID = googleID
+        } else if let amapID, !amapID.isEmpty {
+            provider = .amap
+            providerPlaceID = amapID
+        } else if let appleMuid, !appleMuid.isEmpty {
+            provider = .appleMaps
+            providerPlaceID = appleMuid
+        } else {
+            provider = nil
+            providerPlaceID = record.savvyPlaceId
+        }
+
+        let displayName = record.displayName(chinese: chinese)
+        let trimmedAddress = record.address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let address = trimmedAddress.isEmpty ? record.formattedCityName : trimmedAddress
+        let payload = venuePayload(
+            id: id,
+            source: .mapCandidate,
+            sourceID: providerPlaceID,
+            name: displayName,
+            address: address,
+            latitude: record.canonicalWgs84.lat,
+            longitude: record.canonicalWgs84.lng,
+            category: PlaceCategory.fromClipSnapshot(record.category),
+            coordinateSystem: .wgs84,
+            provider: provider,
+            googleID: provider == .googlePlaces ? providerPlaceID : nil,
+            addedAt: unknownCreationDate
+        )
+        var place = payload.asPlace(
+            id: CanonicalSocialConsensusStore.stableSavedUUID(for: record.savvyPlaceId),
+            createdAt: payload.addedAt,
+            includeSenderMemory: false
+        )
+        place.category = payload.category ?? .food
+        place.recommender = nil
+        place.providerPlaceId = providerPlaceID
+        var pin = candidate(
+            id: id,
+            place: place,
+            origin: .publicPost,
+            label: resolved.compactBadgeLabel(chinese: chinese),
+            payload: payload
+        )
+        pin?.publicSourceURL = resolved.verifiedSources.first?.externalURL?.absoluteString
+        pin?.publicSourcePlatform = resolved.verifiedSources.first.flatMap { SourcePlatform(rawValue: $0.platform.lowercased()) }
+        pin?.publicSourcePlatforms = Set(resolved.verifiedSources.map { $0.platform.lowercased() })
+        return pin
+    }
+
     private static func candidate(
         id: String, place: Place, origin: LiveMapOrigin, label: String, payload: SaveListItem
     ) -> LiveMapPlace? {
