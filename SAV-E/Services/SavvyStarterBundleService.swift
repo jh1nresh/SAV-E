@@ -84,18 +84,567 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
     let queryCity: String
     let latitude: Double
     let longitude: Double
+    let placeCount: Int
+    let aliases: [String]
+
+    init(
+        id: String,
+        englishName: String,
+        chineseName: String,
+        queryCity: String,
+        latitude: Double,
+        longitude: Double,
+        placeCount: Int = 0,
+        aliases: [String] = []
+    ) {
+        self.id = id
+        self.englishName = englishName
+        self.chineseName = chineseName
+        self.queryCity = queryCity
+        self.latitude = latitude
+        self.longitude = longitude
+        self.placeCount = placeCount
+        self.aliases = aliases
+    }
 
     func label(language: AppLanguage) -> String {
         language.localized(english: englishName, traditionalChinese: chineseName)
     }
 
-    static let defaults: [StarterBundleCityPreset] = [
-        StarterBundleCityPreset(id: "austin", englishName: "Austin", chineseName: "奧斯汀", queryCity: "Austin, TX", latitude: 30.2672, longitude: -97.7431),
-        StarterBundleCityPreset(id: "taipei", englishName: "Taipei", chineseName: "台北", queryCity: "Taipei", latitude: 25.0394, longitude: 121.5482),
-        StarterBundleCityPreset(id: "tokyo", englishName: "Tokyo", chineseName: "東京", queryCity: "Tokyo", latitude: 35.6762, longitude: 139.6503),
-        StarterBundleCityPreset(id: "nyc", englishName: "New York", chineseName: "紐約", queryCity: "New York, NY", latitude: 40.7128, longitude: -74.0060),
-        StarterBundleCityPreset(id: "shanghai", englishName: "Shanghai", chineseName: "上海", queryCity: "Shanghai", latitude: 31.2304, longitude: 121.4737),
+    func placeCountLabel(language: AppLanguage) -> String {
+        if placeCount <= 0 {
+            return language.localized(english: "Curated", traditionalChinese: "精選")
+        }
+        return language.localized(
+            english: placeCount == 1 ? "1 spot" : "\(placeCount) spots",
+            traditionalChinese: "\(placeCount) 間"
+        )
+    }
+
+    /// Clean static fallback catalog used only when the bundled canonical snapshot is unavailable or empty.
+    static let fallbackDefaults: [StarterBundleCityPreset] = [
+        StarterBundleCityPreset(
+            id: "taipei",
+            englishName: "Taipei",
+            chineseName: "台北",
+            queryCity: "Taipei",
+            latitude: 25.0439,
+            longitude: 121.5360,
+            placeCount: 0,
+            aliases: ["taipei city", "tpe", "臺北", "台北市", "臺北市"]
+        ),
+        StarterBundleCityPreset(
+            id: "shanghai",
+            englishName: "Shanghai",
+            chineseName: "上海",
+            queryCity: "Shanghai",
+            latitude: 31.2227,
+            longitude: 121.4599,
+            placeCount: 0,
+            aliases: ["sha", "pvg", "上海市"]
+        ),
+        StarterBundleCityPreset(
+            id: "los_angeles",
+            englishName: "Los Angeles",
+            chineseName: "洛杉磯",
+            queryCity: "Los Angeles, CA",
+            latitude: 34.0755,
+            longitude: -118.3143,
+            placeCount: 0,
+            aliases: ["la", "l.a.", "losangeles", "socal", "洛杉矶"]
+        ),
+        StarterBundleCityPreset(
+            id: "tokyo",
+            englishName: "Tokyo",
+            chineseName: "東京",
+            queryCity: "Tokyo",
+            latitude: 35.6883,
+            longitude: 139.7098,
+            placeCount: 0,
+            aliases: ["tyo", "东京", "東京都", "东京都"]
+        ),
+        StarterBundleCityPreset(
+            id: "seoul",
+            englishName: "Seoul",
+            chineseName: "首爾",
+            queryCity: "Seoul",
+            latitude: 37.5534,
+            longitude: 126.9942,
+            placeCount: 0,
+            aliases: ["sel", "icn", "首尔", "서울"]
+        ),
+        StarterBundleCityPreset(
+            id: "hong_kong",
+            englishName: "Hong Kong",
+            chineseName: "香港",
+            queryCity: "Hong Kong",
+            latitude: 22.2870,
+            longitude: 114.1572,
+            placeCount: 0,
+            aliases: ["hk", "hkg", "hongkong"]
+        ),
+        StarterBundleCityPreset(
+            id: "new_york",
+            englishName: "New York",
+            chineseName: "紐約",
+            queryCity: "New York, NY",
+            latitude: 40.7369,
+            longitude: -73.9882,
+            placeCount: 0,
+            aliases: ["nyc", "ny", "new york city", "newyork", "manhattan", "brooklyn", "纽约"]
+        ),
+        StarterBundleCityPreset(
+            id: "austin",
+            englishName: "Austin",
+            chineseName: "奧斯汀",
+            queryCity: "Austin, TX",
+            latitude: 30.2699,
+            longitude: -97.7391,
+            placeCount: 0,
+            aliases: ["atx", "奥斯汀"]
+        ),
     ]
+
+    /// Data-driven covered cities derived from Savvy's bundled canonical places,
+    /// falling back cleanly to `fallbackDefaults` if the snapshot is not loaded yet.
+    static var defaults: [StarterBundleCityPreset] {
+        coveredCities(from: CanonicalSocialConsensusStore.shared.places)
+    }
+
+    private struct CityMetadata: Sendable {
+        let englishName: String
+        let chineseName: String
+        let queryCity: String
+        let aliases: [String]
+    }
+
+    private static let metadataBySlug: [String: CityMetadata] = [
+        // Taiwan
+        "taipei": CityMetadata(englishName: "Taipei", chineseName: "台北", queryCity: "Taipei", aliases: ["taipei city", "tpe", "臺北", "台北市", "臺北市"]),
+        "new_taipei": CityMetadata(englishName: "New Taipei", chineseName: "新北", queryCity: "New Taipei", aliases: ["new taipei city", "newtaipei", "新北市", "板橋"]),
+        "tainan": CityMetadata(englishName: "Tainan", chineseName: "台南", queryCity: "Tainan", aliases: ["臺南", "台南市", "臺南市"]),
+        "kaohsiung": CityMetadata(englishName: "Kaohsiung", chineseName: "高雄", queryCity: "Kaohsiung", aliases: ["khh", "高雄市"]),
+        "taichung": CityMetadata(englishName: "Taichung", chineseName: "台中", queryCity: "Taichung", aliases: ["臺中", "台中市", "臺中市"]),
+        "taoyuan": CityMetadata(englishName: "Taoyuan", chineseName: "桃園", queryCity: "Taoyuan", aliases: ["桃园", "桃園市"]),
+        "chiayi": CityMetadata(englishName: "Chiayi", chineseName: "嘉義", queryCity: "Chiayi", aliases: ["嘉义", "嘉義市"]),
+        "hsinchu": CityMetadata(englishName: "Hsinchu", chineseName: "新竹", queryCity: "Hsinchu", aliases: ["新竹市"]),
+        "yilan": CityMetadata(englishName: "Yilan", chineseName: "宜蘭", queryCity: "Yilan", aliases: ["宜兰", "宜蘭縣"]),
+        "hualien": CityMetadata(englishName: "Hualien", chineseName: "花蓮", queryCity: "Hualien", aliases: ["花莲", "花蓮縣"]),
+        "pingtung": CityMetadata(englishName: "Pingtung", chineseName: "屏東", queryCity: "Pingtung", aliases: ["屏东", "屏東縣", "墾丁"]),
+        "changhua": CityMetadata(englishName: "Changhua", chineseName: "彰化", queryCity: "Changhua", aliases: ["彰化縣"]),
+        "taitung": CityMetadata(englishName: "Taitung", chineseName: "台東", queryCity: "Taitung", aliases: ["臺東", "台东", "台東縣", "臺東縣"]),
+        "nantou": CityMetadata(englishName: "Nantou", chineseName: "南投", queryCity: "Nantou", aliases: ["南投縣"]),
+        "keelung": CityMetadata(englishName: "Keelung", chineseName: "基隆", queryCity: "Keelung", aliases: ["基隆市"]),
+        "yunlin": CityMetadata(englishName: "Yunlin", chineseName: "雲林", queryCity: "Yunlin", aliases: ["云林", "雲林縣"]),
+        "miaoli": CityMetadata(englishName: "Miaoli", chineseName: "苗栗", queryCity: "Miaoli", aliases: ["苗栗縣"]),
+        "penghu": CityMetadata(englishName: "Penghu", chineseName: "澎湖", queryCity: "Penghu", aliases: ["澎湖縣"]),
+        "kinmen": CityMetadata(englishName: "Kinmen", chineseName: "金門", queryCity: "Kinmen", aliases: ["金门", "金門縣"]),
+        "lienchiang": CityMetadata(englishName: "Matsu", chineseName: "馬祖", queryCity: "Lienchiang", aliases: ["lienchiang", "連江", "连江", "马祖", "連江縣"]),
+
+        // Mainland China
+        "shanghai": CityMetadata(englishName: "Shanghai", chineseName: "上海", queryCity: "Shanghai", aliases: ["sha", "pvg", "上海市"]),
+        "beijing": CityMetadata(englishName: "Beijing", chineseName: "北京", queryCity: "Beijing", aliases: ["pek", "peking", "北京市"]),
+        "guangzhou": CityMetadata(englishName: "Guangzhou", chineseName: "廣州", queryCity: "Guangzhou", aliases: ["can", "canton", "广州", "廣州市"]),
+        "shenzhen": CityMetadata(englishName: "Shenzhen", chineseName: "深圳", queryCity: "Shenzhen", aliases: ["szx", "深圳市"]),
+        "chengdu": CityMetadata(englishName: "Chengdu", chineseName: "成都", queryCity: "Chengdu", aliases: ["ctu", "成都市"]),
+        "hangzhou": CityMetadata(englishName: "Hangzhou", chineseName: "杭州", queryCity: "Hangzhou", aliases: ["hgh", "杭州市"]),
+        "xiamen": CityMetadata(englishName: "Xiamen", chineseName: "廈門", queryCity: "Xiamen", aliases: ["xmn", "厦门", "廈門市"]),
+        "xian": CityMetadata(englishName: "Xi'an", chineseName: "西安", queryCity: "Xi'an", aliases: ["xi'an", "xi an", "xi_an", "xiy", "西安市"]),
+        "suzhou": CityMetadata(englishName: "Suzhou", chineseName: "蘇州", queryCity: "Suzhou", aliases: ["苏州", "蘇州市"]),
+        "chongqing": CityMetadata(englishName: "Chongqing", chineseName: "重慶", queryCity: "Chongqing", aliases: ["ckg", "重庆", "重慶市"]),
+
+        // Hong Kong & Macau
+        "hong_kong": CityMetadata(englishName: "Hong Kong", chineseName: "香港", queryCity: "Hong Kong", aliases: ["hk", "hkg", "hongkong"]),
+        "macau": CityMetadata(englishName: "Macau", chineseName: "澳門", queryCity: "Macau", aliases: ["macao", "mfm", "澳门"]),
+
+        // Japan
+        "tokyo": CityMetadata(englishName: "Tokyo", chineseName: "東京", queryCity: "Tokyo", aliases: ["tyo", "东京", "東京都", "东京都"]),
+        "osaka": CityMetadata(englishName: "Osaka", chineseName: "大阪", queryCity: "Osaka", aliases: ["osa", "kix", "大阪市", "大阪府"]),
+        "kyoto": CityMetadata(englishName: "Kyoto", chineseName: "京都", queryCity: "Kyoto", aliases: ["京都市", "京都府"]),
+        "sapporo": CityMetadata(englishName: "Sapporo", chineseName: "札幌", queryCity: "Sapporo", aliases: ["cts", "hokkaido", "北海道", "札幌市"]),
+        "fukuoka": CityMetadata(englishName: "Fukuoka", chineseName: "福岡", queryCity: "Fukuoka", aliases: ["fuk", "福冈", "福岡市"]),
+        "okinawa": CityMetadata(englishName: "Okinawa", chineseName: "沖繩", queryCity: "Okinawa", aliases: ["oka", "naha", "冲绳", "那霸"]),
+        "nagoya": CityMetadata(englishName: "Nagoya", chineseName: "名古屋", queryCity: "Nagoya", aliases: ["ngo", "名古屋市"]),
+
+        // South Korea
+        "seoul": CityMetadata(englishName: "Seoul", chineseName: "首爾", queryCity: "Seoul", aliases: ["sel", "icn", "首尔", "서울"]),
+        "busan": CityMetadata(englishName: "Busan", chineseName: "釜山", queryCity: "Busan", aliases: ["pus", "부산"]),
+        "jeju": CityMetadata(englishName: "Jeju", chineseName: "濟州", queryCity: "Jeju", aliases: ["cju", "济州", "濟州島", "济州岛", "제주"]),
+
+        // United States
+        "los_angeles": CityMetadata(englishName: "Los Angeles", chineseName: "洛杉磯", queryCity: "Los Angeles, CA", aliases: ["la", "l.a.", "losangeles", "socal", "洛杉矶"]),
+        "new_york": CityMetadata(englishName: "New York", chineseName: "紐約", queryCity: "New York, NY", aliases: ["nyc", "ny", "new york city", "newyork", "manhattan", "brooklyn", "纽约"]),
+        "san_francisco": CityMetadata(englishName: "San Francisco", chineseName: "舊金山", queryCity: "San Francisco, CA", aliases: ["sf", "sfo", "bay area", "sanfrancisco", "旧金山", "三藩市"]),
+        "austin": CityMetadata(englishName: "Austin", chineseName: "奧斯汀", queryCity: "Austin, TX", aliases: ["atx", "奥斯汀"]),
+        "minneapolis": CityMetadata(englishName: "Minneapolis", chineseName: "明尼阿波利斯", queryCity: "Minneapolis, MN", aliases: ["msp", "twin cities"]),
+        "atlanta": CityMetadata(englishName: "Atlanta", chineseName: "亞特蘭大", queryCity: "Atlanta, GA", aliases: ["atl", "亚特兰大"]),
+        "dallas": CityMetadata(englishName: "Dallas", chineseName: "達拉斯", queryCity: "Dallas, TX", aliases: ["dfw", "dal", "达拉斯"]),
+        "denver": CityMetadata(englishName: "Denver", chineseName: "丹佛", queryCity: "Denver, CO", aliases: ["den"]),
+        "houston": CityMetadata(englishName: "Houston", chineseName: "休士頓", queryCity: "Houston, TX", aliases: ["hou", "iah", "休斯顿", "休斯敦"]),
+        "new_orleans": CityMetadata(englishName: "New Orleans", chineseName: "紐奧良", queryCity: "New Orleans, LA", aliases: ["nola", "msy", "新奥尔良"]),
+        "san_jose": CityMetadata(englishName: "San Jose", chineseName: "聖荷西", queryCity: "San Jose, CA", aliases: ["sj", "sjc", "silicon valley", "圣何塞", "矽谷"]),
+        "san_diego": CityMetadata(englishName: "San Diego", chineseName: "聖地牙哥", queryCity: "San Diego, CA", aliases: ["sd", "san", "圣地亚哥"]),
+        "honolulu": CityMetadata(englishName: "Honolulu", chineseName: "檀香山", queryCity: "Honolulu, HI", aliases: ["hnl", "hawaii", "oahu", "夏威夷", "火奴魯魯", "火奴鲁鲁"]),
+        "philadelphia": CityMetadata(englishName: "Philadelphia", chineseName: "費城", queryCity: "Philadelphia, PA", aliases: ["philly", "phl", "费城"]),
+        "portland": CityMetadata(englishName: "Portland", chineseName: "波特蘭", queryCity: "Portland, OR", aliases: ["pdx", "波特兰"]),
+        "chicago": CityMetadata(englishName: "Chicago", chineseName: "芝加哥", queryCity: "Chicago, IL", aliases: ["chi", "ord"]),
+        "orlando": CityMetadata(englishName: "Orlando", chineseName: "奧蘭多", queryCity: "Orlando, FL", aliases: ["mco", "奥兰多"]),
+        "nashville": CityMetadata(englishName: "Nashville", chineseName: "納什維爾", queryCity: "Nashville, TN", aliases: ["bna", "纳什维尔"]),
+        "salt_lake_city": CityMetadata(englishName: "Salt Lake City", chineseName: "鹽湖城", queryCity: "Salt Lake City, UT", aliases: ["slc", "盐湖城"]),
+        "las_vegas": CityMetadata(englishName: "Las Vegas", chineseName: "拉斯維加斯", queryCity: "Las Vegas, NV", aliases: ["vegas", "las", "拉斯维加斯"]),
+        "miami": CityMetadata(englishName: "Miami", chineseName: "邁阿密", queryCity: "Miami, FL", aliases: ["mia", "迈阿密"]),
+        "washington_dc": CityMetadata(englishName: "Washington, D.C.", chineseName: "華盛頓特區", queryCity: "Washington, DC", aliases: ["dc", "d.c.", "washington", "washington dc", "dmv", "華盛頓", "华盛顿"]),
+        "phoenix": CityMetadata(englishName: "Phoenix", chineseName: "鳳凰城", queryCity: "Phoenix, AZ", aliases: ["phx", "凤凰城"]),
+        "seattle": CityMetadata(englishName: "Seattle", chineseName: "西雅圖", queryCity: "Seattle, WA", aliases: ["sea", "西雅图"]),
+        "boston": CityMetadata(englishName: "Boston", chineseName: "波士頓", queryCity: "Boston, MA", aliases: ["bos", "波士顿"]),
+
+        // Australia
+        "melbourne": CityMetadata(englishName: "Melbourne", chineseName: "墨爾本", queryCity: "Melbourne", aliases: ["mel", "墨尔本"]),
+        "cairns": CityMetadata(englishName: "Cairns", chineseName: "凱恩斯", queryCity: "Cairns", aliases: ["cns", "凯恩斯"]),
+        "sydney": CityMetadata(englishName: "Sydney", chineseName: "雪梨", queryCity: "Sydney", aliases: ["syd", "悉尼"]),
+        "brisbane": CityMetadata(englishName: "Brisbane", chineseName: "布里斯本", queryCity: "Brisbane", aliases: ["bne", "布里斯班"]),
+        "perth": CityMetadata(englishName: "Perth", chineseName: "伯斯", queryCity: "Perth", aliases: ["per", "珀斯"]),
+        "gold_coast": CityMetadata(englishName: "Gold Coast", chineseName: "黃金海岸", queryCity: "Gold Coast", aliases: ["ool", "黄金海岸"]),
+    ]
+
+    private static let slugAliasNormalization: [String: String] = [
+        "xi_an": "xian",
+        "la": "los_angeles",
+        "nyc": "new_york",
+        "new_york_city": "new_york",
+        "sf": "san_francisco",
+        "hk": "hong_kong",
+        "dc": "washington_dc",
+        "washington_d_c": "washington_dc",
+    ]
+
+    static func normalizeCitySlug(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return "" }
+        let primary = trimmed.split(separator: ",", maxSplits: 1).first.map(String.init) ?? trimmed
+        let parts = primary
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+        let slug = parts.joined(separator: "_")
+        guard !slug.isEmpty else { return "" }
+        return slugAliasNormalization[slug] ?? slug
+    }
+
+    /// Derives the deterministically sorted covered-cities catalog from canonical places.
+    /// Ignores invalid `(0,0)` / `NaN` / out-of-bounds coordinates, deduplicates places by `savvyPlaceId`,
+    /// computes median city center coordinates, and falls back cleanly when no valid cities exist.
+    static func coveredCities(
+        from places: [CanonicalPlaceRecord],
+        fallback: [StarterBundleCityPreset] = fallbackDefaults
+    ) -> [StarterBundleCityPreset] {
+        struct Bucket {
+            var seenPlaceKeys: Set<String> = []
+            var latitudes: [Double] = []
+            var longitudes: [Double] = []
+        }
+
+        var buckets: [String: Bucket] = [:]
+        for record in places {
+            let slug = normalizeCitySlug(record.city)
+            guard !slug.isEmpty else { continue }
+            let lat = record.canonicalWgs84.lat
+            let lng = record.canonicalWgs84.lng
+            guard StarterBundleFilter.isUsableCoordinate(latitude: lat, longitude: lng) else { continue }
+
+            let trimmedID = record.savvyPlaceId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let dedupKey = trimmedID.isEmpty
+                ? record.canonicalName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                : trimmedID
+            guard !dedupKey.isEmpty else { continue }
+
+            var bucket = buckets[slug] ?? Bucket()
+            guard bucket.seenPlaceKeys.insert(dedupKey).inserted else { continue }
+            bucket.latitudes.append(lat)
+            bucket.longitudes.append(lng)
+            buckets[slug] = bucket
+        }
+
+        var derived: [StarterBundleCityPreset] = []
+        derived.reserveCapacity(buckets.count)
+
+        for (slug, bucket) in buckets {
+            guard !bucket.latitudes.isEmpty else { continue }
+            var centerLat = median(bucket.latitudes)
+            var centerLng = median(bucket.longitudes)
+            if !StarterBundleFilter.isUsableCoordinate(latitude: centerLat, longitude: centerLng) {
+                centerLat = bucket.latitudes[0]
+                centerLng = bucket.longitudes[0]
+            }
+            guard StarterBundleFilter.isUsableCoordinate(latitude: centerLat, longitude: centerLng) else {
+                continue
+            }
+
+            let meta = metadataBySlug[slug]
+            let fallbackTitle = slug
+                .split(separator: "_")
+                .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                .joined(separator: " ")
+
+            derived.append(
+                StarterBundleCityPreset(
+                    id: slug,
+                    englishName: meta?.englishName ?? fallbackTitle,
+                    chineseName: meta?.chineseName ?? fallbackTitle,
+                    queryCity: meta?.queryCity ?? fallbackTitle,
+                    latitude: centerLat,
+                    longitude: centerLng,
+                    placeCount: bucket.seenPlaceKeys.count,
+                    aliases: meta?.aliases ?? []
+                )
+            )
+        }
+
+        guard !derived.isEmpty else {
+            return sortDeterministically(fallback)
+        }
+        return sortDeterministically(derived)
+    }
+
+    static func sortDeterministically(_ cities: [StarterBundleCityPreset]) -> [StarterBundleCityPreset] {
+        cities.sorted { lhs, rhs in
+            if lhs.placeCount != rhs.placeCount {
+                return lhs.placeCount > rhs.placeCount
+            }
+            return lhs.id < rhs.id
+        }
+    }
+
+    /// Pure, deterministic bilingual + alias filter for covered cities.
+    /// Matches English name, Traditional/Simplified Chinese name, slug, and aliases (e.g. `LA` -> Los Angeles)
+    /// case-insensitively while avoiding false mid-word matches on 1-2 character Latin queries.
+    static func filterCoveredCities(
+        _ cities: [StarterBundleCityPreset],
+        query: String,
+        language: AppLanguage = .english
+    ) -> [StarterBundleCityPreset] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return cities }
+
+        let normalizedQuery = normalizeSearchToken(trimmed)
+        let compactQuery = compactSearchToken(trimmed)
+        guard !normalizedQuery.isEmpty || !compactQuery.isEmpty else { return [] }
+
+        let allowSubstringMatch = !compactQuery.unicodeScalars.allSatisfy(\.isASCII) || compactQuery.count >= 3
+
+        var scored: [(tier: Int, preset: StarterBundleCityPreset)] = []
+        scored.reserveCapacity(cities.count)
+
+        for preset in cities {
+            if let tier = matchTier(
+                for: preset,
+                normalizedQuery: normalizedQuery,
+                compactQuery: compactQuery,
+                allowSubstringMatch: allowSubstringMatch,
+                language: language
+            ) {
+                scored.append((tier: tier, preset: preset))
+            }
+        }
+
+        scored.sort { lhs, rhs in
+            if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+            if lhs.preset.placeCount != rhs.preset.placeCount {
+                return lhs.preset.placeCount > rhs.preset.placeCount
+            }
+            return lhs.preset.id < rhs.preset.id
+        }
+        return scored.map(\.preset)
+    }
+
+    static func filterCoveredCities(
+        query: String,
+        language: AppLanguage = .english
+    ) -> [StarterBundleCityPreset] {
+        filterCoveredCities(defaults, query: query, language: language)
+    }
+
+    /// Returns a covered city when the user's free-text query is an exact match for a covered city's
+    /// name, Chinese name, slug, or alias (so pressing Enter on "LA" or "洛杉磯" routes directly to it).
+    static func exactCoveredCityMatch(
+        for query: String,
+        in cities: [StarterBundleCityPreset]
+    ) -> StarterBundleCityPreset? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let normalizedQuery = normalizeSearchToken(trimmed)
+        let compactQuery = compactSearchToken(trimmed)
+        guard !normalizedQuery.isEmpty || !compactQuery.isEmpty else { return nil }
+
+        let exactMatches = cities.filter { preset in
+            searchableKeys(for: preset).contains { key in
+                let normalizedKey = normalizeSearchToken(key)
+                let compactKey = compactSearchToken(key)
+                return (!normalizedQuery.isEmpty && normalizedKey == normalizedQuery)
+                    || (!compactQuery.isEmpty && compactKey == compactQuery)
+            }
+        }
+        return sortDeterministically(exactMatches).first
+    }
+
+    private static func matchTier(
+        for preset: StarterBundleCityPreset,
+        normalizedQuery: String,
+        compactQuery: String,
+        allowSubstringMatch: Bool,
+        language: AppLanguage
+    ) -> Int? {
+        let keys = searchableKeys(for: preset, preferredLanguage: language)
+        var bestTier: Int?
+
+        for key in keys {
+            let normalizedKey = normalizeSearchToken(key)
+            let compactKey = compactSearchToken(key)
+            guard !normalizedKey.isEmpty || !compactKey.isEmpty else { continue }
+
+            // Tier 0: exact match on name, slug, or alias (e.g. "LA" -> Los Angeles)
+            if (!normalizedQuery.isEmpty && normalizedKey == normalizedQuery)
+                || (!compactQuery.isEmpty && compactKey == compactQuery) {
+                return 0
+            }
+
+            // Tier 1: prefix match on full label or any word boundary (e.g. "tai" -> Taipei, "vegas" -> Las Vegas)
+            let words = normalizedKey.split(separator: " ")
+            let isPrefixMatch = (!normalizedQuery.isEmpty && normalizedKey.hasPrefix(normalizedQuery))
+                || (!compactQuery.isEmpty && compactKey.hasPrefix(compactQuery))
+                || (!normalizedQuery.isEmpty && words.contains { $0.hasPrefix(normalizedQuery) })
+            if isPrefixMatch {
+                bestTier = min(bestTier ?? 1, 1)
+                continue
+            }
+
+            // Tier 2: substring match for CJK queries or 3+ character ASCII queries
+            if allowSubstringMatch {
+                let isSubstringMatch = (!normalizedQuery.isEmpty && normalizedKey.contains(normalizedQuery))
+                    || (!compactQuery.isEmpty && compactKey.contains(compactQuery))
+                if isSubstringMatch {
+                    bestTier = min(bestTier ?? 2, 2)
+                }
+            }
+        }
+        return bestTier
+    }
+
+    private static func searchableKeys(
+        for preset: StarterBundleCityPreset,
+        preferredLanguage: AppLanguage = .english
+    ) -> [String] {
+        // Use the primary city segment of queryCity (before any ", ST" state suffix)
+        // so state codes like "New Orleans, LA" never hijack "LA" queries.
+        let primaryQueryCity = preset.queryCity
+            .split(separator: ",", maxSplits: 1)
+            .first
+            .map(String.init) ?? preset.queryCity
+        let spacedID = preset.id.replacingOccurrences(of: "_", with: " ")
+        let primaryLabel = preferredLanguage == .traditionalChinese ? preset.chineseName : preset.englishName
+        let secondaryLabel = preferredLanguage == .traditionalChinese ? preset.englishName : preset.chineseName
+        return [primaryLabel, secondaryLabel, primaryQueryCity, preset.id, spacedID] + preset.aliases
+    }
+
+    private static func normalizeSearchToken(_ raw: String) -> String {
+        let folded = raw
+            .replacingOccurrences(of: "臺", with: "台")
+            .lowercased()
+        let separated = folded.map { ch -> Character in
+            (ch.isLetter || ch.isNumber) ? ch : " "
+        }
+        return String(separated)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+
+    private static func compactSearchToken(_ raw: String) -> String {
+        let folded = raw
+            .replacingOccurrences(of: "臺", with: "台")
+            .lowercased()
+        return String(folded.filter { $0.isLetter || $0.isNumber })
+    }
+
+    private static func median(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        let mid = sorted.count / 2
+        if sorted.count.isMultiple(of: 2) {
+            return (sorted[mid - 1] + sorted[mid]) * 0.5
+        }
+        return sorted[mid]
+    }
+}
+
+enum StarterBundleLocationMode: Equatable, Sendable {
+    case ready
+    case permissionDenied
+    case locationUnavailable
+
+    var emphasizesCoveredCities: Bool {
+        self != .ready
+    }
+
+    static func from(
+        authorizationStatus: CLAuthorizationStatus,
+        lastError: StarterLocationError? = nil
+    ) -> StarterBundleLocationMode {
+        if authorizationStatus == .denied || authorizationStatus == .restricted {
+            return .permissionDenied
+        }
+        switch lastError {
+        case .permissionDenied:
+            return .permissionDenied
+        case .unavailable, .cityNotFound:
+            return .locationUnavailable
+        case nil:
+            return .ready
+        }
+    }
+
+    func guidanceTitle(language: AppLanguage) -> String? {
+        switch self {
+        case .ready:
+            return nil
+        case .permissionDenied:
+            return language.localized(
+                english: "Location is off — pick a Savvy city below",
+                traditionalChinese: "定位已關閉，直接挑選 Savvy 已收錄城市"
+            )
+        case .locationUnavailable:
+            return language.localized(
+                english: "Couldn’t detect your city — pick a Savvy city below",
+                traditionalChinese: "暫時無法取得定位，直接挑選 Savvy 已收錄城市"
+            )
+        }
+    }
+
+    func guidanceBody(coveredCityCount: Int, language: AppLanguage) -> String? {
+        let count = max(0, coveredCityCount)
+        switch self {
+        case .ready:
+            return nil
+        case .permissionDenied:
+            return language.localized(
+                english: "Browse \(count) covered cities with zero-ad local picks, or search any city by name. Nothing is saved until you confirm.",
+                traditionalChinese: "瀏覽 \(count) 座已收錄的無業配精選城市，或直接輸入任何城市名稱搜尋。確認之前不會加入任何地點。"
+            )
+        case .locationUnavailable:
+            return language.localized(
+                english: "Pick from \(count) covered cities below, or type any city above to build a local bundle. Nothing is saved until you confirm.",
+                traditionalChinese: "從下方 \(count) 座已收錄城市挑選，或在上方輸入任何城市建立精選包。確認之前不會加入任何地點。"
+            )
+        }
+    }
+
+    func locateButtonTitle(language: AppLanguage) -> String {
+        switch self {
+        case .ready:
+            return language.localized(english: "Use my current city", traditionalChinese: "定位我現在的城市")
+        case .permissionDenied:
+            return language.localized(english: "Try locating again", traditionalChinese: "重新嘗試定位")
+        case .locationUnavailable:
+            return language.localized(english: "Retry current city", traditionalChinese: "重新定位目前城市")
+        }
+    }
 }
 
 // MARK: - Pure Filtering & Diversity Invariants
@@ -310,8 +859,20 @@ final class StarterBundleCityLocator: NSObject, CLLocationManagerDelegate {
     private var continuation: CheckedContinuation<Result<CLLocationCoordinate2D, StarterLocationError>, Never>?
     private var timeoutTask: Task<Void, Never>?
 
+    var authorizationStatus: CLAuthorizationStatus {
+        manager.authorizationStatus
+    }
+
     var isAuthorized: Bool {
-        manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
+        authorizationStatus == .authorizedWhenInUse || authorizationStatus == .authorizedAlways
+    }
+
+    var isDenied: Bool {
+        authorizationStatus == .denied || authorizationStatus == .restricted
+    }
+
+    func locationMode(lastError: StarterLocationError? = nil) -> StarterBundleLocationMode {
+        StarterBundleLocationMode.from(authorizationStatus: authorizationStatus, lastError: lastError)
     }
 
     func resolveCurrentCity() async -> Result<ResolvedCityLocation, StarterLocationError> {
@@ -474,16 +1035,25 @@ final class SavvyStarterBundleService {
 
     private let apiBaseURL: String?
     private let session: URLSession
+    private let canonicalPlacesProvider: @MainActor () -> [CanonicalPlaceRecord]
     private var bundleCache: [String: StarterBundle] = [:]
     private var bundleCacheOrder: [String] = []
     private static let maxCachedCities = 24
 
     init(
         apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        canonicalPlacesProvider: @escaping @MainActor () -> [CanonicalPlaceRecord] = {
+            CanonicalSocialConsensusStore.shared.places
+        }
     ) {
         self.apiBaseURL = apiBaseURL
         self.session = session
+        self.canonicalPlacesProvider = canonicalPlacesProvider
+    }
+
+    static func clampedLimit(_ limit: Int) -> Int {
+        max(3, min(limit, 10))
     }
 
     static func cacheKey(city: String, latitude: Double?, longitude: Double?, limit: Int) -> String {
@@ -501,42 +1071,72 @@ final class SavvyStarterBundleService {
         return "\(slug):l\(limit)"
     }
 
-    /// Resolves a location-aware Starter Bundle via 2 tiers with in-memory city caching:
+    /// Resolves a location-aware Starter Bundle via 3 tiers with in-memory city caching:
     /// 1. Backend cached `GET /public/v0/starter-pack` (serves Savvy zero-ad canonical consensus for covered cities,
-    ///    or cached Google Places local favorites for any other city such as Austin)
-    /// 2. Parallel on-device Apple MapKit `MKLocalSearch` fallback (works in any city even offline or pre-deploy)
+    ///    or cached Google Places local favorites for any other city)
+    /// 2. Bundled on-device `CanonicalSocialConsensusStore` zero-ad picks for covered cities (instant offline fallback)
+    /// 3. Parallel on-device Apple MapKit `MKLocalSearch` fallback (works in any uncovered city even offline)
     func fetchStarterBundle(
         city: String,
         latitude: Double?,
         longitude: Double?,
         limit: Int = 6,
-        language: AppLanguage = .english
+        language: AppLanguage = .english,
+        displayCityLabel: String? = nil
     ) async -> StarterBundle {
-        let clampedLimit = max(3, min(limit, 10))
+        let clampedLimit = Self.clampedLimit(limit)
         let trimmedCity = city.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayCity = trimmedCity.isEmpty ? "Nearby" : String(trimmedCity.prefix(80))
-        let key = Self.cacheKey(city: displayCity, latitude: latitude, longitude: longitude, limit: clampedLimit)
+        let queryCity = trimmedCity.isEmpty ? "Nearby" : String(trimmedCity.prefix(80))
+        let trimmedDisplay = displayCityLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDisplayCity = (trimmedDisplay?.isEmpty == false) ? String(trimmedDisplay!.prefix(80)) : queryCity
+        let key = Self.cacheKey(city: queryCity, latitude: latitude, longitude: longitude, limit: clampedLimit)
 
         if let cached = bundleCache[key] {
-            return cached
+            if cached.cityLabel == resolvedDisplayCity {
+                return cached
+            }
+            return StarterBundle(cityLabel: resolvedDisplayCity, source: cached.source, places: cached.places)
         }
 
         // Tier 1: Backend `/public/v0/starter-pack` (canonical consensus + cached Google local favorites)
         if let remote = await fetchRemoteStarterPack(
-            city: displayCity,
+            city: queryCity,
             latitude: latitude,
             longitude: longitude,
             limit: clampedLimit
         ), !remote.places.isEmpty {
-            storeInCache(key: key, bundle: remote)
-            return remote
+            let result = StarterBundle(
+                cityLabel: (trimmedDisplay?.isEmpty == false) ? resolvedDisplayCity : remote.cityLabel,
+                source: remote.source,
+                places: remote.places
+            )
+            storeInCache(key: key, bundle: result)
+            return result
         }
 
-        // Tier 2: Parallel on-device Apple MapKit search around the user's coordinate/city
+        // Tier 2: Bundled on-device Savvy canonical places for covered cities
+        let bundledCanonical = buildBundledCanonicalPlaces(
+            city: queryCity,
+            latitude: latitude,
+            longitude: longitude,
+            limit: clampedLimit,
+            language: language
+        )
+        if !bundledCanonical.isEmpty {
+            let result = StarterBundle(
+                cityLabel: resolvedDisplayCity,
+                source: .savvyConsensus,
+                places: bundledCanonical
+            )
+            storeInCache(key: key, bundle: result)
+            return result
+        }
+
+        // Tier 3: Parallel on-device Apple MapKit search around the user's coordinate/city
         if let lat = latitude, let lng = longitude,
            StarterBundleFilter.isUsableCoordinate(latitude: lat, longitude: lng) {
             let mapKitPlaces = await searchAppleMapKitStarterPlaces(
-                city: displayCity,
+                city: queryCity,
                 latitude: lat,
                 longitude: lng,
                 limit: clampedLimit
@@ -544,7 +1144,7 @@ final class SavvyStarterBundleService {
             let diverse = StarterBundleFilter.selectDiverse(mapKitPlaces, limit: clampedLimit)
             if !diverse.isEmpty {
                 let result = StarterBundle(
-                    cityLabel: displayCity,
+                    cityLabel: resolvedDisplayCity,
                     source: .appleMapsNearby,
                     places: diverse
                 )
@@ -553,7 +1153,89 @@ final class SavvyStarterBundleService {
             }
         }
 
-        return StarterBundle(cityLabel: displayCity, source: .localFavorites, places: [])
+        return StarterBundle(cityLabel: resolvedDisplayCity, source: .localFavorites, places: [])
+    }
+
+    private func buildBundledCanonicalPlaces(
+        city: String,
+        latitude: Double?,
+        longitude: Double?,
+        limit: Int,
+        language: AppLanguage
+    ) -> [StarterBundlePlace] {
+        let allCanonical = canonicalPlacesProvider()
+        guard !allCanonical.isEmpty else { return [] }
+
+        let targetSlug = StarterBundleCityPreset.normalizeCitySlug(city)
+        var matching: [CanonicalPlaceRecord] = []
+
+        if !targetSlug.isEmpty {
+            matching = allCanonical.filter {
+                StarterBundleCityPreset.normalizeCitySlug($0.city) == targetSlug
+            }
+        }
+
+        if matching.isEmpty,
+           let lat = latitude, let lng = longitude,
+           StarterBundleFilter.isUsableCoordinate(latitude: lat, longitude: lng) {
+            let maxDistanceMeters = 24_000.0
+            matching = allCanonical.filter { record in
+                StarterBundleFilter.isUsableCoordinate(
+                    latitude: record.canonicalWgs84.lat,
+                    longitude: record.canonicalWgs84.lng
+                )
+                    && CanonicalSocialConsensusStore.metersDistance(
+                        lat1: lat,
+                        lng1: lng,
+                        lat2: record.canonicalWgs84.lat,
+                        lng2: record.canonicalWgs84.lng
+                    ) <= maxDistanceMeters
+            }
+        }
+
+        guard !matching.isEmpty else { return [] }
+
+        let preferChinese = language == .traditionalChinese
+        let ranked = matching.sorted { lhs, rhs in
+            if lhs.unbiasedConsensus.sourceCount != rhs.unbiasedConsensus.sourceCount {
+                return lhs.unbiasedConsensus.sourceCount > rhs.unbiasedConsensus.sourceCount
+            }
+            return lhs.savvyPlaceId < rhs.savvyPlaceId
+        }
+
+        let mapped = ranked.map { record -> StarterBundlePlace in
+            let name = record.displayName(chinese: preferChinese)
+            let address: String = {
+                if let addr = record.address?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
+                    return addr
+                }
+                let parts = [record.district?.trimmingCharacters(in: .whitespacesAndNewlines), record.formattedCityName]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty }
+                return parts.isEmpty ? city : parts.joined(separator: ", ")
+            }()
+            let summaryCandidate = preferChinese
+                ? record.unbiasedConsensus.summary
+                : (record.unbiasedConsensus.summaryEn ?? record.unbiasedConsensus.summary)
+            let trimmedSummary = summaryCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            return StarterBundlePlace(
+                id: "savvy:\(record.savvyPlaceId)",
+                savvyPlaceID: record.savvyPlaceId,
+                googlePlaceID: record.externalRefs.googlePlaceId,
+                name: name,
+                address: address,
+                city: record.formattedCityName.isEmpty ? city : record.formattedCityName,
+                category: StarterBundleFilter.normalizeCategory(record.category),
+                latitude: record.canonicalWgs84.lat,
+                longitude: record.canonicalWgs84.lng,
+                summary: trimmedSummary.isEmpty ? nil : trimmedSummary,
+                rating: nil,
+                reviewCount: record.unbiasedConsensus.sourceCount > 0 ? record.unbiasedConsensus.sourceCount : nil,
+                sourceURL: record.socialLinks?.first?.canonicalUrl,
+                isZeroAdConsensus: record.unbiasedConsensus.antiAdBadge.zeroPaidAds
+            )
+        }
+        return StarterBundleFilter.selectDiverse(mapped, limit: limit)
     }
 
     private func storeInCache(key: String, bundle: StarterBundle) {
