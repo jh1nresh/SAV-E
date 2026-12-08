@@ -220,16 +220,20 @@ final class SavvyOnboardingTests: XCTestCase {
         )
     }
 
-    func testOnboardingUsesSaveBrandUIAdaptiveThemeAndObeysCommercialTruth() throws {
+    func testOnboardingUsesBuild253MonochromeInkAndLivingCompanionAvatar() throws {
         let source = try onboardingSource()
+        let wallSource = try onboardingWallSource()
 
-        // Current SaveBrandUI full-bleed editorial system + SF Rounded + Liquid Glass + real photography + v4 personalization
-        XCTAssertTrue(source.contains("SaveBrandUI"))
+        // Build 253 crisp Monochrome Ink + Living Companion Avatar + interactive 3D wall + v4 personalization
+        XCTAssertTrue(source.contains("OnboardingV9Palette"))
+        XCTAssertTrue(source.contains("OnboardingInkCollectionWall"))
+        XCTAssertTrue(source.contains("SavvyMiniCompanionEyes"))
+        XCTAssertTrue(source.contains("onboarding.companionAvatar"))
         XCTAssertTrue(source.contains("design: .rounded"))
         XCTAssertTrue(source.contains("glassEffect"))
         XCTAssertTrue(source.contains("SavvyWordmark"))
         XCTAssertTrue(source.contains("SavvyBrandMark"))
-        XCTAssertTrue(source.contains("BundledVenuePhotos"))
+        XCTAssertTrue(wallSource.contains("BundledVenuePhotos"))
         XCTAssertTrue(source.contains("onboarding.wordSwap"))
         XCTAssertTrue(source.contains("onboarding.shareCue"))
         XCTAssertTrue(source.contains("onboarding.source."))
@@ -237,13 +241,30 @@ final class SavvyOnboardingTests: XCTestCase {
         XCTAssertTrue(source.contains("onboarding.starterCount"))
         XCTAssertTrue(source.contains("SavvyOnboardingStarterStore"))
 
+        // Pure Build 253 Monochrome Ink tokens + native SwiftUI 3D + Reduce Motion
+        XCTAssertTrue(wallSource.contains("FFFFFF"))
+        XCTAssertTrue(wallSource.contains("111111"))
+        XCTAssertTrue(wallSource.contains("F4F4F5"))
+        XCTAssertTrue(wallSource.contains("6E6E73"))
+        XCTAssertTrue(wallSource.contains("rotation3DEffect"))
+        XCTAssertTrue(wallSource.contains("DragGesture"))
+        XCTAssertTrue(wallSource.contains("accessibilityReduceMotion"))
+        XCTAssertTrue(wallSource.contains("V9ScallopedStampShape"))
+        XCTAssertFalse(wallSource.contains("SceneKit"))
+
         // Step 3 single-action subtraction: no cluttered inline Pro preview row or Replay button
         XCTAssertFalse(source.contains("onboarding.viewPro"))
         XCTAssertFalse(source.contains("onboarding.restart"))
 
-        // Adaptive Light + Dark: never force light mode; zero Ink Notebook / Atlas / Doodle / fake dark banners
+        // Adaptive Light + Dark: never force light mode; zero legacy SaveBrandUI / obsidian box / beige paper / vermilion / Ink Notebook / Atlas / Doodle tokens
         let forbiddenStyles = [
             ".preferredColorScheme(.light)",
+            "SaveBrandUI",
+            "0A0A09",
+            "FAF9F4",
+            "B8481F",
+            "D45529",
+            "OnboardingNightCafe",
             "SaveInkPalette",
             "SaveInkType",
             "SaveInkRough",
@@ -257,13 +278,212 @@ final class SavvyOnboardingTests: XCTestCase {
         ]
         for token in forbiddenStyles {
             XCTAssertFalse(source.contains(token), "OnboardingView must not use retired token \(token)")
+            XCTAssertFalse(wallSource.contains(token), "OnboardingInkCollectionWall must not use retired token \(token)")
         }
 
         // Commercial guardrails: no hardcoded prices, no AI quota/assist, no trip planning
         let forbiddenCopy = ["$6.99", "$39.99", "AI quota", "AI assist", "次數", "trip planning", "Trip planning"]
         for token in forbiddenCopy {
             XCTAssertFalse(source.contains(token), "OnboardingView must not contain \(token)")
+            XCTAssertFalse(wallSource.contains(token), "OnboardingInkCollectionWall must not contain \(token)")
         }
+    }
+
+    // MARK: - Build 253 Interactive 3D Wall & Living Companion Avatar Invariants
+
+    func testCuratedWallSpotsAreExamplesAndBackedByVerifiedRealPhotos() {
+        let spots = OnboardingExampleSpot.curatedCatalog
+        XCTAssertGreaterThanOrEqual(spots.count, 6)
+
+        let cities = Set(spots.map(\.cityCode))
+        XCTAssertTrue(cities.contains("TPE"), "Catalog must showcase real Taipei spots")
+        XCTAssertTrue(cities.contains("SHA"), "Catalog must showcase real Shanghai spots")
+
+        let bundledRoot = repoRoot().appendingPathComponent("SAV-E/Resources/BundledVenuePhotos")
+        let assetsRoot = repoRoot().appendingPathComponent("SAV-E/Resources/Assets.xcassets")
+
+        for spot in spots {
+            XCTAssertTrue(spot.isExample, "\(spot.id) must always be flagged as an example")
+            XCTAssertFalse(spot.sourceHandle.isEmpty)
+            switch spot.photoSource {
+            case .bundledVenuePhoto(let fileName):
+                let fileURL = bundledRoot.appendingPathComponent(fileName)
+                XCTAssertTrue(
+                    FileManager.default.fileExists(atPath: fileURL.path),
+                    "Missing real bundled venue photo \(fileName)"
+                )
+            case .assetCatalog(let assetName):
+                let imagesetURL = assetsRoot.appendingPathComponent("\(assetName).imageset")
+                XCTAssertTrue(
+                    FileManager.default.fileExists(atPath: imagesetURL.path),
+                    "Missing real bundled imageset \(assetName)"
+                )
+            }
+            for language in AppLanguage.allCases {
+                XCTAssertFalse(spot.displayName(language: language).isEmpty)
+                XCTAssertFalse(spot.areaLabel(language: language).isEmpty)
+            }
+        }
+
+        for language in AppLanguage.allCases {
+            XCTAssertFalse(OnboardingExampleSpot.exampleBadge(language: language).isEmpty)
+            XCTAssertFalse(OnboardingExampleSpot.demoCaption(language: language).isEmpty)
+            XCTAssertTrue(OnboardingExampleSpot.savedUnvisitedLabel(language: language).contains("○"))
+            XCTAssertTrue(OnboardingExampleSpot.visitedStampLabel(language: language).contains("✓"))
+        }
+    }
+
+    func testWallStateTransitionsAndMonochromeToColorStampPayoff() {
+        let spots = OnboardingExampleSpot.curatedCatalog
+        var state = OnboardingCollectionWallState(step: .clue, reduceMotion: false)
+
+        XCTAssertTrue(state.is3DActive)
+        XCTAssertFalse(state.introSettled)
+        XCTAssertGreaterThan(state.tiltDegreesX, 22)
+        XCTAssertGreaterThan(state.introScale, 1.0)
+
+        state.interruptIntro()
+        XCTAssertTrue(state.introSettled)
+        XCTAssertEqual(state.tiltDegreesX, 22)
+        XCTAssertEqual(state.introScale, 1.0)
+
+        let unvisitedSpot = spots.first(where: { !$0.startsStampedOnPreview })!
+        let anchorSpot = spots.first(where: { $0.startsStampedOnPreview })!
+
+        let clueUnvisited = state.visualState(for: unvisitedSpot)
+        XCTAssertFalse(clueUnvisited.isStamped)
+        XCTAssertFalse(clueUnvisited.usesWhiteMatteStampFrame)
+        XCTAssertEqual(clueUnvisited.badgeSymbolName, "bookmark.fill")
+        XCTAssertEqual(clueUnvisited.statusGlyph, "○")
+        XCTAssertEqual(clueUnvisited.photoSaturation, 0.0)
+        XCTAssertTrue(clueUnvisited.isExample)
+
+        let clueAnchor = state.visualState(for: anchorSpot)
+        XCTAssertTrue(clueAnchor.isStamped)
+        XCTAssertFalse(clueAnchor.usesWhiteMatteStampFrame)
+        XCTAssertEqual(clueAnchor.badgeSymbolName, "checkmark.circle.fill")
+        XCTAssertEqual(clueAnchor.statusGlyph, "✓")
+        XCTAssertEqual(clueAnchor.photoSaturation, 1.0)
+
+        state.sync(step: .candidate, reduceMotion: false)
+        XCTAssertEqual(state.tiltDegreesX, 14)
+
+        state.sync(step: .mapStamp, reduceMotion: false)
+        XCTAssertEqual(state.tiltDegreesX, 8)
+        XCTAssertEqual(state.stampedCount(in: spots), spots.count)
+        let stampedVisual = state.visualState(for: unvisitedSpot)
+        XCTAssertTrue(stampedVisual.isStamped)
+        XCTAssertTrue(stampedVisual.usesWhiteMatteStampFrame)
+        XCTAssertEqual(stampedVisual.badgeSymbolName, "checkmark.circle.fill")
+        XCTAssertEqual(stampedVisual.statusGlyph, "✓")
+        XCTAssertEqual(stampedVisual.photoSaturation, 1.0)
+    }
+
+    func testWallDragClampsAndReduceMotion2DFallback() {
+        var motionState = OnboardingCollectionWallState(step: .clue, reduceMotion: false)
+        motionState.applyDrag(baseOffset: 0, translation: CGSize(width: 500, height: -500))
+        XCTAssertTrue(motionState.introSettled)
+        XCTAssertEqual(motionState.scrollOffset, OnboardingCollectionWallState.scrollRange.lowerBound)
+        XCTAssertEqual(motionState.tiltDegreesY, OnboardingCollectionWallState.maxYawDegrees)
+        motionState.endDrag(baseOffset: 0, predictedTranslation: CGSize(width: 200, height: -40))
+        XCTAssertEqual(motionState.tiltDegreesY, 0)
+
+        let target = OnboardingExampleSpot.curatedCatalog[1]
+        var reducedState = OnboardingCollectionWallState(step: .clue, reduceMotion: true)
+        XCTAssertFalse(reducedState.is3DActive)
+        XCTAssertTrue(reducedState.introSettled)
+        XCTAssertEqual(reducedState.tiltDegreesX, 0)
+        XCTAssertEqual(reducedState.tiltDegreesY, 0)
+        reducedState.applyDrag(baseOffset: 0, translation: CGSize(width: 120, height: -20))
+        XCTAssertEqual(reducedState.tiltDegreesY, 0)
+        XCTAssertTrue(reducedState.toggleStamp(for: target))
+        XCTAssertTrue(reducedState.isStamped(target))
+        XCTAssertFalse(reducedState.toggleStamp(for: target))
+        XCTAssertFalse(reducedState.isStamped(target))
+    }
+
+    func testCompanionPresenterMoodsAndFiveLanguageCaptions() {
+        for language in AppLanguage.allCases {
+            let idleClue = OnboardingCompanionPresenter.resolve(
+                step: .clue,
+                isDraggingWall: false,
+                recentlyStamped: false,
+                selectedSource: .instagram,
+                selectedBacklog: .medium,
+                stampedCount: 2,
+                language: language,
+                reduceMotion: false
+            )
+            XCTAssertEqual(idleClue.mood, .listening)
+            XCTAssertEqual(idleClue.faceOverride, .calm)
+            XCTAssertFalse(idleClue.caption.isEmpty)
+
+            let dragging = OnboardingCompanionPresenter.resolve(
+                step: .clue,
+                isDraggingWall: true,
+                recentlyStamped: false,
+                selectedSource: .threads,
+                selectedBacklog: .medium,
+                stampedCount: 2,
+                language: language,
+                reduceMotion: false
+            )
+            XCTAssertEqual(dragging.mood, .searching)
+            XCTAssertEqual(dragging.faceOverride, .inspecting)
+            XCTAssertFalse(dragging.caption.isEmpty)
+
+            let stamped = OnboardingCompanionPresenter.resolve(
+                step: .clue,
+                isDraggingWall: false,
+                recentlyStamped: true,
+                selectedSource: .xiaohongshu,
+                selectedBacklog: .medium,
+                stampedCount: 3,
+                language: language,
+                reduceMotion: false
+            )
+            XCTAssertEqual(stamped.mood, .happy)
+            XCTAssertEqual(stamped.faceOverride, .happy)
+            XCTAssertTrue(stamped.caption.contains("3"))
+
+            let largeBacklog = OnboardingCompanionPresenter.resolve(
+                step: .candidate,
+                isDraggingWall: false,
+                recentlyStamped: false,
+                selectedSource: .instagram,
+                selectedBacklog: .large,
+                stampedCount: 2,
+                language: language,
+                reduceMotion: false
+            )
+            XCTAssertEqual(largeBacklog.faceOverride, .surprised)
+
+            let step3 = OnboardingCompanionPresenter.resolve(
+                step: .mapStamp,
+                isDraggingWall: false,
+                recentlyStamped: false,
+                selectedSource: .instagram,
+                selectedBacklog: .medium,
+                stampedCount: 6,
+                language: language,
+                reduceMotion: false
+            )
+            XCTAssertEqual(step3.mood, .happy)
+            XCTAssertEqual(step3.faceOverride, .happy)
+        }
+
+        // Reduce motion stays calm while dragging
+        let reducedDrag = OnboardingCompanionPresenter.resolve(
+            step: .clue,
+            isDraggingWall: true,
+            recentlyStamped: false,
+            selectedSource: .instagram,
+            selectedBacklog: .large,
+            stampedCount: 2,
+            language: .english,
+            reduceMotion: true
+        )
+        XCTAssertEqual(reducedDrag.mood, .listening)
     }
 
     // MARK: - v3 Starter Wall Selection, Persistence & QA Step Hook
@@ -432,12 +652,20 @@ final class SavvyOnboardingTests: XCTestCase {
         )
     }
 
+    private func repoRoot() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
     private func onboardingSource() throws -> String {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let url = root.appendingPathComponent("SAV-E/Views/Onboarding/OnboardingView.swift")
+        let url = repoRoot().appendingPathComponent("SAV-E/Views/Onboarding/OnboardingView.swift")
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    private func onboardingWallSource() throws -> String {
+        let url = repoRoot().appendingPathComponent("SAV-E/Views/Onboarding/OnboardingInkCollectionWall.swift")
         return try String(contentsOf: url, encoding: .utf8)
     }
 }
