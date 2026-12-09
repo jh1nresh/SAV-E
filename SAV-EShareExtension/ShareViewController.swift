@@ -3361,7 +3361,7 @@ struct ShareExtensionView: View {
         - category must be one of: food, cafe, bar, attraction, stay, shopping
         """
 
-        let text = try await generateGeminiText(prompt: prompt, temperature: 0.2, maxOutputTokens: 512)
+        let text = try await generateGeminiText(prompt: prompt, temperature: 0.2, maxOutputTokens: 1024)
 
         // Parse JSON from response
         var jsonString = text
@@ -3399,16 +3399,16 @@ struct ShareExtensionView: View {
             "generationConfig": ["temperature": temperature, "maxOutputTokens": maxOutputTokens]
         ]
 
-        let requestBody = try JSONSerialization.data(withJSONObject: body)
         var responseData: Data?
         var lastStatusCode = 0
 
         for model in SAVEProductionConfig.defaultGeminiModelFallbacks {
             let endpoint = SAVEProductionConfig.geminiGenerateContentURL(apiKey: apiKey, model: model)
+            let normalizedBody = SAVEProductionConfig.normalizedGeminiRequestBody(body, for: model)
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = requestBody
+            request.httpBody = try JSONSerialization.data(withJSONObject: normalizedBody)
 
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { continue }

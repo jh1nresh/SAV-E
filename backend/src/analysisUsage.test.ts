@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
-import { AnalysisUsageStore, AnalysisControlError, analysisLimits, analysisID, analysisPrices, estimatedMicros, geminiTokens, withAnalysisUsage, trackAnalysisOperation, type AnalysisLimits } from "./analysisUsage.js";
+import { AnalysisUsageStore, AnalysisControlError, analysisLimits, analysisID, analysisPrices, estimatedMicros, geminiTokens, normalizeGeminiGenerationConfig, withAnalysisUsage, trackAnalysisOperation, type AnalysisLimits } from "./analysisUsage.js";
 import { defaultPlacesCorroborator } from "./sourceSearchWorker.js";
 import { runAnalysisRecovery } from "./analysisRecovery.js";
 
@@ -18,6 +18,8 @@ test("opaque analysis IDs reject arbitrary and sensitive strings",()=>{
 });
 test("Gemini estimated output includes thinking, cache discount, and explicit unknowns",()=>{
   const usage=geminiTokens({usageMetadata:{promptTokenCount:1000,candidatesTokenCount:100,thoughtsTokenCount:200,totalTokenCount:1300,cachedContentTokenCount:500}});
+  assert.equal(estimatedMicros(analysisPrices["gemini:gemini-4-hydrogen"],usage),3038);
+  assert.equal(estimatedMicros(analysisPrices["gemini:gemini-4-hydrogen"],geminiTokens({usageMetadata:{promptTokenCount:1000,candidatesTokenCount:100,totalTokenCount:1300}})),3750);
   assert.equal(estimatedMicros(analysisPrices["gemini:gemini-3.5-flash"],usage),3525);
   assert.equal(estimatedMicros(analysisPrices["gemini:gemini-3.5-flash"],geminiTokens({})),null);
   assert.equal(estimatedMicros(undefined,usage),null);
@@ -27,6 +29,39 @@ test("Gemini estimated output includes thinking, cache discount, and explicit un
   assert.equal(estimatedMicros(analysisPrices.china_places),5000);
   assert.equal(estimatedMicros(analysisPrices.rubric),2000);
   assert.equal(estimatedMicros(analysisPrices["gemini:gemini-3.5-flash"],geminiTokens({usageMetadata:{promptTokenCount:1000,candidatesTokenCount:100,totalTokenCount:1300}})),4200);
+});
+test("normalizeGeminiGenerationConfig enforces thinkingLevel compatibility across Gemini generations", () => {
+  assert.deepEqual(normalizeGeminiGenerationConfig("gemini-4-hydrogen", undefined), {
+    thinkingConfig: { thinkingLevel: "low" },
+  });
+  const budgetInput = { maxOutputTokens: 512, thinkingConfig: { thinkingBudget: 0, includeThoughts: false } };
+  assert.deepEqual(normalizeGeminiGenerationConfig("gemini-4-hydrogen", budgetInput), {
+    maxOutputTokens: 512,
+    thinkingConfig: { includeThoughts: false, thinkingLevel: "low" },
+  });
+  // Caller input must not be mutated across fallback attempts.
+  assert.deepEqual(budgetInput.thinkingConfig, { thinkingBudget: 0, includeThoughts: false });
+  for (const level of ["low", "medium", "high", "xhigh", "HIGH"]) {
+    assert.deepEqual(
+      normalizeGeminiGenerationConfig("gemini-4-hydrogen", { thinkingConfig: { thinkingLevel: level } }),
+      { thinkingConfig: { thinkingLevel: level.toLowerCase() } },
+    );
+  }
+  for (const invalid of ["minimal", "MINIMAL", "", 0, null]) {
+    assert.deepEqual(
+      normalizeGeminiGenerationConfig("gemini-4-hydrogen", { thinkingConfig: { thinkingLevel: invalid, thinking_budget: 128 } }),
+      { thinkingConfig: { thinkingLevel: "low" } },
+    );
+  }
+  assert.deepEqual(
+    normalizeGeminiGenerationConfig("gemini-2.5-flash", { maxOutputTokens: 512, thinkingConfig: { thinkingLevel: "low" } }),
+    { maxOutputTokens: 512 },
+  );
+  assert.deepEqual(
+    normalizeGeminiGenerationConfig("gemini-2.5-flash", { maxOutputTokens: 512, thinkingConfig: { thinkingBudget: 0 } }),
+    { maxOutputTokens: 512, thinkingConfig: { thinkingBudget: 0 } },
+  );
+  assert.equal(normalizeGeminiGenerationConfig("gemini-3.5-flash", undefined), undefined);
 });
 test("no analysis context retains ordinary operation behavior without metering",async()=>{
   assert.equal(await trackAnalysisOperation({operation:"google_places"},async()=>17),17);

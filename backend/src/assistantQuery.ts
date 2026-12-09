@@ -293,8 +293,8 @@ export function extractDetectedUrl(query: string): string | null {
 }
 
 export const ASSISTANT_GEMINI_DEFAULT_MODELS = [
+  "gemini-4-hydrogen",
   "gemini-3.5-flash",
-  "gemini-3-flash-preview",
   "gemini-2.5-flash",
 ] as const;
 export const ASSISTANT_GEMINI_FALLBACK_MODEL = "gemini-2.5-flash";
@@ -854,6 +854,7 @@ export function sanitizeAssistantModelOutput(
 
 export type AssistantGeminiPayloadOptions = {
   disableThinking?: boolean;
+  model?: string;
 };
 
 export function buildGeminiAssistantPayload(
@@ -946,6 +947,12 @@ export function buildGeminiAssistantPayload(
     contents.push({ role: "user", parts: [{ text: currentUserTurnText }] });
   }
 
+  const thinkingConfig = !disableThinking
+    ? undefined
+    : options.model?.startsWith("gemini-4-")
+      ? { thinkingLevel: "low" }
+      : { thinkingBudget: 0 };
+
   const payload: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: systemText }] },
     contents,
@@ -953,7 +960,7 @@ export function buildGeminiAssistantPayload(
       temperature: 0.2,
       maxOutputTokens: 2048,
       candidateCount: 1,
-      ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+      ...(thinkingConfig ? { thinkingConfig } : {}),
       // Gemini v1beta rejects responseMimeType: "application/json" combined with googleMaps tools on some model revisions.
       ...(grounding.enableGoogleMaps ? {} : { responseMimeType: "application/json" }),
     },
@@ -1342,7 +1349,7 @@ export async function executeAssistantQuery(
         "Content-Type": "application/json",
         "User-Agent": "Savvy backend assistant/1.0",
       },
-      body: JSON.stringify(buildGeminiAssistantPayload(request, groundingConfig, { disableThinking })),
+      body: JSON.stringify(buildGeminiAssistantPayload(request, groundingConfig, { disableThinking, model: targetModel })),
       redirect: "manual",
       signal: AbortSignal.timeout(Math.max(500, budgetMs)),
     });
