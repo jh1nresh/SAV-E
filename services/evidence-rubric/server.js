@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 
 const maxBodyBytes = 64_000;
-const defaultModel = "gemini-3.5-flash";
+const defaultModel = "gemini-4-hydrogen";
 const allowedTiers = new Set(["source_only", "weak", "likely", "corroborated"]);
 
 export function createEvidenceRubricServer(env = process.env, fetchImpl = fetch) {
@@ -73,6 +73,7 @@ export async function evaluateRubric(input, { geminiKey, model = defaultModel, f
       ],
       generationConfig: {
         temperature: 0,
+        ...(model.startsWith("gemini-4-") ? { thinkingConfig: { thinkingLevel: "low" } } : {}),
         responseMimeType: "application/json",
         responseSchema: {
           type: "object",

@@ -23,8 +23,48 @@ enum SAVEProductionConfig {
     nonisolated static let defaultPrivyAppID = "cmnttqw3q038x0cle8vnlki39"
     nonisolated static let defaultPrivyAppClientID = "client-WY6XpSj5cs9CrZjfDUuBAcS1sWtDG5eF1RTqYs9fqmvFw"
     // Strongest current flash-class model first; transport falls back to the
-    // next entry on 404 (model unavailable) or 429 (rate limited).
-    static let defaultGeminiModelFallbacks = ["gemini-3.5-flash", "gemini-2.5-flash"]
+    // next entry on unsupportedModel (400), 404 (model unavailable), 429, or 5xx.
+    static let defaultGeminiModelFallbacks = ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-2.5-flash"]
+
+    private static let gemini4ThinkingLevels: Set<String> = ["low", "medium", "high", "xhigh"]
+
+    /// Normalizes `generationConfig.thinkingConfig` for the target model without mutating `body`.
+    /// Gemini 4 Hydrogen defaults to `thinkingLevel: "high"` and rejects `thinkingBudget` / `"minimal"`.
+    static func normalizedGeminiRequestBody(_ body: [String: Any], for model: String) -> [String: Any] {
+        var result = body
+        let rawConfig = body["generationConfig"] as? [String: Any]
+        let rawThinking = rawConfig?["thinkingConfig"] as? [String: Any]
+
+        if model.hasPrefix("gemini-4-") {
+            var nextConfig = rawConfig ?? [:]
+            var nextThinking: [String: Any] = [:]
+            if let rawThinking {
+                for (key, value) in rawThinking where key != "thinkingBudget" && key != "thinking_budget" && key != "thinkingLevel" && key != "thinking_level" {
+                    nextThinking[key] = value
+                }
+            }
+            let requested = (rawThinking?["thinkingLevel"] as? String ?? rawThinking?["thinking_level"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            nextThinking["thinkingLevel"] = requested.flatMap { gemini4ThinkingLevels.contains($0) ? $0 : nil } ?? "low"
+            nextConfig["thinkingConfig"] = nextThinking
+            result["generationConfig"] = nextConfig
+            return result
+        }
+
+        if model.hasPrefix("gemini-2.5-"), var nextConfig = rawConfig, var nextThinking = rawThinking,
+           nextThinking["thinkingLevel"] != nil || nextThinking["thinking_level"] != nil {
+            nextThinking.removeValue(forKey: "thinkingLevel")
+            nextThinking.removeValue(forKey: "thinking_level")
+            if nextThinking.isEmpty {
+                nextConfig.removeValue(forKey: "thinkingConfig")
+            } else {
+                nextConfig["thinkingConfig"] = nextThinking
+            }
+            result["generationConfig"] = nextConfig
+        }
+        return result
+    }
 
     static func geminiGenerateContentURL(apiKey: String, model: String) -> URL {
         URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)")!
@@ -315,7 +355,7 @@ struct SAVEGeminiTransport {
         }
         guard let authorization else { return nil }
 
-        var proxyBody = body
+        var proxyBody = SAVEProductionConfig.normalizedGeminiRequestBody(body, for: model)
         proxyBody["model"] = model
         let requestBody = try JSONSerialization.data(withJSONObject: proxyBody)
         guard let url = URL(string: "\(apiBaseURL)/v0/llm/gemini-generate-content") else {
@@ -338,7 +378,8 @@ struct SAVEGeminiTransport {
         request.httpMethod = "POST"
         request.timeoutInterval = requestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let normalizedBody = SAVEProductionConfig.normalizedGeminiRequestBody(body, for: model)
+        request.httpBody = try JSONSerialization.data(withJSONObject: normalizedBody)
         return try await decodeResponse(for: request)
     }
 

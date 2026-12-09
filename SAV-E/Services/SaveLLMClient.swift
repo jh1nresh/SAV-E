@@ -593,7 +593,7 @@ final class GeminiSaveLLMClient: SaveLLMClient {
           "confidence": 0.0
         }
         """
-        let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 512)
+        let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 1_024)
         return try validator.parseIntentJSON(extractJSONObject(from: text), rawText: request.query)
     }
 
@@ -633,13 +633,13 @@ final class GeminiSaveLLMClient: SaveLLMClient {
         Output schema:
         {"days": null, "searchTerms": []}
         """
-        let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 256)
+        let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 1_024)
         return try tripIntentValidator.parse(extractJSONObject(from: text), rawQuery: request.query)
     }
 
     func renderGroundedAnswer(_ request: GroundedAnswerRequest) async throws -> GroundedLLMAnswer {
         let prompt = promptPolicy.groundedAnswerPrompt(for: request)
-        // gemini-3.5-flash is a thinking model: its reasoning tokens count against
+        // gemini-4-hydrogen / gemini-3.5-flash are thinking models: reasoning tokens count against
         // maxOutputTokens, so a rich grounded prompt frequently truncated the user-facing
         // answer at 1_024 (finishReason MAX_TOKENS), which then failed the completeness
         // check and burned the repair retry. 2_048 reliably fits thinking + a <90-word answer.

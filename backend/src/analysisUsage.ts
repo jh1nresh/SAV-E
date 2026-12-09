@@ -13,13 +13,14 @@ export const analysisPrices: Record<string, AnalysisPrice> = {
   google_places: { requestMicros: 32_000 },
   china_places: { requestMicros: 5_000 },
   rubric: { requestMicros: 2_000 },
+  "gemini:gemini-4-hydrogen": { inputMicrosPerMillion: 1_500_000, outputMicrosPerMillion: 7_500_000, cachedInputMicrosPerMillion: 75_000 },
   "gemini:gemini-3.5-flash": { inputMicrosPerMillion: 1_500_000, outputMicrosPerMillion: 9_000_000, cachedInputMicrosPerMillion: 150_000 },
   "gemini:gemini-3.5-flash-lite": { inputMicrosPerMillion: 250_000, outputMicrosPerMillion: 1_500_000, cachedInputMicrosPerMillion: 25_000 },
   "gemini:gemini-2.5-flash": { inputMicrosPerMillion: 300_000, outputMicrosPerMillion: 2_500_000, cachedInputMicrosPerMillion: 30_000 },
   metadata: { requestMicros: 0 }, public_search: { requestMicros: 0 }, media_download: { requestMicros: 0 },
   local_ocr: { requestMicros: 0 }, local_asr: { requestMicros: 0 }, apple_maps: { requestMicros: 0 },
 };
-export const analysisPriceVersion = "retail-usd-2026-09-13";
+export const analysisPriceVersion = "retail-usd-2026-12-10";
 export type AnalysisLimits = { enabled: boolean; accountDailyAnalyses?: number; analysisRequests?: number; accountDailyMicros?: number; globalDailyMicros?: number; analysisMicros?: number };
 export function analysisLimits(env: NodeJS.ProcessEnv = process.env): AnalysisLimits {
   const enabled = env.SAVE_ANALYSIS_LIMITS_ENABLED === "true";
@@ -49,6 +50,46 @@ export function unavailable(): AnalysisControlError {
 }
 export type TokenUsage = { input: number | null; output: number | null; thinking: number | null; cached: number | null; total: number | null };
 const integer = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+const gemini4ThinkingLevels = new Set(["low", "medium", "high", "xhigh"]);
+// Gemini 4 Hydrogen defaults to thinkingLevel="high" and rejects thinkingBudget / "minimal"
+// with HTTP 400. Default to "low" for fast bounded JSON/extraction calls and strip incompatible
+// fields across model generations without mutating caller input.
+export function normalizeGeminiGenerationConfig(
+  model: string,
+  config: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  const isGemini4 = model.startsWith("gemini-4-");
+  const rawThinking = config?.thinkingConfig && typeof config.thinkingConfig === "object" && !Array.isArray(config.thinkingConfig)
+    ? config.thinkingConfig as Record<string, unknown>
+    : undefined;
+  if (isGemini4) {
+    const nextThinking: Record<string, unknown> = {};
+    if (rawThinking) {
+      for (const [key, value] of Object.entries(rawThinking)) {
+        if (key === "thinkingBudget" || key === "thinking_budget" || key === "thinkingLevel" || key === "thinking_level") continue;
+        nextThinking[key] = value;
+      }
+    }
+    const requestedLevel = typeof rawThinking?.thinkingLevel === "string"
+      ? rawThinking.thinkingLevel
+      : typeof rawThinking?.thinking_level === "string"
+        ? rawThinking.thinking_level
+        : undefined;
+    const normalizedLevel = requestedLevel?.trim().toLowerCase();
+    nextThinking.thinkingLevel = normalizedLevel && gemini4ThinkingLevels.has(normalizedLevel) ? normalizedLevel : "low";
+    return { ...(config ?? {}), thinkingConfig: nextThinking };
+  }
+  if (!config) return undefined;
+  if (model.startsWith("gemini-2.5-") && rawThinking && ("thinkingLevel" in rawThinking || "thinking_level" in rawThinking)) {
+    const { thinkingLevel: _tl, thinking_level: _tlu, ...restThinking } = rawThinking;
+    const nextConfig: Record<string, unknown> = { ...config };
+    if (Object.keys(restThinking).length > 0) nextConfig.thinkingConfig = restThinking;
+    else delete nextConfig.thinkingConfig;
+    return nextConfig;
+  }
+  return { ...config };
+}
+
 export function geminiTokens(body: unknown): TokenUsage {
   const usage = body && typeof body === "object" ? (body as Record<string, any>).usageMetadata : undefined;
   return { input: integer(usage?.promptTokenCount), output: integer(usage?.candidatesTokenCount), thinking: integer(usage?.thoughtsTokenCount), cached: integer(usage?.cachedContentTokenCount), total: integer(usage?.totalTokenCount) };
