@@ -777,4 +777,243 @@ final class SavvyStarterBundleTests: XCTestCase {
         XCTAssertEqual(slugOnlyBundle.source, .savvyConsensus)
         XCTAssertEqual(slugOnlyBundle.places.count, 3)
     }
+
+    private func makeSocialSource(
+        linkId: String,
+        savvyPlaceId: String,
+        url: String,
+        trustTier: String,
+        antiShillFlags: [String] = []
+    ) -> PlaceSocialSource {
+        PlaceSocialSource(
+            linkId: linkId,
+            savvyPlaceId: savvyPlaceId,
+            canonicalUrl: url,
+            platform: "threads",
+            creatorId: nil,
+            creatorHandle: "@localfood",
+            creatorDisplayName: "Local Food",
+            ownership: "third_party",
+            trustTier: trustTier,
+            relation: "review",
+            antiShillFlags: antiShillFlags,
+            viralitySignals: nil,
+            evidenceQuote: "Worth the visit",
+            extractedFacts: nil,
+            sourceTitle: nil,
+            publishedAt: "2026-12-01T00:00:00Z",
+            freshnessWeight: 1.0,
+            attributionRequired: nil,
+            mediaRehosted: nil
+        )
+    }
+
+    private func makeCanonicalPlaceWithLinks(
+        id: String,
+        name: String,
+        city: String,
+        category: String,
+        lat: Double,
+        lng: Double,
+        links: [PlaceSocialSource]?
+    ) -> CanonicalPlaceRecord {
+        CanonicalPlaceRecord(
+            savvyPlaceId: id,
+            canonicalName: name,
+            localizedNames: CanonicalLocalizedNames(zhHant: name, zhHans: nil, en: name),
+            aliases: nil,
+            category: category,
+            amapTypeCode: nil,
+            city: city,
+            district: nil,
+            address: "\(name) St",
+            nearestTransit: nil,
+            regionJurisdiction: .global,
+            canonicalWgs84: CanonicalCoordinate(lat: lat, lng: lng),
+            displayGcj02: nil,
+            coordPrecision: "rooftop",
+            externalRefs: CanonicalExternalRefs(
+                amapId: nil,
+                googlePlaceId: nil,
+                appleMuid: nil,
+                overtureId: nil,
+                osmId: nil
+            ),
+            inboundChinaKit: nil,
+            unbiasedConsensus: CanonicalSocialConsensus(
+                summary: "Zero-ad pick for \(name)",
+                highlights: ["Local favorite"],
+                caveats: [],
+                antiAdBadge: CanonicalAntiAdBadge(
+                    zeroPaidAds: true,
+                    labelZh: "零業配",
+                    labelEn: "Zero Paid Ads",
+                    quarantinedCount: 0,
+                    verifiedSourceCount: 3
+                ),
+                sourceCount: 3,
+                creatorCount: 1,
+                freshnessUpdatedAt: "2026-12-01T00:00:00Z",
+                summaryEn: "Zero-ad pick for \(name)"
+            ),
+            placeInfo: nil,
+            packVersion: "test",
+            updatedAt: "2026-12-01T00:00:00Z",
+            socialLinks: links
+        )
+    }
+
+    func testBundledStarterBundleSelectsOnlyVerifiedUnbiasedSourceURLs() async {
+        let verifiedURL = "https://www.threads.net/@localfood/post/verified-1"
+        let mixedPlace = makeCanonicalPlaceWithLinks(
+            id: "tp-mixed-links",
+            name: "Mixed Links Cafe",
+            city: "taipei",
+            category: "cafe",
+            lat: 25.0440,
+            lng: 121.5300,
+            links: [
+                makeSocialSource(
+                    linkId: "q-1",
+                    savvyPlaceId: "tp-mixed-links",
+                    url: "https://example.com/quarantined",
+                    trustTier: "quarantine"
+                ),
+                makeSocialSource(
+                    linkId: "ad-1",
+                    savvyPlaceId: "tp-mixed-links",
+                    url: "https://example.com/sponsored",
+                    trustTier: "verified_creator",
+                    antiShillFlags: ["sponsored_hashtag"]
+                ),
+                makeSocialSource(
+                    linkId: "bad-scheme",
+                    savvyPlaceId: "tp-mixed-links",
+                    url: "javascript:alert(1)",
+                    trustTier: "verified_creator"
+                ),
+                makeSocialSource(
+                    linkId: "ok-1",
+                    savvyPlaceId: "tp-mixed-links",
+                    url: "  \(verifiedURL)  ",
+                    trustTier: "verified_creator"
+                ),
+            ]
+        )
+
+        let onlyUnverifiedPlace = makeCanonicalPlaceWithLinks(
+            id: "tp-unverified-only",
+            name: "All Quarantined Kitchen",
+            city: "taipei",
+            category: "restaurant",
+            lat: 25.0445,
+            lng: 121.5310,
+            links: [
+                makeSocialSource(
+                    linkId: "q-2",
+                    savvyPlaceId: "tp-unverified-only",
+                    url: "https://example.com/quarantined-only",
+                    trustTier: "quarantine"
+                ),
+                makeSocialSource(
+                    linkId: "ad-2",
+                    savvyPlaceId: "tp-unverified-only",
+                    url: "https://example.com/shill-only",
+                    trustTier: "verified_viral",
+                    antiShillFlags: ["promo_code_or_affiliate_shill"]
+                ),
+            ]
+        )
+
+        let embeddedService = SavvyStarterBundleService(
+            apiBaseURL: nil,
+            canonicalPlacesProvider: { [mixedPlace, onlyUnverifiedPlace] },
+            verifiedSourcesProvider: { _ in nil },
+            mapKitPlacesProvider: { _, _, _, _ in [] }
+        )
+
+        let bundle = await embeddedService.fetchStarterBundle(
+            city: "Taipei",
+            latitude: 25.0440,
+            longitude: 121.5300,
+            limit: 6,
+            language: .english
+        )
+        XCTAssertEqual(bundle.source, .savvyConsensus)
+
+        let mixedResult = bundle.places.first(where: { $0.savvyPlaceID == "tp-mixed-links" })
+        XCTAssertEqual(mixedResult?.sourceURL, verifiedURL)
+        XCTAssertEqual(mixedResult?.toMapCandidate().sourceURL, verifiedURL)
+
+        let unverifiedResult = bundle.places.first(where: { $0.savvyPlaceID == "tp-unverified-only" })
+        XCTAssertNil(unverifiedResult?.sourceURL)
+        XCTAssertNil(unverifiedResult?.toMapCandidate().sourceURL)
+
+        // Store-backed quarantine eviction: if store's authoritative verifiedSources is empty,
+        // starter bundle must not fall back to stale embedded links on CanonicalPlaceRecord.
+        let store = CanonicalSocialConsensusStore(
+            bundle: .main,
+            apiBaseURL: nil,
+            loadBundledSynchronously: false
+        )
+        let staleRecord = makeCanonicalPlaceWithLinks(
+            id: "tp-evicted-links",
+            name: "Evicted Link Bistro",
+            city: "taipei",
+            category: "restaurant",
+            lat: 25.0450,
+            lng: 121.5320,
+            links: [
+                makeSocialSource(
+                    linkId: "old-ok",
+                    savvyPlaceId: "tp-evicted-links",
+                    url: "https://www.threads.net/@localfood/post/old-link",
+                    trustTier: "verified_creator"
+                ),
+            ]
+        )
+        store.ingest(places: [staleRecord], links: [], version: "test-v1", overwrite: true)
+        XCTAssertEqual(store.resolvedPlace(bySavvyID: "tp-evicted-links")?.verifiedSources.count, 1)
+        let replacementQuarantined = makeSocialSource(
+            linkId: "new-q",
+            savvyPlaceId: "tp-evicted-links",
+            url: "https://example.com/now-quarantined",
+            trustTier: "quarantine"
+        )
+        let refreshedWithQuarantinedLink = makeCanonicalPlaceWithLinks(
+            id: "tp-evicted-links",
+            name: "Evicted Link Bistro",
+            city: "taipei",
+            category: "restaurant",
+            lat: 25.0450,
+            lng: 121.5320,
+            links: [replacementQuarantined]
+        )
+        store.ingest(
+            places: [refreshedWithQuarantinedLink],
+            links: [],
+            version: "test-v2",
+            overwrite: true,
+            authoritativeLinks: true
+        )
+        XCTAssertEqual(store.resolvedPlace(bySavvyID: "tp-evicted-links")?.verifiedSources, [])
+
+        let storeBackedService = SavvyStarterBundleService(
+            apiBaseURL: nil,
+            canonicalPlacesProvider: { store.places },
+            verifiedSourcesProvider: { store.resolvedPlace(bySavvyID: $0)?.verifiedSources },
+            mapKitPlacesProvider: { _, _, _, _ in [] }
+        )
+        let evictedBundle = await storeBackedService.fetchStarterBundle(
+            city: "Taipei",
+            latitude: 25.0450,
+            longitude: 121.5320,
+            limit: 6,
+            language: .english
+        )
+        let evictedResult = evictedBundle.places.first(where: { $0.savvyPlaceID == "tp-evicted-links" })
+        XCTAssertNotNil(evictedResult)
+        XCTAssertNil(evictedResult?.sourceURL)
+        XCTAssertNil(evictedResult?.toMapCandidate().sourceURL)
+    }
 }

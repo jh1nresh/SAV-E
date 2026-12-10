@@ -1165,6 +1165,7 @@ final class SavvyStarterBundleService {
     private let apiBaseURL: String?
     private let session: URLSession
     private let canonicalPlacesProvider: @MainActor () -> [CanonicalPlaceRecord]
+    private let verifiedSourcesProvider: @MainActor (String) -> [PlaceSocialSource]?
     private let mapKitPlacesProvider: (String, Double, Double, Int) async -> [StarterBundlePlace]
     private var bundleCache: [String: StarterBundle] = [:]
     private var bundleCacheOrder: [String] = []
@@ -1178,11 +1179,15 @@ final class SavvyStarterBundleService {
         canonicalPlacesProvider: @escaping @MainActor () -> [CanonicalPlaceRecord] = {
             CanonicalSocialConsensusStore.shared.places
         },
+        verifiedSourcesProvider: @escaping @MainActor (String) -> [PlaceSocialSource]? = { savvyPlaceID in
+            CanonicalSocialConsensusStore.shared.resolvedPlace(bySavvyID: savvyPlaceID)?.verifiedSources
+        },
         mapKitPlacesProvider: ((String, Double, Double, Int) async -> [StarterBundlePlace])? = nil
     ) {
         self.apiBaseURL = apiBaseURL
         self.session = session
         self.canonicalPlacesProvider = canonicalPlacesProvider
+        self.verifiedSourcesProvider = verifiedSourcesProvider
         self.mapKitPlacesProvider = mapKitPlacesProvider ?? { city, latitude, longitude, limit in
             await Self.searchAppleMapKitStarterPlaces(
                 city: city,
@@ -1389,6 +1394,11 @@ final class SavvyStarterBundleService {
                 ? record.unbiasedConsensus.summary
                 : (record.unbiasedConsensus.summaryEn ?? record.unbiasedConsensus.summary)
             let trimmedSummary = summaryCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidateSources = verifiedSourcesProvider(record.savvyPlaceId) ?? record.socialLinks ?? []
+            let verifiedSourceURL = candidateSources
+                .first(where: \.isVerifiedUnbiased)?
+                .externalURL?
+                .absoluteString
             return StarterBundlePlace(
                 id: "savvy:\(record.savvyPlaceId)",
                 savvyPlaceID: record.savvyPlaceId,
@@ -1402,7 +1412,7 @@ final class SavvyStarterBundleService {
                 summary: trimmedSummary.isEmpty ? nil : trimmedSummary,
                 rating: nil,
                 reviewCount: record.unbiasedConsensus.sourceCount > 0 ? record.unbiasedConsensus.sourceCount : nil,
-                sourceURL: record.socialLinks?.first?.canonicalUrl,
+                sourceURL: verifiedSourceURL,
                 isZeroAdConsensus: record.unbiasedConsensus.antiAdBadge.zeroPaidAds
             )
         }
