@@ -106,8 +106,6 @@ struct LivePlanningMapRoot: View {
     @State private var searchDetent: PresentationDetent = .medium
     @State private var pendingSearchSelection: LiveMapPlace?
     @State private var selected: LiveMapPlace?
-    @State private var selectedOpenedFromMap = false
-    @Namespace private var mapDetailZoomNamespace
     @State private var showSignOutConfirmation = false
     @State private var pendingGuideDestination: LivePublicGuideDestination?
     @State private var guideListToOpen: UUID?
@@ -654,23 +652,13 @@ struct LivePlanningMapRoot: View {
             .presentationDragIndicator(.visible)
             .modifier(LivePlaceSheetMaterial())
         }
-        .modifier(LiveMapZoomPlaceCoverModifier(
-            item: mapZoomSelectedBinding,
-            namespace: mapDetailZoomNamespace,
-            onDismiss: finishPlaceDismissal
-        ) { pin in
-            placeCard(pin)
-        })
-        .sheet(item: sheetSelectedBinding, onDismiss: finishPlaceDismissal) { pin in
+        .sheet(item: $selected, onDismiss: finishPlaceDismissal) { pin in
             placeCard(pin)
                 .presentationDetents([.fraction(0.58), .large])
                 .presentationDragIndicator(.visible)
                 .modifier(LivePlaceSheetMaterial())
         }
-        .onChange(of: selected?.id) { _, newID in
-            saveError = nil
-            if newID == nil { selectedOpenedFromMap = false }
-        }
+        .onChange(of: selected?.id) { _, _ in saveError = nil }
         .sheet(isPresented: $teamPresented, onDismiss: finishSiblingSheetDismissal) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
         .sheet(isPresented: $starterBundlePresented, onDismiss: finishSiblingSheetDismissal) {
             LiveStarterBundleSheet(
@@ -1159,41 +1147,8 @@ struct LivePlanningMapRoot: View {
             resolvedPin: resolved,
             fromMapFeature: fromMapFeature
         )
-        selectedOpenedFromMap = (destination == .map)
         selected = resolved
         return resolved.id
-    }
-
-    static func shouldUseMapZoomPresentation(
-        isIOS18OrNewer: Bool,
-        destinationIsMap: Bool,
-        openedFromMap: Bool
-    ) -> Bool {
-        isIOS18OrNewer && destinationIsMap && openedFromMap
-    }
-
-    private var usesMapZoomPresentation: Bool {
-        let ios18: Bool
-        if #available(iOS 18.0, *) { ios18 = true } else { ios18 = false }
-        return Self.shouldUseMapZoomPresentation(
-            isIOS18OrNewer: ios18,
-            destinationIsMap: destination == .map,
-            openedFromMap: selectedOpenedFromMap
-        )
-    }
-
-    private var mapZoomSelectedBinding: Binding<LiveMapPlace?> {
-        Binding(
-            get: { usesMapZoomPresentation ? selected : nil },
-            set: { selected = $0 }
-        )
-    }
-
-    private var sheetSelectedBinding: Binding<LiveMapPlace?> {
-        Binding(
-            get: { usesMapZoomPresentation ? nil : selected },
-            set: { selected = $0 }
-        )
     }
 
     private var heatZones: [LiveMapHeatZone] {
@@ -1216,7 +1171,6 @@ struct LivePlanningMapRoot: View {
             heatZones: heatZones,
             savedVenueKeys: savedVenueKeys,
             ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
-            zoomNamespace: mapDetailZoomNamespace,
             onSelect: { _ = selectMapPin($0, fromMapFeature: false) },
             onSelectMapFeature: { selectMapPin($0, fromMapFeature: true) },
             onCameraSettled: { _, region in
@@ -3151,7 +3105,6 @@ struct LivePlanningMapRoot: View {
     }
 
     private func finishPlaceDismissal() {
-        selectedOpenedFromMap = false
         if flushPendingProPaywallIfReady() { return }
         if let target = pendingGuideDestination {
             pendingGuideDestination = nil

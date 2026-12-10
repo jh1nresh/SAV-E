@@ -38,10 +38,8 @@ struct LiveInteractiveMapSurface: View {
     @State private var pinGroupSelection: LiveExplorePinGroup?
     @State private var emptyResetEpoch = 0
     @State private var quickScope: LiveMapQuickScope
-    @State private var zoomAnchorPoint: CGPoint?
     let showsQuickScopeFilter: Bool
     let quickScopeBottomInset: CGFloat?
-    let zoomNamespace: Namespace.ID?
     @StateObject private var pinImageStore = LiveMapPinImageStore()
 
     private struct RenderablePinGroup: Identifiable {
@@ -154,7 +152,6 @@ struct LiveInteractiveMapSurface: View {
          initialQuickScope: LiveMapQuickScope = .all,
          showsQuickScopeFilter: Bool = false,
          quickScopeBottomInset: CGFloat? = nil,
-         zoomNamespace: Namespace.ID? = nil,
          onSelect: @escaping (LiveMapPlace) -> Void,
          onSelectMapFeature: ((LiveMapPlace) -> String?)? = nil,
          onCameraSettled: @escaping (MapCamera, MKCoordinateRegion) -> Void) {
@@ -171,7 +168,6 @@ struct LiveInteractiveMapSurface: View {
         self.sessionGeneration = sessionGeneration
         self.showsQuickScopeFilter = showsQuickScopeFilter
         self.quickScopeBottomInset = quickScopeBottomInset
-        self.zoomNamespace = zoomNamespace
         self.onSelect = onSelect
         self.onSelectMapFeature = onSelectMapFeature
         self.onCameraSettled = onCameraSettled
@@ -324,8 +320,7 @@ struct LiveInteractiveMapSurface: View {
         let groupDescriptors = buildGroupDescriptors(from: groups, topicPins: topicPins)
         let heatZoneDescriptors = showHeatOverlay ? buildHeatZoneDescriptors(from: visibleHeatZones) : []
 
-        return ZStack {
-            LiveLoupeMapRepresentable(
+        return LiveLoupeMapRepresentable(
                 position: position,
                 singlePins: singleDescriptors,
                 groupedPins: groupDescriptors,
@@ -336,19 +331,16 @@ struct LiveInteractiveMapSurface: View {
                 isInteractive: isInteractive,
                 reduceMotion: reduceMotion,
                 featureDeselectSerial: featureDeselectSerial,
-                onSelectPin: { pin, screenPoint in
-                    zoomAnchorPoint = screenPoint
+                onSelectPin: { pin in
                     select(pin)
                 },
-                onSelectGroup: { group, screenPoint in
-                    zoomAnchorPoint = screenPoint
+                onSelectGroup: { group in
                     handleGroupSelection(group)
                 },
                 onSelectHeatZone: { zone in
                     handleHeatZoneTap(zone)
                 },
-                onSelectFeatureAnnotation: { feature, screenPoint in
-                    zoomAnchorPoint = screenPoint
+                onSelectFeatureAnnotation: { feature in
                     selectedFeatureAnnotation = feature
                     resolve(feature)
                 },
@@ -367,20 +359,6 @@ struct LiveInteractiveMapSurface: View {
             )
             .preferredColorScheme(.light)
             .environment(\.colorScheme, .light)
-
-            if let zoomNamespace {
-                GeometryReader { proxy in
-                    let anchor = LiveMapZoomGeometry.clampedAnchor(
-                        zoomAnchorPoint,
-                        in: proxy.size,
-                        inset: LiveMapLoupePhysics.basePhotoDiameter / 2
-                    )
-                    LiveMapZoomAnchorView(namespace: zoomNamespace)
-                        .position(x: anchor.x, y: anchor.y)
-                }
-                .allowsHitTesting(false)
-            }
-        }
         .task(id: prefetchTaskID) {
             guard sessionIsCurrent, Self.shouldPrefetchPinImages(activePinID: activePinID) else { return }
             await pinImageStore.prefetch(pins: viewportPrefetchPins, publicCoverURLs: publicCoverURLByPlaceID)
@@ -1232,71 +1210,7 @@ private struct LiveInteractivePinButton: View {
     }
 }
 
-// MARK: - Native MKMapView Time Loupe & Zoom Transition Engine
-
-nonisolated enum LiveMapZoomAnchor {
-    static let placeDetail = "live.map.zoom.placeDetail"
-}
-
-nonisolated enum LiveMapZoomGeometry {
-    static func clampedAnchor(_ point: CGPoint?, in size: CGSize, inset: CGFloat) -> CGPoint {
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
-            return .zero
-        }
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        guard let point, point.x.isFinite, point.y.isFinite else {
-            return center
-        }
-        let safeInsetX = min(max(0, inset.isFinite ? inset : 0), size.width / 2)
-        let safeInsetY = min(max(0, inset.isFinite ? inset : 0), size.height / 2)
-        return CGPoint(
-            x: min(max(safeInsetX, point.x), size.width - safeInsetX),
-            y: min(max(safeInsetY, point.y), size.height - safeInsetY)
-        )
-    }
-}
-
-private struct LiveMapZoomAnchorView: View {
-    let namespace: Namespace.ID
-
-    var body: some View {
-        let d = LiveMapLoupePhysics.basePhotoDiameter
-        let base = Color.clear.frame(width: d, height: d)
-        Group {
-            if #available(iOS 18.0, *) {
-                base.matchedTransitionSource(id: LiveMapZoomAnchor.placeDetail, in: namespace) { config in
-                    config
-                        .clipShape(RoundedRectangle(cornerRadius: d / 2, style: .continuous))
-                        .background(.clear)
-                }
-            } else {
-                base
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// Presents map-origin place detail via iOS 18+ `.fullScreenCover` + `.navigationTransition(.zoom)`
-/// so tapping a pin zooms directly out of its screen coordinate and dragging down interactively
-/// shrinks it back to the same pin. On iOS 17 this modifier is a no-op and the sibling `.sheet` handles it.
-struct LiveMapZoomPlaceCoverModifier<Item: Identifiable, Destination: View>: ViewModifier {
-    let item: Binding<Item?>
-    let namespace: Namespace.ID
-    let onDismiss: () -> Void
-    @ViewBuilder let destination: (Item) -> Destination
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.fullScreenCover(item: item, onDismiss: onDismiss) { value in
-                destination(value)
-                    .navigationTransition(.zoom(sourceID: LiveMapZoomAnchor.placeDetail, in: namespace))
-            }
-        } else {
-            content
-        }
-    }
-}
+// MARK: - Native MKMapView Time Loupe Engine
 
 /// Pure radial proximity physics for Time Loupe pin scaling.
 /// Guaranteed monotonic non-increasing in distance, C1-smoothstepped at center & perimeter,
@@ -2167,10 +2081,10 @@ private struct LiveLoupeMapRepresentable: UIViewRepresentable {
     var isInteractive: Bool
     var reduceMotion: Bool
     var featureDeselectSerial: Int
-    var onSelectPin: (LiveMapPlace, CGPoint) -> Void
-    var onSelectGroup: (LiveExplorePinGroup, CGPoint) -> Void
+    var onSelectPin: (LiveMapPlace) -> Void
+    var onSelectGroup: (LiveExplorePinGroup) -> Void
     var onSelectHeatZone: (LiveMapHeatZone) -> Void
-    var onSelectFeatureAnnotation: (MKMapFeatureAnnotation, CGPoint) -> Void
+    var onSelectFeatureAnnotation: (MKMapFeatureAnnotation) -> Void
     var onDeselectFeatureAnnotation: () -> Void
     var onCameraSettled: (MapCamera, MKCoordinateRegion) -> Void
 
@@ -2650,8 +2564,7 @@ private struct LiveLoupeMapRepresentable: UIViewRepresentable {
             }
 
             if let feature = annotation as? MKMapFeatureAnnotation {
-                let screenPoint = mapView.convert(feature.coordinate, toPointTo: mapView)
-                parent.onSelectFeatureAnnotation(feature, screenPoint)
+                parent.onSelectFeatureAnnotation(feature)
                 return
             }
 
@@ -2659,11 +2572,9 @@ private struct LiveLoupeMapRepresentable: UIViewRepresentable {
 
             if let pinAnn = annotation as? LiveLoupeSinglePinAnnotation {
                 SaveHaptics.select()
-                let screenPoint = mapView.convert(pinAnn.coordinate, toPointTo: mapView)
-                parent.onSelectPin(pinAnn.descriptor.pin, screenPoint)
+                parent.onSelectPin(pinAnn.descriptor.pin)
             } else if let groupAnn = annotation as? LiveLoupeGroupAnnotation {
-                let screenPoint = mapView.convert(groupAnn.coordinate, toPointTo: mapView)
-                parent.onSelectGroup(groupAnn.descriptor.group, screenPoint)
+                parent.onSelectGroup(groupAnn.descriptor.group)
             } else if let heatAnn = annotation as? LiveLoupeHeatZoneAnnotation {
                 parent.onSelectHeatZone(heatAnn.descriptor.zone)
             }

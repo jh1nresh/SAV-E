@@ -6394,22 +6394,6 @@ final class LivePlanningSurfaceTests: XCTestCase {
         XCTAssertTrue(Set(plan.removeIDs).isDisjoint(with: Set(plan.updateIDs)))
         XCTAssertTrue(Set(plan.addIDs).isDisjoint(with: Set(plan.updateIDs)))
     }
-
-    func testLiveMapZoomGeometryAndPresentationRoutingInvariants() {
-        let size = CGSize(width: 390, height: 844)
-        let inset: CGFloat = 20
-        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(nil, in: size, inset: inset), CGPoint(x: 195, y: 422))
-        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: CGFloat.nan, y: 50), in: size, inset: inset), CGPoint(x: 195, y: 422))
-        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: CGFloat.infinity, y: 50), in: size, inset: inset), CGPoint(x: 195, y: 422))
-        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: 140, y: 310), in: size, inset: inset), CGPoint(x: 140, y: 310))
-        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: -50, y: 950), in: size, inset: inset), CGPoint(x: 20, y: 824))
-        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: 10, y: 10), in: .zero, inset: inset), .zero)
-
-        XCTAssertTrue(LivePlanningMapRoot.shouldUseMapZoomPresentation(isIOS18OrNewer: true, destinationIsMap: true, openedFromMap: true))
-        XCTAssertFalse(LivePlanningMapRoot.shouldUseMapZoomPresentation(isIOS18OrNewer: false, destinationIsMap: true, openedFromMap: true))
-        XCTAssertFalse(LivePlanningMapRoot.shouldUseMapZoomPresentation(isIOS18OrNewer: true, destinationIsMap: false, openedFromMap: true))
-        XCTAssertFalse(LivePlanningMapRoot.shouldUseMapZoomPresentation(isIOS18OrNewer: true, destinationIsMap: true, openedFromMap: false))
-    }
 }
 
 @MainActor
