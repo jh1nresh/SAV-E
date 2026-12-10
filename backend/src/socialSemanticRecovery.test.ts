@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runSourceSearchRecovery, semanticRecoveryCandidates, sourceMetadataFromHTML, defaultFetchMetadataHTML } from "./sourceSearchWorker.js";
+import { boundedHeadResponseText, effectiveMetadataMaxBytes, runSourceSearchRecovery, semanticRecoveryCandidates, sourceMetadataFromHTML, defaultFetchMetadataHTML } from "./sourceSearchWorker.js";
 import { AnalysisControlError } from "./analysisUsage.js";
 import { analyzeSocialCaption, type SemanticAnalysisResult } from "./socialSemanticExtraction.js";
 const caption = "商業午餐\n火山排骨\n📍初泰Pikul  信義象山門市\n📍臺北市信義區信義路五段122號\n (近捷運象山站2號出口)";
@@ -349,4 +349,72 @@ test("retained caption candidates retain their own fingerprint when OCR is disca
   assert.equal(calls,2);
   assert.equal(output.candidates.length,2);
   assert.equal(output.semanticInputKey,original.extractionKey);
+});
+
+test("large Threads SSR pages (>512 KB) retain script caption past >20k unrelated JSON nodes", async () => {
+  const threadsURL = "https://www.threads.com/@savvysave_/post/DgxAOFEj1e1";
+  const threadsCaption = "《圓山站｜大龍峒在地吃這 6 家》\n01 重慶豆漿程｜重慶北路三段335巷32號\n02 大龍峒肉羹｜重慶北路三段297號";
+  const head = '<head><meta property="og:title" content="Savvy (@savvysave_) on Threads"></head>';
+  // Simulate >20,000 unrelated JSON nodes & >550 KB before the post script.
+  const noiseItems = Array.from({ length: 22_000 }, (_, i) => ({ k: i }));
+  const noiseScript = `<script type="application/json">${JSON.stringify({ relay: noiseItems })}</script>`;
+  const postScript = `<script type="application/json">${JSON.stringify({ code: "DgxAOFEj1e1", caption: { text: threadsCaption } })}</script>`;
+  const padding = "<!--" + "p".repeat(350_000) + "-->";
+  const fullHtml = `${head}<body>${noiseScript}${padding}${postScript}</body>`;
+  assert.ok(Buffer.byteLength(fullHtml, "utf8") > 550_000, "fixture must exceed legacy 512 KB limit");
+
+  const defaultCap = effectiveMetadataMaxBytes(new URL(threadsURL));
+  assert.equal(defaultCap, 2_000_000, "social pages must use the 2 MB default cap");
+  assert.equal(effectiveMetadataMaxBytes(new URL(threadsURL), 1000), 1000, "explicit caller cap must be preserved");
+  assert.equal(effectiveMetadataMaxBytes(new URL("https://example.com/article")), 512_000, "non-social pages retain 512 KB cap");
+
+  const fetched = await boundedHeadResponseText(
+    new Response(fullHtml, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }),
+    defaultCap,
+    true,
+  );
+  assert.ok(fetched.includes("DgxAOFEj1e1"), "default social cap must preserve body scripts past 512 KB");
+  const metadata = sourceMetadataFromHTML(fetched, threadsURL);
+  assert.equal(metadata.description, threadsCaption);
+
+  // Adversarial unclosed `<script>` and `<meta ` ReDoS check (30k unclosed tags = 420 KB must complete in <100 ms).
+  const unclosedHTML = "<meta ".repeat(30_000) + "<script>".repeat(30_000);
+  const t0 = performance.now();
+  const adversarialMeta = sourceMetadataFromHTML(unclosedHTML, threadsURL);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(adversarialMeta.description, undefined);
+  assert.ok(elapsedMs < 100, `unclosed script/meta scan took ${elapsedMs.toFixed(1)}ms`);
+});
+
+test("URL-less OCR/rawText captures route through semantic extraction instead of DuckDuckGo", async () => {
+  const ocrCaption = "huhgry — Circum- — 這家是Circum-，分享給你。\n午間套餐 NT$2,880 / 套";
+  let semanticCalls = 0;
+  const output = await runSourceSearchRecovery(
+    { rawText: ocrCaption },
+    noPublicSearch,
+    async () => [],
+    {
+      includeMediaEvidence: false,
+      semanticAnalyzer: async source => {
+        semanticCalls += 1;
+        assert.equal(source.caption, ocrCaption);
+        return {
+          status: "ready",
+          venues: [{
+            name: field("Circum-"),
+            branch: null,
+            address: null,
+            transport: null,
+            mapStatus: "unverified",
+            matches: [],
+          }],
+        };
+      },
+    },
+  );
+  assert.equal(semanticCalls, 1);
+  assert.equal(output.receipt.input, "text");
+  assert.equal(output.candidates.length, 1);
+  assert.equal(output.candidates[0]?.name, "Circum-");
+  assert.ok(!output.candidates[0]?.evidence.some(line => line.startsWith("Source URL:")), "URL-less capture must not emit empty Source URL line");
 });

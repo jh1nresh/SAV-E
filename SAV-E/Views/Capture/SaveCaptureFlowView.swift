@@ -25,6 +25,8 @@ struct SaveCaptureFlowView: View {
     var onDeferSingleCandidate: (([UUID]) -> Void)? = nil
     @State private var sharedText = ""
     @State private var isAnalyzing = false
+    @State private var analyzeTask: Task<Void, Never>?
+    @State private var activeAnalyzeToken: UUID?
     @State private var pendingSingleCandidate: PlaceReviewCandidate?
     @State private var pendingSingleCandidateIDs: [UUID] = []
     @State private var isConfirmingSinglePlace = false
@@ -84,7 +86,7 @@ struct SaveCaptureFlowView: View {
                 captureStack
             }
         }
-        .interactiveDismissDisabled(isAnalyzing || isConfirmingSinglePlace)
+        .interactiveDismissDisabled(isConfirmingSinglePlace)
         .presentationDetents([Self.raisedMediumDetent, .large], selection: $detent)
         .presentationDragIndicator(.visible)
         .presentationBackground(Appearance.paper)
@@ -99,6 +101,9 @@ struct SaveCaptureFlowView: View {
             if sharedText.isEmpty {
                 sharedText = initialText
             }
+        }
+        .onDisappear {
+            cancelAnalysis()
         }
         .task {
             await entitlements.refresh()
@@ -234,7 +239,7 @@ struct SaveCaptureFlowView: View {
                     if isAnalyzing {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(Appearance.actionInk)
+                            .tint(Appearance.disabledButtonInk)
                     } else if canSubmitDraft {
                         Image(systemName: "sparkles")
                             .font(.subheadline.weight(.semibold))
@@ -268,6 +273,28 @@ struct SaveCaptureFlowView: View {
             .disabled(!canSubmitDraft)
             .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier("capture.analyze")
+
+            if isAnalyzing {
+                Button {
+                    SaveHaptics.tap()
+                    cancelAnalysis()
+                } label: {
+                    Text(localized(
+                        "Cancel analysis",
+                        "取消分析",
+                        "取消分析",
+                        "解析をキャンセル",
+                        "분석 취소"
+                    ))
+                    .font(Appearance.strong(14))
+                    .foregroundStyle(Appearance.muted)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .savvyPressFeedback()
+                .accessibilityIdentifier("capture.cancelAnalyze")
+            }
 
             Text(savedCountText)
                 .font(.caption.weight(.medium))
@@ -308,7 +335,10 @@ struct SaveCaptureFlowView: View {
 
             Button {
                 SaveHaptics.tap()
-                if pendingSingleCandidate != nil {
+                if isAnalyzing {
+                    cancelAnalysis()
+                    onCancel()
+                } else if pendingSingleCandidate != nil {
                     deferSinglePlaceConfirmation()
                 } else {
                     onCancel()
@@ -319,7 +349,7 @@ struct SaveCaptureFlowView: View {
                     .contentShape(Circle())
             }
             .savvyPressFeedback()
-            .disabled(isAnalyzing || isConfirmingSinglePlace)
+            .disabled(isConfirmingSinglePlace)
             .accessibilityLabel(localized(
                 "Close capture",
                 "關閉新增線索",
@@ -899,14 +929,95 @@ struct SaveCaptureFlowView: View {
         sharedText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private enum CaptureAnalyzeTimeoutError: Error {
+        case timedOut
+    }
+
+    private static let analyzeTimeoutNanoseconds: UInt64 = 45_000_000_000
+
+    private final class AnalyzeRaceBox {
+        var continuation: CheckedContinuation<[UUID], Error>?
+        var importTask: Task<[UUID], Error>?
+        var timeoutTask: Task<Void, Never>?
+
+        func finish(_ result: Result<[UUID], Error>) {
+            guard let continuation else { return }
+            self.continuation = nil
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            continuation.resume(with: result)
+        }
+
+        func cancelAll() {
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            importTask?.cancel()
+            importTask = nil
+            finish(.failure(CancellationError()))
+        }
+    }
+
+    private func runImportWithTimeout(_ draft: String) async throws -> [UUID] {
+        let box = AnalyzeRaceBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                box.continuation = continuation
+                if Task.isCancelled {
+                    box.finish(.failure(CancellationError()))
+                    return
+                }
+                let importTask = Task {
+                    try await onImport(draft)
+                }
+                box.importTask = importTask
+                box.timeoutTask = Task {
+                    try? await Task.sleep(nanoseconds: Self.analyzeTimeoutNanoseconds)
+                    guard !Task.isCancelled else { return }
+                    importTask.cancel()
+                    box.finish(.failure(CaptureAnalyzeTimeoutError.timedOut))
+                }
+                Task {
+                    do {
+                        let ids = try await importTask.value
+                        box.finish(.success(ids))
+                    } catch {
+                        box.finish(.failure(error))
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                box.cancelAll()
+            }
+        }
+    }
+
+    private func cancelAnalysis() {
+        activeAnalyzeToken = nil
+        analyzeTask?.cancel()
+        analyzeTask = nil
+        isAnalyzing = false
+    }
+
     private func analyze() {
         guard canSubmitDraft else { return }
+        analyzeTask?.cancel()
+        let draft = trimmedText
+        let token = UUID()
+        activeAnalyzeToken = token
         isAnalyzing = true
         errorMessage = nil
-        Task {
-            defer { isAnalyzing = false }
+        analyzeTask = Task {
+            defer {
+                if activeAnalyzeToken == token {
+                    isAnalyzing = false
+                    analyzeTask = nil
+                    activeAnalyzeToken = nil
+                }
+            }
             do {
-                let candidateIDs = try await onImport(trimmedText)
+                let candidateIDs = try await runImportWithTimeout(draft)
+                guard activeAnalyzeToken == token, !Task.isCancelled else { return }
                 guard !candidateIDs.isEmpty else {
                     SaveHaptics.warning()
                     errorMessage = localized(
@@ -932,7 +1043,22 @@ struct SaveCaptureFlowView: View {
                 }
                 SaveHaptics.select()
                 onComplete(candidateIDs)
+            } catch is CancellationError {
+                return
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                return
+            } catch CaptureAnalyzeTimeoutError.timedOut {
+                guard activeAnalyzeToken == token else { return }
+                SaveHaptics.warning()
+                errorMessage = localized(
+                    "Analysis timed out. Please try again, or paste the post text directly.",
+                    "分析逾時，請再試一次，或直接貼上貼文文字。",
+                    "分析超时，请重试，或直接粘贴帖子文案。",
+                    "解析がタイムアウトしました。もう一度お試しいただくか、投稿本文を直接貼り付けてください。",
+                    "분석 시간이 초과되었어요. 다시 시도하거나 게시물 내용을 직접 붙여넣어 주세요."
+                )
             } catch ReviewCandidateError.sourceAlreadyReviewed {
+                guard activeAnalyzeToken == token else { return }
                 SaveHaptics.warning()
                 errorMessage = localized(
                     "This source was already saved or reviewed. No new review was added.",
@@ -942,6 +1068,7 @@ struct SaveCaptureFlowView: View {
                     "이 출처는 이미 저장되었거나 확인 완료되었어요. 새로운 확인 대기 장소가 추가되지 않았습니다."
                 )
             } catch {
+                guard activeAnalyzeToken == token, !Task.isCancelled else { return }
                 SaveHaptics.warning()
                 errorMessage = localized(
                     "Analysis could not finish. Please try again later.",
