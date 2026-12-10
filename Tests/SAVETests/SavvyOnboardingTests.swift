@@ -532,6 +532,46 @@ final class SavvyOnboardingTests: XCTestCase {
         assertSynchronized(flow)
     }
 
+    func testEveryTileFlipsOnFirstAndSecondTapAcrossAllSteps() {
+        let spots = OnboardingExampleSpot.curatedCatalog
+
+        for step in OnboardingStep.allCases {
+            for spot in spots {
+                var state = OnboardingCollectionWallState(step: step, reduceMotion: false)
+                let initialStamped = state.isStamped(spot)
+                let initialStarters = state.selectedStarterIDs
+
+                // First tap must always flip visible stamp state immediately (including untouched unlinked tiles on Step 2)
+                let afterFirstTap = state.toggleStamp(for: spot)
+                XCTAssertEqual(
+                    afterFirstTap,
+                    !initialStamped,
+                    "First tap on \(spot.id) at step \(step) must invert \(initialStamped)"
+                )
+                XCTAssertEqual(state.isStamped(spot), !initialStamped)
+                XCTAssertEqual(state.visualState(for: spot).isStamped, !initialStamped)
+
+                if spot.linkedStarterID == nil {
+                    XCTAssertEqual(
+                        state.selectedStarterIDs,
+                        initialStarters,
+                        "Unlinked tile \(spot.id) must not mutate starter selections"
+                    )
+                }
+
+                // Second tap must flip cleanly back to initial state
+                let afterSecondTap = state.toggleStamp(for: spot)
+                XCTAssertEqual(
+                    afterSecondTap,
+                    initialStamped,
+                    "Second tap on \(spot.id) at step \(step) must restore \(initialStamped)"
+                )
+                XCTAssertEqual(state.isStamped(spot), initialStamped)
+                XCTAssertEqual(state.visualState(for: spot).isStamped, initialStamped)
+            }
+        }
+    }
+
     func testWallDragClampsAndReduceMotion2DFallback() {
         var motionState = OnboardingCollectionWallState(step: .clue, reduceMotion: false)
         motionState.applyDrag(baseOffset: 0, translation: CGSize(width: 500, height: -500))

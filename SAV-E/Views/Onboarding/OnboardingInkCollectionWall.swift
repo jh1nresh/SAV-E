@@ -501,11 +501,12 @@ struct OnboardingCollectionWallState: Equatable, Sendable {
     @discardableResult
     mutating func toggleStamp(for spot: OnboardingExampleSpot) -> Bool {
         interruptIntro()
+        let wasStamped = isStamped(spot)
         selectedSpotID = spot.id
         if let starterID = spot.linkedStarterID {
             return toggleStarter(starterID)
         }
-        let next = !isStamped(spot)
+        let next = !wasStamped
         manualStampOverrides[spot.id] = next
         return next
     }
