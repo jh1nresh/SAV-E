@@ -2586,15 +2586,25 @@ struct LiveStarterBundleSheet: View {
     let onClose: () -> Void
 
     @Environment(\.appLanguageSettings) private var language
+    @ObservedObject private var consensusStore = CanonicalSocialConsensusStore.shared
 
     @State private var locator = StarterBundleCityLocator()
+    @State private var coveredCities: [StarterBundleCityPreset] = StarterBundleCityPreset.defaults
+    @State private var locationMode: StarterBundleLocationMode = .ready
+    @State private var isCoveredCitiesExpanded = false
+    @State private var selectedCityID: String?
     @State private var cityQuery = ""
     @State private var bundle: StarterBundle?
     @State private var selectedIDs: Set<String> = []
     @State private var isLoading = false
-    @State private var notice: String?
     @State private var loadGeneration = 0
     @State private var loadTask: Task<Void, Never>?
+
+    private static let compactCityPreviewLimit = 6
+    private static let expandedCityGridColumns: [GridItem] = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+    ]
 
     private func copy(
         _ english: String,
@@ -2612,6 +2622,31 @@ struct LiveStarterBundleSheet: View {
         )
     }
 
+    private var trimmedCityQuery: String {
+        cityQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredCoveredCities: [StarterBundleCityPreset] {
+        StarterBundleCityPreset.filterCoveredCities(
+            coveredCities,
+            query: cityQuery,
+            language: language.language
+        )
+    }
+
+    private var shouldShowCoveredCityGrid: Bool {
+        if !trimmedCityQuery.isEmpty { return true }
+        if isCoveredCitiesExpanded { return true }
+        return bundle == nil
+    }
+
+    private var visibleGridCities: [StarterBundleCityPreset] {
+        if !trimmedCityQuery.isEmpty || isCoveredCitiesExpanded || locationMode.emphasizesCoveredCities {
+            return filteredCoveredCities
+        }
+        return Array(filteredCoveredCities.prefix(Self.compactCityPreviewLimit))
+    }
+
     private var selectedPlaces: [StarterBundlePlace] {
         guard let bundle else { return [] }
         return bundle.places.filter { selectedIDs.contains($0.id) }
@@ -2623,25 +2658,25 @@ struct LiveStarterBundleSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(copy(
-                        "Locate where you are — or pick any city — to add a bundle of local spots to your map. Nothing is saved until you confirm.",
-                        "定位你現在的城市（或任選城市），挑選在地好店一次加入地圖。確認之前不會加入任何地點。",
-                        "定位你当前的城市（或任选城市），挑选本地好店一键加入地图。确认前不会保存任何地点。",
-                        "現在地を特定するか都市を選んで、地元スポットをまとめてマップに追加できます。確認するまで保存されません。",
-                        "현재 위치를 찾거나 원하는 도시를 선택해 로컬 추천 장소를 지도에 한 번에 추가하세요. 확인 전에는 저장되지 않아요."
+                        "Locate where you are — or pick a Savvy covered city — to add local spots to your map. Nothing is saved until you confirm.",
+                        "定位你現在的城市，或從 Savvy 已收錄城市挑選在地好店加入地圖。確認之前不會加入任何地點。",
+                        "定位你当前的城市，或从 Savvy 已收录城市挑选本地好店加入地图。确认前不会保存任何地点。",
+                        "現在地を特定するか Savvy 対応都市から選んで、地元スポットをマップに追加できます。確認するまで保存されません。",
+                        "현재 위치를 찾거나 Savvy 지원 도시에서 로컬 추천 장소를 골라 지도에 추가하세요. 확인 전에는 저장되지 않아요."
                     ))
                     .font(.subheadline)
                     .foregroundStyle(EditsPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
 
-                    locateButton
-                    citySearchBar
-                    presetRow
-
-                    if let notice {
-                        Text(notice)
-                            .font(.caption)
-                            .foregroundStyle(EditsPalette.muted)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if locationMode.emphasizesCoveredCities {
+                        locationGuidanceCard
+                        citySearchBar
+                        coveredCitiesSection
+                        locateButton
+                    } else {
+                        locateButton
+                        citySearchBar
+                        coveredCitiesSection
                     }
 
                     if isLoading {
@@ -2677,15 +2712,27 @@ struct LiveStarterBundleSheet: View {
         .foregroundStyle(EditsPalette.ink)
         .preferredColorScheme(.light)
         .task {
-            // Auto-locate immediately if the user already granted location permission.
-            if locator.isAuthorized, bundle == nil, !isLoading {
+            await consensusStore.waitForBundledSnapshot()
+            refreshCoveredCities()
+            let initialMode = locator.locationMode()
+            locationMode = initialMode
+            if initialMode.emphasizesCoveredCities {
+                isCoveredCitiesExpanded = true
+            } else if locator.isAuthorized, bundle == nil, !isLoading {
                 startLoadForCurrentLocation()
             }
+        }
+        .onChange(of: consensusStore.places.count) { _, _ in
+            refreshCoveredCities()
         }
         .onDisappear {
             loadTask?.cancel()
             loadTask = nil
         }
+    }
+
+    private func refreshCoveredCities() {
+        coveredCities = StarterBundleCityPreset.coveredCities(from: consensusStore.places)
     }
 
     private var header: some View {
@@ -2712,31 +2759,74 @@ struct LiveStarterBundleSheet: View {
         .padding(.bottom, 6)
     }
 
+    @ViewBuilder
+    private var locationGuidanceCard: some View {
+        if let title = locationMode.guidanceTitle(language: language.language),
+           let detail = locationMode.guidanceBody(coveredCityCount: coveredCities.count, language: language.language) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: locationMode == .permissionDenied ? "location.slash" : "location.magnifyingglass")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .frame(width: 28, height: 28)
+                    .background(EditsPalette.canvas, in: Circle())
+                    .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(EditsPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(EditsPalette.hairline, lineWidth: 0.75)
+            )
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("live.starterBundle.locationGuidance")
+        }
+    }
+
     private var locateButton: some View {
-        Button {
+        let isPrimary = !locationMode.emphasizesCoveredCities
+        let title = locationMode.locateButtonTitle(language: language.language)
+        return Button {
             SaveHaptics.tap()
             startLoadForCurrentLocation()
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "location.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                Text(copy("Use my current city", "定位我現在的城市", "定位我当前的城市", "現在の都市を使う", "현재 도시 사용"))
+                Image(systemName: isPrimary ? "location.fill" : "location")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
+                Text(title)
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(Color.white)
+                        .tint(isPrimary ? Color.white : EditsPalette.ink)
                 }
             }
-            .foregroundStyle(Color.white)
+            .foregroundStyle(isPrimary ? Color.white : EditsPalette.ink)
             .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .background(EditsPalette.ink, in: Capsule())
+            .frame(maxWidth: .infinity, minHeight: isPrimary ? 46 : 44)
+            .background(isPrimary ? EditsPalette.ink : EditsPalette.card, in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(isPrimary ? Color.clear : EditsPalette.hairline, lineWidth: 0.75)
+            )
             .contentShape(Capsule())
         }
         .disabled(isLoading || isImporting)
-        .savvyPressFeedback(prominent: true)
+        .savvyPressFeedback(prominent: isPrimary)
         .accessibilityIdentifier("live.starterBundle.locate")
     }
 
@@ -2750,7 +2840,13 @@ struct LiveStarterBundleSheet: View {
             TextField(
                 "",
                 text: $cityQuery,
-                prompt: Text(copy("Or type a city (e.g. Austin, Tokyo)…", "或輸入城市（例如 Austin、東京）…", "或输入城市（如 Austin、东京）…", "または都市名を入力（例：Austin、東京）…", "또는 도시 입력 (예: Austin, 도쿄)…"))
+                prompt: Text(copy(
+                    "Search covered cities or type any city (e.g. LA, Taipei)…",
+                    "搜尋已收錄城市或輸入任何城市（如 LA、台北）…",
+                    "搜索已收录城市或输入任何城市（如 LA、台北）…",
+                    "対応都市を検索、または都市名を入力（例：LA、台北）…",
+                    "지원 도시 검색 또는 도시명 입력 (예: LA, 타이베이)…"
+                ))
                     .foregroundStyle(EditsPalette.muted)
             )
             .font(.subheadline)
@@ -2761,7 +2857,21 @@ struct LiveStarterBundleSheet: View {
             }
             .accessibilityIdentifier("live.starterBundle.cityField")
 
-            if !cityQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !trimmedCityQuery.isEmpty {
+                Button {
+                    SaveHaptics.select()
+                    cityQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(EditsPalette.muted)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Clear city search", "清除城市搜尋", "清除城市搜索", "都市検索をクリア", "도시 검색 지우기"))
+                .accessibilityIdentifier("live.starterBundle.clearQuery")
+
                 Button(copy("Go", "搜尋", "搜索", "検索", "검색")) {
                     SaveHaptics.tap()
                     startLoadForSearchedCity()
@@ -2769,12 +2879,14 @@ struct LiveStarterBundleSheet: View {
                 .font(.caption.weight(.bold))
                 .foregroundStyle(EditsPalette.ink)
                 .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
                 .disabled(isLoading || isImporting)
                 .accessibilityIdentifier("live.starterBundle.search")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 44)
+        .padding(.leading, 14)
+        .padding(.trailing, trimmedCityQuery.isEmpty ? 14 : 6)
+        .frame(minHeight: 46)
         .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -2782,36 +2894,205 @@ struct LiveStarterBundleSheet: View {
         )
     }
 
-    private var presetRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+    private var coveredCitiesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                ForEach(StarterBundleCityPreset.defaults) { preset in
+                Text(copy("Savvy covered cities", "Savvy 已收錄城市", "Savvy 已收录城市", "Savvy 対応都市", "Savvy 지원 도시"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                Text("\(filteredCoveredCities.count)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(EditsPalette.muted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(EditsPalette.activePill, in: Capsule())
+
+                Spacer(minLength: 4)
+
+                if trimmedCityQuery.isEmpty && coveredCities.count > Self.compactCityPreviewLimit {
                     Button {
                         SaveHaptics.select()
-                        cityQuery = preset.queryCity
-                        startLoadBundle(
-                            city: preset.label(language: language.language),
-                            latitude: preset.latitude,
-                            longitude: preset.longitude
-                        )
+                        isCoveredCitiesExpanded.toggle()
                     } label: {
-                        Text(preset.label(language: language.language))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(EditsPalette.ink)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 34)
-                            .background(EditsPalette.card, in: Capsule())
-                            .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 0.75))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                        Text(
+                            isCoveredCitiesExpanded
+                                ? copy("Show fewer", "收起清單", "收起列表", "折りたたむ", "접기")
+                                : copy("All \(coveredCities.count)", "全部 \(coveredCities.count) 座", "全部 \(coveredCities.count) 座", "全\(coveredCities.count)都市", "전체 \(coveredCities.count)개")
+                        )
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .savvyPressFeedback()
-                    .disabled(isLoading || isImporting)
-                    .accessibilityIdentifier("live.starterBundle.preset.\(preset.id)")
+                    .accessibilityIdentifier("live.starterBundle.toggleAllCities")
                 }
             }
-            .padding(.vertical, 2)
+
+            if filteredCoveredCities.isEmpty && !trimmedCityQuery.isEmpty {
+                uncoveredCityFallbackCard
+            } else if shouldShowCoveredCityGrid {
+                LazyVGrid(columns: Self.expandedCityGridColumns, spacing: 8) {
+                    ForEach(visibleGridCities) { preset in
+                        coveredCityTile(preset)
+                    }
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(filteredCoveredCities.prefix(12)) { preset in
+                            coveredCityChip(preset)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.starterBundle.coveredCities")
+    }
+
+    private func coveredCityTile(_ preset: StarterBundleCityPreset) -> some View {
+        let isActive = selectedCityID == preset.id
+        return Button {
+            selectCoveredCity(preset)
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Text(preset.label(language: language.language))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isActive ? Color.white : EditsPalette.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if isActive {
+                        Image(systemName: "checkmark")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Color.white)
+                            .accessibilityHidden(true)
+                    }
+                }
+                Text(preset.placeCountLabel(language: language.language))
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isActive ? Color.white.opacity(0.8) : EditsPalette.muted)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .background(
+                isActive ? EditsPalette.ink : EditsPalette.card,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isActive ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isActive ? 1.25 : 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .savvyPressFeedback(prominent: isActive)
+        .disabled(isLoading || isImporting)
+        .accessibilityLabel("\(preset.label(language: language.language)), \(preset.placeCountLabel(language: language.language))")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityIdentifier("live.starterBundle.preset.\(preset.id)")
+    }
+
+    private func coveredCityChip(_ preset: StarterBundleCityPreset) -> some View {
+        let isActive = selectedCityID == preset.id
+        return Button {
+            selectCoveredCity(preset)
+        } label: {
+            HStack(spacing: 6) {
+                Text(preset.label(language: language.language))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isActive ? Color.white : EditsPalette.ink)
+                if preset.placeCount > 0 {
+                    Text("\(preset.placeCount)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(isActive ? Color.white.opacity(0.8) : EditsPalette.muted)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(isActive ? EditsPalette.ink : EditsPalette.card, in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(isActive ? EditsPalette.ink : EditsPalette.hairline, lineWidth: isActive ? 1.25 : 0.75)
+            )
+            .contentShape(Capsule())
+        }
+        .savvyPressFeedback(prominent: isActive)
+        .disabled(isLoading || isImporting)
+        .accessibilityLabel("\(preset.label(language: language.language)), \(preset.placeCountLabel(language: language.language))")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityIdentifier("live.starterBundle.preset.\(preset.id)")
+    }
+
+    private var uncoveredCityFallbackCard: some View {
+        Button {
+            SaveHaptics.tap()
+            startLoadForSearchedCity()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy(
+                        "Search local spots in “\(trimmedCityQuery)”",
+                        "搜尋「\(trimmedCityQuery)」的在地好店",
+                        "搜索“\(trimmedCityQuery)”的本地好店",
+                        "「\(trimmedCityQuery)」の地元スポットを検索",
+                        "‘\(trimmedCityQuery)’ 로컬 추천 장소 검색"
+                    ))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .lineLimit(2)
+                    Text(copy(
+                        "Not in Savvy's covered cities yet — we’ll build a local starter bundle from Maps.",
+                        "尚未收錄於 Savvy 城市清單，將為你從地圖整理在地精選。",
+                        "尚未收录于 Savvy 城市列表，将为你从地图整理本地精选。",
+                        "Savvy 対応都市に未登録のため、マップからローカルスターターパックを作成します。",
+                        "아직 Savvy 지원 도시에 없어요. 지도에서 로컬 스타터 팩을 만들어 드릴게요."
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(EditsPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditsPalette.ink)
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(EditsPalette.hairline, lineWidth: 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .savvyPressFeedback()
+        .disabled(isLoading || isImporting)
+        .accessibilityIdentifier("live.starterBundle.uncoveredSearch")
+    }
+
+    private func selectCoveredCity(_ preset: StarterBundleCityPreset) {
+        SaveHaptics.select()
+        selectedCityID = preset.id
+        cityQuery = ""
+        isCoveredCitiesExpanded = false
+        startLoadBundle(
+            city: preset.queryCity,
+            displayCityLabel: preset.label(language: language.language),
+            latitude: preset.latitude,
+            longitude: preset.longitude
+        )
     }
 
     @ViewBuilder
@@ -2980,7 +3261,6 @@ struct LiveStarterBundleSheet: View {
         loadTask?.cancel()
         loadGeneration &+= 1
         isLoading = true
-        notice = nil
         return loadGeneration
     }
 
@@ -2991,38 +3271,39 @@ struct LiveStarterBundleSheet: View {
             guard !Task.isCancelled, loadGeneration == generation else { return }
             switch resolved {
             case .success(let city):
+                locationMode = .ready
+                selectedCityID = StarterBundleCityPreset.exactCoveredCityMatch(
+                    for: city.cityLabel,
+                    in: coveredCities
+                )?.id
                 cityQuery = city.cityLabel
+                isCoveredCitiesExpanded = false
                 await finishLoadBundle(
                     generation: generation,
                     city: city.cityLabel,
+                    displayCityLabel: nil,
                     latitude: city.latitude,
                     longitude: city.longitude
                 )
-            case .failure(.permissionDenied):
+            case .failure(let error):
                 isLoading = false
-                notice = copy(
-                    "Location access is off — type your city above or pick a preset.",
-                    "尚未開啟定位權限，請在上方輸入城市或點選預設城市。",
-                    "尚未开启定位权限，请在上方输入城市或点选预设城市。",
-                    "位置情報がオフになっています。上で都市名を入力するか候補から選んでください。",
-                    "위치 권한이 꺼져 있어요. 위에서 도시를 입력하거나 추천 도시를 선택해 주세요."
-                )
-            case .failure:
-                isLoading = false
-                notice = copy(
-                    "Couldn’t locate your city right now. Type any city name above.",
-                    "暫時無法取得定位，請直接在上方輸入城市名稱。",
-                    "暂时无法获取定位，请直接在上方输入城市名称。",
-                    "現在地を取得できませんでした。上に都市名を入力してください。",
-                    "지금 현재 도시를 찾을 수 없어요. 위에 도시 이름을 직접 입력해 주세요."
-                )
+                locationMode = locator.locationMode(lastError: error)
+                isCoveredCitiesExpanded = true
             }
         }
     }
 
     private func startLoadForSearchedCity() {
-        let trimmed = cityQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = trimmedCityQuery
         guard !trimmed.isEmpty else { return }
+
+        if let matched = StarterBundleCityPreset.exactCoveredCityMatch(for: trimmed, in: coveredCities) {
+            selectCoveredCity(matched)
+            return
+        }
+
+        selectedCityID = nil
+        isCoveredCitiesExpanded = false
         let generation = beginLoadGeneration()
         loadTask = Task {
             let resolved = await locator.resolveCityQuery(trimmed)
@@ -3032,6 +3313,7 @@ struct LiveStarterBundleSheet: View {
                 await finishLoadBundle(
                     generation: generation,
                     city: city.cityLabel,
+                    displayCityLabel: nil,
                     latitude: city.latitude,
                     longitude: city.longitude
                 )
@@ -3039,6 +3321,7 @@ struct LiveStarterBundleSheet: View {
                 await finishLoadBundle(
                     generation: generation,
                     city: trimmed,
+                    displayCityLabel: nil,
                     latitude: nil,
                     longitude: nil
                 )
@@ -3046,25 +3329,38 @@ struct LiveStarterBundleSheet: View {
         }
     }
 
-    private func startLoadBundle(city: String, latitude: Double?, longitude: Double?) {
+    private func startLoadBundle(
+        city: String,
+        displayCityLabel: String? = nil,
+        latitude: Double?,
+        longitude: Double?
+    ) {
         let generation = beginLoadGeneration()
         loadTask = Task {
             await finishLoadBundle(
                 generation: generation,
                 city: city,
+                displayCityLabel: displayCityLabel,
                 latitude: latitude,
                 longitude: longitude
             )
         }
     }
 
-    private func finishLoadBundle(generation: Int, city: String, latitude: Double?, longitude: Double?) async {
+    private func finishLoadBundle(
+        generation: Int,
+        city: String,
+        displayCityLabel: String?,
+        latitude: Double?,
+        longitude: Double?
+    ) async {
         let result = await SavvyStarterBundleService.shared.fetchStarterBundle(
             city: city,
             latitude: latitude,
             longitude: longitude,
             limit: 6,
-            language: language.language
+            language: language.language,
+            displayCityLabel: displayCityLabel
         )
         guard !Task.isCancelled, loadGeneration == generation else { return }
         bundle = result
