@@ -117,6 +117,41 @@ test("privacy allowlists cover every backend schema table without including unre
   assert.equal(schemaSQL.slice(schemaSQL.indexOf(marker)), privacySQL.slice(privacySQL.indexOf(marker)), "fresh schema and upgrade must share the same privacy boundary");
 });
 
+test("additive SQL migrations never collide with incompatible table definitions in schema.sql", () => {
+  const tableColumns = (sql: string): Map<string, Set<string>> => {
+    const out = new Map<string, Set<string>>();
+    const re = /\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?(\w+)\s*\(([\s\S]*?)\n\);/gim;
+    for (const match of sql.matchAll(re)) {
+      const table = match[1].toLowerCase();
+      const body = match[2];
+      const cols = new Set<string>();
+      for (const rawLine of body.split("\n")) {
+        const line = rawLine.replace(/--.*$/, "").trim();
+        if (!line || /^(?:constraint|primary|unique|foreign|check)\b/i.test(line)) continue;
+        const colMatch = line.match(/^([a-z_][a-z0-9_]*)\s+/i);
+        if (colMatch) cols.add(colMatch[1].toLowerCase());
+      }
+      out.set(table, cols);
+    }
+    return out;
+  };
+  const schemaTables = tableColumns(schemaSQL);
+  const sqlDir = new URL("../sql/", import.meta.url);
+  for (const name of readdirSync(sqlDir, { encoding: "utf8" }).filter(n => n.endsWith(".sql") && n !== "schema.sql").sort()) {
+    const additiveTables = tableColumns(readFileSync(new URL(name, sqlDir), "utf8"));
+    for (const [table, additiveCols] of additiveTables) {
+      const schemaCols = schemaTables.get(table);
+      if (!schemaCols) continue;
+      const missing = [...additiveCols].filter(col => !schemaCols.has(col)).sort();
+      assert.deepEqual(
+        missing,
+        [],
+        `${name} redeclares table "${table}" with columns missing from schema.sql (${missing.join(", ")}); rename one table or reconcile schemas`,
+      );
+    }
+  }
+});
+
 test("fresh schema privacy guard runs before DDL and documents transactional apply", () => {
   const guard = schemaSQL.search(/Global default table grants to browser roles require separate authorized remediation/);
   const guardEnd = schemaSQL.indexOf("end $fresh_schema_privacy_guard$");

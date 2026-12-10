@@ -359,7 +359,7 @@ async function applyPayloadToPostgres(payload) {
     const idByKey = new Map();
     for (const place of payload.canonicalPlaces) {
       const { rows } = await client.query(
-        `insert into canonical_places (
+        `insert into editorial_canonical_places (
           provider, provider_place_id, google_place_id, amap_id,
           name, name_en, local_name, address, local_address,
           city, category, latitude, longitude, coordinate_system,
@@ -371,27 +371,27 @@ async function applyPayloadToPostgres(payload) {
           $15, $16, $17, $18, $19, $20
         )
         on conflict (provider, provider_place_id) do update set
-          google_place_id = coalesce(excluded.google_place_id, canonical_places.google_place_id),
-          amap_id = coalesce(excluded.amap_id, canonical_places.amap_id),
+          google_place_id = coalesce(excluded.google_place_id, editorial_canonical_places.google_place_id),
+          amap_id = coalesce(excluded.amap_id, editorial_canonical_places.amap_id),
           name = excluded.name,
-          name_en = coalesce(excluded.name_en, canonical_places.name_en),
-          local_name = coalesce(excluded.local_name, canonical_places.local_name),
-          address = case when excluded.address <> '' then excluded.address else canonical_places.address end,
-          local_address = coalesce(excluded.local_address, canonical_places.local_address),
-          city = case when excluded.city <> '' then excluded.city else canonical_places.city end,
+          name_en = coalesce(excluded.name_en, editorial_canonical_places.name_en),
+          local_name = coalesce(excluded.local_name, editorial_canonical_places.local_name),
+          address = case when excluded.address <> '' then excluded.address else editorial_canonical_places.address end,
+          local_address = coalesce(excluded.local_address, editorial_canonical_places.local_address),
+          city = case when excluded.city <> '' then excluded.city else editorial_canonical_places.city end,
           category = excluded.category,
-          latitude = coalesce(excluded.latitude, canonical_places.latitude),
-          longitude = coalesce(excluded.longitude, canonical_places.longitude),
+          latitude = coalesce(excluded.latitude, editorial_canonical_places.latitude),
+          longitude = coalesce(excluded.longitude, editorial_canonical_places.longitude),
           coordinate_system = case
             when excluded.latitude is not null then excluded.coordinate_system
-            else canonical_places.coordinate_system
+            else editorial_canonical_places.coordinate_system
           end,
-          map_href = coalesce(excluded.map_href, canonical_places.map_href),
-          curation = coalesce(excluded.curation, canonical_places.curation),
-          curation_en = coalesce(excluded.curation_en, canonical_places.curation_en),
-          metro = coalesce(excluded.metro, canonical_places.metro),
-          metro_en = coalesce(excluded.metro_en, canonical_places.metro_en),
-          verified_at = coalesce(excluded.verified_at, canonical_places.verified_at),
+          map_href = coalesce(excluded.map_href, editorial_canonical_places.map_href),
+          curation = coalesce(excluded.curation, editorial_canonical_places.curation),
+          curation_en = coalesce(excluded.curation_en, editorial_canonical_places.curation_en),
+          metro = coalesce(excluded.metro, editorial_canonical_places.metro),
+          metro_en = coalesce(excluded.metro_en, editorial_canonical_places.metro_en),
+          verified_at = coalesce(excluded.verified_at, editorial_canonical_places.verified_at),
           updated_at = now()
         returning id`,
         [
@@ -427,7 +427,7 @@ async function applyPayloadToPostgres(payload) {
       const canonicalPlaceId = idByKey.get(`${link.placeProvider}:${link.placeProviderID}`);
       if (!canonicalPlaceId) continue;
       await client.query(
-        `insert into place_social_links (
+        `insert into editorial_place_social_links (
           canonical_place_id, platform, external_post_id, source_url,
           author_name, author_handle, title, published_at, published_on,
           verified_at, location_evidence, visibility, highlight_rank, source_slug
@@ -438,16 +438,16 @@ async function applyPayloadToPostgres(payload) {
         )
         on conflict (canonical_place_id, platform, external_post_id) do update set
           source_url = excluded.source_url,
-          author_name = coalesce(excluded.author_name, place_social_links.author_name),
-          author_handle = coalesce(excluded.author_handle, place_social_links.author_handle),
+          author_name = coalesce(excluded.author_name, editorial_place_social_links.author_name),
+          author_handle = coalesce(excluded.author_handle, editorial_place_social_links.author_handle),
           title = excluded.title,
-          published_at = coalesce(excluded.published_at, place_social_links.published_at),
-          published_on = coalesce(excluded.published_on, place_social_links.published_on),
-          verified_at = coalesce(excluded.verified_at, place_social_links.verified_at),
+          published_at = coalesce(excluded.published_at, editorial_place_social_links.published_at),
+          published_on = coalesce(excluded.published_on, editorial_place_social_links.published_on),
+          verified_at = coalesce(excluded.verified_at, editorial_place_social_links.verified_at),
           location_evidence = excluded.location_evidence,
           visibility = excluded.visibility,
-          highlight_rank = coalesce(excluded.highlight_rank, place_social_links.highlight_rank),
-          source_slug = coalesce(excluded.source_slug, place_social_links.source_slug),
+          highlight_rank = coalesce(excluded.highlight_rank, editorial_place_social_links.highlight_rank),
+          source_slug = coalesce(excluded.source_slug, editorial_place_social_links.source_slug),
           updated_at = now()`,
         [
           canonicalPlaceId,
