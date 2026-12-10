@@ -578,4 +578,203 @@ final class SavvyStarterBundleTests: XCTestCase {
         XCTAssertEqual(emptyCityBundle.cityLabel, "Nearby")
         XCTAssertTrue(emptyCityBundle.places.isEmpty)
     }
+
+    func testCacheKeyAndBundleCacheIsolateLocalizedPlaceNamesAndSummariesAcrossLanguages() async {
+        // Every supported AppLanguage must produce a distinct cache key for the same city & coordinates.
+        let keys = Set(
+            AppLanguage.allCases.map { lang in
+                SavvyStarterBundleService.cacheKey(
+                    city: "Taipei",
+                    latitude: 25.0439,
+                    longitude: 121.5360,
+                    limit: 6,
+                    language: lang
+                )
+            }
+        )
+        XCTAssertEqual(keys.count, AppLanguage.allCases.count)
+
+        let bilingualPlace = CanonicalPlaceRecord(
+            savvyPlaceId: "tp-localized-1",
+            canonicalName: "興波咖啡",
+            localizedNames: CanonicalLocalizedNames(
+                zhHant: "興波咖啡",
+                zhHans: "兴波咖啡",
+                en: "Simple Kaffa"
+            ),
+            aliases: nil,
+            category: "cafe",
+            amapTypeCode: nil,
+            city: "taipei",
+            district: "中正區",
+            address: "No. 27, Sec. 2, Zhongxiao E. Rd.",
+            nearestTransit: nil,
+            regionJurisdiction: .global,
+            canonicalWgs84: CanonicalCoordinate(lat: 25.0440, lng: 121.5300),
+            displayGcj02: nil,
+            coordPrecision: "rooftop",
+            externalRefs: CanonicalExternalRefs(
+                amapId: nil,
+                googlePlaceId: nil,
+                appleMuid: nil,
+                overtureId: nil,
+                osmId: nil
+            ),
+            inboundChinaKit: nil,
+            unbiasedConsensus: CanonicalSocialConsensus(
+                summary: "台北必去冠軍手沖咖啡",
+                highlights: ["Champion barista"],
+                caveats: [],
+                antiAdBadge: CanonicalAntiAdBadge(
+                    zeroPaidAds: true,
+                    labelZh: "零業配",
+                    labelEn: "Zero Paid Ads",
+                    quarantinedCount: 0,
+                    verifiedSourceCount: 12
+                ),
+                sourceCount: 12,
+                creatorCount: 4,
+                freshnessUpdatedAt: "2026-12-01T00:00:00Z",
+                summaryEn: "Award-winning pour-over coffee in Taipei"
+            ),
+            placeInfo: nil,
+            packVersion: "test",
+            updatedAt: "2026-12-01T00:00:00Z",
+            socialLinks: nil
+        )
+
+        let service = SavvyStarterBundleService(
+            apiBaseURL: nil,
+            canonicalPlacesProvider: { [bilingualPlace] },
+            mapKitPlacesProvider: { _, _, _, _ in [] }
+        )
+
+        let englishBundle = await service.fetchStarterBundle(
+            city: "Taipei",
+            latitude: 25.0439,
+            longitude: 121.5360,
+            limit: 6,
+            language: .english,
+            displayCityLabel: "Taipei"
+        )
+        XCTAssertEqual(englishBundle.source, .savvyConsensus)
+        XCTAssertEqual(englishBundle.places.first?.name, "Simple Kaffa")
+        XCTAssertEqual(englishBundle.places.first?.summary, "Award-winning pour-over coffee in Taipei")
+
+        // Switching to Traditional Chinese on the SAME service instance must NOT return stale English cache.
+        let zhHantBundle = await service.fetchStarterBundle(
+            city: "Taipei",
+            latitude: 25.0439,
+            longitude: 121.5360,
+            limit: 6,
+            language: .traditionalChinese,
+            displayCityLabel: "台北"
+        )
+        XCTAssertEqual(zhHantBundle.source, .savvyConsensus)
+        XCTAssertEqual(zhHantBundle.cityLabel, "台北")
+        XCTAssertEqual(zhHantBundle.places.first?.name, "興波咖啡")
+        XCTAssertEqual(zhHantBundle.places.first?.summary, "台北必去冠軍手沖咖啡")
+
+        // Switching to Simplified Chinese must return zhHans name rather than stale zhHant or English.
+        let zhHansBundle = await service.fetchStarterBundle(
+            city: "Taipei",
+            latitude: 25.0439,
+            longitude: 121.5360,
+            limit: 6,
+            language: .simplifiedChinese,
+            displayCityLabel: "台北"
+        )
+        XCTAssertEqual(zhHansBundle.source, .savvyConsensus)
+        XCTAssertEqual(zhHansBundle.places.first?.name, "兴波咖啡")
+        XCTAssertEqual(zhHansBundle.places.first?.summary, "台北必去冠軍手沖咖啡")
+    }
+
+    func testBundledSlugMatchValidatesCoordinatesSoHomonymCitiesFallThroughToMapKit() async {
+        let portlandORPlaces = [
+            makeCanonicalPlace(id: "pdx-1", name: "Screen Door", city: "portland", category: "restaurant", lat: 45.5231, lng: -122.6416),
+            makeCanonicalPlace(id: "pdx-2", name: "Heart Coffee", city: "portland", category: "cafe", lat: 45.5228, lng: -122.6430),
+            makeCanonicalPlace(id: "pdx-3", name: "Salt & Straw", city: "portland", category: "dessert", lat: 45.5267, lng: -122.6987),
+        ]
+        let portlandMEMapKitFallback = [
+            StarterBundlePlace(
+                id: "apple:eventide",
+                savvyPlaceID: nil,
+                googlePlaceID: nil,
+                name: "Eventide Oyster Co.",
+                address: "86 Middle St, Portland, ME",
+                city: "Portland, ME",
+                category: "food",
+                latitude: 43.6591,
+                longitude: -70.2512,
+                summary: nil,
+                rating: nil,
+                reviewCount: nil,
+                sourceURL: nil,
+                isZeroAdConsensus: false
+            ),
+            StarterBundlePlace(
+                id: "apple:tandem",
+                savvyPlaceID: nil,
+                googlePlaceID: nil,
+                name: "Tandem Coffee + Bakery",
+                address: "742 Congress St, Portland, ME",
+                city: "Portland, ME",
+                category: "cafe",
+                latitude: 43.6531,
+                longitude: -70.2683,
+                summary: nil,
+                rating: nil,
+                reviewCount: nil,
+                sourceURL: nil,
+                isZeroAdConsensus: false
+            ),
+        ]
+
+        var mapKitCalledForCities: [String] = []
+        let service = SavvyStarterBundleService(
+            apiBaseURL: nil,
+            canonicalPlacesProvider: { portlandORPlaces },
+            mapKitPlacesProvider: { city, _, _, _ in
+                mapKitCalledForCities.append(city)
+                return portlandMEMapKitFallback
+            }
+        )
+
+        // Portland, ME shares slug "portland" with bundled Portland, OR, but coordinates are ~4,000 km away.
+        // Must reject distant Portland, OR records and fall through to Tier 3 MapKit.
+        let maineBundle = await service.fetchStarterBundle(
+            city: "Portland, ME",
+            latitude: 43.6591,
+            longitude: -70.2568,
+            limit: 6,
+            language: .english
+        )
+        XCTAssertEqual(maineBundle.source, .appleMapsNearby)
+        XCTAssertEqual(Set(maineBundle.places.map(\.name)), Set(["Eventide Oyster Co.", "Tandem Coffee + Bakery"]))
+        XCTAssertEqual(mapKitCalledForCities, ["Portland, ME"])
+
+        // Portland, OR coordinates match the bundled Portland, OR metro radius and serve zero-ad consensus.
+        let oregonBundle = await service.fetchStarterBundle(
+            city: "Portland, OR",
+            latitude: 45.5231,
+            longitude: -122.6765,
+            limit: 6,
+            language: .english
+        )
+        XCTAssertEqual(oregonBundle.source, .savvyConsensus)
+        XCTAssertEqual(oregonBundle.places.count, 3)
+        XCTAssertTrue(oregonBundle.places.contains(where: { $0.name == "Screen Door" }))
+        XCTAssertEqual(mapKitCalledForCities, ["Portland, ME"])
+
+        // Without coordinates, slug lookup still resolves bundled Portland, OR cleanly.
+        let slugOnlyBundle = await service.fetchStarterBundle(
+            city: "Portland",
+            latitude: nil,
+            longitude: nil,
+            limit: 6,
+            language: .english
+        )
+        XCTAssertEqual(slugOnlyBundle.source, .savvyConsensus)
+        XCTAssertEqual(slugOnlyBundle.places.count, 3)
+    }
 }

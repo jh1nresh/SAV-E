@@ -1165,39 +1165,58 @@ final class SavvyStarterBundleService {
     private let apiBaseURL: String?
     private let session: URLSession
     private let canonicalPlacesProvider: @MainActor () -> [CanonicalPlaceRecord]
+    private let mapKitPlacesProvider: (String, Double, Double, Int) async -> [StarterBundlePlace]
     private var bundleCache: [String: StarterBundle] = [:]
     private var bundleCacheOrder: [String] = []
     private static let maxCachedCities = 24
+    static let bundledCitySlugMaxDistanceMeters: Double = 100_000.0
+    static let bundledCoordinateFallbackMaxDistanceMeters: Double = 24_000.0
 
     init(
         apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
         session: URLSession = .shared,
         canonicalPlacesProvider: @escaping @MainActor () -> [CanonicalPlaceRecord] = {
             CanonicalSocialConsensusStore.shared.places
-        }
+        },
+        mapKitPlacesProvider: ((String, Double, Double, Int) async -> [StarterBundlePlace])? = nil
     ) {
         self.apiBaseURL = apiBaseURL
         self.session = session
         self.canonicalPlacesProvider = canonicalPlacesProvider
+        self.mapKitPlacesProvider = mapKitPlacesProvider ?? { city, latitude, longitude, limit in
+            await Self.searchAppleMapKitStarterPlaces(
+                city: city,
+                latitude: latitude,
+                longitude: longitude,
+                limit: limit
+            )
+        }
     }
 
     static func clampedLimit(_ limit: Int) -> Int {
         max(3, min(limit, 10))
     }
 
-    static func cacheKey(city: String, latitude: Double?, longitude: Double?, limit: Int) -> String {
+    static func cacheKey(
+        city: String,
+        latitude: Double?,
+        longitude: Double?,
+        limit: Int,
+        language: AppLanguage = .english
+    ) -> String {
         let slug = city
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
+        let langTag = language.rawValue
         if let latitude, let longitude,
            StarterBundleFilter.isUsableCoordinate(latitude: latitude, longitude: longitude) {
             let latBucket = String(format: "%.1f", (latitude * 5).rounded() / 5)
             let lngBucket = String(format: "%.1f", (longitude * 5).rounded() / 5)
-            return "\(slug)@\(latBucket),\(lngBucket):l\(limit)"
+            return "\(slug)@\(latBucket),\(lngBucket):\(langTag):l\(limit)"
         }
-        return "\(slug):l\(limit)"
+        return "\(slug):\(langTag):l\(limit)"
     }
 
     /// Resolves a location-aware Starter Bundle via 3 tiers with in-memory city caching:
@@ -1218,7 +1237,13 @@ final class SavvyStarterBundleService {
         let queryCity = trimmedCity.isEmpty ? "Nearby" : String(trimmedCity.prefix(80))
         let trimmedDisplay = displayCityLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDisplayCity = (trimmedDisplay?.isEmpty == false) ? String(trimmedDisplay!.prefix(80)) : queryCity
-        let key = Self.cacheKey(city: queryCity, latitude: latitude, longitude: longitude, limit: clampedLimit)
+        let key = Self.cacheKey(
+            city: queryCity,
+            latitude: latitude,
+            longitude: longitude,
+            limit: clampedLimit,
+            language: language
+        )
 
         if let cached = bundleCache[key] {
             if cached.cityLabel == resolvedDisplayCity {
@@ -1264,12 +1289,7 @@ final class SavvyStarterBundleService {
         // Tier 3: Parallel on-device Apple MapKit search around the user's coordinate/city
         if let lat = latitude, let lng = longitude,
            StarterBundleFilter.isUsableCoordinate(latitude: lat, longitude: lng) {
-            let mapKitPlaces = await searchAppleMapKitStarterPlaces(
-                city: queryCity,
-                latitude: lat,
-                longitude: lng,
-                limit: clampedLimit
-            )
+            let mapKitPlaces = await mapKitPlacesProvider(queryCity, lat, lng, clampedLimit)
             let diverse = StarterBundleFilter.selectDiverse(mapKitPlaces, limit: clampedLimit)
             if !diverse.isEmpty {
                 let result = StarterBundle(
@@ -1296,29 +1316,51 @@ final class SavvyStarterBundleService {
         guard !allCanonical.isEmpty else { return [] }
 
         let targetSlug = StarterBundleCityPreset.normalizeCitySlug(city)
+        let validQueryCoordinate: (lat: Double, lng: Double)? = {
+            guard let lat = latitude, let lng = longitude,
+                  StarterBundleFilter.isUsableCoordinate(latitude: lat, longitude: lng) else {
+                return nil
+            }
+            return (lat, lng)
+        }()
         var matching: [CanonicalPlaceRecord] = []
 
         if !targetSlug.isEmpty {
-            matching = allCanonical.filter {
+            let slugMatches = allCanonical.filter {
                 StarterBundleCityPreset.normalizeCitySlug($0.city) == targetSlug
+            }
+            if let coord = validQueryCoordinate {
+                // Constrain name matches geographically when valid coordinates are supplied
+                // so homonym cities (e.g. Portland, ME vs bundled Portland, OR) fall through to MapKit.
+                matching = slugMatches.filter { record in
+                    StarterBundleFilter.isUsableCoordinate(
+                        latitude: record.canonicalWgs84.lat,
+                        longitude: record.canonicalWgs84.lng
+                    )
+                        && CanonicalSocialConsensusStore.metersDistance(
+                            lat1: coord.lat,
+                            lng1: coord.lng,
+                            lat2: record.canonicalWgs84.lat,
+                            lng2: record.canonicalWgs84.lng
+                        ) <= Self.bundledCitySlugMaxDistanceMeters
+                }
+            } else {
+                matching = slugMatches
             }
         }
 
-        if matching.isEmpty,
-           let lat = latitude, let lng = longitude,
-           StarterBundleFilter.isUsableCoordinate(latitude: lat, longitude: lng) {
-            let maxDistanceMeters = 24_000.0
+        if matching.isEmpty, let coord = validQueryCoordinate {
             matching = allCanonical.filter { record in
                 StarterBundleFilter.isUsableCoordinate(
                     latitude: record.canonicalWgs84.lat,
                     longitude: record.canonicalWgs84.lng
                 )
                     && CanonicalSocialConsensusStore.metersDistance(
-                        lat1: lat,
-                        lng1: lng,
+                        lat1: coord.lat,
+                        lng1: coord.lng,
                         lat2: record.canonicalWgs84.lat,
                         lng2: record.canonicalWgs84.lng
-                    ) <= maxDistanceMeters
+                    ) <= Self.bundledCoordinateFallbackMaxDistanceMeters
             }
         }
 
@@ -1485,7 +1527,7 @@ final class SavvyStarterBundleService {
         )
     }
 
-    private func searchAppleMapKitStarterPlaces(
+    private static func searchAppleMapKitStarterPlaces(
         city: String,
         latitude: Double,
         longitude: Double,
