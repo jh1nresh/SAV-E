@@ -132,6 +132,8 @@ struct ClipContentView: View {
                 )
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isLoading)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: surface)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ClipDottedBackground().ignoresSafeArea())
         .preferredColorScheme(.light)
@@ -233,6 +235,9 @@ struct ClipContentView: View {
             .coordinateSpace(name: "clip.list")
             .onPreferenceChange(ClipListPageKey.self) { incoming in
                 let page = ClipListSavePlanner.visiblePage(current: listPage, incoming: incoming)
+                if page != listPage {
+                    SavvyClipHaptics.select()
+                }
                 if page > 0 {
                     ClipListSwipeHint.dismiss()
                     showListSwipeHint = false
@@ -285,6 +290,7 @@ struct ClipContentView: View {
                             title: ClipCopy.string("clip.save"),
                             enabled: !isSaving
                         ) {
+                            SavvyClipHaptics.tap()
                             beginSave(draft: draft, listTitle: listTitle)
                         }
                         .accessibilityIdentifier(listTitle == nil ? "clip.place.open" : "clip.list.open")
@@ -294,12 +300,14 @@ struct ClipContentView: View {
                                 title: ClipCopy.format("clip.saveAll", pageCount),
                                 enabled: !isSaving
                             ) {
+                                SavvyClipHaptics.tap()
                                 beginSaveWholeList()
                             }
                             .accessibilityIdentifier("clip.list.saveAll")
                         }
                         if let maps = draft.mapsURL() {
                             ClipMapsTextLink(title: ClipCopy.string("clip.openMaps")) {
+                                SavvyClipHaptics.tap()
                                 UIApplication.shared.open(maps)
                             }
                             .accessibilityIdentifier("clip.place.maps")
@@ -312,11 +320,16 @@ struct ClipContentView: View {
                            pageCount: pageCount,
                            dismissed: !showListSwipeHint
                        ) {
-                        Text("⌃ \(ClipCopy.string("clip.list.swipe"))")
-                            .font(ClipJournalType.system(13, weight: .medium, relativeTo: .footnote))
-                            .foregroundStyle(ClipEditsPalette.muted)
-                            .frame(maxWidth: .infinity)
-                            .accessibilityIdentifier("clip.list.swipe")
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.up")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text(ClipCopy.string("clip.list.swipe"))
+                                .font(ClipJournalType.system(13, weight: .medium, relativeTo: .footnote))
+                        }
+                        .foregroundStyle(ClipEditsPalette.muted)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("clip.list.swipe")
                     }
                 }
                 .padding(.horizontal, ClipJournalLayout.screenMargin)
@@ -470,6 +483,7 @@ struct ClipContentView: View {
                 }
                 if let back {
                     Button(back) {
+                        SavvyClipHaptics.tap()
                         surface = .preview
                         presentsAppClipOverlay = false
                     }
@@ -501,6 +515,7 @@ struct ClipContentView: View {
                 .foregroundStyle(ClipJournalPalette.muted)
                 .multilineTextAlignment(.center)
             ClipJournalPrimaryButton(title: ClipCopy.string(ClipFullApp.isInstalled ? "clip.pending.open" : "clip.pending.install")) {
+                SavvyClipHaptics.tap()
                 if ClipFullApp.isInstalled {
                     Task { await retryLastSave() }
                 } else {
@@ -508,7 +523,10 @@ struct ClipContentView: View {
                 }
             }
             .accessibilityIdentifier("clip.pending.continue")
-            Button(ClipCopy.string("clip.cap50.back")) { surface = .preview }
+            Button(ClipCopy.string("clip.cap50.back")) {
+                SavvyClipHaptics.tap()
+                surface = .preview
+            }
                 .font(ClipJournalType.system(15, weight: .semibold, relativeTo: .subheadline))
                 .foregroundStyle(ClipEditsPalette.muted)
                 .frame(minHeight: ClipJournalLayout.minTap)
@@ -613,12 +631,15 @@ struct ClipContentView: View {
         guard !Task.isCancelled, activeSaveRequestID == saveID else { return }
         switch outcome {
         case .pending(let count):
+            SavvyClipHaptics.stamp()
             surface = .pending(count)
             presentsAppClipOverlay = false
         case .handedOff:
+            SavvyClipHaptics.stamp()
             surface = .pending(lastSaveWasList ? pendingListDrafts?.count ?? 1 : 1)
             presentsAppClipOverlay = false
         case .failed:
+            SavvyClipHaptics.warning()
             surface = .saveFailed
             presentsAppClipOverlay = false
         }
@@ -637,12 +658,15 @@ struct ClipContentView: View {
         guard !Task.isCancelled, activeSaveRequestID == saveID else { return }
         switch outcome {
         case .pending(let count):
+            SavvyClipHaptics.stamp()
             surface = .pending(count)
             presentsAppClipOverlay = false
         case .handedOff:
+            SavvyClipHaptics.stamp()
             surface = .pending(lastSaveWasList ? pendingListDrafts?.count ?? 1 : 1)
             presentsAppClipOverlay = false
         case .failed:
+            SavvyClipHaptics.warning()
             surface = .saveFailed
             presentsAppClipOverlay = false
         }

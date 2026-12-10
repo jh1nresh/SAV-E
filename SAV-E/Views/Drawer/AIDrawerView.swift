@@ -317,7 +317,8 @@ struct AIDrawerView: View {
                     korean: "이 출처는 이미 저장했거나 확인한 항목이에요. 새로운 확인 대기 항목을 추가하지 않았어요."
                 )
             } catch {
-                addSpotStatus = error.localizedDescription
+                print("AIDrawer review candidate action failed: \(error.localizedDescription)")
+                addSpotStatus = friendlyActionErrorMessage()
             }
             candidateActionInFlight = nil
         }
@@ -347,7 +348,8 @@ struct AIDrawerView: View {
                     korean: "맵 스탬프 저장됨 · +1 \(category)"
                 )
             } catch {
-                addSpotStatus = error.localizedDescription
+                print("AIDrawer map candidate action failed: \(error.localizedDescription)")
+                addSpotStatus = friendlyActionErrorMessage()
             }
             mapCandidateActionInFlight = nil
         }
@@ -365,8 +367,19 @@ struct AIDrawerView: View {
             )
             closeMapDetail()
         } catch {
-            addSpotStatus = error.localizedDescription
+            print("AIDrawer social place save failed: \(error.localizedDescription)")
+            addSpotStatus = friendlyActionErrorMessage()
         }
+    }
+
+    private func friendlyActionErrorMessage() -> String {
+        languageSettings.localized(
+            english: "Couldn’t finish that right now. Check your connection and try again.",
+            traditionalChinese: "暫時無法完成這個動作，請檢查網路後再試一次。",
+            simplifiedChinese: "暂时无法完成这个操作，请检查网络后再试一次。",
+            japanese: "現在この操作を完了できませんでした。通信環境を確認してもう一度お試しください。",
+            korean: "지금은 작업을 완료하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요."
+        )
     }
 
     private func openReviewInbox() {

@@ -6,6 +6,8 @@ import UIKit
 enum SavvyPaywallEditorialColors {
     /// Savvy Rose-Coral subtle badge accent on Pure Edits Monochrome Light canvas (`#FFFFFF`).
     static let coral = Color(hex: "FF4D6D")
+    /// WCAG AA-safe Rose-Coral ink/badge fill (`>= 5.0:1` on white, `#F2F2F5`, and with white text).
+    static let coralText = Color(hex: "C9184A")
     static let canvas = Color.white
     static let card = Color(hex: "F2F2F5")
     static let ink = Color(hex: "111111")
@@ -190,11 +192,11 @@ struct SavvyPaywallEditorialHero: View {
             if let badge {
                 HStack(spacing: 4) {
                     Image(systemName: isPurchased ? "checkmark.seal.fill" : "checkmark.shield.fill")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(SavvyPaywallEditorialColors.consensusForeground(colorScheme))
                     Text(badge)
-                        .font(.system(.caption2, design: .rounded, weight: .bold))
-                        .foregroundStyle(SaveBrandUI.ink)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(SavvyPaywallEditorialColors.ink)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
@@ -256,7 +258,7 @@ struct SavvyPaywallFloatingCloseButton: View {
     @ViewBuilder
     private var buttonChrome: some View {
         let icon = Image(systemName: "xmark")
-            .font(.system(size: 15, weight: .bold, design: .rounded))
+            .font(.system(size: 15, weight: .bold))
             .foregroundStyle(Color.white)
             .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
             .frame(width: SaveLayout.minTap, height: SaveLayout.minTap)
@@ -306,11 +308,11 @@ struct SavvyPaywallEditorialBenefits: View {
             benefitRow(
                 symbol: "camera.viewfinder",
                 text: languageSettings.localized(
-                    english: "Unlimited Screenshot & Share-as-Prompt",
+                    english: "Unlimited screenshot & link extraction",
                     traditionalChinese: "無限截圖與分享即 Prompt",
-                    simplifiedChinese: "无限截图与分享即 Prompt",
-                    japanese: "スクショ解析・共有プロンプト無制限",
-                    korean: "무제한 스크린샷 분석 및 공유 프롬프트"
+                    simplifiedChinese: "无限截图与链接快速存店",
+                    japanese: "スクショ・リンクからの抽出が無制限",
+                    korean: "무제한 스크린샷·링크 장소 추출"
                 )
             )
         }
@@ -320,15 +322,15 @@ struct SavvyPaywallEditorialBenefits: View {
     private func benefitRow(symbol: String, text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(SavvyPaywallEditorialColors.coral)
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(SavvyPaywallEditorialColors.coralText)
                 .frame(width: 18, alignment: .center)
                 .accessibilityHidden(true)
 
             Text(text)
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .monospacedDigit()
-                .foregroundStyle(SaveBrandUI.ink)
+                .foregroundStyle(SavvyPaywallEditorialColors.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -357,8 +359,8 @@ struct SavvyPaywallPlanTile: View {
                 // Row 1: Plan name + selection check
                 HStack(alignment: .center, spacing: 6) {
                     Text(planTitle)
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
-                        .foregroundStyle(SaveBrandUI.ink)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(SavvyPaywallEditorialColors.ink)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
 
@@ -370,15 +372,15 @@ struct SavvyPaywallPlanTile: View {
                 // Row 2: Dynamic StoreKit price
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text(plan.displayPrice)
-                        .font(.system(.title2, design: .rounded, weight: .black))
+                        .font(.title2.weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(SaveBrandUI.ink)
+                        .foregroundStyle(SavvyPaywallEditorialColors.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
 
                     Text(shortPeriodSuffix)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
-                        .foregroundStyle(SaveBrandUI.muted)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SavvyPaywallEditorialColors.muted)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -393,9 +395,9 @@ struct SavvyPaywallPlanTile: View {
                             japanese: "約 \(monthlyEquivalent)/月",
                             korean: "월 약 \(monthlyEquivalent)"
                         ))
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(SaveBrandUI.muted)
+                        .foregroundStyle(SavvyPaywallEditorialColors.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     } else {
@@ -406,8 +408,8 @@ struct SavvyPaywallPlanTile: View {
                             japanese: "月ごとの請求",
                             korean: "매월 결제"
                         ))
-                        .font(.system(.caption, design: .rounded, weight: .medium))
-                        .foregroundStyle(SaveBrandUI.muted)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SavvyPaywallEditorialColors.muted)
                         .lineLimit(1)
                     }
 
@@ -421,14 +423,14 @@ struct SavvyPaywallPlanTile: View {
                             japanese: "\(savingsPercent)% お得",
                             korean: "\(savingsPercent)% 할인"
                         ))
-                        .font(.system(.caption2, design: .rounded, weight: .black))
+                        .font(.caption2.weight(.bold))
                         .monospacedDigit()
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(SavvyPaywallEditorialColors.coral))
+                        .background(Capsule().fill(SavvyPaywallEditorialColors.coralText))
                     }
                 }
 
@@ -443,9 +445,9 @@ struct SavvyPaywallPlanTile: View {
                         japanese: "\(trialDays)日間の無料トライアル",
                         korean: "\(trialDays)일 무료 체험"
                     ))
-                    .font(.system(.caption2, design: .rounded, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .monospacedDigit()
-                    .foregroundStyle(SavvyPaywallEditorialColors.coral)
+                    .foregroundStyle(SavvyPaywallEditorialColors.coralText)
                     .lineLimit(1)
                 } else {
                     Text(languageSettings.localized(
@@ -455,8 +457,8 @@ struct SavvyPaywallPlanTile: View {
                         japanese: "いつでもキャンセル可能",
                         korean: "언제든 취소 가능"
                     ))
-                    .font(.system(.caption2, design: .rounded, weight: .medium))
-                    .foregroundStyle(SaveBrandUI.muted)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(SavvyPaywallEditorialColors.muted)
                     .lineLimit(1)
                 }
             }
@@ -498,7 +500,7 @@ struct SavvyPaywallPlanTile: View {
                 Circle()
                     .fill(SavvyPaywallEditorialColors.ink)
                 Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .black))
+                    .font(.caption2.weight(.bold))
                     .foregroundStyle(Color.white)
             } else {
                 Circle()
@@ -653,14 +655,14 @@ struct SavvyPaywallTrialReassuranceStrip: View {
         ) {
             HStack(spacing: 5) {
                 Image(systemName: "bell.badge")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(SavvyPaywallEditorialColors.coral)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(SavvyPaywallEditorialColors.coralText)
                     .accessibilityHidden(true)
 
                 Text(timeline)
-                    .font(.system(.caption2, design: .rounded, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(SaveBrandUI.ink.opacity(0.84))
+                    .foregroundStyle(SavvyPaywallEditorialColors.ink.opacity(0.84))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             }
@@ -680,13 +682,13 @@ struct SavvyPaywallStatusBanner: View {
     let banner: SavvyPaywallViewModel.StatusBanner
 
     var body: some View {
-        let errorAccent = Color(hex: "C9343B")
+        let errorAccent = Color.saveError
         let accentColor: Color = {
             switch banner.kind {
             case .info:
                 return SavvyPaywallEditorialColors.ink
             case .warning:
-                return SavvyPaywallEditorialColors.coral
+                return SavvyPaywallEditorialColors.coralText
             case .error:
                 return errorAccent
             }
@@ -697,14 +699,14 @@ struct SavvyPaywallStatusBanner: View {
 
         HStack(alignment: .top, spacing: SaveSpace.xs) {
             Image(systemName: iconName)
-                .font(.system(size: 13, weight: .bold))
+                .font(.footnote.weight(.bold))
                 .foregroundStyle(accentColor)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
 
             Text(banner.localized(for: languageSettings.language))
-                .font(.system(.caption, design: .rounded, weight: .medium))
-                .foregroundStyle(banner.kind == .error ? errorAccent : SaveBrandUI.ink)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(banner.kind == .error ? errorAccent : SavvyPaywallEditorialColors.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -760,9 +762,9 @@ struct SavvyPaywallPurchasedSection: View {
 
             VStack(spacing: 6) {
                 Text("SAVVY PRO")
-                    .font(.system(.caption, design: .rounded, weight: .black))
+                    .font(.caption.weight(.bold))
                     .tracking(1.6)
-                    .foregroundStyle(SavvyPaywallEditorialColors.coral)
+                    .foregroundStyle(SavvyPaywallEditorialColors.coralText)
 
                 Text(languageSettings.localized(
                     english: "Savvy Pro is active",
@@ -771,20 +773,20 @@ struct SavvyPaywallPurchasedSection: View {
                     japanese: "Savvy Pro が有効になりました",
                     korean: "Savvy Pro가 활성화되었습니다"
                 ))
-                .font(.system(.title, design: .rounded, weight: .black))
-                .foregroundStyle(SaveBrandUI.ink)
+                .font(.title.weight(.bold))
+                .foregroundStyle(SavvyPaywallEditorialColors.ink)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
                 Text(languageSettings.localized(
-                    english: "Your Gallery Wall, Map, and Walk now hold unlimited saved places.",
-                    traditionalChinese: "你的照片牆、地圖與散步紀錄現在可無限收藏地點。",
-                    simplifiedChinese: "你的照片墙、地图与漫步记录现在可无限收藏地点。",
-                    japanese: "ギャラリー・マップ・散歩記録に無制限で場所を保存できるようになりました。",
-                    korean: "이제 갤러리 월, 지도, 산책 기록에 장소를 무제한으로 저장할 수 있어요."
+                    english: "Your Saved places, Map, Trips, and Savvy AI are now unlimited.",
+                    traditionalChinese: "你的收藏地點、地圖、旅程與 Savvy AI 現在全面無限使用。",
+                    simplifiedChinese: "你的收藏地点、地图、旅程与 Savvy AI 现在全面无限使用。",
+                    japanese: "保存済み・マップ・旅行・Savvy AI がすべて無制限になりました。",
+                    korean: "저장 장소, 지도, 여행, Savvy AI를 이제 무제한으로 이용할 수 있어요."
                 ))
-                .font(.system(.subheadline, design: .rounded))
-                .foregroundStyle(SaveBrandUI.muted)
+                .font(.subheadline)
+                .foregroundStyle(SavvyPaywallEditorialColors.muted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -797,7 +799,7 @@ struct SavvyPaywallPurchasedSection: View {
                     japanese: "完了",
                     korean: "완료"
                 ))
-                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .font(.headline.weight(.bold))
                     .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .background(SavvyPaywallEditorialColors.ink, in: Capsule())
@@ -838,7 +840,7 @@ struct SavvyPaywallLegalFooter: View {
                     if isRestoring {
                         ProgressView()
                             .controlSize(.mini)
-                            .tint(SaveBrandUI.muted)
+                            .tint(SavvyPaywallEditorialColors.muted)
                     }
                     Text(languageSettings.localized(
                         english: "Restore",
@@ -848,12 +850,12 @@ struct SavvyPaywallLegalFooter: View {
                         korean: "구매 복원"
                     ))
                 }
-                .font(.system(.caption, design: .rounded, weight: .medium))
-                .foregroundStyle(SaveBrandUI.muted.opacity(0.9))
-                .frame(minHeight: 36)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(SavvyPaywallEditorialColors.muted)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .savvyPressFeedback()
             .disabled(isDisabled || isRestoring)
             .accessibilityIdentifier("savvyPaywall.restore")
 
@@ -868,9 +870,9 @@ struct SavvyPaywallLegalFooter: View {
                         japanese: "利用規約",
                         korean: "이용약관"
                     ))
-                        .font(.system(.caption, design: .rounded, weight: .medium))
-                        .foregroundStyle(SaveBrandUI.muted.opacity(0.9))
-                        .frame(minHeight: 36)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SavvyPaywallEditorialColors.muted)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("savvyPaywall.terms")
@@ -887,15 +889,15 @@ struct SavvyPaywallLegalFooter: View {
                         japanese: "プライバシー",
                         korean: "개인정보 처리방침"
                     ))
-                        .font(.system(.caption, design: .rounded, weight: .medium))
-                        .foregroundStyle(SaveBrandUI.muted.opacity(0.9))
-                        .frame(minHeight: 36)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SavvyPaywallEditorialColors.muted)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("savvyPaywall.privacy")
             }
         }
-        .tint(SaveBrandUI.muted)
+        .tint(SavvyPaywallEditorialColors.muted)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("savvyPaywall.legal")
@@ -903,8 +905,8 @@ struct SavvyPaywallLegalFooter: View {
 
     private var footerDot: some View {
         Text("·")
-            .font(.system(.caption, design: .rounded, weight: .bold))
-            .foregroundStyle(SaveBrandUI.muted.opacity(0.45))
+            .font(.caption.weight(.bold))
+            .foregroundStyle(SavvyPaywallEditorialColors.muted.opacity(0.55))
             .accessibilityHidden(true)
     }
 }

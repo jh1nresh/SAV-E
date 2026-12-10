@@ -619,9 +619,11 @@ final class SavvyPaywallViewModel {
             state = .loaded(plans: sorted, selectedPlanID: defaultPlan.id)
         } catch is CancellationError {
             return
-        } catch {
-            let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch let loadError as SavvyPaywallLoadError {
+            let message = loadError.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
             state = .unavailable(message.isEmpty ? "Plans are unavailable right now." : message)
+        } catch {
+            state = .unavailable("Plans are unavailable right now.")
         }
     }
 
@@ -676,14 +678,9 @@ final class SavvyPaywallViewModel {
             state = .loaded(plans: plans, selectedPlanID: selectedPlanID)
             return false
         case .failed(let message):
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            statusBanner = StatusBanner(
-                kind: .error,
-                english: trimmed.isEmpty ? "Purchase could not be completed." : trimmed,
-                traditionalChinese: trimmed.isEmpty ? "無法完成購買。" : trimmed,
-                simplifiedChinese: trimmed.isEmpty ? "无法完成购买。" : trimmed,
-                japanese: trimmed.isEmpty ? "購入を完了できませんでした。" : trimmed,
-                korean: trimmed.isEmpty ? "구매를 완료할 수 없습니다." : trimmed
+            statusBanner = Self.localizedFailureBanner(
+                rawMessage: message,
+                isRestore: false
             )
             state = .loaded(plans: plans, selectedPlanID: selectedPlanID)
             return false
@@ -700,11 +697,11 @@ final class SavvyPaywallViewModel {
         guard client.isPurchasingAvailable else {
             statusBanner = StatusBanner(
                 kind: .info,
-                english: "Nothing to restore yet. Purchases are not open in this build.",
-                traditionalChinese: "目前沒有可恢復的購買，此版本尚未開放訂閱購買。",
-                simplifiedChinese: "目前没有可恢复的购买，此版本尚未开放订阅购买。",
-                japanese: "復元できる購入はありません。このビルドでは購入機能が無効です。",
-                korean: "복원할 구매 내역이 없습니다. 이 빌드에서는 구독 구매가 열려 있지 않습니다."
+                english: "Nothing to restore yet. Savvy Pro isn’t available for purchase yet.",
+                traditionalChinese: "目前沒有可恢復的購買，Savvy Pro 尚未開放訂閱。",
+                simplifiedChinese: "目前没有可恢复的购买，Savvy Pro 尚未开放订阅。",
+                japanese: "復元できる購入はありません。Savvy Pro はまだ購入できません。",
+                korean: "복원할 구매 내역이 없습니다. Savvy Pro는 아직 구매할 수 없어요."
             )
             return false
         }
@@ -720,14 +717,9 @@ final class SavvyPaywallViewModel {
             state = .purchased
             return true
         case .failed(let message):
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            statusBanner = StatusBanner(
-                kind: .error,
-                english: trimmed.isEmpty ? "Restore could not be completed. Please try again." : trimmed,
-                traditionalChinese: trimmed.isEmpty ? "無法完成恢復購買，請再試一次。" : trimmed,
-                simplifiedChinese: trimmed.isEmpty ? "无法完成恢复购买，请再试一次。" : trimmed,
-                japanese: trimmed.isEmpty ? "購入の復元を完了できませんでした。もう一度お試しください。" : trimmed,
-                korean: trimmed.isEmpty ? "구매 복원을 완료할 수 없습니다. 다시 시도해 주세요." : trimmed
+            statusBanner = Self.localizedFailureBanner(
+                rawMessage: message,
+                isRestore: true
             )
             return false
         case .unavailable:
@@ -754,6 +746,94 @@ final class SavvyPaywallViewModel {
             statusBanner = nil
             return false
         }
+    }
+
+    private static func localizedFailureBanner(rawMessage: String, isRestore: Bool) -> StatusBanner {
+        let trimmed = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
+        let fallbackEnglish = isRestore
+            ? "Restore could not be completed. Please try again."
+            : "Purchase could not be completed."
+        let englishText = trimmed.isEmpty ? fallbackEnglish : trimmed
+
+        if lowered.contains("sign in to savvy") {
+            return StatusBanner(
+                kind: .error,
+                english: englishText,
+                traditionalChinese: isRestore ? "請先登入 Savvy 再恢復購買。" : "請先登入 Savvy 再進行訂閱。",
+                simplifiedChinese: isRestore ? "请先登录 Savvy 再恢复购买。" : "请先登录 Savvy 再进行订阅。",
+                japanese: isRestore ? "購入を復元する前に Savvy にサインインしてください。" : "購入する前に Savvy にサインインしてください。",
+                korean: isRestore ? "구매를 복원하기 전에 Savvy에 로그인해 주세요." : "구독하기 전에 Savvy에 로그인해 주세요."
+            )
+        }
+        if lowered.contains("another savvy account") {
+            return StatusBanner(
+                kind: .error,
+                english: englishText,
+                traditionalChinese: "此訂閱屬於另一個 Savvy 帳號。請登入當時購買的帳號後再恢復購買。",
+                simplifiedChinese: "此订阅属于另一个 Savvy 账号。请登录当时购买的账号后再恢复购买。",
+                japanese: "このサブスクリプションは別の Savvy アカウントに紐づいています。購入したアカウントでサインインし、復元してください。",
+                korean: "이 구독은 다른 Savvy 계정에 연결되어 있어요. 구매한 계정으로 로그인한 뒤 복원해 주세요."
+            )
+        }
+        if lowered.contains("not linked to a savvy account") {
+            return StatusBanner(
+                kind: .error,
+                english: englishText,
+                traditionalChinese: "此購買尚未綁定 Savvy 帳號，請聯繫客服協助處理，無須重複購買。",
+                simplifiedChinese: "此购买尚未绑定 Savvy 账号，请联系客服协助处理，无需重复购买。",
+                japanese: "この購入は Savvy アカウントに連携されていません。重複購入せずサポートへご連絡ください。",
+                korean: "이 구매는 Savvy 계정에 연결되어 있지 않습니다. 중복 결제하지 마시고 고객지원에 문의해 주세요."
+            )
+        }
+        if lowered.contains("no active savvy pro subscription") {
+            return StatusBanner(
+                kind: .error,
+                english: englishText,
+                traditionalChinese: "這個 Apple 帳號沒有找到有效中的 Savvy Pro 訂閱。",
+                simplifiedChinese: "这个 Apple 账号未找到有效中的 Savvy Pro 订阅。",
+                japanese: "この Apple Account で有効な Savvy Pro サブスクリプションが見つかりませんでした。",
+                korean: "이 Apple 계정에서 활성화된 Savvy Pro 구독을 찾지 못했어요."
+            )
+        }
+        if lowered.contains("account changed") {
+            return StatusBanner(
+                kind: .error,
+                english: englishText,
+                traditionalChinese: "你的 Savvy 帳號已切換。請登入購買時的帳號後再恢復購買。",
+                simplifiedChinese: "你的 Savvy 账号已切换。请登录购买时的账号后再恢复购买。",
+                japanese: "Savvy アカウントが変更されました。購入したアカウントでサインインしてから復元してください。",
+                korean: "Savvy 계정이 변경되었어요. 구매한 계정으로 로그인한 뒤 복원해 주세요."
+            )
+        }
+        if lowered.contains("could not verify") || lowered.contains("could not activate") {
+            return StatusBanner(
+                kind: .error,
+                english: englishText,
+                traditionalChinese: "目前無法驗證這筆購買，請稍後點擊「恢復購買」再試一次。",
+                simplifiedChinese: "目前无法验证这笔购买，请稍后点击“恢复购买”再试一次。",
+                japanese: "購入を確認できませんでした。少ししてから「購入を復元」をお試しください。",
+                korean: "구매를 확인하지 못했어요. 잠시 후 ‘구매 복원’을 다시 시도해 주세요."
+            )
+        }
+        if lowered.contains("not active") {
+            return StatusBanner(
+                kind: .error,
+                english: englishText,
+                traditionalChinese: "此訂閱目前未啟用，請檢查你的 Apple 訂閱設定。",
+                simplifiedChinese: "此订阅当前未生效，请检查你的 Apple 订阅设置。",
+                japanese: "このサブスクリプションは有効ではありません。Apple のサブスクリプション設定をご確認ください。",
+                korean: "이 구독은 현재 활성 상태가 아닙니다. Apple 구독 설정을 확인해 주세요."
+            )
+        }
+        return StatusBanner(
+            kind: .error,
+            english: englishText,
+            traditionalChinese: isRestore ? "無法完成恢復購買，請再試一次。" : "無法完成購買，請再試一次。",
+            simplifiedChinese: isRestore ? "无法完成恢复购买，请再试一次。" : "无法完成购买，请再试一次。",
+            japanese: isRestore ? "購入の復元を完了できませんでした。もう一度お試しください。" : "購入を完了できませんでした。もう一度お試しください。",
+            korean: isRestore ? "구매 복원을 완료할 수 없습니다. 다시 시도해 주세요." : "구매를 완료할 수 없습니다. 다시 시도해 주세요."
+        )
     }
 
     private static var purchasingUnavailableBanner: StatusBanner {

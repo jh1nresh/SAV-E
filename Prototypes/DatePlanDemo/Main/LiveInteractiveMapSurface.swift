@@ -499,28 +499,28 @@ struct LiveInteractiveMapSurface: View {
                 let selected = quickScope == scope
                 Button {
                     guard quickScope != scope else { return }
+                    SaveHaptics.select()
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         quickScope = scope
                     }
                 } label: {
                     Text(scope.title(language: language.language))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.caption.weight(selected ? .bold : .semibold))
                         .lineLimit(1)
                         .foregroundStyle(selected ? Color.white : EditsPalette.muted)
                         .padding(.horizontal, 11)
-                        .frame(minHeight: 34)
+                        .frame(minHeight: 36)
                         .background(selected ? EditsPalette.ink : Color.clear, in: Capsule())
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("live.map.quickScope.\(scope.rawValue)")
             }
         }
         .padding(.horizontal, 4)
-        .frame(height: 42)
+        .frame(minHeight: 44)
         .background(Color.white.opacity(0.96), in: Capsule())
         .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
@@ -540,6 +540,7 @@ struct LiveInteractiveMapSurface: View {
     private func heatZonePill(_ zone: LiveMapHeatZone) -> some View {
         Button {
             guard isMounted, isInteractive, sessionIsCurrent else { return }
+            SaveHaptics.tap()
             cancelRequest(clearSelection: true)
             let nextRegion = MKCoordinateRegion(
                 center: zone.center,
@@ -556,18 +557,19 @@ struct LiveInteractiveMapSurface: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "flame.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .foregroundStyle(Self.heatFlameCoral)
                 Text(zone.label)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .lineLimit(1)
                 Text("·")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color.white.opacity(0.65))
                 Text(zone.discussionCount, format: .number)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .monospacedDigit()
             }
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .foregroundStyle(Color.white)
             .padding(.horizontal, 11)
             .frame(minHeight: 30)
@@ -579,7 +581,6 @@ struct LiveInteractiveMapSurface: View {
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel("\(zone.label), \(zone.subtitle(language: language.language)), \(zone.discussionCount)")
         .accessibilityHint(copy("Zooms into this hot area", "放大查看這個熱門區域", "放大查看此热门区域", "この人気エリアにズームイン", "이 인기 지역 확대"))
@@ -610,6 +611,7 @@ struct LiveInteractiveMapSurface: View {
         }()
         return Button {
             guard isMounted, isInteractive, sessionIsCurrent else { return }
+            SaveHaptics.tap()
             cancelRequest(clearSelection: true)
             if let nextRegion = group.zoomRegion(currentSpan: visibleSpan) {
                 visibleSpan = nextRegion.span
@@ -625,10 +627,11 @@ struct LiveInteractiveMapSurface: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                 Text(group.pins.count, format: .number).monospacedDigit()
             }
-            .font(.system(size: 12, weight: .bold))
+            .font(.caption.weight(.bold))
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .foregroundStyle(prominent ? Color.white : EditsPalette.ink)
             .padding(.horizontal, 11)
             .frame(minHeight: 32)
@@ -639,7 +642,7 @@ struct LiveInteractiveMapSurface: View {
             .frame(minWidth: 44, minHeight: 44, alignment: .bottom)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .savvyPressFeedback()
         .accessibilityLabel(clusterLabel)
         .accessibilityValue(hasRecentTopic ? copy("Includes a recent topic", "包含近期話題店", "包含近期热门店", "最近の話題店を含む", "최근 화제 장소 포함") : "")
         .accessibilityHint(group.zoomRegion(currentSpan: visibleSpan) != nil
@@ -731,21 +734,51 @@ struct LiveInteractiveMapSurface: View {
     @ViewBuilder private var requestStatus: some View {
         if Self.shouldShowRequestStatusOverlay(isLoading: isLoading, hasError: hasError) {
             VStack(alignment: .leading, spacing: 12) {
-                Label(copy("This place could not be opened. Try again.", "暫時無法取得這個地點，請重試。", "暂时无法获取该地点，请重试。", "この場所を開けませんでした。もう一度お試しください。", "이 장소를 열지 못했어요. 다시 시도해 주세요."),
-                      systemImage: "exclamationmark.circle")
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.saveError)
+                    Text(copy("This place could not be opened. Try again.", "暫時無法取得這個地點，請重試。", "暂时无法获取该地点，请重试。", "この場所を開けませんでした。もう一度お試しください。", "이 장소를 열지 못했어요. 다시 시도해 주세요."))
+                        .foregroundStyle(EditsPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
                     if let feature = selectedFeature {
-                        Button(copy("Retry", "重試", "重试", "再試行", "다시 시도")) { resolve(feature) }
-                            .frame(minHeight: 44).accessibilityIdentifier("live.map.poi.retry")
+                        Button {
+                            SaveHaptics.tap()
+                            resolve(feature)
+                        } label: {
+                            Text(copy("Retry", "重試", "重试", "再試行", "다시 시도"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .background(EditsPalette.ink, in: Capsule())
+                        }
+                        .savvyPressFeedback(prominent: true)
+                        .accessibilityIdentifier("live.map.poi.retry")
                     }
-                    Button(copy("Cancel", "取消", "取消", "キャンセル", "취소")) { cancelRequest(clearSelection: true) }
-                        .frame(minHeight: 44).accessibilityIdentifier("live.map.poi.cancel")
+                    Button {
+                        SaveHaptics.tap()
+                        cancelRequest(clearSelection: true)
+                    } label: {
+                        Text(copy("Cancel", "取消", "取消", "キャンセル", "취소"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(EditsPalette.ink)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(EditsPalette.card, in: Capsule())
+                    }
+                    .savvyPressFeedback()
+                    .accessibilityIdentifier("live.map.poi.cancel")
                 }
             }
-            .font(.system(.subheadline, design: .rounded))
-            .foregroundStyle(DateTheme.ink).tint(DateTheme.blue)
+            .font(.subheadline)
+            .foregroundStyle(EditsPalette.ink)
+            .tint(EditsPalette.ink)
             .padding(16).frame(maxWidth: 300, alignment: .leading)
-            .background(DateTheme.surface, in: RoundedRectangle(cornerRadius: 20))
+            .background(EditsPalette.canvas, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
             .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
             .padding(16).accessibilityIdentifier("live.map.poi.status")
         }
@@ -793,6 +826,7 @@ private struct LiveInteractivePinButton: View {
 
     var body: some View {
         Button {
+            SaveHaptics.select()
             tapSequence &+= 1
             onTap()
         } label: {
@@ -882,7 +916,8 @@ private struct LiveInteractivePinButton: View {
 
     private var pinNamePill: some View {
         Text(pin.place.name)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.caption2.weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: 112)
@@ -895,18 +930,19 @@ private struct LiveInteractivePinButton: View {
     private func publicVenueDetailPill(for publicVenue: LivePublicDiscoveryVenue) -> some View {
         VStack(spacing: 2) {
             Text(pin.place.name)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.caption2.weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let platformSummary = publicPlatformSummary(for: publicVenue) {
                 Text(isSaved
                      ? "\(platformSummary) · \(language.localized(english: "Saved", traditionalChinese: "已收藏", simplifiedChinese: "已收藏", japanese: "保存済み", korean: "저장됨"))"
                      : "\(platformSummary) · \(language.localized(english: "Public", traditionalChinese: "公開分享", simplifiedChinese: "公开分享", japanese: "公開", korean: "공개"))")
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.caption2.weight(.medium))
                     .foregroundStyle(EditsPalette.muted)
                     .lineLimit(1)
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .frame(maxWidth: 112)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
