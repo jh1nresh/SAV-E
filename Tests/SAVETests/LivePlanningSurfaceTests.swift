@@ -6322,6 +6322,94 @@ final class LivePlanningSurfaceTests: XCTestCase {
                   createdAt: Date(timeIntervalSince1970: 1_700_000_000))
         }
     }
+
+    func testLiveMapLoupePhysicsIsMonotonicBoundedAndRespectsReduceMotion() {
+        let radius: CGFloat = 120
+        var prev = LiveMapLoupePhysics.evaluate(distance: 0, radius: radius, reduceMotion: false)
+        XCTAssertEqual(prev.scale, LiveMapLoupePhysics.peakScale, accuracy: 0.0001)
+        XCTAssertEqual(prev.focusWeight, 1.0, accuracy: 0.0001)
+
+        for step in stride(from: 0.0, through: 240.0, by: 3.0) {
+            let d = CGFloat(step)
+            let eval = LiveMapLoupePhysics.evaluate(distance: d, radius: radius, reduceMotion: false)
+            XCTAssertGreaterThanOrEqual(eval.scale, LiveMapLoupePhysics.minOuterScale - 0.0001)
+            XCTAssertLessThanOrEqual(eval.scale, LiveMapLoupePhysics.peakScale + 0.0001)
+            XCTAssertGreaterThanOrEqual(eval.focusWeight, 0)
+            XCTAssertLessThanOrEqual(eval.focusWeight, 1)
+            XCTAssertLessThanOrEqual(eval.scale, prev.scale + 0.0001)
+            XCTAssertLessThanOrEqual(eval.focusWeight, prev.focusWeight + 0.0001)
+            prev = eval
+
+            let reduced = LiveMapLoupePhysics.evaluate(distance: d, radius: radius, reduceMotion: true)
+            XCTAssertEqual(reduced.scale, 1.0, accuracy: 0.0001)
+            XCTAssertEqual(reduced.focusWeight, 0.0, accuracy: 0.0001)
+        }
+
+        for hostile in [CGFloat.nan, -40, .infinity, -.infinity] {
+            let eval = LiveMapLoupePhysics.evaluate(distance: hostile, radius: radius, reduceMotion: false)
+            XCTAssertTrue(eval.scale.isFinite)
+            XCTAssertGreaterThanOrEqual(eval.scale, LiveMapLoupePhysics.minOuterScale - 0.0001)
+            XCTAssertLessThanOrEqual(eval.scale, LiveMapLoupePhysics.peakScale + 0.0001)
+        }
+        XCTAssertEqual(LiveMapLoupePhysics.evaluate(distance: 10, radius: 0, reduceMotion: false).scale, 1.0, accuracy: 0.0001)
+    }
+
+    func testLiveMapLoupeFocusResolverEnforcesHysteresisPriorityAndRelease() {
+        let a = LiveMapLoupeFocusResolver.Candidate(id: "pin:a", distance: 30, priority: 4)
+        let bWithinMargin = LiveMapLoupeFocusResolver.Candidate(id: "pin:b", distance: 24, priority: 4)
+        XCTAssertEqual(LiveMapLoupeFocusResolver.resolve(candidates: [a, bWithinMargin], currentFocusedID: "pin:a"), "pin:a")
+
+        let bCloser = LiveMapLoupeFocusResolver.Candidate(id: "pin:b", distance: 12, priority: 4)
+        XCTAssertEqual(LiveMapLoupeFocusResolver.resolve(candidates: [a, bCloser], currentFocusedID: "pin:a"), "pin:b")
+
+        let publicPin = LiveMapLoupeFocusResolver.Candidate(id: "pin:pub", distance: 20, priority: 2)
+        let savedPin = LiveMapLoupeFocusResolver.Candidate(id: "pin:saved", distance: 20.2, priority: 4)
+        XCTAssertEqual(LiveMapLoupeFocusResolver.resolve(candidates: [publicPin, savedPin], currentFocusedID: nil), "pin:saved")
+
+        let drifted = LiveMapLoupeFocusResolver.Candidate(id: "pin:a", distance: 90, priority: 4)
+        XCTAssertNil(LiveMapLoupeFocusResolver.resolve(candidates: [drifted], currentFocusedID: "pin:a"))
+
+        let nanCandidate = LiveMapLoupeFocusResolver.Candidate(id: "pin:nan", distance: CGFloat.nan, priority: 9)
+        let negCandidate = LiveMapLoupeFocusResolver.Candidate(id: "pin:neg", distance: -5, priority: 9)
+        XCTAssertNil(LiveMapLoupeFocusResolver.resolve(candidates: [nanCandidate, negCandidate], currentFocusedID: nil))
+    }
+
+    func testLiveMapAnnotationDiffPreservesUnchangedDeduplicatesAndUpdatesInPlace() {
+        let existing: [LiveMapAnnotationDiff.Record] = [
+            .init(id: "pin:a", latitude: 25.033, longitude: 121.565, visualSignature: 10),
+            .init(id: "pin:b", latitude: 25.034, longitude: 121.566, visualSignature: 20),
+            .init(id: "pin:old", latitude: 25.035, longitude: 121.567, visualSignature: 30)
+        ]
+        let desired: [LiveMapAnnotationDiff.Record] = [
+            .init(id: "pin:a", latitude: 25.033, longitude: 121.565, visualSignature: 10),
+            .init(id: "pin:b", latitude: 25.034, longitude: 121.566, visualSignature: 21),
+            .init(id: "pin:new", latitude: 25.036, longitude: 121.568, visualSignature: 40),
+            .init(id: "pin:new", latitude: 25.036, longitude: 121.568, visualSignature: 40)
+        ]
+        let plan = LiveMapAnnotationDiff.compute(existing: existing, desired: desired)
+        XCTAssertEqual(plan.removeIDs, ["pin:old"])
+        XCTAssertEqual(plan.updateIDs, ["pin:b"])
+        XCTAssertEqual(plan.addIDs, ["pin:new"])
+        XCTAssertTrue(Set(plan.removeIDs).isDisjoint(with: Set(plan.addIDs)))
+        XCTAssertTrue(Set(plan.removeIDs).isDisjoint(with: Set(plan.updateIDs)))
+        XCTAssertTrue(Set(plan.addIDs).isDisjoint(with: Set(plan.updateIDs)))
+    }
+
+    func testLiveMapZoomGeometryAndPresentationRoutingInvariants() {
+        let size = CGSize(width: 390, height: 844)
+        let inset: CGFloat = 20
+        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(nil, in: size, inset: inset), CGPoint(x: 195, y: 422))
+        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: CGFloat.nan, y: 50), in: size, inset: inset), CGPoint(x: 195, y: 422))
+        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: CGFloat.infinity, y: 50), in: size, inset: inset), CGPoint(x: 195, y: 422))
+        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: 140, y: 310), in: size, inset: inset), CGPoint(x: 140, y: 310))
+        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: -50, y: 950), in: size, inset: inset), CGPoint(x: 20, y: 824))
+        XCTAssertEqual(LiveMapZoomGeometry.clampedAnchor(CGPoint(x: 10, y: 10), in: .zero, inset: inset), .zero)
+
+        XCTAssertTrue(LivePlanningMapRoot.shouldUseMapZoomPresentation(isIOS18OrNewer: true, destinationIsMap: true, openedFromMap: true))
+        XCTAssertFalse(LivePlanningMapRoot.shouldUseMapZoomPresentation(isIOS18OrNewer: false, destinationIsMap: true, openedFromMap: true))
+        XCTAssertFalse(LivePlanningMapRoot.shouldUseMapZoomPresentation(isIOS18OrNewer: true, destinationIsMap: false, openedFromMap: true))
+        XCTAssertFalse(LivePlanningMapRoot.shouldUseMapZoomPresentation(isIOS18OrNewer: true, destinationIsMap: true, openedFromMap: false))
+    }
 }
 
 @MainActor
