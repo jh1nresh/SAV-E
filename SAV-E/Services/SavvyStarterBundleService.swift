@@ -405,6 +405,152 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
         "washington_d_c": "washington_dc",
     ]
 
+    private static let usCountryQualifiers: Set<String> = [
+        "us", "usa", "u s", "u s a", "united states", "united states of america", "america", "美國", "美国",
+    ]
+    private static let taiwanCountryQualifiers: Set<String> = [
+        "tw", "taiwan", "roc", "台灣", "台湾", "臺灣",
+    ]
+    private static let chinaCountryQualifiers: Set<String> = [
+        "cn", "prc", "china", "mainland china", "中国", "中國",
+    ]
+    private static let japanCountryQualifiers: Set<String> = [
+        "jp", "japan", "日本",
+    ]
+    private static let koreaCountryQualifiers: Set<String> = [
+        "kr", "korea", "south korea", "republic of korea", "韓國", "韩国", "한국",
+    ]
+    private static let australiaCountryQualifiers: Set<String> = [
+        "au", "aus", "australia", "澳洲", "澳大利亞", "澳大利亚",
+    ]
+    private static let usStateFullNamesByCode: [String: String] = [
+        "az": "arizona",
+        "ca": "california",
+        "co": "colorado",
+        "dc": "district of columbia",
+        "fl": "florida",
+        "ga": "georgia",
+        "hi": "hawaii",
+        "il": "illinois",
+        "la": "louisiana",
+        "ma": "massachusetts",
+        "mn": "minnesota",
+        "nv": "nevada",
+        "ny": "new york",
+        "or": "oregon",
+        "pa": "pennsylvania",
+        "tn": "tennessee",
+        "tx": "texas",
+        "ut": "utah",
+        "wa": "washington",
+    ]
+
+    private static let citySpecificQualifiersBySlug: [String: Set<String>] = [
+        // Taiwan
+        "taipei": taiwanCountryQualifiers,
+        "new_taipei": taiwanCountryQualifiers,
+        "tainan": taiwanCountryQualifiers,
+        "kaohsiung": taiwanCountryQualifiers,
+        "taichung": taiwanCountryQualifiers,
+        "taoyuan": taiwanCountryQualifiers,
+        "chiayi": taiwanCountryQualifiers,
+        "hsinchu": taiwanCountryQualifiers,
+        "yilan": taiwanCountryQualifiers,
+        "hualien": taiwanCountryQualifiers,
+        "pingtung": taiwanCountryQualifiers,
+        "changhua": taiwanCountryQualifiers,
+        "taitung": taiwanCountryQualifiers,
+        "nantou": taiwanCountryQualifiers,
+        "keelung": taiwanCountryQualifiers,
+        "yunlin": taiwanCountryQualifiers,
+        "miaoli": taiwanCountryQualifiers,
+        "penghu": taiwanCountryQualifiers,
+        "kinmen": taiwanCountryQualifiers,
+        "lienchiang": taiwanCountryQualifiers,
+
+        // Mainland China
+        "shanghai": chinaCountryQualifiers,
+        "beijing": chinaCountryQualifiers,
+        "guangzhou": chinaCountryQualifiers.union(["gd", "guangdong", "廣東", "广东"]),
+        "shenzhen": chinaCountryQualifiers.union(["gd", "guangdong", "廣東", "广东"]),
+        "chengdu": chinaCountryQualifiers.union(["sc", "sichuan", "四川"]),
+        "hangzhou": chinaCountryQualifiers.union(["zj", "zhejiang", "浙江"]),
+        "xiamen": chinaCountryQualifiers.union(["fj", "fujian", "福建"]),
+        "xian": chinaCountryQualifiers.union(["sn", "shaanxi", "陝西", "陕西"]),
+        "suzhou": chinaCountryQualifiers.union(["js", "jiangsu", "江蘇", "江苏"]),
+        "chongqing": chinaCountryQualifiers,
+
+        // Hong Kong & Macau
+        "hong_kong": chinaCountryQualifiers.union(["hk", "hong kong", "hong kong sar", "香港"]),
+        "macau": chinaCountryQualifiers.union(["mo", "macau", "macao", "macau sar", "澳門", "澳门"]),
+
+        // Japan
+        "tokyo": japanCountryQualifiers,
+        "osaka": japanCountryQualifiers.union(["kansai", "關西", "关西"]),
+        "kyoto": japanCountryQualifiers.union(["kansai", "關西", "关西"]),
+        "sapporo": japanCountryQualifiers.union(["hokkaido", "北海道"]),
+        "fukuoka": japanCountryQualifiers.union(["kyushu", "九州"]),
+        "okinawa": japanCountryQualifiers,
+        "nagoya": japanCountryQualifiers.union(["aichi", "愛知", "爱知"]),
+
+        // South Korea
+        "seoul": koreaCountryQualifiers,
+        "busan": koreaCountryQualifiers,
+        "jeju": koreaCountryQualifiers,
+
+        // Australia
+        "melbourne": australiaCountryQualifiers.union(["vic", "victoria"]),
+        "cairns": australiaCountryQualifiers.union(["qld", "queensland"]),
+        "sydney": australiaCountryQualifiers.union(["nsw", "new south wales"]),
+        "brisbane": australiaCountryQualifiers.union(["qld", "queensland"]),
+        "perth": australiaCountryQualifiers.union(["wa", "western australia"]),
+        "gold_coast": australiaCountryQualifiers.union(["qld", "queensland"]),
+    ]
+
+    /// Returns `true` when `query` either omits explicit comma-separated geographic qualifiers
+    /// (e.g. `"Portland"`) or every explicit qualifier matches the covered city's state/region/country
+    /// (e.g. `"Portland, OR"`, `"Portland, Oregon"`, `"Portland, OR, USA"`).
+    /// Returns `false` when an explicit qualifier conflicts (e.g. `"Portland, ME"` vs covered Portland, OR).
+    static func matchesGeographicQualifiers(query: String, forCitySlug slug: String) -> Bool {
+        let segments = query
+            .split(whereSeparator: { $0 == "," || $0 == "，" })
+            .map { normalizeSearchToken(String($0)) }
+            .filter { !$0.isEmpty }
+        guard segments.count > 1 else { return true }
+
+        let qualifiers = segments.dropFirst()
+        guard let allowed = allowedQualifiers(forCitySlug: slug) else {
+            return false
+        }
+        return qualifiers.allSatisfy { qualifier in
+            let compact = compactSearchToken(qualifier)
+            return allowed.contains(qualifier) || (!compact.isEmpty && allowed.contains(compact))
+        }
+    }
+
+    private static func allowedQualifiers(forCitySlug slug: String) -> Set<String>? {
+        if let explicit = citySpecificQualifiersBySlug[slug] {
+            return explicit
+        }
+        guard let meta = metadataBySlug[slug] else { return nil }
+        let queryParts = meta.queryCity
+            .split(separator: ",")
+            .map { normalizeSearchToken(String($0)) }
+            .filter { !$0.isEmpty }
+        guard queryParts.count > 1 else { return nil }
+
+        let stateCode = queryParts[1]
+        var allowed = usCountryQualifiers
+        allowed.insert(stateCode)
+        if let fullState = usStateFullNamesByCode[stateCode] {
+            allowed.insert(fullState)
+        }
+        if stateCode == "dc" {
+            allowed.insert("d c")
+        }
+        return allowed
+    }
+
     static func normalizeCitySlug(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return "" }
@@ -1349,7 +1495,7 @@ final class SavvyStarterBundleService {
                             lng2: record.canonicalWgs84.lng
                         ) <= Self.bundledCitySlugMaxDistanceMeters
                 }
-            } else {
+            } else if StarterBundleCityPreset.matchesGeographicQualifiers(query: city, forCitySlug: targetSlug) {
                 matching = slugMatches
             }
         }

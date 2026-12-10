@@ -766,16 +766,40 @@ final class SavvyStarterBundleTests: XCTestCase {
         XCTAssertTrue(oregonBundle.places.contains(where: { $0.name == "Screen Door" }))
         XCTAssertEqual(mapKitCalledForCities, ["Portland, ME"])
 
-        // Without coordinates, slug lookup still resolves bundled Portland, OR cleanly.
-        let slugOnlyBundle = await service.fetchStarterBundle(
-            city: "Portland",
-            latitude: nil,
-            longitude: nil,
-            limit: 6,
-            language: .english
-        )
-        XCTAssertEqual(slugOnlyBundle.source, .savvyConsensus)
-        XCTAssertEqual(slugOnlyBundle.places.count, 3)
+        // Without coordinates, bare slug or matching state/country qualifiers resolve bundled Portland, OR cleanly,
+        // while conflicting qualifiers (e.g. offline "Portland, ME") must NOT return Portland, OR spots.
+        for matchingQuery in ["Portland", "Portland, OR", "Portland, Oregon", "Portland, OR, USA", "Portland, US"] {
+            let matchedBundle = await service.fetchStarterBundle(
+                city: matchingQuery,
+                latitude: nil,
+                longitude: nil,
+                limit: 6,
+                language: .english
+            )
+            XCTAssertEqual(matchedBundle.source, .savvyConsensus, "Expected bundled Portland, OR for '\(matchingQuery)'")
+            XCTAssertEqual(matchedBundle.places.count, 3, "Expected 3 Portland, OR places for '\(matchingQuery)'")
+        }
+
+        for conflictingQuery in ["Portland, ME", "Portland, Maine", "Portland, ME, USA", "Portland, UK"] {
+            let rejectedBundle = await service.fetchStarterBundle(
+                city: conflictingQuery,
+                latitude: nil,
+                longitude: nil,
+                limit: 6,
+                language: .english
+            )
+            XCTAssertEqual(rejectedBundle.source, .localFavorites, "Must reject bundled Portland, OR for '\(conflictingQuery)'")
+            XCTAssertTrue(rejectedBundle.places.isEmpty, "Must not return Portland, OR places for '\(conflictingQuery)'")
+        }
+
+        // Direct qualifier matcher invariants across US, AU, and Taiwan cities.
+        XCTAssertTrue(StarterBundleCityPreset.matchesGeographicQualifiers(query: "Melbourne, VIC", forCitySlug: "melbourne"))
+        XCTAssertTrue(StarterBundleCityPreset.matchesGeographicQualifiers(query: "Melbourne, Australia", forCitySlug: "melbourne"))
+        XCTAssertFalse(StarterBundleCityPreset.matchesGeographicQualifiers(query: "Melbourne, FL", forCitySlug: "melbourne"))
+        XCTAssertTrue(StarterBundleCityPreset.matchesGeographicQualifiers(query: "Austin, TX", forCitySlug: "austin"))
+        XCTAssertFalse(StarterBundleCityPreset.matchesGeographicQualifiers(query: "Austin, MN", forCitySlug: "austin"))
+        XCTAssertTrue(StarterBundleCityPreset.matchesGeographicQualifiers(query: "Taipei, Taiwan", forCitySlug: "taipei"))
+        XCTAssertFalse(StarterBundleCityPreset.matchesGeographicQualifiers(query: "Taipei, Japan", forCitySlug: "taipei"))
     }
 
     private func makeSocialSource(
