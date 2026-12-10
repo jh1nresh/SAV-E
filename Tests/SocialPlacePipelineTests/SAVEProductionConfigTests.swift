@@ -16,17 +16,17 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertFalse(SAVEProAccessPolicy.showsAutomaticLaunchPaywall)
         XCTAssertFalse(SAVEProAccessPolicy.firstMapStampRequiresPurchase)
         XCTAssertTrue(SAVEProAccessPolicy.coreMemoryLoopIsFree)
-        XCTAssertEqual(SAVEProAccessPolicy.freeSavedPlaceLimit, 100)
+        XCTAssertEqual(SAVEProAccessPolicy.freeSavedPlaceLimit, 15)
         // Slice 1 must not be able to refuse anyone.
         XCTAssertFalse(SAVEProAccessPolicy.enforcementEnabled)
-        XCTAssertFalse(SAVEProAccessPolicy.purchasingIsAvailable)
+        XCTAssertTrue(SAVEProAccessPolicy.purchasingIsAvailable)
 
         // App Store review requirements must live on the paywall itself.
         for required in ["paywall.restore", "paywall.terms", "paywall.privacy", "paywall.close"] {
             XCTAssertTrue(paywall.contains(required), "Paywall must expose \(required)")
         }
         XCTAssertTrue(policy.contains("enforcementEnabled"))
-        XCTAssertTrue(policy.contains("freeSavedPlaceLimit = 100"))
+        XCTAssertTrue(policy.contains("freeSavedPlaceLimit = 15"))
         XCTAssertTrue(paywall.contains("Save every place you love"))
         XCTAssertTrue(paywall.contains("想去的地方，全部存下"))
         XCTAssertFalse(paywall.contains("收藏每一個你愛的地方"))
@@ -372,15 +372,15 @@ final class SAVEProductionConfigTests: XCTestCase {
     }
 
     func testFreeSavedPlaceCapAllowsFiftyAndParksTheFiftyFirst() {
-        XCTAssertEqual(SAVEProAccessPolicy.freeSavedPlaceLimit, 100)
-        XCTAssertEqual(ClipListHandoff.freeLimit, 100)
-        XCTAssertEqual(ClipListSaveCounts.freeLimit, 100)
+        XCTAssertEqual(SAVEProAccessPolicy.freeSavedPlaceLimit, 15)
+        XCTAssertEqual(ClipListHandoff.freeLimit, 15)
+        XCTAssertEqual(ClipListSaveCounts.freeLimit, 15)
         XCTAssertEqual(
-            SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: 99),
+            SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: 14),
             .allowed
         )
         XCTAssertEqual(
-            SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: 100),
+            SavePlaceLimitGate.decide(tier: .free, savedPlaceCount: 15),
             .overFreeLimit
         )
         XCTAssertEqual(
@@ -400,9 +400,9 @@ final class SAVEProductionConfigTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: defaults.dictionaryRepresentation().keys.first ?? "") }
 
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(defaults: defaults), .allowed)
-        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 100, defaults: defaults)
+        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 15, defaults: defaults)
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(defaults: defaults), .overFreeLimit)
-        SavePlaceLimitHandoff.syncCache(tier: .pro, savedPlaceCount: 100, defaults: defaults)
+        SavePlaceLimitHandoff.syncCache(tier: .pro, savedPlaceCount: 15, defaults: defaults)
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(defaults: defaults), .allowed)
 
         XCTAssertFalse(SavePlaceLimitHandoff.consumePaywallPending(defaults: defaults))
@@ -414,7 +414,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testFreeSaveAtLimitParksInUnplacedInboxAndOpensPaywall() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let candidate = SaveMapCandidate(
             id: "cap-51",
             title: "Fifty First Cafe",
@@ -429,7 +429,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             _ = try await map.saveMapCandidateAsPlace(candidate)
             XCTFail("the 51st free save must not become a Map Stamp")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertTrue(map.places.allSatisfy { $0.name.hasPrefix("Cap Place") })
             XCTAssertEqual(map.reviewCandidates.count, 1)
             XCTAssertEqual(map.reviewCandidates.first?.name, "Fifty First Cafe")
@@ -441,7 +441,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testFreeSaveBelowLimitStillBecomesMapStamp() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(99)
+        map.places = makeCappedPlaces(14)
         let candidate = SaveMapCandidate(
             id: "cap-50",
             title: "Fiftieth Cafe",
@@ -453,7 +453,7 @@ final class SAVEProductionConfigTests: XCTestCase {
 
         let saved = try await map.saveMapCandidateAsPlace(candidate)
         XCTAssertEqual(saved.name, "Fiftieth Cafe")
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertTrue(map.reviewCandidates.isEmpty)
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
     }
@@ -461,7 +461,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testProSaveIsUnlimitedBeyondFifty() async throws {
         let map = makeCappedMap(tier: .pro)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let candidate = SaveMapCandidate(
             id: "cap-pro",
             title: "Pro Cafe",
@@ -473,7 +473,7 @@ final class SAVEProductionConfigTests: XCTestCase {
 
         let saved = try await map.saveMapCandidateAsPlace(candidate)
         XCTAssertEqual(saved.name, "Pro Cafe")
-        XCTAssertEqual(map.places.count, 101)
+        XCTAssertEqual(map.places.count, 16)
         XCTAssertTrue(map.reviewCandidates.isEmpty)
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
     }
@@ -504,7 +504,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testConfirmingReviewCandidateAtCapStaysInInbox() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let candidate = PlaceReviewCandidate(
             id: UUID(),
             captureId: nil,
@@ -525,7 +525,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             _ = try await map.saveReviewCandidateAsPlace(candidate)
             XCTFail("confirming a clue at the free cap must stay in Review")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertTrue(map.reviewCandidates.contains { $0.id == candidate.id })
             XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
         }
@@ -819,7 +819,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             let map = MapViewModel(supabaseService: service, saveLocalVaultService: vault,
                 correctionEventStore: SavePlaceCorrectionEventStore(overrideURL: directory.appendingPathComponent("events.json")),
                 entitlementTierProvider: { .free }, entitlementResolvedProvider: { true }, usesRemotePersistence: route != "local")
-            map.places = makeCappedPlaces(100)
+            map.places = makeCappedPlaces(15)
             map.reviewCandidates = [candidate]
             map.selectedReviewCandidate = candidate
             do { _ = try await map.saveReviewCandidateAsPlace(candidate); XCTFail("Cap must keep this item unconfirmed") }
@@ -829,7 +829,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             XCTAssertEqual(map.reviewCandidates, [expected])
             XCTAssertEqual(map.selectedReviewCandidate, expected)
             XCTAssertTrue(map.reviewCandidates[0].isUnplacedInbox, "SaveRootViews uses this property for its Unplaced section")
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
             XCTAssertEqual(refusalCount, route == "local" ? 0 : 1)
             let reloaded = SaveLocalVaultService(overrideVaultURL: vaultURL)
@@ -890,7 +890,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             let map = MapViewModel(supabaseService: service, saveLocalVaultService: vault,
                 correctionEventStore: SavePlaceCorrectionEventStore(overrideURL: directory.appendingPathComponent("events.json")),
                 entitlementTierProvider: { .free }, entitlementResolvedProvider: { true }, usesRemotePersistence: route != "local")
-            map.places = makeCappedPlaces(100)
+            map.places = makeCappedPlaces(15)
             map.reviewCandidates = [candidate]
             map.selectedReviewCandidate = candidate
             do { _ = try await map.saveReviewCandidateAsPlace(candidate); XCTFail("Storage failure cannot report a parked result") }
@@ -900,7 +900,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
             XCTAssertFalse(SavePlaceLimitHandoff.consumePaywallPending())
             XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("vault.json")), before)
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             vault.saveReviewCandidateError = nil
             do { _ = try await map.saveReviewCandidateAsPlace(candidate); XCTFail("Still over the cap") }
             catch is SavePlaceLimitError {}
@@ -1203,10 +1203,10 @@ final class SAVEProductionConfigTests: XCTestCase {
             if duplicate {
                 let existing = Place.from(candidate)
                 try vault.saveConfirmedPlace(existing, ownerSubject: owner)
-                map.places = [existing] + makeCappedPlaces(99)
-            } else { map.places = makeCappedPlaces(100) }
+                map.places = [existing] + makeCappedPlaces(14)
+            } else { map.places = makeCappedPlaces(15) }
             _ = try await map.saveReviewCandidateAsPlace(candidate)
-            XCTAssertEqual(map.places.count, duplicate ? 100 : 101)
+            XCTAssertEqual(map.places.count, duplicate ? 15 : 16)
             XCTAssertTrue(map.reviewCandidates.isEmpty)
             let reloaded = SaveLocalVaultService(overrideVaultURL: vaultURL)
             XCTAssertTrue(try reloaded.reviewCandidates(belongingTo: owner).isEmpty)
@@ -1217,7 +1217,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testUnresolvedEntitlementDoesNotParkThe51stLocally() async throws {
         let map = makeCappedMap(tier: .free, resolved: false)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let item = SaveListItem(
             id: UUID(),
             source: .mapCandidate,
@@ -1238,7 +1238,7 @@ final class SAVEProductionConfigTests: XCTestCase {
 
         let saved = try await map.saveListItemAsPlace(item)
         XCTAssertEqual(saved.name, "Unresolved Cafe")
-        XCTAssertEqual(map.places.count, 101)
+        XCTAssertEqual(map.places.count, 16)
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
         XCTAssertFalse(map.reviewCandidates.contains { $0.name == "Unresolved Cafe" })
     }
@@ -1246,7 +1246,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testSavingSocialPlaceAtCapParksInUnplacedInbox() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let social = makeSocialPlace(name: "Social Cafe")
         map.socialPlaces = [social]
 
@@ -1254,7 +1254,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             _ = try await map.saveSocialPlaceToMySave(social)
             XCTFail("a social save at the free cap must not become a Map Stamp")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertEqual(map.reviewCandidates.first?.name, "Social Cafe")
             XCTAssertEqual(map.reviewCandidates.first?.status, "review")
             XCTAssertNotEqual(
@@ -1270,7 +1270,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testSavingListItemAtCapParksInUnplacedInbox() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let item = SaveListItem(
             id: UUID(),
             source: .mapCandidate,
@@ -1293,7 +1293,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             _ = try await map.saveListItemAsPlace(item)
             XCTFail("a list save at the free cap must not become a Map Stamp")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertEqual(map.reviewCandidates.first?.name, "List Cafe")
             XCTAssertEqual(map.reviewCandidates.first?.status, "review")
             XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
@@ -1304,7 +1304,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     func testSavingReceiptAtCapParksInUnplacedInbox() async throws {
         let map = makeCappedMap(tier: .free)
         await map.loadPlaces()
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let receipt = SharedPlaceReceipt.embedded(
             SharedPlaceData(
                 id: "",
@@ -1328,7 +1328,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             _ = try await map.saveSharedPlaceReceipt(receipt)
             XCTFail("a receipt save at the free cap must not become a Map Stamp")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertEqual(map.reviewCandidates.first?.name, "Receipt Cafe")
             XCTAssertEqual(map.reviewCandidates.first?.status, "review")
             XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
@@ -1390,7 +1390,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     func testListHandoffAtCapParksOverflowWithoutFullCapCopy() async throws {
         let map = makeCappedMap(tier: .free)
         await map.loadPlaces()
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let novel = makeCappedPlaces(1, indexOffset: 600)[0]
         let list = SaveCollaborativeList(title: "Handoff", items: [SaveListItem.from(place: novel)])
 
@@ -1398,7 +1398,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             _ = try await map.saveClipListHandoff(list)
             XCTFail("a list handoff at the free cap must not become a Map Stamp")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertEqual(map.reviewCandidates.first?.name, novel.name)
             XCTAssertEqual(map.reviewCandidates.first?.status, "review")
             XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
@@ -1445,7 +1445,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         // The receipt path calls loadPlaces() when hasLoadedPlaces is false.
         // In-memory assignment alone is wiped by GET /places [] + an empty
         // vault; parking does not clear Map Stamps. Persist the 49 first.
-        let seeded = makeCappedPlaces(99)
+        let seeded = makeCappedPlaces(14)
         for place in seeded {
             _ = try vault.saveConfirmedPlace(place, ownerSubject: "receipt-owner")
         }
@@ -1473,7 +1473,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             _ = try await map.saveSharedPlaceReceipt(receipt)
             XCTFail("a server over-limit receipt must not become a local Map Stamp")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 99)
+            XCTAssertEqual(map.places.count, 14)
             XCTAssertFalse(map.places.contains(where: { $0.name == "Server Cap Cafe" }))
             XCTAssertEqual(map.reviewCandidates.first?.name, "Server Cap Cafe")
             XCTAssertEqual(map.reviewCandidates.first?.status, "review")
@@ -1500,7 +1500,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             .appendingPathComponent("place-limit-short-expired-\(UUID().uuidString).json")
         let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
         let map = makeRemoteCappedMap(vaultURL: vaultURL, vault: vault)
-        let seeded = makeCappedPlaces(100)
+        let seeded = makeCappedPlaces(15)
         for place in seeded {
             _ = try vault.saveConfirmedPlace(place, ownerSubject: "receipt-owner")
         }
@@ -1518,7 +1518,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             })
             let body = try AnalysisRequestURLProtocol.body(posted)
             XCTAssertEqual(body["friend_share_code"] as? String, "AbC123_x")
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertFalse(map.places.contains(where: { $0.name == "Expired Cafe" }))
             XCTAssertTrue(map.reviewCandidates.isEmpty)
             XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
@@ -1544,7 +1544,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             .appendingPathComponent("place-limit-short-cap-\(UUID().uuidString).json")
         let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
         let map = makeRemoteCappedMap(vaultURL: vaultURL, vault: vault)
-        let seeded = makeCappedPlaces(99)
+        let seeded = makeCappedPlaces(14)
         for place in seeded {
             _ = try vault.saveConfirmedPlace(place, ownerSubject: "receipt-owner")
         }
@@ -1560,7 +1560,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             })
             let body = try AnalysisRequestURLProtocol.body(posted)
             XCTAssertEqual(body["friend_share_code"] as? String, "AbC123_x")
-            XCTAssertEqual(map.places.count, 99)
+            XCTAssertEqual(map.places.count, 14)
             XCTAssertFalse(map.places.contains(where: { $0.name == "Short Cap Cafe" }))
             XCTAssertEqual(map.reviewCandidates.first?.name, "Short Cap Cafe")
             XCTAssertEqual(map.reviewCandidates.first?.status, "review")
@@ -1571,7 +1571,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testTakeoutImportAtCapParksInUnplacedInbox() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let drafts = [
             ImportedPlaceDraft(
                 name: "Takeout Cafe",
@@ -1588,7 +1588,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertEqual(summary.saved, 0)
         XCTAssertEqual(summary.reviewDrafts, 1)
         XCTAssertEqual(summary.skippedDuplicates, 0)
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertEqual(map.reviewCandidates.first?.name, "Takeout Cafe")
         XCTAssertEqual(map.reviewCandidates.first?.status, "review")
         XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
@@ -1597,13 +1597,13 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testDeletingAPlaceFreesASlotAndRefreshesExtensionCache() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         map.syncSavedPlaceLimitCache()
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .overFreeLimit)
 
         let removed = try XCTUnwrap(map.places.first)
         try await map.deletePlace(removed)
-        XCTAssertEqual(map.places.count, 99)
+        XCTAssertEqual(map.places.count, 14)
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .allowed)
 
         let candidate = SaveMapCandidate(
@@ -1616,7 +1616,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         )
         let saved = try await map.saveMapCandidateAsPlace(candidate)
         XCTAssertEqual(saved.name, "Freed Slot Cafe")
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertTrue(map.reviewCandidates.isEmpty)
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
     }
@@ -1624,20 +1624,20 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testAcknowledgingPaywallKeepsTheParkedCandidate() throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let place = makeSocialPlace(name: "Stay In Review")
         _ = try map.parkPlaceInUnplacedInbox(place)
         XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
         map.acknowledgeSavedPlaceLimitPaywall()
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
         XCTAssertEqual(map.reviewCandidates.first?.name, "Stay In Review")
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
     }
 
     @MainActor
     func testProCanConfirmAParkedCandidateWithOneTap() async throws {
         let map = makeCappedMap(tier: .pro)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let candidate = PlaceReviewCandidate(
             id: UUID(),
             captureId: nil,
@@ -1656,7 +1656,7 @@ final class SAVEProductionConfigTests: XCTestCase {
 
         let saved = try await map.saveReviewCandidateAsPlace(candidate)
         XCTAssertEqual(saved.name, "Upgrade Cafe")
-        XCTAssertEqual(map.places.count, 101)
+        XCTAssertEqual(map.places.count, 16)
         XCTAssertFalse(map.reviewCandidates.contains { $0.id == candidate.id })
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
     }
@@ -1664,7 +1664,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testDeletingAPlaceLetsAParkedCandidateSave() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let candidate = PlaceReviewCandidate(
             id: UUID(),
             captureId: nil,
@@ -1691,7 +1691,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         try await map.deletePlace(map.places[0])
         let saved = try await map.saveReviewCandidateAsPlace(candidate)
         XCTAssertEqual(saved.name, "Waiting Cafe")
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertFalse(map.reviewCandidates.contains { $0.id == candidate.id })
     }
 
@@ -1709,7 +1709,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         SavePlaceLimitHandoff.testDefaults = UserDefaults(suiteName: "save.dup-cap.\(UUID().uuidString)")
-        let saved = makeCappedPlaces(99)
+        let saved = makeCappedPlaces(14)
         let duplicateOfFirst = saved[0]
         let queue = PendingPlaceImportService(overrideContainerURL: directory)
         queue.restorePendingPlaces([
@@ -1749,7 +1749,7 @@ final class SAVEProductionConfigTests: XCTestCase {
 
         map.importPendingPlacesForLocalUse()
 
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertTrue(map.places.contains { $0.name == "Fiftieth Unique Cafe" })
         XCTAssertTrue(
             map.reviewCandidates.isEmpty,
@@ -1765,7 +1765,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let owner = "pending-offline-owner"
         auth.authState = .authenticated(userId: owner)
         defer { auth.authState = original; AnalysisRequestURLProtocol.reset() }
-        let rows = makeCappedPlaces(99).enumerated().map { index, place in
+        let rows = makeCappedPlaces(14).enumerated().map { index, place in
             cappedPlaceRowJSON(id: place.id, index: index, name: place.name, googlePlaceID: place.googlePlaceId)
         }.joined(separator: ",")
         AnalysisRequestURLProtocol.reset()
@@ -1787,7 +1787,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let map = MapViewModel(supabaseService: service, pendingImportService: queue, saveLocalVaultService: vault,
             entitlementTierProvider: { .free }, entitlementResolvedProvider: { true }, usesRemotePersistence: true)
         await map.loadPlaces()
-        let pending = (100...101).map { number in
+        let pending = (15...16).map { number in
             PendingSharedPlace(ownerSubject: owner, googlePlaceId: "pending-\(number)", name: "Pending \(number)",
                 address: "\(number) Offline Road", category: "cafe", latitude: 25.8 + Double(number - 450) * 0.001,
                 longitude: 121.9, dishes: [], sourceURL: "https://example.com/venue/\(number)",
@@ -1796,34 +1796,34 @@ final class SAVEProductionConfigTests: XCTestCase {
         queue.restorePendingPlaces(pending)
         vault.saveReviewCandidateError = SaveLocalVaultError.storageUnavailable
         map.importPendingPlacesForLocalUse()
-        XCTAssertEqual(Place.consolidated(map.places).count, 100)
-        XCTAssertTrue(map.places.contains { $0.name == "Pending 100" })
-        XCTAssertFalse(map.places.contains { $0.name == "Pending 101" })
+        XCTAssertEqual(Place.consolidated(map.places).count, 15)
+        XCTAssertTrue(map.places.contains { $0.name == "Pending 15" })
+        XCTAssertFalse(map.places.contains { $0.name == "Pending 16" })
         XCTAssertTrue(map.reviewCandidates.isEmpty)
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
         let retained = queue.consumePendingPlaces(ownerSubject: owner)
         XCTAssertEqual(Set(retained.map(\.deduplicationKey)), Set(pending.map(\.deduplicationKey)))
-        XCTAssertEqual(retained.first { $0.name == "Pending 101" }?.sourceText, "Saved capture 101")
+        XCTAssertEqual(retained.first { $0.name == "Pending 16" }?.sourceText, "Saved capture 16")
         queue.restorePendingPlaces(retained)
         map.syncSavedPlaceLimitCache()
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .allowed, "Local confirmation cannot consume authoritative server slot499")
 
         vault.saveReviewCandidateError = nil
         map.importPendingPlacesForLocalUse()
-        XCTAssertEqual(Place.consolidated(map.places).count, 100)
+        XCTAssertEqual(Place.consolidated(map.places).count, 15)
         let parked = try XCTUnwrap(map.reviewCandidates.first)
         XCTAssertEqual(map.reviewCandidates.count, 1)
-        XCTAssertEqual(parked.name, "Pending 101")
+        XCTAssertEqual(parked.name, "Pending 16")
         XCTAssertEqual(parked.ownerSubject, owner)
-        XCTAssertEqual(parked.googlePlaceId, "pending-101")
-        XCTAssertTrue(parked.evidence.joined(separator: " ").contains("https://example.com/venue/101"))
+        XCTAssertEqual(parked.googlePlaceId, "pending-16")
+        XCTAssertTrue(parked.evidence.joined(separator: " ").contains("https://example.com/venue/16"))
         XCTAssertEqual(try vault.reviewCandidates().map(\.id), [parked.id])
         let stillQueued = queue.consumePendingPlaces(ownerSubject: owner)
-        XCTAssertEqual(stillQueued.map(\.name), ["Pending 100"], "Only durably parked501 is removed; local500 still awaits remote sync")
+        XCTAssertEqual(stillQueued.map(\.name), ["Pending 15"], "Only durably parked501 is removed; local500 still awaits remote sync")
         queue.restorePendingPlaces(stillQueued)
         map.importPendingPlacesForLocalUse()
         XCTAssertEqual(map.reviewCandidates.map(\.id), [parked.id])
-        XCTAssertEqual(Place.consolidated(map.places).count, 100)
+        XCTAssertEqual(Place.consolidated(map.places).count, 15)
         map.syncSavedPlaceLimitCache()
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .allowed)
     }
@@ -2018,11 +2018,11 @@ final class SAVEProductionConfigTests: XCTestCase {
             entitlementResolvedProvider: { false },
             usesRemotePersistence: false
         )
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
 
         map.importPendingPlacesForLocalUse()
 
-        XCTAssertEqual(map.places.count, 101)
+        XCTAssertEqual(map.places.count, 16)
         XCTAssertTrue(map.places.contains { $0.name == "Offline Import Cafe" })
         XCTAssertTrue(map.reviewCandidates.isEmpty)
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
@@ -2065,13 +2065,13 @@ final class SAVEProductionConfigTests: XCTestCase {
             entitlementResolvedProvider: { true },
             usesRemotePersistence: true
         )
-        map.places = makeCappedPlaces(99)
+        map.places = makeCappedPlaces(14)
         _ = try map.parkPlaceInUnplacedInbox(makeSocialPlace(name: "Local Park Cafe"))
         let parked = try XCTUnwrap(map.reviewCandidates.first)
 
         let saved = try await map.saveReviewCandidateAsPlace(parked)
         XCTAssertEqual(saved.name, "Local Park Cafe")
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertFalse(patchedCandidate, "local-only Unplaced must not PATCH /memory/candidates")
         XCTAssertFalse(map.reviewCandidates.contains { $0.id == parked.id })
     }
@@ -2079,7 +2079,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testAccountSavedPlacesOnlyCountTowardTheCap() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(50, status: .visited) + makeCappedPlaces(49, status: .wantToGo, indexOffset: 50)
+        map.places = makeCappedPlaces(7, status: .visited) + makeCappedPlaces(7, status: .wantToGo, indexOffset: 7)
         map.socialPlaces = [makeSocialPlace(name: "Friend Share Cafe")]
         map.collaborativeLists = [
             SaveCollaborativeList(
@@ -2115,9 +2115,9 @@ final class SAVEProductionConfigTests: XCTestCase {
             )
         )
         XCTAssertEqual(fiftieth.name, "Fiftieth Own Cafe")
-        XCTAssertEqual(map.places.count, 100)
-        XCTAssertEqual(map.places.filter { $0.status == .visited }.count, 50)
-        XCTAssertEqual(map.places.filter { $0.status == .wantToGo }.count, 50)
+        XCTAssertEqual(map.places.count, 15)
+        XCTAssertEqual(map.places.filter { $0.status == .visited }.count, 7)
+        XCTAssertEqual(map.places.filter { $0.status == .wantToGo }.count, 8)
         XCTAssertEqual(map.socialPlaces.count, 1)
         XCTAssertEqual(map.collaborativeLists.first?.items.count, 12)
         XCTAssertEqual(map.reviewCandidates.count, 1)
@@ -2135,7 +2135,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             )
             XCTFail("lists, friend shares, and Unplaced must not consume a free slot")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertTrue(map.reviewCandidates.contains { $0.name == "Fifty First Own Cafe" })
         }
     }
@@ -2146,7 +2146,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         PrivyAuthService.shared.authState = .authenticated(userId: "server-count-owner")
         defer { PrivyAuthService.shared.authState = previousAuth }
 
-        let remoteIDs = (0..<100).map { _ in UUID() }
+        let remoteIDs = (0..<15).map { _ in UUID() }
         let rows = remoteIDs.enumerated().map { index, id in
             cappedPlaceRowJSON(id: id, index: index)
         }.joined(separator: ",")
@@ -2166,10 +2166,10 @@ final class SAVEProductionConfigTests: XCTestCase {
         let vaultURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("place-limit-a5-\(UUID().uuidString).json")
         let map = makeRemoteCappedMap(vaultURL: vaultURL)
-        map.places = makeCappedPlaces(99)
+        map.places = makeCappedPlaces(14)
 
         await map.loadPlaces()
-        XCTAssertEqual(map.places.count, 100, "A5: the server place list replaces the stale local count")
+        XCTAssertEqual(map.places.count, 15, "A5: the server place list replaces the stale local count")
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .overFreeLimit)
 
         do {
@@ -2185,7 +2185,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             )
             XCTFail("the server refusal must park the new venue")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertEqual(map.reviewCandidates.first?.name, "After Refresh Cafe")
         }
         let writes = AnalysisRequestURLProtocol.requests.filter { $0.httpMethod == "POST" && $0.url?.path == "/places" }
@@ -2198,8 +2198,8 @@ final class SAVEProductionConfigTests: XCTestCase {
         PrivyAuthService.shared.authState = .authenticated(userId: "stale-vault-owner")
         defer { PrivyAuthService.shared.authState = previousAuth }
 
-        let remotePlaces = makeCappedPlaces(99)
-        let stalePlace = makeCappedPlaces(1, indexOffset: 99)[0]
+        let remotePlaces = makeCappedPlaces(14)
+        let stalePlace = makeCappedPlaces(1, indexOffset: 14)[0]
         let rows = remotePlaces.enumerated().map { index, place in
             cappedPlaceRowJSON(
                 id: place.id,
@@ -2233,7 +2233,7 @@ final class SAVEProductionConfigTests: XCTestCase {
 
         await map.loadPlaces()
         await map.loadPlaces(force: true)
-        XCTAssertEqual(map.places.count, 100, "merge can keep the deleted-elsewhere vault row")
+        XCTAssertEqual(map.places.count, 15, "merge can keep the deleted-elsewhere vault row")
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .allowed)
 
         let saved = try await map.saveMapCandidateAsPlace(
@@ -2247,7 +2247,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             )
         )
         XCTAssertEqual(saved.name, "Freed Remote Slot Cafe")
-        XCTAssertEqual(map.places.count, 101)
+        XCTAssertEqual(map.places.count, 16)
         XCTAssertTrue(map.reviewCandidates.isEmpty)
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
     }
@@ -2257,7 +2257,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         SavePlaceLimitHandoff.syncActiveOwner("owner-a", defaults: defaults)
-        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 100, defaults: defaults)
+        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 15, defaults: defaults)
         SavePlaceLimitHandoff.markPaywallPending(defaults: defaults, notify: false)
         SavePlaceLimitHandoff.syncActiveOwner("owner-a", defaults: defaults)
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(defaults: defaults), .overFreeLimit)
@@ -2266,7 +2266,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         SavePlaceLimitHandoff.syncActiveOwner("owner-b", defaults: defaults)
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(defaults: defaults), .allowed)
         XCTAssertFalse(SavePlaceLimitHandoff.consumePaywallPending(defaults: defaults))
-        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 100, defaults: defaults)
+        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 15, defaults: defaults)
         SavePlaceLimitHandoff.markPaywallPending(defaults: defaults, notify: false)
         SavePlaceLimitHandoff.syncActiveOwner(nil, defaults: defaults)
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(defaults: defaults), .allowed)
@@ -2279,7 +2279,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let previousAuth = auth.authState
         auth.authState = .authenticated(userId: "offline-cap-owner")
         defer { auth.authState = previousAuth }
-        let rows = makeCappedPlaces(99).enumerated().map { index, place in
+        let rows = makeCappedPlaces(14).enumerated().map { index, place in
             cappedPlaceRowJSON(id: place.id, index: index, name: place.name, googlePlaceID: place.googlePlaceId)
         }.joined(separator: ",")
         var writes = 0
@@ -2319,7 +2319,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         defer { auth.authState = previousAuth }
         for resolved in [true, false] {
             auth.authState = .authenticated(userId: "offline-projected-owner")
-            let rows = makeCappedPlaces(99).enumerated().map { index, place in
+            let rows = makeCappedPlaces(14).enumerated().map { index, place in
                 cappedPlaceRowJSON(id: place.id, index: index, name: place.name, googlePlaceID: place.googlePlaceId)
             }.joined(separator: ",")
             var posts = 0
@@ -2338,7 +2338,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             await map.loadPlaces()
             let first = SaveMapCandidate(id: "offline-50", title: "Offline 50", subtitle: "Taipei", latitude: 25.8, longitude: 121.9, category: .cafe)
             let firstSaved = try await map.saveMapCandidateAsPlace(first)
-            XCTAssertEqual(Place.consolidated(map.places).count, 100)
+            XCTAssertEqual(Place.consolidated(map.places).count, 15)
             do {
                 _ = try await map.saveMapCandidateAsPlace(first)
                 XCTFail("The duplicate's source update is offline")
@@ -2357,7 +2357,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 XCTAssertTrue(resolved)
             }
             XCTAssertEqual(posts, 2, "Remote save still gets the first opportunity to decide")
-            XCTAssertEqual(Place.consolidated(map.places).count, resolved ? 100 : 101)
+            XCTAssertEqual(Place.consolidated(map.places).count, resolved ? 15 : 16)
             let offlineRows = try vault.confirmedPlaces(belongingTo: "offline-projected-owner")
             let expectedOfflineIDs = Set([firstSaved.id] + (secondSavedID.map { [$0] } ?? []))
             XCTAssertEqual(offlineRows.count, resolved ? 1 : 2, "GET rows populate the map; only successful offline fallbacks are mirrored")
@@ -2371,7 +2371,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 XCTAssertFalse(resolved, "Embedded-receipt offline fallback shares the same local boundary")
             } catch is SavePlaceLimitError { XCTAssertTrue(resolved) }
             XCTAssertEqual(posts, 3)
-            XCTAssertEqual(Place.consolidated(map.places).count, resolved ? 100 : 102)
+            XCTAssertEqual(Place.consolidated(map.places).count, resolved ? 15 : 17)
             let finalOfflineRows = try vault.confirmedPlaces(belongingTo: "offline-projected-owner")
             let receiptID = receipt.privatePlace(ownerSubject: "offline-projected-owner").id
             XCTAssertEqual(finalOfflineRows.count, resolved ? 1 : 3)
@@ -2392,7 +2392,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         for route in ["social", "list"] {
             for (tier, resolved) in [(SaveProTier.free, true), (.free, false), (.pro, true)] {
                 auth.authState = .authenticated(userId: "fallback-owner")
-                let rows = makeCappedPlaces(99).enumerated().map { index, place in
+                let rows = makeCappedPlaces(14).enumerated().map { index, place in
                     cappedPlaceRowJSON(id: place.id, index: index, name: place.name, googlePlaceID: place.googlePlaceId)
                 }.joined(separator: ",")
                 var posts = 0
@@ -2415,7 +2415,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 await map.loadPlaces()
                 let fixtures = makeCappedPlaces(2, indexOffset: 600)
                 let first = try await saveFallbackFixture(fixtures[0], route: route, map: map)
-                XCTAssertEqual(Place.consolidated(map.places).count, 100)
+                XCTAssertEqual(Place.consolidated(map.places).count, 15)
                 let duplicate = try await saveFallbackFixture(fixtures[0], route: route, map: map)
                 XCTAssertEqual(duplicate.id, first.id)
                 XCTAssertEqual(posts, 1, "Duplicate updates the existing row instead of consuming a slot")
@@ -2430,7 +2430,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                     XCTAssertFalse(capped, "Resolved Free must park the 51st unique offline venue")
                 } catch is SavePlaceLimitError { XCTAssertTrue(capped) }
                 XCTAssertEqual(posts, 2, "The server still gets first opportunity to decide both new saves")
-                XCTAssertEqual(Place.consolidated(map.places).count, capped ? 100 : 101)
+                XCTAssertEqual(Place.consolidated(map.places).count, capped ? 15 : 16)
                 XCTAssertEqual(try vault.confirmedPlaces(belongingTo: "fallback-owner").count, capped ? 1 : 2)
                 XCTAssertEqual(map.reviewCandidates.map(\.name), capped ? [fixtures[1].name] : [])
                 XCTAssertEqual(try vault.reviewCandidates().map(\.name), capped ? [fixtures[1].name] : [])
@@ -2478,7 +2478,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 let vault = SaveLocalVaultService(overrideVaultURL: directory.appendingPathComponent("vault.json"))
                 let map = MapViewModel(supabaseService: service, saveLocalVaultService: vault,
                     entitlementTierProvider: { .free }, entitlementResolvedProvider: { true }, usesRemotePersistence: true)
-                map.places = makeCappedPlaces(100)
+                map.places = makeCappedPlaces(15)
                 let initialIDs = map.places.map(\.id)
                 do {
                     _ = try await saveFallbackFixture(makeCappedPlaces(1, indexOffset: 600)[0], route: route, map: map)
@@ -2516,7 +2516,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
             vault.saveReviewCandidateError = SaveLocalVaultError.storageUnavailable
             let map = makeRemoteCappedMap(vaultURL: vaultURL, vault: vault)
-            map.places = makeCappedPlaces(100)
+            map.places = makeCappedPlaces(15)
             let fixture = makeCappedPlaces(1, indexOffset: 600)[0]
             map.socialPlaces = [fixture]
             map.selectedSocialPlace = fixture
@@ -2524,7 +2524,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 _ = try await saveFallbackFixture(fixture, route: route, map: map)
                 XCTFail("Failed durable parking cannot report cap completion")
             } catch SaveLocalVaultError.storageUnavailable {}
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertTrue(map.reviewCandidates.isEmpty)
             XCTAssertTrue(try vault.reviewCandidates().isEmpty)
             XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
@@ -2559,7 +2559,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             let map = makeRemoteCappedMap(vaultURL: vaultURL, vault: vault)
             // Complete signed-out loading before establishing the visible local snapshot.
             await map.loadPlaces()
-            map.places = makeCappedPlaces(100)
+            map.places = makeCappedPlaces(15)
             do {
                 if route == "map" {
                     _ = try await map.saveMapCandidateAsPlace(SaveMapCandidate(id: "signed-out-new", title: "Signed Out New", subtitle: "Taipei", latitude: 25.9, longitude: 121.9, category: .cafe))
@@ -2570,7 +2570,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 }
                 XCTFail("No token path must not bypass the local free cap")
             } catch is SavePlaceLimitError {}
-            XCTAssertEqual(Place.consolidated(map.places).count, 100)
+            XCTAssertEqual(Place.consolidated(map.places).count, 15)
             XCTAssertEqual(map.reviewCandidates.count, 1)
             XCTAssertEqual(try vault.reviewCandidates().count, 1)
             XCTAssertTrue(try vault.confirmedPlaceRecords().isEmpty)
@@ -2590,8 +2590,8 @@ final class SAVEProductionConfigTests: XCTestCase {
         let previousAuth = auth.authState
         auth.authState = .authenticated(userId: "activation-cap-owner")
         defer { auth.authState = previousAuth }
-        var remoteCount = 100
-        let rows = makeCappedPlaces(100).enumerated().map { index, place in
+        var remoteCount = 15
+        let rows = makeCappedPlaces(15).enumerated().map { index, place in
             cappedPlaceRowJSON(id: place.id, index: index, name: place.name, googlePlaceID: place.googlePlaceId)
         }
         var writes = 0
@@ -2609,7 +2609,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let map = makeRemoteCappedMap(vaultURL: directory.appendingPathComponent("vault.json"))
         await map.loadPlaces()
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .overFreeLimit)
-        remoteCount = 99
+        remoteCount = 14
         await map.handleSceneDidBecomeActive()
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .allowed)
         _ = try await map.saveMapCandidateAsPlace(SaveMapCandidate(
@@ -2625,7 +2625,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let previousAuth = auth.authState
         auth.authState = .authenticated(userId: "stale-server-owner")
         defer { auth.authState = previousAuth }
-        let rows = makeCappedPlaces(100).enumerated().map { index, place in
+        let rows = makeCappedPlaces(15).enumerated().map { index, place in
             cappedPlaceRowJSON(id: place.id, index: index, name: place.name, googlePlaceID: place.googlePlaceId)
         }.joined(separator: ",")
         var writes = 0
@@ -2731,17 +2731,17 @@ final class SAVEProductionConfigTests: XCTestCase {
             entitlementResolvedProvider: { true },
             usesRemotePersistence: false
         )
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         _ = try map.parkPlaceInUnplacedInbox(makeSocialPlace(name: "Upgrade Later Cafe"))
         map.acknowledgeSavedPlaceLimitPaywall()
         let parked = try XCTUnwrap(map.reviewCandidates.first)
         XCTAssertEqual(parked.name, "Upgrade Later Cafe")
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
 
         tier = .pro
         let saved = try await map.saveReviewCandidateAsPlace(parked)
         XCTAssertEqual(saved.name, "Upgrade Later Cafe")
-        XCTAssertEqual(map.places.count, 101)
+        XCTAssertEqual(map.places.count, 16)
         XCTAssertFalse(map.reviewCandidates.contains { $0.id == parked.id })
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
     }
@@ -2749,7 +2749,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testDismissedPaywallKeepsUnplacedUntilASlotFrees() async throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         _ = try map.parkPlaceInUnplacedInbox(makeSocialPlace(name: "Waiting After Dismiss"))
         map.acknowledgeSavedPlaceLimitPaywall()
         XCTAssertFalse(map.shouldPresentSavedPlaceLimitPaywall)
@@ -2759,7 +2759,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         try await map.deletePlace(map.places[0])
         let saved = try await map.saveReviewCandidateAsPlace(parked)
         XCTAssertEqual(saved.name, "Waiting After Dismiss")
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertFalse(map.reviewCandidates.contains { $0.id == parked.id })
     }
 
@@ -2948,14 +2948,14 @@ final class SAVEProductionConfigTests: XCTestCase {
             return (200, request.httpMethod == "GET" ? "[]" : "{}")
         }
         let map = makeRemoteCappedMap(vaultURL: vaultURL, vault: vault)
-        map.places = [original] + makeCappedPlaces(99, indexOffset: 1)
+        map.places = [original] + makeCappedPlaces(14, indexOffset: 1)
         map.selectedPlace = original
         do {
             try await map.updatePlace(edited)
             XCTFail("PATCH growth refusal must not keep the attempted identity saved")
         } catch is SavePlaceLimitError {}
         XCTAssertEqual(patchCount, 1)
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertEqual(map.places.first(where: { $0.id == original.id })?.googlePlaceId, "ruling-b-existing")
         XCTAssertEqual(map.places.first(where: { $0.id == original.id })?.name, original.name)
         XCTAssertEqual(map.selectedPlace?.id, original.id)
@@ -3041,7 +3041,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let vaultURL = directory.appendingPathComponent("vault.json")
         let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
-        let stamps = makeCappedPlaces(100)
+        let stamps = makeCappedPlaces(15)
         let stamp = stamps[0]
         _ = try vault.saveConfirmedPlace(stamp, ownerSubject: owner)
         let queue = PendingPlaceImportService(overrideContainerURL: directory)
@@ -3099,7 +3099,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         )
         await map.loadPlaces()
         XCTAssertEqual(patchCount, 1)
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         XCTAssertEqual(map.places.first(where: { $0.id == stamp.id })?.googlePlaceId, stamp.googlePlaceId)
         XCTAssertEqual(map.places.first(where: { $0.id == stamp.id })?.name, stamp.name)
         let parked = try XCTUnwrap(map.reviewCandidates.first)
@@ -3218,7 +3218,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let vaultURL = directory.appendingPathComponent("vault.json")
         let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
-        var stamps = makeCappedPlaces(100)
+        var stamps = makeCappedPlaces(15)
         for index in stamps.indices {
             stamps[index].googlePlaceId = nil
             stamps[index].coordinateSystem = .gcj02
@@ -3236,7 +3236,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         }
         let map = makeRemoteCappedMap(vaultURL: vaultURL, vault: vault)
         await map.loadPlaces()
-        XCTAssertEqual(map.places.count, 100)
+        XCTAssertEqual(map.places.count, 15)
         let restored = try XCTUnwrap(map.places.first { $0.providerPlaceId == "amap-cap-0" })
         XCTAssertEqual(restored.coordinateSystem, .gcj02)
         XCTAssertEqual(restored.locationProvider, .amap)
@@ -3267,7 +3267,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             createdAt: Date()
         )
         XCTAssertTrue(restored.matches(incoming))
-        XCTAssertEqual(Place.consolidated(map.places + [incoming]).count, 100, "same Amap venue must not grow the local cap projection")
+        XCTAssertEqual(Place.consolidated(map.places + [incoming]).count, 15, "same Amap venue must not grow the local cap projection")
         XCTAssertTrue(map.reviewCandidates.isEmpty)
     }
 
@@ -3306,7 +3306,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 vaultURL: directory.appendingPathComponent("vault.json"),
                 vault: vault
             )
-            map.places = [existing] + makeCappedPlaces(99, indexOffset: 1)
+            map.places = [existing] + makeCappedPlaces(14, indexOffset: 1)
             map.reviewCandidates = [candidate]
             map.selectedReviewCandidate = candidate
             do {
@@ -3314,7 +3314,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 XCTFail("matched PATCH cap \(status) must keep the original Review item")
             } catch is SavePlaceLimitError {}
             XCTAssertEqual(patchCount, 1)
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertEqual(map.reviewCandidates.first?.id, candidate.id)
             XCTAssertEqual(map.reviewCandidates.first?.ownerSubject, owner)
             XCTAssertEqual(map.reviewCandidates.first?.captureId, candidate.captureId)
@@ -3807,9 +3807,9 @@ final class SAVEProductionConfigTests: XCTestCase {
 
     @MainActor
     func testFiftyFirstSaveParksWhenPurchasingIsUnavailable() async throws {
-        XCTAssertFalse(SAVEProAccessPolicy.purchasingIsAvailable)
+        XCTAssertTrue(SAVEProAccessPolicy.purchasingIsAvailable)
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let candidate = SaveMapCandidate(
             id: "cap-b6",
             title: "Retry Cafe",
@@ -3823,7 +3823,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             _ = try await map.saveMapCandidateAsPlace(candidate)
             XCTFail("a StoreKit miss must not lock the 51st into a dropped save")
         } catch SavePlaceLimitError.parkedInUnplacedInbox {
-            XCTAssertEqual(map.places.count, 100)
+            XCTAssertEqual(map.places.count, 15)
             XCTAssertEqual(map.reviewCandidates.first?.name, "Retry Cafe")
             XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
         }
@@ -3861,7 +3861,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             entitlementResolvedProvider: { true },
             usesRemotePersistence: true
         )
-        map.places = makeCappedPlaces(99)
+        map.places = makeCappedPlaces(14)
         let drafts = [
             ImportedPlaceDraft(
                 name: "Server Takeout Cafe",
@@ -3877,7 +3877,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let summary = try await map.saveImportedPlaces(drafts)
         XCTAssertEqual(summary.saved, 0)
         XCTAssertEqual(summary.reviewDrafts, 1)
-        XCTAssertEqual(map.places.count, 99)
+        XCTAssertEqual(map.places.count, 14)
         XCTAssertEqual(map.reviewCandidates.first?.name, "Server Takeout Cafe")
         XCTAssertEqual(map.reviewCandidates.first?.status, "review")
         XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
@@ -4423,7 +4423,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                     entitlementTierProvider: { .free }, entitlementResolvedProvider: { true }, usesRemotePersistence: route != "local-precheck")
                 let candidate = SaveMapCandidate(id: "exact-cafe", title: "Refined Search Cafe", subtitle: "1 Refined Road",
                     latitude: 25, longitude: 121, category: .cafe)
-                map.places = makeCappedPlaces(100)
+                map.places = makeCappedPlaces(15)
                 map.reviewCandidates = [clue]
                 map.selectedReviewCandidate = clue
                 map.mapCandidates = [candidate]
@@ -4449,7 +4449,7 @@ final class SAVEProductionConfigTests: XCTestCase {
                 XCTAssertTrue(map.reviewCandidates.first?.isUnplacedInbox == true)
                 XCTAssertEqual(map.reviewCandidates.first?.name, clue.name, "Do not replace the clue with the refined place")
                 XCTAssertTrue(map.mapCandidate(candidate, resolvesReviewCandidateID: clue.id))
-                XCTAssertEqual(map.places.count, 100)
+                XCTAssertEqual(map.places.count, 15)
                 XCTAssertTrue(map.shouldPresentSavedPlaceLimitPaywall)
                 let persisted = try XCTUnwrap(SaveLocalVaultService(overrideVaultURL: url).reviewCandidates(belongingTo: owner).first)
                 XCTAssertTrue(persisted.isUnplacedInbox)
@@ -4489,7 +4489,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         auth.authState = .authenticated(userId: "u1-owner")
         SavePlaceLimitHandoff.testDefaults = UserDefaults(suiteName: "save.hop-u1.\(UUID())")
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         var clue = contextualReviewCandidate(owner: "u1-owner", workflow: true)
         clue.latitude = nil
         clue.longitude = nil
@@ -4511,7 +4511,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             XCTFail("U-1: the 51st exact-search save must park, not stamp")
         } catch is SavePlaceLimitError {}
 
-        XCTAssertEqual(map.places.count, 100, "server/local stamp count stays at 50")
+        XCTAssertEqual(map.places.count, 15, "server/local stamp count stays at 50")
         XCTAssertEqual(map.reviewCandidates.count, 1)
         XCTAssertEqual(map.reviewCandidates.first?.id, clue.id)
         XCTAssertTrue(map.reviewCandidates.first?.isUnplacedInbox == true)
@@ -4522,7 +4522,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testHopU1ExactSearchBelowCapStillSavesAndProIsUnlimited() async throws {
         let free = makeCappedMap(tier: .free)
-        free.places = makeCappedPlaces(99)
+        free.places = makeCappedPlaces(14)
         var clue = contextualReviewCandidate(owner: "below-owner", workflow: false)
         clue.latitude = nil
         clue.longitude = nil
@@ -4539,12 +4539,12 @@ final class SAVEProductionConfigTests: XCTestCase {
         free.beginExactSearchResolution(for: clue)
         let saved = try await free.saveMapCandidateAsPlace(candidate)
         XCTAssertEqual(saved.name, "Below Cap Cafe")
-        XCTAssertEqual(free.places.count, 100)
+        XCTAssertEqual(free.places.count, 15)
         XCTAssertFalse(free.reviewCandidates.contains { $0.isUnplacedInbox })
         XCTAssertFalse(free.shouldPresentSavedPlaceLimitPaywall)
 
         let pro = makeCappedMap(tier: .pro)
-        pro.places = makeCappedPlaces(100)
+        pro.places = makeCappedPlaces(15)
         var proClue = contextualReviewCandidate(owner: "pro-owner", workflow: false)
         proClue.latitude = nil
         proClue.longitude = nil
@@ -4561,7 +4561,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         pro.beginExactSearchResolution(for: proClue)
         let proSaved = try await pro.saveMapCandidateAsPlace(proCandidate)
         XCTAssertEqual(proSaved.name, "Pro Exact Cafe")
-        XCTAssertEqual(pro.places.count, 101)
+        XCTAssertEqual(pro.places.count, 16)
         XCTAssertFalse(pro.reviewCandidates.contains { $0.isUnplacedInbox })
         XCTAssertFalse(pro.shouldPresentSavedPlaceLimitPaywall)
     }
@@ -4604,7 +4604,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     @MainActor
     func testParkingFromASheetDoesNotPresentUnderTheSheet() throws {
         let map = makeCappedMap(tier: .free)
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let place = makeSocialPlace(name: "Sheet Cafe")
         _ = try map.parkPlaceInUnplacedInbox(place, requestPaywall: false)
         XCTAssertEqual(map.reviewCandidates.first?.name, "Sheet Cafe")
@@ -4629,7 +4629,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             entitlementResolvedProvider: { true },
             usesRemotePersistence: false
         )
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let place = makeSocialPlace(name: "Lost If Parked")
         XCTAssertThrowsError(try map.parkPlaceInUnplacedInbox(place))
         XCTAssertTrue(map.reviewCandidates.isEmpty)
@@ -4663,7 +4663,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             entitlementResolvedProvider: { true },
             usesRemotePersistence: true
         )
-        map.places = makeCappedPlaces(100)
+        map.places = makeCappedPlaces(15)
         let place = makeSocialPlace(name: "Parked After Refresh")
         _ = try map.parkPlaceInUnplacedInbox(place)
         XCTAssertEqual(map.reviewCandidates.first?.id, place.id)
@@ -5716,7 +5716,7 @@ final class SAVEProductionConfigTests: XCTestCase {
     func testEntitlementRefreshNotificationResyncsAppGroupCache() throws {
         let map = makeCappedMap(tier: .free)
         map.places = makeCappedPlaces(12)
-        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 100)
+        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 15)
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .overFreeLimit)
 
         NotificationCenter.default.post(name: .saveEntitlementDidRefresh, object: nil)
@@ -5899,8 +5899,8 @@ final class SAVEProductionConfigTests: XCTestCase {
             AnalysisRequestURLProtocol.reset()
         }
 
-        let remotePlaces = makeCappedPlaces(100)
-        let stalePlace = makeCappedPlaces(1, indexOffset: 100)[0]
+        let remotePlaces = makeCappedPlaces(15)
+        let stalePlace = makeCappedPlaces(1, indexOffset: 15)[0]
         var liveRemote = liveRemotePlaces(remotePlaces)
         AnalysisRequestURLProtocol.reset()
         AnalysisRequestURLProtocol.handler = { request in
@@ -5932,12 +5932,12 @@ final class SAVEProductionConfigTests: XCTestCase {
         let map = makeRemoteCappedMap(vaultURL: vaultURL, vault: vault)
 
         await map.loadPlaces(force: true)
-        XCTAssertEqual(map.places.count, 101, "merge keeps the extra stale vault row")
+        XCTAssertEqual(map.places.count, 16, "merge keeps the extra stale vault row")
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .overFreeLimit)
 
         let removed = try XCTUnwrap(remotePlaces.first)
         try await map.deletePlace(removed)
-        XCTAssertEqual(map.places.count, 100, "display still includes the stale vault-only row")
+        XCTAssertEqual(map.places.count, 15, "display still includes the stale vault-only row")
         XCTAssertEqual(
             SavePlaceLimitHandoff.cachedDecision(),
             .allowed,
@@ -5970,8 +5970,8 @@ final class SAVEProductionConfigTests: XCTestCase {
             AnalysisRequestURLProtocol.reset()
         }
 
-        let others = makeCappedPlaces(99)
-        let displayed = makeCappedPlaces(1, indexOffset: 99)[0]
+        let others = makeCappedPlaces(14)
+        let displayed = makeCappedPlaces(1, indexOffset: 14)[0]
         XCTAssertEqual(displayed.savedIDs, [displayed.id])
         let remoteAlias = Place(
             id: UUID(),
@@ -5999,10 +5999,10 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertFalse(displayed.savedIDs.contains(remoteAlias.id))
 
         let remotePlaces = others + [displayed, remoteAlias]
-        XCTAssertEqual(Place.consolidated(remotePlaces).count, 100)
+        XCTAssertEqual(Place.consolidated(remotePlaces).count, 15)
         XCTAssertEqual(
             Place.consolidated(remotePlaces.filter { !displayed.savedIDs.contains($0.id) }).count,
-            100,
+            15,
             "stale savedIDs would keep the other-device alias as a 500th venue"
         )
 
@@ -6068,8 +6068,8 @@ final class SAVEProductionConfigTests: XCTestCase {
             AnalysisRequestURLProtocol.reset()
         }
 
-        let others = makeCappedPlaces(99)
-        let staleLocal = makeCappedPlaces(1, indexOffset: 99)[0]
+        let others = makeCappedPlaces(14)
+        let staleLocal = makeCappedPlaces(1, indexOffset: 14)[0]
         let remoteAlias = Place(
             id: UUID(),
             name: staleLocal.name,
@@ -6097,7 +6097,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertFalse(remoteAlias.savedIDs.contains(staleLocal.id))
 
         let remotePlaces = others + [remoteAlias]
-        XCTAssertEqual(Place.consolidated(remotePlaces).count, 100)
+        XCTAssertEqual(Place.consolidated(remotePlaces).count, 15)
         XCTAssertNil(Place.consolidated(remotePlaces).first { $0.savedIDs.contains(staleLocal.id) })
         XCTAssertEqual(
             Place.consolidated(remotePlaces).first { $0.matches(staleLocal) }?.id,
@@ -6134,7 +6134,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         map.places = [staleLocal]
 
         try await map.deletePlace(staleLocal)
-        XCTAssertEqual(liveRemote.count, 99, "must group-delete matching remote B, not no-op missing A")
+        XCTAssertEqual(liveRemote.count, 14, "must group-delete matching remote B, not no-op missing A")
         XCTAssertFalse(liveRemote.contains { $0.id == remoteAlias.id })
         XCTAssertTrue(map.places.isEmpty)
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .allowed)
@@ -6277,9 +6277,9 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(placeB.matches(placeC), "C matches alias B")
         XCTAssertFalse(placeA.matches(placeC), "C does not match representative A")
 
-        let others = makeCappedPlaces(98)
+        let others = makeCappedPlaces(13)
         let remotePlaces = others + [placeA, placeB, placeC]
-        XCTAssertEqual(Place.consolidated(remotePlaces).count, 100)
+        XCTAssertEqual(Place.consolidated(remotePlaces).count, 15)
         let selectedGroup = try XCTUnwrap(
             Place.consolidated(remotePlaces).first { $0.savedIDs.contains(placeA.id) }
         )
@@ -6290,10 +6290,10 @@ final class SAVEProductionConfigTests: XCTestCase {
                 ![placeA, placeB].contains(where: { $0.matches(record) })
             }
         ).count
-        XCTAssertEqual(transitiveDrop, 98, "matching every deleted alias would drop independent C")
+        XCTAssertEqual(transitiveDrop, 13, "matching every deleted alias would drop independent C")
         XCTAssertEqual(
             Place.consolidated(remotePlaces.filter { !selectedGroup.savedIDs.contains($0.id) }).count,
-            99
+            14
         )
 
         func rowJSON(_ place: Place, createdAt: String, googlePlaceID: String?) -> String {
@@ -6353,7 +6353,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(map.places.isEmpty)
         XCTAssertEqual(
             SavePlaceLimitHandoff.testDefaults?.integer(forKey: "save.cachedSavedPlaceCount"),
-            99,
+            14,
             "authoritative count must keep independent C after deleting A's group"
         )
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .allowed)
@@ -6371,7 +6371,7 @@ final class SAVEProductionConfigTests: XCTestCase {
             AnalysisRequestURLProtocol.reset()
         }
 
-        let initial = makeCappedPlaces(100)
+        let initial = makeCappedPlaces(15)
         let displayed = initial[0]
         var liveRemote = liveRemotePlaces(initial)
         var didDelete = false
@@ -6400,7 +6400,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         SavePlaceLimitHandoff.testDefaults = UserDefaults(
             suiteName: "save.delete-refetch-count.\(UUID().uuidString)"
         )
-        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 100)
+        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 15)
         let vaultURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("delete-refetch-count-\(UUID().uuidString).json")
         let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
@@ -6410,11 +6410,11 @@ final class SAVEProductionConfigTests: XCTestCase {
 
         try await map.deletePlace(displayed)
         XCTAssertTrue(didDelete)
-        XCTAssertEqual(liveRemote.count, 89)
+        XCTAssertEqual(liveRemote.count, 4)
         XCTAssertEqual(
             SavePlaceLimitHandoff.testDefaults?.integer(forKey: "save.cachedSavedPlaceCount"),
-            89,
-            "post-delete refetch must see the other-device deletions (89), not the stale 99 remainder"
+            4,
+            "post-delete refetch must see the other-device deletions (4), not the stale 14 remainder"
         )
         XCTAssertEqual(SavePlaceLimitHandoff.cachedDecision(), .allowed)
     }
@@ -6431,7 +6431,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         }
 
         let displayed = makeCappedPlaces(1)[0]
-        var seeded = makeCappedPlaces(100)
+        var seeded = makeCappedPlaces(15)
         seeded[0] = displayed
         var liveRemote = liveRemotePlaces(seeded)
         var placeGets = 0
@@ -6451,7 +6451,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         SavePlaceLimitHandoff.testDefaults = UserDefaults(
             suiteName: "save.delete-refetch-fail.\(UUID().uuidString)"
         )
-        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 100)
+        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 15)
         let vaultURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("delete-refetch-fail-\(UUID().uuidString).json")
         let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
@@ -6482,7 +6482,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         let vaultURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("place-limit-scope-\(UUID().uuidString).json")
         let vault = SaveLocalVaultService(overrideVaultURL: vaultURL)
-        for place in makeCappedPlaces(100) {
+        for place in makeCappedPlaces(15) {
             _ = try vault.saveConfirmedPlace(place, ownerSubject: "did:privy:owner-a")
         }
         let configuration = URLSessionConfiguration.ephemeral
@@ -6500,7 +6500,7 @@ final class SAVEProductionConfigTests: XCTestCase {
         )
         await map.loadPlaces(force: true)
         XCTAssertTrue(map.places.isEmpty, "account B must not inherit A's cached Map Stamps")
-        XCTAssertEqual(try vault.confirmedPlaceRecords().count, 100)
+        XCTAssertEqual(try vault.confirmedPlaceRecords().count, 15)
     }
 
     @MainActor
@@ -6681,7 +6681,7 @@ final class SAVEProductionConfigTests: XCTestCase {
 
     func testShareExtensionHandoffMarksPaywallWithoutLosingThePlace() {
         let defaults = UserDefaults(suiteName: "save.place-limit-extension.\(UUID().uuidString)")!
-        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 100, defaults: defaults)
+        SavePlaceLimitHandoff.syncCache(tier: .free, savedPlaceCount: 15, defaults: defaults)
         XCTAssertEqual(
             SaveShareExtensionPlaceDestination.resolve(
                 cached: SavePlaceLimitHandoff.cachedDecision(defaults: defaults)
@@ -7266,12 +7266,12 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(storeKit.contains("savvy.pro.annual"))
         XCTAssertTrue(storeKit.contains("savvy.pro.monthly"))
         XCTAssertEqual(
-            storeKit.components(separatedBy: "Unlimited saved places & Savvy AI. Free plan includes 100 places & 10 AI/day.").count - 1,
+            storeKit.components(separatedBy: "Unlimited saved places & Savvy AI. Free plan includes 15 places & 10 AI/day.").count - 1,
             2,
             "monthly and annual must share the Build 243 English subscription description"
         )
         XCTAssertEqual(
-            storeKit.components(separatedBy: "無限收藏地點與 Savvy AI。免費版可收藏 100 個地點、每日 10 次 AI。").count - 1,
+            storeKit.components(separatedBy: "無限收藏地點與 Savvy AI。免費版可收藏 15 個地點、每日 10 次 AI。").count - 1,
             2,
             "monthly and annual must share the Build 243 Traditional Chinese subscription description"
         )

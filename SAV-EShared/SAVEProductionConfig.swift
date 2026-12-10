@@ -16,7 +16,8 @@ enum SAVEProductionConfig {
         "savvy.jeezlabs.io",
         "sav-e-app.vercel.app",
     ]
-    static let defaultAPIBaseURL = "https://save-backend-production.up.railway.app"
+    nonisolated static let defaultAPIBaseURL = "https://save-backend-production.up.railway.app"
+    nonisolated static let defaultPostHogHost = "https://us.i.posthog.com"
     // Public Privy client identifiers (same values shipped in Secrets.plist.template).
     // Runtime resolution still prefers environment variables and Secrets.plist overrides,
     // falling back here so a Release build never dead-ends on missing public Privy IDs.
@@ -117,7 +118,92 @@ enum SAVEProductionConfig {
         URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"], bundle: bundle) ?? defaultAPIBaseURL
     }
 
-    static func keyFromPlist(_ key: String, bundle: Bundle = .main) -> String? {
+    nonisolated static var postHogAPIKey: String? {
+        resolvedPostHogAPIKey(bundle: .main)
+    }
+
+    nonisolated static var postHogHost: String {
+        resolvedPostHogHost(bundle: .main)
+    }
+
+    nonisolated static func resolvedPostHogAPIKey(
+        bundle: Bundle = .main,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        analyticsConfigValue(
+            for: ["POSTHOG_API_KEY", "SAVE_POSTHOG_API_KEY"],
+            bundle: bundle,
+            environment: environment
+        )
+    }
+
+    nonisolated static func resolvedPostHogHost(
+        bundle: Bundle = .main,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        let raw = analyticsConfigValue(
+            for: ["POSTHOG_HOST", "SAVE_POSTHOG_HOST"],
+            bundle: bundle,
+            environment: environment
+        ) ?? defaultPostHogHost
+        let cleaned = removingTrailingSlashes(from: raw)
+        guard let url = URL(string: cleaned),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "https" || scheme == "http"),
+              url.host != nil
+        else {
+            return defaultPostHogHost
+        }
+        return cleaned
+    }
+
+    nonisolated static func funnelAnalyticsMirrorURL(
+        bundle: Bundle = .main,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        if let flag = analyticsConfigValue(
+            for: ["SAVE_FUNNEL_BACKEND_MIRROR"],
+            bundle: bundle,
+            environment: environment
+        )?.lowercased(),
+           ["false", "0", "no", "off"].contains(flag) {
+            return nil
+        }
+        let base = analyticsConfigValue(
+            for: ["SAVE_API_URL", "WANDERLY_API_URL"],
+            bundle: bundle,
+            environment: environment
+        ).map(removingTrailingSlashes(from:)) ?? defaultAPIBaseURL
+        guard let url = URL(string: "\(base)/v0/analytics/events"),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http"
+        else {
+            return nil
+        }
+        return url
+    }
+
+    nonisolated static func analyticsConfigValue(
+        for keys: [String],
+        bundle: Bundle = .main,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        for key in keys {
+            if let value = normalizedConfigValue(environment[key]) {
+                return value
+            }
+            if let infoValue = bundle.object(forInfoDictionaryKey: key) as? String,
+               let value = normalizedConfigValue(infoValue) {
+                return value
+            }
+            if let value = normalizedConfigValue(keyFromPlist(key, bundle: bundle)) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    nonisolated static func keyFromPlist(_ key: String, bundle: Bundle = .main) -> String? {
         guard let url = bundle.url(forResource: "Secrets", withExtension: "plist"),
               let data = try? Data(contentsOf: url),
               let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
@@ -125,17 +211,19 @@ enum SAVEProductionConfig {
         return dict[key] as? String
     }
 
-    static func normalizedConfigValue(_ value: String?) -> String? {
+    nonisolated static func normalizedConfigValue(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !value.isEmpty,
               value != "YOUR_KEY_HERE",
               value != "REPLACE_ME",
-              value != "clxxxxx"
+              value != "clxxxxx",
+              value != "phc_YOUR_KEY_HERE",
+              value != "YOUR_POSTHOG_API_KEY"
         else { return nil }
         return value
     }
 
-    static func removingTrailingSlashes(from value: String) -> String {
+    nonisolated static func removingTrailingSlashes(from value: String) -> String {
         var result = value
         while result.hasSuffix("/") {
             result.removeLast()

@@ -845,6 +845,55 @@ final class SavvyOnboardingTests: XCTestCase {
         )
     }
 
+    func testPostOnboardingPaywallPresentsOnceOnFirstRunAndSkipsReplay() {
+        XCTAssertTrue(
+            OnboardingView.shouldPresentPostOnboardingPaywall(
+                isReplay: false,
+                hasSeenOnboardingPaywall: false
+            )
+        )
+        XCTAssertFalse(
+            OnboardingView.shouldPresentPostOnboardingPaywall(
+                isReplay: true,
+                hasSeenOnboardingPaywall: false
+            ),
+            "Tutorial replay must skip post-onboarding paywall"
+        )
+        XCTAssertFalse(
+            OnboardingView.shouldPresentPostOnboardingPaywall(
+                isReplay: false,
+                hasSeenOnboardingPaywall: true
+            ),
+            "Post-onboarding paywall must never loop or re-show after dismissal"
+        )
+        XCTAssertFalse(
+            OnboardingView.shouldPresentPostOnboardingPaywall(
+                isReplay: false,
+                hasSeenOnboardingPaywall: false,
+                hasExternalPaywallHandoff: true
+            )
+        )
+
+        XCTAssertTrue(
+            SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(
+                hasSeenOnboardingPaywall: false,
+                isReplay: false
+            )
+        )
+        XCTAssertFalse(
+            SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(
+                hasSeenOnboardingPaywall: true,
+                isReplay: false
+            )
+        )
+        XCTAssertFalse(
+            SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(
+                hasSeenOnboardingPaywall: false,
+                isReplay: true
+            )
+        )
+    }
+
     private func repoRoot() -> URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

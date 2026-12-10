@@ -4,7 +4,7 @@ import { DuplicateGooglePlaceError, resolveExistingUserGooglePlace } from "./pla
 import { isInsideMainlandChinaCoords } from "./placePhotoProxy.js";
 import { gcj02ToWgs84 } from "./publicDiscovery.js";
 
-export const freeSavedPlaceLimit = 100;
+export const freeSavedPlaceLimit = 15;
 
 export type SavedPlaceLimitDecision = "allowed" | "over_free_limit";
 
@@ -14,8 +14,8 @@ export type SavedPlaceLimitBody = {
   limit: number;
 };
 
-/// Free: 100 confirmed places. Pro is unlimited. Existing accounts already
-/// over 100 keep every row; only a *new* insert is gated. Dedup / same-id
+/// Free: 15 confirmed places. Pro is unlimited. Existing accounts already
+/// over 15 keep every row; only a *new* insert is gated. Dedup / same-id
 /// retries are not new inserts.
 export function decideSavedPlaceInsert(input: {
   tier: "free" | "pro";
@@ -419,7 +419,7 @@ export async function deleteSavedPlace(
       }
       await client.query("delete from places where user_id = $1 and id = any($2::uuid[])", [userId, ids]);
       // Exact-row deletion can split a nontransitive canonical group. It must
-      // not create a 501st Free venue; reject atomically, never widen deletion.
+      // not create a 16th Free venue; reject atomically, never widen deletion.
       await assertSavedPlaceGrowthAllowed(client, userId, before);
     }
     await client.query("commit");

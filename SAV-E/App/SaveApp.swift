@@ -110,6 +110,15 @@ nonisolated enum SavvyUnauthenticatedEntryRoute: Equatable, Sendable {
     ) -> Bool {
         forceOnboardingForUITests || !hasCompletedOnboarding
     }
+
+    /// Presents the dismissible onboarding Pro offer once right after a non-replay
+    /// user finishes onboarding, before handing off to sign-in/main app.
+    static func shouldPresentPostOnboardingPaywall(
+        hasSeenOnboardingPaywall: Bool,
+        isReplay: Bool = false
+    ) -> Bool {
+        !isReplay && !hasSeenOnboardingPaywall
+    }
 }
 
 @main
@@ -119,6 +128,8 @@ struct SaveApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("savvy.hasCompletedOneLineWelcome") private var hasCompletedOneLineWelcome = false
+    @AppStorage("savvy.hasSeenOnboardingPaywall") private var hasSeenOnboardingPaywall = false
+    @State private var showsPostOnboardingPaywall = false
     @AppStorage(
         "pendingFriendShareURL",
         store: UserDefaults(suiteName: "group.com.wanderly.app")
@@ -181,6 +192,7 @@ struct SaveApp: App {
             memoryCapacity: 50 * 1024 * 1024,
             diskCapacity: 200 * 1024 * 1024
         )
+        SaveFunnelAnalytics.shared.track(.appFirstOpen)
 #if DEBUG
         DebugBridgeUIWiring.installAll()
         DebugBridgeManager.shared.start(
@@ -199,6 +211,7 @@ struct SaveApp: App {
             if ProcessInfo.processInfo.arguments.contains("--uitest-reset-onboarding") {
                 UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
                 UserDefaults.standard.removeObject(forKey: "savvy.hasCompletedOneLineWelcome")
+                UserDefaults.standard.removeObject(forKey: "savvy.hasSeenOnboardingPaywall")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClue")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClueOwnerID")
                 SavvyOnboardingStarterStore.clear()
@@ -214,6 +227,7 @@ struct SaveApp: App {
             if ProcessInfo.processInfo.arguments.contains("--uitest-complete-onboarding") {
                 UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
                 UserDefaults.standard.set(true, forKey: "savvy.hasCompletedOneLineWelcome")
+                UserDefaults.standard.set(true, forKey: "savvy.hasSeenOnboardingPaywall")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClue")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClueOwnerID")
                 SavvyOnboardingStarterStore.clear()
@@ -340,6 +354,14 @@ struct SaveApp: App {
     private var productRoot: some View {
         standardRootContent
             .environment(\.savvyOpeningStart, previewOpeningStartedAt)
+            .fullScreenCover(isPresented: $showsPostOnboardingPaywall) {
+                SavvyPaywallView(
+                    trigger: .onboardingOffer,
+                    onDismiss: { showsPostOnboardingPaywall = false },
+                    onPurchaseSuccess: { showsPostOnboardingPaywall = false }
+                )
+                .environment(\.appLanguageSettings, languageSettings)
+            }
     }
 
     @ViewBuilder
@@ -361,9 +383,18 @@ struct SaveApp: App {
             SavvyOneLineOpeningView(
                 showsGetStartedCTA: true,
                 onGetStarted: {
+                    let shouldPresentPaywall = SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(
+                        hasSeenOnboardingPaywall: hasSeenOnboardingPaywall,
+                        isReplay: false
+                    )
+                    SaveFunnelAnalytics.shared.track(.onboardingCompleted)
                     withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.28)) {
                         hasCompletedOnboarding = true
                         hasCompletedOneLineWelcome = true
+                        if shouldPresentPaywall {
+                            hasSeenOnboardingPaywall = true
+                            showsPostOnboardingPaywall = true
+                        }
 #if DEBUG
                         forceOnboardingForUITests = false
 #endif

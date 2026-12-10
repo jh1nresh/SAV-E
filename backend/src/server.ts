@@ -1,4 +1,5 @@
 import { LinkPlaceIntelligence, placePopularity } from "./linkPlaceIntelligence.js";
+import { createFunnelAnalyticsHandler } from "./funnelAnalytics.js";
 import { analyzeSocialCaption } from "./socialSemanticExtraction.js";
 import { capturedSourceTexts, recordCapturedSourceText, completeEmptySourceAnalysis, prepareCandidate, reconcileSavedCandidates, reuseCapture, supersedeSourceOnlyCandidates, duplicateCandidateGroups, supersededCandidateID, externalCandidateEvidence, sameCandidateIdentity, isGenericSourceOnlyCandidate, supersededCandidateIDs } from "./memoryStorage.js";
 import { AnalysisControlError, AnalysisUsageStore, analysisID, analysisLimits, analysisPrices, geminiTokens, normalizeGeminiGenerationConfig, trackAnalysisOperation, withAnalysisUsage } from "./analysisUsage.js";
@@ -784,6 +785,7 @@ const jsonbFields = new Set([
 
 const analysisUsageStore = new AnalysisUsageStore(pool);
 const shareExtensionSessionStore = new ShareExtensionSessionStore(pool);
+const handleFunnelAnalyticsEvent = createFunnelAnalyticsHandler();
 
 createServer(async (request, response) => {
   if (request.method === "OPTIONS") {
@@ -814,6 +816,10 @@ createServer(async (request, response) => {
     // route is matched before the bearer-token gate.
     if (request.method === "POST" && url.pathname === "/v0/notifications/apple") {
       return await handleAppleServerNotification(request, response);
+    }
+    // Fail-open client funnel telemetry (non-PII, allowlisted events).
+    if (request.method === "POST" && url.pathname === "/v0/analytics/events") {
+      return await handleFunnelAnalyticsEvent(request, response);
     }
 
     const rawSegments = url.pathname.split("/").filter(Boolean);

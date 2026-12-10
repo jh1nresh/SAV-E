@@ -7,24 +7,23 @@ import Foundation
 /// turns a measured allowance into a refusal; it stays `false` until real usage
 /// distribution and App Store Connect products exist (spec Slice 3).
 ///
-/// Launch posture (2026-09-04): free download, purchase path ready, trigger
-/// later. Do not flip these into a launch/onboarding hard paywall. Sequence:
-/// ASC products → `purchasingIsAvailable` → restore model-quota refusal →
-/// `enforcementEnabled`. See `specs/2026-09-04-launch-purchase-path-trigger-later-v0.md`.
+/// Launch posture: Day-1 purchasing enabled (`purchasingIsAvailable = true`),
+/// cold-launch paywall off (`showsAutomaticLaunchPaywall = false`), free tier
+/// capped at 15 confirmed Map Stamps + 10 daily Savvy AI assists.
 enum SAVEProAccessPolicy {
     /// No paywall may present automatically at launch, ever.
     nonisolated static let showsAutomaticLaunchPaywall = false
 
-    /// Free: 100 places. Pro (`SaveProTier.pro` from the existing entitlement
-    /// check) is unlimited. Existing accounts already over 100 keep every
+    /// Free: 15 places. Pro (`SaveProTier.pro` from the existing entitlement
+    /// check) is unlimited. Existing accounts already over 15 keep every
     /// confirmed Map Stamp; only new saves are gated.
-    nonisolated static let freeSavedPlaceLimit = 100
+    nonisolated static let freeSavedPlaceLimit = 15
 
     /// Free: 10 Savvy AI requests/day (shared across AI chat & Screenshot-as-Prompt).
     /// Pro (`SaveProTier.pro`) is unlimited (still protected by per-minute abuse limits).
     nonisolated static let freeDailyAILimit = 10
 
-    /// The first Map Stamp does not require purchase. Free: 100 places.
+    /// The first Map Stamp does not require purchase. Free: 15 places.
     nonisolated static let firstMapStampRequiresPurchase = false
 
     /// Capture, Review, the private map, notebooks, search, deterministic
@@ -32,9 +31,10 @@ enum SAVEProAccessPolicy {
     /// tier are capped at `freeSavedPlaceLimit`.
     nonisolated static let coreMemoryLoopIsFree = true
 
-    /// Purchases are wired but products are not yet live in App Store Connect.
-    /// Flip alone after ASC products attach — not with `enforcementEnabled`.
-    nonisolated static let purchasingIsAvailable = false
+    /// Day-1 purchasing is live with App Store Connect subscriptions
+    /// (`savvy.pro.annual`, `savvy.pro.monthly`) and server-authoritative
+    /// entitlement verification.
+    nonisolated static let purchasingIsAvailable = true
 
     /// Review / Unplaced parking marker. Share Extension and the host must
     /// serialize the same token so parked cap saves stay out of recovery.
@@ -79,7 +79,7 @@ nonisolated enum SaveProTier: String, Codable, Equatable, Sendable {
     case pro
 
     /// Pro grants unlimited Savvy AI assists (10/day on Free) and unlimited
-    /// saved places (100 on Free), matching Build 243 monetization and
+    /// saved places (15 on Free), matching Day-1 launch monetization and
     /// `backend/src/aiQuota.ts`.
     var allowsUnlimitedAIAssists: Bool { self == .pro }
     var allowsUnlimitedSavedPlaces: Bool { self == .pro }
@@ -91,7 +91,7 @@ nonisolated enum SavePlaceLimitDecision: Equatable, Sendable {
     case overFreeLimit
 }
 
-/// The 101st free save is not dropped. Callers park it in the Review inbox
+/// The 16th free save is not dropped. Callers park it in the Review inbox
 /// (the existing Unplaced queue) and present `SaveProPaywallView`.
 nonisolated enum SavePlaceLimitError: LocalizedError, Equatable, Sendable {
     case parkedInUnplacedInbox

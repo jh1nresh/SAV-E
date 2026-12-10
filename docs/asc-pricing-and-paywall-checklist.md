@@ -1,0 +1,111 @@
+# Savvy Pro — App Store Connect Pricing & Paywall Launch Checklist (12/21)
+
+This checklist aligns App Store Connect (ASC) subscription configuration with the iOS client (`SAVEProAccessPolicy`, `SAVEPro.storekit`, `SavvyPaywallView`) and backend entitlement/quota enforcement (`savedPlaceLimit.ts`).
+
+---
+
+## 1. Live Commercial Policy (Client + Backend Parity)
+
+| Boundary | Value | Authoritative Source |
+|---|---|---|
+| Day-1 Purchasing | `purchasingIsAvailable = true` | `ios/SAV-EShared/SAVEProAccessPolicy.swift` |
+| Cold-Launch Paywall | `showsAutomaticLaunchPaywall = false` | `ios/SAV-EShared/SAVEProAccessPolicy.swift` |
+| Post-Onboarding Offer | Dismissible `SavvyPaywallView(trigger: .onboardingOffer)` shown **once** after non-replay onboarding finishes (skipped on replay) | `SaveApp.swift`, `OnboardingView.swift` |
+| Free Saved Places Cap | **15 confirmed places** (16th parks in Review / Unplaced inbox) | `SAVEProAccessPolicy.freeSavedPlaceLimit`, `PendingShareStore` (`ClipListHandoff.freeLimit`), `backend/src/savedPlaceLimit.ts` |
+| Free Daily Savvy AI | **10 requests/day** | `SAVEProAccessPolicy.freeDailyAILimit`, `backend/src/aiQuota.ts` |
+| Entitlement Authority | Server-authoritative StoreKit 2 signed JWS verification + Apple Server Notifications V2 | `SaveStoreKitService.swift`, `SaveEntitlementStore.swift`, backend `/v0/entitlements` |
+
+---
+
+## 2. Subscription Group & Product IDs
+
+Create one Auto-Renewable Subscription Group in **App Store Connect → Savvy → Monetization → Subscriptions**:
+
+- **Subscription Group Reference Name:** `Savvy Pro`
+- **Group Localization Display Name (all locales):** `Savvy Pro`
+
+| Reference Name | Product ID | Duration | Introductory Offer | Group Level |
+|---|---|---|---|---|
+| `Savvy Pro Annual` | `savvy.pro.annual` | `1 Year` (`P1Y`) | **7-day Free Trial (`P7D`)** — New subscribers | 1 |
+| `Savvy Pro Monthly` | `savvy.pro.monthly` | `1 Month` (`P1M`) | None | 1 |
+
+### StoreKit Metadata Descriptions (Keep Synced with `15` Free Cap)
+
+- **English (`en-US`):**
+  - Display Name: `Savvy Pro`
+  - Description: `Unlimited saved places & Savvy AI. Free plan includes 15 places & 10 AI/day.`
+- **Traditional Chinese (`zh-Hant`):**
+  - Display Name: `Savvy Pro`
+  - Description: `無限收藏地點與 Savvy AI。免費版可收藏 15 個地點、每日 10 次 AI。`
+- **Simplified Chinese (`zh-Hans`):**
+  - Display Name: `Savvy Pro`
+  - Description: `无限收藏地点与 Savvy AI。免费版可收藏 15 个地点、每日 10 次 AI。`
+- **Japanese (`ja`):**
+  - Display Name: `Savvy Pro`
+  - Description: `保存数と Savvy AI が無制限。無料版は 15 件・1日 10 回まで。`
+- **Korean (`ko`):**
+  - Display Name: `Savvy Pro`
+  - Description: `무제한 장소 저장 및 Savvy AI. 무료 플랜은 15곳·하루 AI 10회 포함.`
+
+---
+
+## 3. 7-Day Free Trial Setup (`savvy.pro.annual`)
+
+1. Open **`savvy.pro.annual`** → **Subscription Prices** → **Introductory Offers** → **Create Introductory Offer**.
+2. **Countries or Regions:** Select **All Countries or Regions**.
+3. **Start Date / End Date:** Start immediately, **No End Date**.
+4. **Type of Introductory Offer:** **Free**.
+5. **Duration:** **1 Week** (7 days; matches `P7D` in `SAVEPro.storekit`).
+6. Confirm **`savvy.pro.monthly`** has **no** introductory offer so the annual plan carries clear trial differentiation.
+7. Verify on-device with StoreKit testing that `SavvyPaywallView` dynamically renders:
+   - Primary CTA: `Start 7-day free trial` / `開始 7 天免費試用`
+   - Reassurance copy: `Cancel anytime · We'll remind you before your trial ends` / `隨時可取消 · 試用結束前會提醒你`
+   - Timeline strip: `Today: Full access · Day 5: Reminder · Day 7: Renews`
+
+---
+
+## 4. Recommended Regional / PPP Localized Price Tiers
+
+Set the **United States (`USD`)** base price first, let Apple equalize default prices across all 175 storefronts, and then apply manual regional price-point overrides for high-priority growth markets:
+
+| Region / Market | Currency | `savvy.pro.annual` (7-day free trial) | `savvy.pro.monthly` | Annual vs. Monthly Savings | Notes |
+|---|---|---|---|---|---|
+| **North America & EU** (Base: US, CA, UK, EU, AU) | `USD` (base) | **$39.99 / yr** (~$3.33/mo) | **$6.99 / mo** | ~52% | Base storefront matches `SAVEPro.storekit` |
+| **Taiwan** (Primary 12/21 Threads launch market) | `TWD` | **NT$490 / yr** (~NT$41/mo) | **NT$90 / mo** | ~55% | PPP-calibrated sweet spot for TW food/travel audience |
+| **Japan** | `JPY` | **¥3,800 / yr** (~¥317/mo) | **¥700 / mo** | ~55% | Strong domestic travel & food-list willingness to pay |
+| **South Korea** | `KRW` | **₩39,000 / yr** (~₩3,250/mo) | **₩6,900 / mo** | ~53% | Aligned with KR lifestyle subscription norms |
+| **Southeast Asia, India & LatAm** (SG*, MY, TH, PH, ID, VN, IN, BR, MX) | Local eq. | **~$17.99–$19.99 / yr eq.** | **~$2.99–$3.99 / mo eq.** | ~50–55% | *Keep Singapore closer to ~$29.99/yr (S$39.98/yr) if desired; use ~$17.99–$19.99/yr eq. for emerging SEA/IN/LatAm |
+
+> **Dynamic Pricing Guarantee:** `SavvyPaywallView` never hardcodes storefront currency symbols or price strings. StoreKit 2 `Product.displayPrice` and `Product.priceFormatStyle` automatically compute the localized annual price, monthly equivalent, and `Save XX%` pill for every storefront above.
+
+### ASC Regional Override Steps
+1. Open **`savvy.pro.annual`** → **Subscription Prices** → **Add Subscription Price**.
+2. Set Base Country/Region = **United States**, Price = **$39.99**, click **Next**.
+3. On the per-country pricing review table, override:
+   - Taiwan → **NT$490**
+   - Japan → **¥3,800**
+   - South Korea → **₩39,000**
+   - India, Brazil, Mexico, Thailand, Malaysia, Indonesia, Philippines, Vietnam → closest ASC tier to **$17.99–$19.99 USD** equivalent.
+4. Repeat for **`savvy.pro.monthly`** (US = **$6.99**, TW = **NT$90**, JP = **¥700**, KR = **₩6,900**, SEA/IN/LatAm = **~$2.99–$3.99 USD** eq.).
+5. Confirm both subscriptions reach **Ready to Submit** status (localized display name, description, pricing, and Review Screenshot attached).
+
+---
+
+## 5. App Store Review Submission & Pre-Flight Checks
+
+Complete every item before submitting the 12/21 build:
+
+- [ ] **Attach Subscriptions to First Submission:** On the App Store version page under **In-App Purchases and Subscriptions**, select both `savvy.pro.annual` and `savvy.pro.monthly` before clicking **Add for Review**.
+- [ ] **Review Screenshots:** Upload a clean iPhone screenshot of `SavvyPaywallView` (showing annual + monthly options, trial terms, and close button) to each subscription product's **Review Information** section.
+- [ ] **App Store Server Notifications V2:** Verify Production & Sandbox Server URLs are configured in ASC → **App Information → App Store Server Notifications** and return HTTP 200 to test notifications.
+- [ ] **Guideline 3.1.2(c) Paywall Compliance:**
+  - [ ] No paywall auto-presents on cold launch (`SAVEProAccessPolicy.showsAutomaticLaunchPaywall == false`).
+  - [ ] Post-onboarding `SavvyPaywallView(trigger: .onboardingOffer)` presents **once** after onboarding completion and is immediately dismissible via both top-right `X` (`savvyPaywall.close`) and `"Continue with Free (15 places)"` (`savvyPaywall.continueFree`).
+  - [ ] Auto-renewal disclosure clearly displays trial length, billed price, billing period, and cancellation instructions (`Settings`).
+  - [ ] Working **Restore** (`savvyPaywall.restore`), **Terms** (Apple Standard EULA), and **Privacy** (`https://savvy.jeezlabs.io/privacy`) links are visible without scrolling traps.
+- [ ] **End-to-End Sandbox Verification (TestFlight / Sandbox Apple Account):**
+  - [ ] Fresh install → complete onboarding → dismissible onboarding paywall appears once → dismiss → lands on Sign-In → never re-shows on relaunch or replay.
+  - [ ] Purchase `savvy.pro.annual` with Sandbox tester → 7-day trial sheet appears → backend verifies JWS → `SaveEntitlementStore.tier` flips to `.pro` → saving 16th place succeeds.
+  - [ ] Fresh install on same Sandbox tester → tap **Restore** → Pro entitlement restores via server verification.
+  - [ ] Free account with 15 saved places → attempting 16th save parks place in Review inbox (never dropped) and presents `SavvyPaywallView(trigger: .savedPlaceLimit(currentCount: 15))`.
+- [ ] **Funnel Telemetry Sanity Check:** Confirm events fire cleanly (`app_first_open` → `onboarding_completed` → `paywall_viewed` → `paywall_dismissed` / `trial_or_purchase_started` → `purchase_completed`) with zero PII.

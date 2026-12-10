@@ -709,6 +709,108 @@ final class SavvyPaywallTests: XCTestCase {
         XCTAssertNil(SavvyPaywallRenewalCopy.trialTimeline(for: 0, language: .english))
     }
 
+    @MainActor
+    func testTrialCancelReassuranceIsLocalizedAcrossAllFiveLanguages() {
+        let english = SavvyPaywallRenewalCopy.trialCancelReassurance(language: .english)
+        XCTAssertTrue(english.localizedCaseInsensitiveContains("cancel anytime"))
+        XCTAssertTrue(english.localizedCaseInsensitiveContains("remind"))
+        for language in AppLanguage.allCases where language != .english {
+            let localized = SavvyPaywallRenewalCopy.trialCancelReassurance(language: language)
+            XCTAssertFalse(localized.isEmpty)
+            XCTAssertNotEqual(localized, english, "Trial cancel reassurance must be localized for \(language)")
+        }
+    }
+
+    func testStoreKitConfigurationHasSevenDayTrialAndFifteenPlaceCopy() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let iosRoot = testFileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let storekitURL = iosRoot.appendingPathComponent("SAV-E/Resources/SAVEPro.storekit")
+        let data = try Data(contentsOf: storekitURL)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let groups = try XCTUnwrap(json["subscriptionGroups"] as? [[String: Any]])
+        let subscriptions = try XCTUnwrap(groups.first?["subscriptions"] as? [[String: Any]])
+
+        let annual = try XCTUnwrap(subscriptions.first(where: { ($0["productID"] as? String) == SAVEProAccessPolicy.ProductID.annual }))
+        let intro = try XCTUnwrap(annual["introductoryOffer"] as? [String: Any])
+        XCTAssertEqual(intro["paymentMode"] as? String, "free")
+        XCTAssertEqual(intro["subscriptionPeriod"] as? String, "P7D")
+        XCTAssertEqual(annual["displayPrice"] as? String, "39.99")
+
+        let monthly = try XCTUnwrap(subscriptions.first(where: { ($0["productID"] as? String) == SAVEProAccessPolicy.ProductID.monthly }))
+        XCTAssertEqual(monthly["displayPrice"] as? String, "6.99")
+
+        let rawText = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(rawText.contains("15 places"))
+        XCTAssertTrue(rawText.contains("15 個地點"))
+        XCTAssertFalse(rawText.contains("100 places"))
+        XCTAssertFalse(rawText.contains("50 places"))
+    }
+
+    @MainActor
+    func testPaywallViewModelTracksFunnelEventsOnceAndSkipsDismissAfterPurchase() async throws {
+        let suiteName = "savvy.paywall.funnel.test.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        actor EventRecorder {
+            private var names: [String] = []
+            func append(_ name: String) { names.append(name) }
+            func snapshot() -> [String] { names }
+        }
+        let recorder = EventRecorder()
+        let analytics = SaveFunnelAnalytics(
+            userDefaults: defaults,
+            configuration: SaveFunnelAnalyticsConfiguration(
+                postHogAPIKey: "phc_test_key",
+                postHogHost: "https://us.i.posthog.com"
+            ),
+            transport: { request in
+                if let body = request.httpBody,
+                   let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                   let event = json["event"] as? String {
+                    await recorder.append(event)
+                }
+            }
+        )
+
+        let annual = Self.makeAnnualPlan()
+        let dismissClient = MockPaywallStoreClient(plans: [annual], purchaseOutcome: .userCancelled)
+        let dismissVM = SavvyPaywallViewModel(
+            trigger: .onboardingOffer,
+            client: dismissClient,
+            analytics: analytics
+        )
+        dismissVM.trackViewedIfNeeded()
+        dismissVM.trackViewedIfNeeded() // deduped per presentation
+        await dismissVM.load()
+        _ = await dismissVM.purchaseSelected()
+        dismissVM.trackDismissedIfNeeded()
+        dismissVM.trackDismissedIfNeeded() // deduped per presentation
+
+        // Purchased path must not emit paywall_dismissed
+        let purchaseClient = MockPaywallStoreClient(plans: [annual], purchaseOutcome: .success)
+        let purchaseVM = SavvyPaywallViewModel(
+            trigger: .savedPlaceLimit(currentCount: SAVEProAccessPolicy.freeSavedPlaceLimit),
+            client: purchaseClient,
+            analytics: analytics
+        )
+        await purchaseVM.load()
+        let succeeded = await purchaseVM.purchaseSelected()
+        XCTAssertTrue(succeeded)
+        purchaseVM.trackDismissedIfNeeded()
+
+        // Allow fire-and-forget utility tasks to run
+        try await Task.sleep(for: .milliseconds(150))
+        let events = await recorder.snapshot()
+
+        XCTAssertEqual(events.filter { $0 == "paywall_viewed" }.count, 1)
+        XCTAssertEqual(events.filter { $0 == "paywall_dismissed" }.count, 1)
+        XCTAssertEqual(events.filter { $0 == "trial_or_purchase_started" }.count, 2)
+    }
+
     // MARK: - Helpers
 
     private static func makeAnnualPlan() -> SavvyPaywallPlan {

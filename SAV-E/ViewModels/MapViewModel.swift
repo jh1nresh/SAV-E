@@ -1349,7 +1349,7 @@ final class MapViewModel: ObservableObject {
         places = Place.consolidated(places + importedPlaces)
         let newPlaces = places.filter { !previousIDs.contains($0.id) }
         if !newPlaces.isEmpty {
-            revealImportedPlaces(newPlaces)
+            revealImportedPlaces(newPlaces, source: "share_extension")
         }
 
         pendingImportService.restorePendingPlaces(keepQueued, restorationToken: restorationToken)
@@ -1515,7 +1515,7 @@ final class MapViewModel: ObservableObject {
             }
         }
         if authService.sessionGeneration == importGeneration, authService.currentUserId == userId,
-           !importedPlaces.isEmpty { revealImportedPlaces(importedPlaces) }
+           !importedPlaces.isEmpty { revealImportedPlaces(importedPlaces, source: "share_extension") }
     }
 
     /// One-activation drain plan for a queued Add-all list. The first slice is
@@ -2169,7 +2169,7 @@ final class MapViewModel: ObservableObject {
             if selectedReviewCandidate?.id == candidate.id {
                 selectedReviewCandidate = nil
             }
-            revealImportedPlaces([place])
+            revealImportedPlaces([place], source: "review_confirm")
             clearExactSearchResolution(matching: candidate.id)
             return place
         }
@@ -2304,7 +2304,7 @@ final class MapViewModel: ObservableObject {
         }
         await refreshReviewCandidatesLoggingFailures()
         try ensureConfirmationSession(userId, confirmationGeneration)
-        revealImportedPlaces([confirmedPlace])
+        revealImportedPlaces([confirmedPlace], source: "review_confirm")
         clearExactSearchResolution(matching: candidate.id)
         return confirmedPlace
     }
@@ -2502,7 +2502,7 @@ final class MapViewModel: ObservableObject {
             }
             mapCandidates.removeAll { $0.id == candidate.id }
             selectedMapCandidate = nil
-            revealImportedPlaces([place])
+            revealImportedPlaces([place], source: "map_candidate")
             return place
         } catch {
             if let exactResolution { try requireExactSearchSession(exactResolution) }
@@ -3092,8 +3092,11 @@ final class MapViewModel: ObservableObject {
             places = [savedPlace] + places
             if !result.isDuplicate {
                 incrementAuthoritativeSavedPlaceCountIfNeeded()
+                revealImportedPlaces([savedPlace], source: "shared_place")
+            } else {
+                focusSavedPlace(savedPlace, extraCount: 0)
+                syncSavedPlaceLimitCache()
             }
-            revealImportedPlaces([savedPlace])
 
             return result.isDuplicate ? .alreadySaved(savedPlace) : .saved(savedPlace)
         }
@@ -3153,7 +3156,7 @@ final class MapViewModel: ObservableObject {
         places.removeAll { $0.matches(savedPlace) }
         places = [savedPlace] + places
         if insertedRemotely { incrementAuthoritativeSavedPlaceCountIfNeeded() }
-        revealImportedPlaces([savedPlace])
+        revealImportedPlaces([savedPlace], source: "shared_place")
         return .saved(savedPlace)
     }
 
@@ -3170,12 +3173,14 @@ final class MapViewModel: ObservableObject {
                 places.append(place)
                 incrementAuthoritativeSavedPlaceCountIfNeeded()
                 recordPassportFieldActionAfterSavingPlace()
+                recordFirstPlaceSavedFunnelEventIfNeeded(source: "friend_save")
                 syncSavedPlaceLimitCache()
             }
         } else {
             places.append(place)
             incrementAuthoritativeSavedPlaceCountIfNeeded()
             recordPassportFieldActionAfterSavingPlace()
+            recordFirstPlaceSavedFunnelEventIfNeeded(source: "friend_save")
             syncSavedPlaceLimitCache()
         }
         try? mirrorToLocalVault(place, startedBy: authService.currentUserId, generation: authService.sessionGeneration)
@@ -3656,7 +3661,7 @@ final class MapViewModel: ObservableObject {
         }
         let revealed = added + replaced
         if !revealed.isEmpty {
-            revealImportedPlaces(revealed)
+            revealImportedPlaces(revealed, source: "clip_handoff")
         }
     }
 
@@ -3710,7 +3715,7 @@ final class MapViewModel: ObservableObject {
         try mirrorToLocalVault(place, startedBy: userId, generation: saveGeneration)
         places = [place] + places
         if insertedRemotely { incrementAuthoritativeSavedPlaceCountIfNeeded() }
-        revealImportedPlaces([place])
+        revealImportedPlaces([place], source: "list_item")
         return place
     }
 
@@ -4062,10 +4067,19 @@ final class MapViewModel: ObservableObject {
         collaborativeListStore.save(collaborativeLists)
     }
 
-    private func revealImportedPlaces(_ importedPlaces: [Place]) {
+    private func revealImportedPlaces(_ importedPlaces: [Place], source: String = "map_stamp") {
         guard let first = importedPlaces.first else { return }
         focusSavedPlace(first, extraCount: importedPlaces.count - 1)
         syncSavedPlaceLimitCache()
+        recordFirstPlaceSavedFunnelEventIfNeeded(source: source)
+    }
+
+    private func recordFirstPlaceSavedFunnelEventIfNeeded(source: String) {
+        guard !authService.isReviewerDemo else { return }
+        SaveFunnelAnalytics.shared.track(
+            .firstPlaceSaved(source: source),
+            accountID: authService.currentUserId
+        )
     }
 
     private func focusSavedPlace(_ place: Place, extraCount: Int = 0, showStampMoment: Bool = true) {
@@ -5453,6 +5467,7 @@ final class MapViewModel: ObservableObject {
                 if reviewCandidates.contains(where: { $0.id == place.id }) { return }
                 places.insert(place, at: 0)
                 incrementAuthoritativeSavedPlaceCountIfNeeded()
+                recordFirstPlaceSavedFunnelEventIfNeeded(source: "google_takeout")
             }
         )
         return GoogleTakeoutSaveSummary(

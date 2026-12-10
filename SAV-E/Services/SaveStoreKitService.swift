@@ -190,29 +190,47 @@ final class SaveStoreKitService {
     }
 
     func purchase(_ product: Product) async -> PurchaseOutcome {
-        guard purchasingAvailable() else { return .unavailable }
+        guard purchasingAvailable() else {
+            Self.recordFunnelPurchaseFailed(productID: product.id, reason: "purchasing_unavailable", accountID: currentSession().owner)
+            return .unavailable
+        }
         let session = prepareSession()
-        guard session.owner != nil else { return .failed("Sign in to Savvy before purchasing.") }
-        guard SAVEProAccessPolicy.ProductID.all.contains(product.id) else { return .unavailable }
+        guard session.owner != nil else {
+            Self.recordFunnelPurchaseFailed(productID: product.id, reason: "not_signed_in", accountID: nil)
+            return .failed("Sign in to Savvy before purchasing.")
+        }
+        guard SAVEProAccessPolicy.ProductID.all.contains(product.id) else {
+            Self.recordFunnelPurchaseFailed(productID: product.id, reason: "unsupported_product", accountID: session.owner)
+            return .unavailable
+        }
         do {
             let token = try await purchaseAccountToken(for: session)
             let result = try await product.purchase(options: [.appAccountToken(token)])
-            guard isCurrent(session) else { return sessionChangedOutcome }
+            guard isCurrent(session) else {
+                Self.recordFunnelPurchaseFailed(productID: product.id, reason: "session_changed", accountID: session.owner)
+                return sessionChangedOutcome
+            }
             switch result {
             case .success(let verification):
                 guard let transaction = SaveStoreTransaction(verification) else {
+                    Self.recordFunnelPurchaseFailed(productID: product.id, reason: "unverified_transaction", accountID: session.owner)
                     return .failed("Apple could not verify this purchase. Please try Restore Purchases.")
                 }
-                return await activate(transaction, for: session)
+                return await activate(transaction, for: session, isRestore: false, reportAnalytics: true)
             case .userCancelled:
                 return .userCancelled
             case .pending:
                 return .pending
             @unknown default:
+                Self.recordFunnelPurchaseFailed(productID: product.id, reason: "unknown_result", accountID: session.owner)
                 return .failed("Unrecognized purchase result.")
             }
         } catch {
-            guard isCurrent(session) else { return sessionChangedOutcome }
+            guard isCurrent(session) else {
+                Self.recordFunnelPurchaseFailed(productID: product.id, reason: "session_changed", accountID: session.owner)
+                return sessionChangedOutcome
+            }
+            Self.recordFunnelPurchaseFailed(productID: product.id, reason: "storekit_error", accountID: session.owner)
             return .failed("Purchase could not be completed.")
         }
     }
@@ -230,15 +248,28 @@ final class SaveStoreKitService {
     /// Restore is successful only after a verified active transaction has
     /// reconciled with the backend. Local Apple ownership alone is insufficient.
     func restorePurchases() async -> PurchaseOutcome {
-        guard purchasingAvailable() else { return .unavailable }
+        guard purchasingAvailable() else {
+            Self.recordFunnelRestoreCompleted(productID: nil, success: false, accountID: currentSession().owner)
+            return .unavailable
+        }
         let session = prepareSession()
-        guard session.owner != nil else { return .failed("Sign in to Savvy before restoring purchases.") }
+        guard session.owner != nil else {
+            Self.recordFunnelRestoreCompleted(productID: nil, success: false, accountID: nil)
+            return .failed("Sign in to Savvy before restoring purchases.")
+        }
         do {
             try await synchronizePurchases()
-            guard isCurrent(session) else { return sessionChangedOutcome }
-            return await reconcileEntitlements(for: session)
+            guard isCurrent(session) else {
+                Self.recordFunnelRestoreCompleted(productID: nil, success: false, accountID: session.owner)
+                return sessionChangedOutcome
+            }
+            return await reconcileEntitlements(for: session, isUserRestore: true)
         } catch {
-            guard isCurrent(session) else { return sessionChangedOutcome }
+            guard isCurrent(session) else {
+                Self.recordFunnelRestoreCompleted(productID: nil, success: false, accountID: session.owner)
+                return sessionChangedOutcome
+            }
+            Self.recordFunnelRestoreCompleted(productID: nil, success: false, accountID: session.owner)
             return .failed("Restore could not be completed. Please try again.")
         }
     }
@@ -248,7 +279,7 @@ final class SaveStoreKitService {
     func refreshEntitlements() async {
         let session = prepareSession()
         guard session.owner != nil else { return }
-        _ = await reconcileEntitlements(for: session)
+        _ = await reconcileEntitlements(for: session, isUserRestore: false)
     }
 
     func resetForSessionChange() {
@@ -276,9 +307,17 @@ final class SaveStoreKitService {
         .failed("Your Savvy account changed. Sign in to the purchasing account and restore purchases.")
     }
 
-    private func reconcileEntitlements(for session: SaveEntitlementSession) async -> PurchaseOutcome {
+    private func reconcileEntitlements(
+        for session: SaveEntitlementSession,
+        isUserRestore: Bool
+    ) async -> PurchaseOutcome {
         let transactions = await readEntitlements()
-        guard isCurrent(session) else { return sessionChangedOutcome }
+        guard isCurrent(session) else {
+            if isUserRestore {
+                Self.recordFunnelRestoreCompleted(productID: nil, success: false, accountID: session.owner)
+            }
+            return sessionChangedOutcome
+        }
         let active = transactions.filter {
             SAVEProAccessPolicy.ProductID.all.contains($0.productID)
                 && $0.revocationDate == nil
@@ -287,35 +326,93 @@ final class SaveStoreKitService {
         purchasedProductIDs = Set(active.map(\.productID))
         guard !active.isEmpty else {
             registeredTier = nil
+            if isUserRestore {
+                Self.recordFunnelRestoreCompleted(productID: nil, success: false, accountID: session.owner)
+            }
             return .failed("No active Savvy Pro subscription was found for this Apple account.")
         }
         var activated = false
+        var restoredProductID: String?
         var failure: PurchaseOutcome = .failed("Purchases could not be restored. Please try again.")
         for transaction in active {
-            guard isCurrent(session) else { return sessionChangedOutcome }
-            let outcome = await activate(transaction, for: session)
-            if outcome == .success { activated = true } else { failure = outcome }
+            guard isCurrent(session) else {
+                if isUserRestore {
+                    Self.recordFunnelRestoreCompleted(productID: restoredProductID, success: false, accountID: session.owner)
+                }
+                return sessionChangedOutcome
+            }
+            let outcome = await activate(
+                transaction,
+                for: session,
+                isRestore: isUserRestore,
+                reportAnalytics: isUserRestore
+            )
+            if outcome == .success {
+                activated = true
+                if restoredProductID == nil {
+                    restoredProductID = transaction.productID
+                }
+            } else {
+                failure = outcome
+            }
         }
-        guard isCurrent(session) else { return sessionChangedOutcome }
-        return activated && serverVerifiedTier == .pro ? .success : failure
+        guard isCurrent(session) else {
+            if isUserRestore {
+                Self.recordFunnelRestoreCompleted(productID: restoredProductID, success: false, accountID: session.owner)
+            }
+            return sessionChangedOutcome
+        }
+        let succeeded = activated && serverVerifiedTier == .pro
+        if isUserRestore {
+            Self.recordFunnelRestoreCompleted(
+                productID: restoredProductID,
+                success: succeeded,
+                accountID: session.owner
+            )
+        }
+        return succeeded ? .success : failure
     }
 
     private func handle(verificationResult: VerificationResult<Transaction>) async {
         guard let transaction = SaveStoreTransaction(verificationResult) else { return }
         let session = prepareSession()
         guard session.owner != nil else { return }
-        _ = await activate(transaction, for: session)
+        _ = await activate(transaction, for: session, isRestore: false, reportAnalytics: false)
     }
 
     /// Internal seam also exercised with synthetic transactions by host checks.
     /// Production callers construct it only after StoreKit verifies the result.
     func activate(_ transaction: SaveStoreTransaction, for session: SaveEntitlementSession) async -> PurchaseOutcome {
+        await activate(transaction, for: session, isRestore: false, reportAnalytics: true)
+    }
+
+    private func activate(
+        _ transaction: SaveStoreTransaction,
+        for session: SaveEntitlementSession,
+        isRestore: Bool,
+        reportAnalytics: Bool
+    ) async -> PurchaseOutcome {
         _ = prepareSession()
-        guard session.owner != nil, isCurrent(session) else { return sessionChangedOutcome }
-        guard SAVEProAccessPolicy.ProductID.all.contains(transaction.productID) else { return .unavailable }
+        guard session.owner != nil, isCurrent(session) else {
+            if reportAnalytics && !isRestore {
+                Self.recordFunnelPurchaseFailed(productID: transaction.productID, reason: "session_changed", accountID: session.owner)
+            }
+            return sessionChangedOutcome
+        }
+        guard SAVEProAccessPolicy.ProductID.all.contains(transaction.productID) else {
+            if reportAnalytics && !isRestore {
+                Self.recordFunnelPurchaseFailed(productID: transaction.productID, reason: "unsupported_product", accountID: session.owner)
+            }
+            return .unavailable
+        }
         do {
             let response = try await registerTransaction(transaction.signedRepresentation)
-            guard isCurrent(session) else { return sessionChangedOutcome }
+            guard isCurrent(session) else {
+                if reportAnalytics && !isRestore {
+                    Self.recordFunnelPurchaseFailed(productID: transaction.productID, reason: "session_changed", accountID: session.owner)
+                }
+                return sessionChangedOutcome
+            }
             registeredTier = response.resolvedTier
             // This is only a short-lived offline display fallback. A server
             // verdict must not remain Pro indefinitely after expiry/refund.
@@ -330,24 +427,83 @@ final class SaveStoreKitService {
             // Finish only after the server persisted the transaction for this
             // session. Failed activation remains unfinished and can be retried.
             await transaction.finish()
-            guard isCurrent(session) else { return sessionChangedOutcome }
-            return response.resolvedTier == .pro ? .success : .failed("This subscription is not active. Please check your Apple subscriptions.")
+            guard isCurrent(session) else {
+                if reportAnalytics && !isRestore {
+                    Self.recordFunnelPurchaseFailed(productID: transaction.productID, reason: "session_changed", accountID: session.owner)
+                }
+                return sessionChangedOutcome
+            }
+            if response.resolvedTier == .pro {
+                if reportAnalytics {
+                    Self.recordFunnelPurchaseCompleted(
+                        productID: transaction.productID,
+                        isRestore: isRestore,
+                        accountID: session.owner
+                    )
+                }
+                return .success
+            }
+            if reportAnalytics && !isRestore {
+                Self.recordFunnelPurchaseFailed(productID: transaction.productID, reason: "inactive_subscription", accountID: session.owner)
+            }
+            return .failed("This subscription is not active. Please check your Apple subscriptions.")
         } catch {
-            guard isCurrent(session) else { return sessionChangedOutcome }
+            guard isCurrent(session) else {
+                if reportAnalytics && !isRestore {
+                    Self.recordFunnelPurchaseFailed(productID: transaction.productID, reason: "session_changed", accountID: session.owner)
+                }
+                return sessionChangedOutcome
+            }
             // Preserve any earlier server-confirmed tier for this same session.
             // Never promote the local Apple observation to a granted tier.
             let message: String
+            let reason: String
             switch error {
             case SaveSubscriptionRegistrationError.ownershipConflict:
                 message = "This subscription belongs to another Savvy account. Sign in to the account used for the purchase, then restore it."
+                reason = "ownership_conflict"
             case SaveSubscriptionRegistrationError.accountBindingRequired:
                 message = "This purchase is not linked to a Savvy account. Contact support to recover it; do not purchase again."
+                reason = "account_binding_required"
             default:
                 message = "Your Apple purchase is saved, but Savvy could not activate it. Please try Restore Purchases."
+                reason = "activation_failed"
             }
             lastError = message
+            if reportAnalytics && !isRestore {
+                Self.recordFunnelPurchaseFailed(productID: transaction.productID, reason: reason, accountID: session.owner)
+            }
             return .failed(message)
         }
+    }
+
+    // MARK: - Funnel Telemetry Helpers
+
+    private static func recordFunnelPurchaseCompleted(productID: String, isRestore: Bool, accountID: String?) {
+        #if !SAVE_ENTITLEMENT_HOST_CHECK
+        SaveFunnelAnalytics.shared.track(
+            .purchaseCompleted(productID: productID, isRestore: isRestore),
+            accountID: accountID
+        )
+        #endif
+    }
+
+    private static func recordFunnelPurchaseFailed(productID: String, reason: String, accountID: String?) {
+        #if !SAVE_ENTITLEMENT_HOST_CHECK
+        SaveFunnelAnalytics.shared.track(
+            .purchaseFailed(productID: productID, reason: reason),
+            accountID: accountID
+        )
+        #endif
+    }
+
+    private static func recordFunnelRestoreCompleted(productID: String?, success: Bool, accountID: String?) {
+        #if !SAVE_ENTITLEMENT_HOST_CHECK
+        SaveFunnelAnalytics.shared.track(
+            .restoreCompleted(productID: productID, success: success),
+            accountID: accountID
+        )
+        #endif
     }
 
     /// Parses RFC3339 / ISO8601 timestamps with or without fractional seconds so

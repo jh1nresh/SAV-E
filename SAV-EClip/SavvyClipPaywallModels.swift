@@ -132,7 +132,7 @@ nonisolated struct SavvyClipPolicyConfig: Equatable, Sendable {
     let privacyURL: String
 
     static let `default` = SavvyClipPolicyConfig(
-        freeSavedPlaceLimit: 100,
+        freeSavedPlaceLimit: 15,
         freeTrialDays: 7,
         showsAutomaticLaunchPaywall: false,
         termsURL: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/",

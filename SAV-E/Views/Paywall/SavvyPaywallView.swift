@@ -104,7 +104,11 @@ struct SavvyPaywallView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("savvyPaywall.root")
         .task {
+            viewModel.trackViewedIfNeeded()
             await viewModel.loadIfNeeded()
+        }
+        .onDisappear {
+            viewModel.trackDismissedIfNeeded()
         }
     }
 
@@ -289,6 +293,16 @@ struct SavvyPaywallView: View {
             switch viewModel.state {
             case .loaded, .purchasing:
                 primaryCTAButton
+                if let trialDays = viewModel.selectedPlan?.freeTrialDays, trialDays > 0 {
+                    Text(SavvyPaywallRenewalCopy.trialCancelReassurance(language: languageSettings.language))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SavvyPaywallEditorialColors.muted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                        .accessibilityIdentifier("savvyPaywall.trialReassurance")
+                }
             case .unavailable:
                 retryButton
             case .loading:
@@ -417,6 +431,7 @@ struct SavvyPaywallView: View {
     private func dismissPaywall() {
         guard !viewModel.isDismissDisabled else { return }
         SaveHaptics.tap()
+        viewModel.trackDismissedIfNeeded()
         onDismiss?()
         dismiss()
     }
