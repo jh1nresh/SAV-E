@@ -10,7 +10,7 @@ private enum ProfileEditsPalette {
     static let ink = Color(hex: "111111")
     static let muted = Color(hex: "6E6E73")
     static let hairline = Color(hex: "E5E5EA")
-    static let destructive = Color(hex: "FF4D6D")
+    static let destructive = Color.saveError
 }
 
 /// `@AdityaSur11`-inspired Clean Sign Out floating bottom confirmation overlay:
@@ -120,7 +120,7 @@ struct SavvySignOutConfirmationOverlay: View {
                 VStack(spacing: 8) {
                     Button {
                         guard !isBusy else { return }
-                        SaveHaptics.tap()
+                        SaveHaptics.warning()
                         onConfirm()
                     } label: {
                         HStack(spacing: 8) {
@@ -143,7 +143,6 @@ struct SavvySignOutConfirmationOverlay: View {
                         .background(Self.coralRed, in: Capsule())
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                     .disabled(isBusy)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier("profile.signOut.confirm")
@@ -165,7 +164,6 @@ struct SavvySignOutConfirmationOverlay: View {
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                     .disabled(isBusy)
                     .savvyPressFeedback()
                     .accessibilityIdentifier("profile.signOut.cancel")
@@ -466,10 +464,10 @@ struct ProfileView: View {
                         .frame(minHeight: 36)
                         .background(ProfileEditsPalette.surface, in: Capsule())
                         .overlay(Capsule().stroke(ProfileEditsPalette.hairline, lineWidth: 0.75))
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .disabled(PrivyAuthService.shared.isReviewerDemo)
                 .accessibilityIdentifier("profile.edit")
@@ -527,7 +525,6 @@ struct ProfileView: View {
                 .background(ProfileEditsPalette.ink, in: Capsule())
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier("live.passport.shareProfile")
 
@@ -1245,7 +1242,14 @@ private struct EditProfileSheet: View {
             selectedAvatarData = data
             photoError = nil
         } catch {
-            photoError = error.localizedDescription
+            print("Failed to load selected profile photo: \(error.localizedDescription)")
+            photoError = languageSettings.localized(
+                english: "Couldn’t load that photo. Please try another one.",
+                traditionalChinese: "無法載入這張照片，請換一張試試。",
+                simplifiedChinese: "无法加载这张照片，请换一张试试。",
+                japanese: "その写真を読み込めませんでした。別の写真をお試しください。",
+                korean: "해당 사진을 불러올 수 없어요. 다른 사진을 선택해 주세요."
+            )
         }
     }
 }
@@ -1339,43 +1343,51 @@ private struct ProfileAvatarView: View {
 private struct ProfileLanguageSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(languageSettings.text(.languageDescription))
-                        .font(.subheadline).foregroundStyle(DateTheme.muted)
+                        .font(.subheadline).foregroundStyle(ProfileEditsPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     VStack(spacing: 8) {
                         ForEach(AppLanguagePreference.allCases) { preference in
+                            let isSelected = languageSettings.preference == preference
                             Button {
                                 SaveHaptics.select()
-                                withAnimation(SaveTheme.Motion.standardSpring) {
+                                withAnimation(reduceMotion ? nil : SaveTheme.Motion.standardSpring) {
                                     languageSettings.preference = preference
                                 }
                             } label: {
                                 HStack(spacing: 12) {
                                     Text(preference.displayName(language: languageSettings.language))
-                                        .font(.body.weight(.medium)).foregroundStyle(DateTheme.ink)
+                                        .font(.body.weight(isSelected ? .semibold : .medium))
+                                        .foregroundStyle(ProfileEditsPalette.ink)
                                     Spacer(minLength: 8)
-                                    if languageSettings.preference == preference {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(DateTheme.blue)
-                                    }
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 19, weight: .semibold))
+                                        .foregroundStyle(isSelected ? ProfileEditsPalette.ink : ProfileEditsPalette.muted.opacity(0.45))
                                 }
                                 .padding(.horizontal, 16).frame(minHeight: 52)
-                                .background(languageSettings.preference == preference ? DateTheme.soft : DateTheme.surface,
-                                            in: RoundedRectangle(cornerRadius: 16))
-                                .contentShape(RoundedRectangle(cornerRadius: 16))
+                                .background(ProfileEditsPalette.surface,
+                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(isSelected ? ProfileEditsPalette.ink : ProfileEditsPalette.hairline,
+                                                lineWidth: isSelected ? 1.5 : 0.75)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
                             .savvyPressFeedback()
-                            .accessibilityAddTraits(languageSettings.preference == preference ? .isSelected : [])
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .accessibilityIdentifier("profile.languageOption.\(preference.id)")
                         }
                     }.compactProfileCard()
                 }.padding(20)
             }
-            .background(DateTheme.canvas.ignoresSafeArea()).tint(DateTheme.blue)
+            .background(ProfileEditsPalette.canvas.ignoresSafeArea()).tint(ProfileEditsPalette.ink)
             .navigationTitle(languageSettings.text(.chooseLanguage))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -115,14 +115,14 @@ struct SavvyPaywallView: View {
             if let limitBadge = viewModel.limitBadgeText(language: languageSettings.language) {
                 HStack(spacing: 5) {
                     Image(systemName: "bookmark.fill")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.caption2.weight(.bold))
                     Text(limitBadge)
-                        .font(.system(.caption, design: .rounded, weight: .bold))
+                        .font(.caption.weight(.bold))
                         .monospacedDigit()
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                .foregroundStyle(SavvyPaywallEditorialColors.coral)
+                .foregroundStyle(SavvyPaywallEditorialColors.coralText)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
@@ -131,20 +131,20 @@ struct SavvyPaywallView: View {
                 .accessibilityIdentifier("savvyPaywall.limitBadge")
             } else {
                 Text("SAVVY PRO")
-                    .font(.system(.caption, design: .rounded, weight: .black))
+                    .font(.caption.weight(.bold))
                     .tracking(1.6)
-                    .foregroundStyle(SavvyPaywallEditorialColors.coral)
+                    .foregroundStyle(SavvyPaywallEditorialColors.coralText)
             }
 
             Text(viewModel.headline(language: languageSettings.language))
-                .font(.system(.title, design: .rounded, weight: .black))
+                .font(.title.weight(.bold))
                 .foregroundStyle(Color(hex: "111111"))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("savvyPaywall.headline")
 
             Text(viewModel.subtitle(language: languageSettings.language))
-                .font(.system(.subheadline, design: .rounded))
+                .font(.subheadline)
                 .monospacedDigit()
                 .foregroundStyle(Color(hex: "6E6E73"))
                 .fixedSize(horizontal: false, vertical: true)
@@ -159,23 +159,15 @@ struct SavvyPaywallView: View {
     private var offerSection: some View {
         switch viewModel.state {
         case .loading:
-            HStack(spacing: SaveSpace.sm) {
-                ProgressView()
-                    .tint(SavvyPaywallEditorialColors.coral)
-                Text(languageSettings.localized(
+            SavvyPaywallLoadingSkeleton(
+                accessibilityLabelText: languageSettings.localized(
                     english: "Loading subscription options…",
                     traditionalChinese: "正在載入訂閱方案…",
                     simplifiedChinese: "正在加载订阅方案…",
                     japanese: "プランを読み込み中…",
                     korean: "구독 플랜 불러오는 중…"
-                ))
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
-                .foregroundStyle(SaveBrandUI.muted)
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, SaveSpace.md)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("savvyPaywall.loading")
+                )
+            )
 
         case .unavailable(let message):
             unavailableSection(message: message)
@@ -195,9 +187,9 @@ struct SavvyPaywallView: View {
                         for: activePlan,
                         language: languageSettings.language
                     ))
-                    .font(.system(.caption2, design: .rounded))
+                    .font(.caption2)
                     .monospacedDigit()
-                    .foregroundStyle(SaveBrandUI.muted)
+                    .foregroundStyle(SavvyPaywallEditorialColors.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
@@ -260,8 +252,8 @@ struct SavvyPaywallView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(SavvyPaywallEditorialColors.coral)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(SavvyPaywallEditorialColors.coralText)
                 Text(languageSettings.localized(
                     english: headingEnglish,
                     traditionalChinese: "目前無法載入訂閱方案",
@@ -269,8 +261,8 @@ struct SavvyPaywallView: View {
                     japanese: "現在プランを読み込めません",
                     korean: "지금은 플랜을 불러올 수 없습니다"
                 ))
-                .font(.system(.headline, design: .rounded, weight: .bold))
-                .foregroundStyle(SaveBrandUI.ink)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(SavvyPaywallEditorialColors.ink)
             }
 
             Text(languageSettings.localized(
@@ -280,8 +272,8 @@ struct SavvyPaywallView: View {
                 japanese: "通信環境を確認してもう一度お試しいただくか、無料プラン（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 件）をそのままご利用ください。",
                 korean: "네트워크 연결을 확인한 뒤 다시 시도하거나 무료 플랜(\(SAVEProAccessPolicy.freeSavedPlaceLimit)곳)을 계속 이용해 주세요."
             ))
-            .font(.system(.subheadline, design: .rounded))
-            .foregroundStyle(SaveBrandUI.muted)
+            .font(.subheadline)
+            .foregroundStyle(SavvyPaywallEditorialColors.muted)
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, SaveSpace.xs)
@@ -299,7 +291,12 @@ struct SavvyPaywallView: View {
                 primaryCTAButton
             case .unavailable:
                 retryButton
-            case .loading, .purchased:
+            case .loading:
+                Capsule()
+                    .fill(SavvyPaywallEditorialColors.card)
+                    .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 54)
+                    .accessibilityHidden(true)
+            case .purchased:
                 EmptyView()
             }
 
@@ -329,10 +326,10 @@ struct SavvyPaywallView: View {
                         japanese: "確認中…",
                         korean: "확인 중…"
                     ))
-                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .font(.headline.weight(.bold))
                 } else {
                     Text(viewModel.primaryCTATitle(language: languageSettings.language))
-                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .font(.headline.weight(.bold))
                         .monospacedDigit()
                         .lineLimit(1)
                 }
@@ -380,7 +377,7 @@ struct SavvyPaywallView: View {
                     japanese: "もう一度試す",
                     korean: "다시 시도"
                 ))
-                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .font(.headline.weight(.bold))
                 Spacer(minLength: 0)
             }
             .foregroundStyle(Color.white)
@@ -401,15 +398,15 @@ struct SavvyPaywallView: View {
                 japanese: "無料版で続ける（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 件まで）",
                 korean: "무료 버전으로 계속하기 (\(SAVEProAccessPolicy.freeSavedPlaceLimit)곳)"
             ))
-            .font(.system(.footnote, design: .rounded, weight: .semibold))
+            .font(.footnote.weight(.semibold))
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.9)
-            .foregroundStyle(SaveBrandUI.muted)
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .foregroundStyle(SavvyPaywallEditorialColors.muted)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .savvyPressFeedback()
         .disabled(viewModel.isDismissDisabled)
         .opacity(viewModel.isDismissDisabled ? 0.35 : 1)
         .accessibilityIdentifier("savvyPaywall.continueFree")
@@ -448,6 +445,66 @@ struct SavvyPaywallView: View {
                 SaveHaptics.warning()
             }
         }
+    }
+}
+
+private struct SavvyPaywallLoadingSkeleton: View {
+    let accessibilityLabelText: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                skeletonTile
+                skeletonTile
+            }
+            Capsule()
+                .fill(SavvyPaywallEditorialColors.card)
+                .frame(width: 210, height: 12)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 2)
+        }
+        .opacity(reduceMotion ? 0.72 : (pulse ? 0.45 : 0.85))
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+            value: pulse
+        )
+        .onAppear {
+            if !reduceMotion { pulse = true }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabelText)
+        .accessibilityIdentifier("savvyPaywall.loading")
+    }
+
+    private var skeletonTile: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Capsule()
+                .fill(Color.black.opacity(0.08))
+                .frame(width: 56, height: 12)
+            Capsule()
+                .fill(Color.black.opacity(0.10))
+                .frame(width: 84, height: 22)
+            Capsule()
+                .fill(Color.black.opacity(0.06))
+                .frame(width: 72, height: 11)
+            Spacer(minLength: 4)
+            Capsule()
+                .fill(Color.black.opacity(0.06))
+                .frame(width: 96, height: 10)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(SavvyPaywallEditorialColors.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(SavvyPaywallEditorialColors.hairline, lineWidth: 1)
+        )
     }
 }
 

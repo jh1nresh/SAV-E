@@ -719,7 +719,6 @@ struct SavvyMoseyHomeView: View {
                     .background(isStreakMode ? EditsPalette.ink : EditsPalette.card, in: Capsule())
                     .overlay(Capsule().stroke(EditsPalette.hairline, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Check-in streak", "連續打卡", "连续打卡", "連続チェックイン", "연속 체크인"))
                 .accessibilityIdentifier("live.mosey.streakPill")
@@ -761,7 +760,6 @@ struct SavvyMoseyHomeView: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback()
                     .accessibilityIdentifier("live.mosey.badges.backToWalk")
                     Spacer(minLength: 0)
@@ -921,25 +919,28 @@ struct SavvyMoseyHomeView: View {
                 .accessibilityIdentifier("live.mosey.searchField")
                 if !searchQueryBinding.wrappedValue.isEmpty {
                     Button {
+                        SaveHaptics.tap()
                         searchQueryBinding.wrappedValue = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
                             .foregroundStyle(EditsPalette.muted)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 44, height: 44)
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
                     .accessibilityLabel(copy("Clear search", "清除搜尋", "清除搜索", "検索をクリア", "검색 지우기"))
                     .accessibilityIdentifier("live.mosey.search.clear")
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 12)
+            .padding(.trailing, searchQueryBinding.wrappedValue.isEmpty ? 12 : 2)
             .frame(minHeight: 44)
             .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
 
             Button {
+                SaveHaptics.tap()
                 withAnimation(glassAnimation) {
                     searchQueryBinding.wrappedValue = ""
                     isSearchVisibleBinding.wrappedValue = false
@@ -951,7 +952,7 @@ struct SavvyMoseyHomeView: View {
                     .frame(minHeight: 44)
                     .padding(.horizontal, 4)
             }
-            .buttonStyle(.plain)
+            .savvyPressFeedback()
             .accessibilityIdentifier("live.mosey.search.cancel")
         }
     }
@@ -981,7 +982,6 @@ struct SavvyMoseyHomeView: View {
                     .background(EditsPalette.ink, in: Capsule())
                     .frame(minHeight: 44)
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier("live.mosey.search.emptyClear")
         }
@@ -1153,7 +1153,6 @@ struct SavvyMoseyHomeView: View {
             .shadow(color: .black.opacity(isActive ? 0.10 : 0.04), radius: isActive ? 10 : 5, y: 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback(prominent: isActive)
         .accessibilityIdentifier("live.mosey.card.\(place.id.uuidString)")
         .accessibilityHint(copy("Open place details", "開啟地點詳細資訊", "打开地点详情", "場所の詳細を開く", "장소 상세 정보 열기"))
@@ -1270,7 +1269,6 @@ struct SavvyMoseyHomeView: View {
                     .padding(.trailing, 8)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Check in today", "今天去哪打卡", "今天去哪打卡", "今日チェックイン", "오늘 어디로 체크인할까요"))
                 .accessibilityIdentifier("live.mosey.todayCheckIn")
@@ -1366,7 +1364,6 @@ struct SavvyMoseyHomeView: View {
                         .offset(y: -1.5)
                 }
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback()
             .accessibilityIdentifier("live.mosey.caption")
         } else {
@@ -1390,7 +1387,6 @@ struct SavvyMoseyHomeView: View {
                         .offset(y: -1.5)
                 }
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback()
             .accessibilityIdentifier("live.mosey.caption")
         }
@@ -1427,7 +1423,6 @@ struct SavvyMoseyHomeView: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: true)
             .accessibilityLabel(copy("Clear \(badge.englishName) filter", "清除\(badge.traditionalChineseName)篩選", "清除\(badge.displayName(language: .simplifiedChinese))筛选", "\(badge.displayName(language: .japanese))のフィルターを解除", "\(badge.displayName(language: .korean)) 필터 해제"))
             .accessibilityIdentifier("live.mosey.activeCityFilter")
@@ -1465,7 +1460,7 @@ struct SavvyMoseyHomeView: View {
                     HStack(alignment: .top, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(badge.code)
-                                .font(.system(size: 22, weight: .black, design: .rounded))
+                                .font(.system(size: 22, weight: .black))
                                 .tracking(1.2)
                                 .foregroundStyle(EditsPalette.ink)
                             Text(badge.displayName(language: language.language))
@@ -1524,7 +1519,6 @@ struct SavvyMoseyHomeView: View {
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback()
             .accessibilityIdentifier("live.mosey.badge.\(badge.id)")
             .accessibilityHint(copy("Filter walk wall by \(badge.englishName)", "於散步牆篩選\(badge.traditionalChineseName)足跡", "在散步墙筛选\(badge.displayName(language: .simplifiedChinese))足迹", "お散歩ウォールを\(badge.displayName(language: .japanese))の足跡で絞り込む", "산책 월에서 \(badge.displayName(language: .korean)) 발자취 필터링"))
@@ -1533,7 +1527,7 @@ struct SavvyMoseyHomeView: View {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(badge.code)
-                            .font(.system(size: 22, weight: .black, design: .rounded))
+                            .font(.system(size: 22, weight: .black))
                             .tracking(1.2)
                             .foregroundStyle(EditsPalette.muted.opacity(0.65))
                         Text(badge.displayName(language: language.language))
@@ -1594,6 +1588,7 @@ struct LiveMoseyCheckInSheet: View {
     let onClose: () -> Void
 
     @Environment(\.appLanguageSettings) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var selectedPlaceID: UUID?
     @State private var personalNote = ""
@@ -1658,11 +1653,16 @@ struct LiveMoseyCheckInSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             if !query.isEmpty {
-                                Button { query = "" } label: {
+                                Button {
+                                    SaveHaptics.tap()
+                                    query = ""
+                                } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundStyle(EditsPalette.muted)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Circle())
                                 }
-                                .buttonStyle(.plain)
+                                .savvyPressFeedback()
                             }
                         }
                         .padding(.horizontal, 14)
@@ -1690,7 +1690,7 @@ struct LiveMoseyCheckInSheet: View {
                         if let submitError {
                             Label(submitError, systemImage: "exclamationmark.circle")
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(Color(hex: "D93025"))
+                                .foregroundStyle(Color.saveError)
                                 .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1715,16 +1715,32 @@ struct LiveMoseyCheckInSheet: View {
                         }
 
                         if filteredWantToGo.isEmpty && filteredVisited.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(copy("No matching saved places", "找不到符合的收藏地點", "找不到符合的收藏地点", "一致する保存スポットがありません", "일치하는 저장 장소가 없어요"))
-                                    .font(.subheadline.weight(.semibold))
+                            let isCollectionEmpty = places.isEmpty && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            VStack(spacing: 10) {
+                                Image(systemName: isCollectionEmpty ? "bookmark" : "magnifyingglass")
+                                    .font(.system(size: 28, weight: .medium))
+                                    .foregroundStyle(EditsPalette.muted)
+                                    .frame(width: 64, height: 64)
+                                    .background(Color.white, in: Circle())
+                                    .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 0.75))
+                                    .accessibilityHidden(true)
+                                Text(isCollectionEmpty
+                                     ? copy("No saved places yet", "還沒有收藏的地點", "还没有收藏的地点", "保存した場所がまだありません", "아직 저장한 장소가 없어요")
+                                     : copy("No matching saved places", "找不到符合的收藏地點", "找不到符合的收藏地点", "一致する保存スポットがありません", "일치하는 저장 장소가 없어요"))
+                                    .font(.subheadline.weight(.bold))
                                     .foregroundStyle(EditsPalette.ink)
-                                Text(copy("Capture a new link or place first, then check in here.", "先匯入或新增一個地點，就能馬上在這裡打卡。", "先导入或添加一个地点，就能马上在这里打卡。", "先にリンクや場所を取り込むと、ここからすぐチェックインできます。", "먼저 링크나 장소를 추가한 뒤 여기에서 체크인해 보세요."))
+                                    .multilineTextAlignment(.center)
+                                Text(isCollectionEmpty
+                                     ? copy("Save a spot first, then log your visits here in one tap.", "先匯入或新增一間店，就能在這裡一鍵記錄今天去過哪裡。", "先导入或添加一家店，就能在这里一键记录今天去过哪里。", "先にスポットを保存すると、ここからワンタップで訪問を記録できます。", "먼저 장소를 저장하면 여기에서 한 번의 탭으로 오늘 방문을 기록할 수 있어요.")
+                                     : copy("Try a shorter keyword, city name, or capture a new spot below.", "試試更短的關鍵字或城市名，或直接新增一間新地點。", "试试更短的关键词或城市名，或直接添加一个新地点。", "短いキーワードや都市名で試すか、下から新しい場所を追加してください。", "더 짧은 키워드나 도시 이름으로 검색하거나 아래에서 새 장소를 추가해 보세요."))
                                     .font(.caption)
                                     .foregroundStyle(EditsPalette.muted)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 22)
+                            .frame(maxWidth: .infinity)
                             .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
 
@@ -1746,7 +1762,6 @@ struct LiveMoseyCheckInSheet: View {
                             .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
                         .savvyPressFeedback()
                         .accessibilityIdentifier("live.mosey.checkin.captureNew")
                     }
@@ -1764,10 +1779,17 @@ struct LiveMoseyCheckInSheet: View {
                             defer { isSubmitting = false }
                             do {
                                 try await onCheckIn(place, note)
-                                SaveHaptics.tap()
+                                SaveHaptics.stamp()
                                 onClose()
                             } catch {
-                                submitError = error.localizedDescription
+                                SaveHaptics.warning()
+                                submitError = copy(
+                                    "Couldn’t save your check-in right now. Please try again.",
+                                    "暫時無法完成打卡，請稍後再試一次。",
+                                    "暂时无法完成打卡，请稍后再试一次。",
+                                    "チェックインを保存できませんでした。もう一度お試しください。",
+                                    "지금은 체크인을 저장할 수 없어요. 다시 시도해 주세요."
+                                )
                             }
                         }
                     } label: {
@@ -1785,7 +1807,6 @@ struct LiveMoseyCheckInSheet: View {
                             in: Capsule()
                         )
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .disabled(selectedPlace == nil || isSubmitting)
                     .padding(.horizontal, 16)
@@ -1828,8 +1849,10 @@ struct LiveMoseyCheckInSheet: View {
     private func placeSelectionRow(_ place: Place) -> some View {
         let isSelected = selectedPlaceID == place.id
         return Button {
-            SaveHaptics.tap()
-            selectedPlaceID = place.id
+            SaveHaptics.select()
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                selectedPlaceID = place.id
+            }
             if personalNote.isEmpty {
                 let existing = LivePlaceNotePersistence.split(rawNote: place.note).personalNote
                 if !existing.isEmpty { personalNote = existing }
@@ -1867,7 +1890,6 @@ struct LiveMoseyCheckInSheet: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier("live.mosey.checkin.row.\(place.id.uuidString)")
     }
@@ -2666,6 +2688,7 @@ struct SavvyMiniCompanionEyes: View {
     var showsRadarOverlay: Bool = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var moodOriginDate: Date = Date()
     @State private var lastTypingPulseDate: Date = .distantPast
     @State private var activeImpulse: SavvyAvatarImpulse? = nil
@@ -2699,7 +2722,7 @@ struct SavvyMiniCompanionEyes: View {
     }
 
     private var isPaused: Bool {
-        reduceMotion || frozenPhase != nil
+        reduceMotion || frozenPhase != nil || scenePhase != .active
     }
 
     private var timelineBody: some View {
@@ -2740,7 +2763,7 @@ struct SavvyMiniCompanionEyes: View {
                     timelineBody
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback()
             } else {
                 timelineBody
                     .allowsHitTesting(false)
@@ -2993,7 +3016,7 @@ struct LiveAmpersandStatusClock: View {
     }()
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+        TimelineView(.everyMinute) { timeline in
             let displayDate = fixedDate ?? timeline.date
             Text(Self.clockFormatter.string(from: displayDate))
                 .font(.system(size: 15, weight: .semibold))
@@ -3413,10 +3436,23 @@ struct LiveTopRightSettingsEar: View {
                     earLanguageMenuRow(staggerIndex: pendingReviewCount > 0 ? 3 : 2)
 
                     if let onSignOut {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.14))
+                            .frame(height: 0.5)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 6)
+                            .modifier(EarMenuRowMorph(
+                                isVisible: debugMorphProgressOverride.map { $0 > 0.6 } ?? isExpanded,
+                                staggerIndex: pendingReviewCount > 0 ? 4 : 3,
+                                reduceMotion: reduceMotion
+                            ))
+                            .accessibilityHidden(true)
+
                         earRow(
                             title: copy("Sign Out", "登出", "退出登录", "サインアウト", "로그아웃"),
                             id: "live.settingsEar.signOut",
-                            staggerIndex: pendingReviewCount > 0 ? 4 : 3
+                            staggerIndex: pendingReviewCount > 0 ? 4 : 3,
+                            isDestructive: true
                         ) {
                             collapseAndRun(onSignOut)
                         }
@@ -3484,7 +3520,7 @@ struct LiveTopRightSettingsEar: View {
                 .frame(width: Self.collapsedWidth, height: Self.collapsedHeight)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .savvyPressFeedback()
             .accessibilityLabel(isExpanded ? copy("Close settings", "關閉設定", "关闭设置", "設定を閉じる", "설정 닫기") : copy("Settings and account", "設定與帳號", "设置与账号", "設定とアカウント", "설정 및 계정"))
             .accessibilityIdentifier(isExpanded ? "live.settingsEar.close" : "demo.tab.passport")
             .animation(shapeAnimation, value: isExpanded)
@@ -3503,27 +3539,28 @@ struct LiveTopRightSettingsEar: View {
         title: String,
         id: String,
         staggerIndex: Int,
+        isDestructive: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         let rowVisible = debugMorphProgressOverride.map { $0 > 0.6 } ?? isExpanded
+        let foreground = isDestructive ? Color(hex: "FF6B6B") : Color.white
         return Button(action: action) {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(foreground)
                     .lineLimit(1)
                     .minimumScaleFactor(0.86)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.86))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(foreground.opacity(0.86))
             }
             .padding(.leading, 26)
             .padding(.trailing, 22)
-            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(id)
         .modifier(EarMenuRowMorph(isVisible: rowVisible, staggerIndex: staggerIndex, reduceMotion: reduceMotion))
@@ -3563,15 +3600,15 @@ struct LiveTopRightSettingsEar: View {
                 .minimumScaleFactor(0.86)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color.white.opacity(0.86))
             }
             .padding(.leading, 26)
             .padding(.trailing, 22)
-            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .savvyPressFeedback()
         .accessibilityIdentifier("live.settingsEar.language")
         .modifier(EarMenuRowMorph(isVisible: rowVisible, staggerIndex: staggerIndex, reduceMotion: reduceMotion))
     }
@@ -4046,7 +4083,6 @@ struct LiveMoseyArchDayDetailOverlay: View {
                                 .background(Color(hex: "F5F5F7"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback()
                             .accessibilityIdentifier("live.mosey.calendar.detail.place.\(place.id.uuidString)")
                         }
@@ -4064,7 +4100,6 @@ struct LiveMoseyArchDayDetailOverlay: View {
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(EditsPalette.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.mosey.calendar.detail.logDay")
             }
@@ -4233,8 +4268,10 @@ struct LiveMoseyPaperDollStreakView: View {
     }
 
     private func shareMessage(for summary: LiveMoseyStreakCalculator.StreakSummary) -> String {
-        copy(
-            "My Savvy walk streak: \(summary.currentStreakDays) days (\(memories.count) footprints)!",
+        let dayWord = summary.currentStreakDays == 1 ? "day" : "days"
+        let footprintWord = memories.count == 1 ? "footprint" : "footprints"
+        return copy(
+            "My Savvy walk streak: \(summary.currentStreakDays) \(dayWord) (\(memories.count) \(footprintWord))!",
             "我在 Savvy 已經連續散步打卡 \(summary.currentStreakDays) 天（累計 \(memories.count) 個足跡）！",
             "我在 Savvy 已经连续散步打卡 \(summary.currentStreakDays) 天（累计 \(memories.count) 个足迹）！",
             "Savvy で \(summary.currentStreakDays) 日連続お散歩チェックイン中（累計 \(memories.count) 件の足跡）！",
@@ -4260,7 +4297,7 @@ struct LiveMoseyPaperDollStreakView: View {
                     .foregroundStyle(EditsPalette.ink)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(summary.currentStreakDays)")
-                        .font(.system(size: 62, weight: .black, design: .rounded))
+                        .font(.system(size: 62, weight: .black))
                         .monospacedDigit()
                         .foregroundStyle(EditsPalette.ink)
                     Text(copy(summary.currentStreakDays == 1 ? "day" : "days", "天", "天", "日", "일"))
@@ -4304,8 +4341,15 @@ struct LiveMoseyPaperDollStreakView: View {
             // Subtitle below accordion chain
             HStack {
                 Spacer(minLength: 0)
-                Text(copy("\(summary.visitedCountInWindow) walk days in the last 2 weeks", "近 14 天散步了 \(summary.visitedCountInWindow) 天", "近 14 天散步了 \(summary.visitedCountInWindow) 天", "直近2週間で \(summary.visitedCountInWindow) 日お散歩", "최근 2주간 \(summary.visitedCountInWindow)일 산책"))
+                Text(copy(
+                    "\(summary.visitedCountInWindow) \(summary.visitedCountInWindow == 1 ? "walk day" : "walk days") in the last 2 weeks",
+                    "近 14 天散步了 \(summary.visitedCountInWindow) 天",
+                    "近 14 天散步了 \(summary.visitedCountInWindow) 天",
+                    "直近2週間で \(summary.visitedCountInWindow) 日お散歩",
+                    "최근 2주간 \(summary.visitedCountInWindow)일 산책"
+                ))
                 .font(.caption.weight(.semibold))
+                .monospacedDigit()
                 .foregroundStyle(EditsPalette.muted)
                 Spacer(minLength: 0)
             }
@@ -4322,19 +4366,20 @@ struct LiveMoseyPaperDollStreakView: View {
                         .background(EditsPalette.card, in: Circle())
                         .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Open arch calendar", "打開拱門月曆", "打开拱门月历", "アーチカレンダーを開く", "아치 캘린더 열기"))
                 .accessibilityIdentifier("live.mosey.streak.openCalendar")
 
-                Button(action: onTapCheckInToday) {
-                    Text(copy("Walked today", "今天打卡", "今天打卡", "今日チェックイン済み", "오늘 산책 완료"))
+                Button {
+                    SaveHaptics.tap()
+                    onTapCheckInToday()
+                } label: {
+                    Text(copy("Check in today", "今天打卡", "今天打卡", "今日チェックイン", "오늘 체크인"))
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(EditsPalette.canvas)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(EditsPalette.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("live.mosey.streak.checkInToday")
 
@@ -4346,7 +4391,6 @@ struct LiveMoseyPaperDollStreakView: View {
                         .background(EditsPalette.card, in: Circle())
                         .overlay(Circle().stroke(EditsPalette.hairline, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Share walk streak", "分享連續散步", "分享连续散步", "連続お散歩をシェア", "연속 산책 공유"))
                 .accessibilityIdentifier("live.mosey.streak.share")
@@ -4521,6 +4565,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
 
     @Environment(\.appLanguageSettings) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var dockMorphNS
 
     init(
@@ -4648,7 +4693,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
 
     var body: some View {
         Group {
-            if #available(iOS 26.0, *) {
+            if #available(iOS 26.0, *), !reduceMotion, !reduceTransparency {
                 GlassEffectContainer(spacing: 6) {
                     dockRowContent
                 }
@@ -4699,7 +4744,6 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                             .frame(width: circleWidth, height: 52)
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback()
                     .accessibilityLabel(copy("Show navigation tabs", "返回主導覽列", "返回主导航栏", "ナビゲーションタブを表示", "내비게이션 탭 보기"))
                     .accessibilityIdentifier("\(dockID).collapse")
@@ -4820,7 +4864,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                             .frame(width: circleWidth, height: 52)
                         if let primaryBadgeSymbol {
                             Image(systemName: primaryBadgeSymbol)
-                                .font(.system(size: 8.5, weight: .black))
+                                .font(.caption2.weight(.bold))
                                 .foregroundStyle(EditsPalette.ink)
                                 .offset(x: -10, y: 11)
                         }
@@ -4834,7 +4878,6 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                 }
                 .contentShape(Circle())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: primaryAvatarMood != nil)
             .accessibilityLabel(primaryLabel)
             .accessibilityIdentifier(primaryID)
@@ -4872,7 +4915,6 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                         .frame(width: standardWideWidth, height: 52)
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier(primaryExpandedID)
                 }
@@ -4923,7 +4965,6 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                 }
                 .contentShape(Circle())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback()
             .accessibilityLabel(secondaryLabel)
             .accessibilityIdentifier(secondaryID)
@@ -4948,7 +4989,6 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                 .frame(width: standardWideWidth, height: 52)
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier(secondaryExpandedID)
             .modifier(DockMorphBlur(isVisible: isSecondary, reduceMotion: reduceMotion))
@@ -5161,6 +5201,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                     Spacer(minLength: 4)
                     if activeBadge != nil {
                         Button {
+                            SaveHaptics.select()
                             onSelectCity(nil)
                         } label: {
                             Text(copy("All footprints", "全部足跡", "全部足迹", "すべての足跡", "모든 발자취"))
@@ -5169,11 +5210,16 @@ struct LiveMoseyUpwardGlassSheet: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(EditsPalette.card, in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
                         .accessibilityIdentifier("live.mosey.glass.resetCity")
                     }
-                    Button(action: onViewAllBadges) {
+                    Button {
+                        SaveHaptics.tap()
+                        onViewAllBadges()
+                    } label: {
                         HStack(spacing: 3) {
                             Text(copy("View all badges", "查看全部徽章", "查看全部徽章", "すべてのバッジを見る", "모든 배지 보기"))
                                 .font(.caption.weight(.semibold))
@@ -5181,8 +5227,10 @@ struct LiveMoseyUpwardGlassSheet: View {
                                 .font(.caption2.weight(.bold))
                         }
                         .foregroundStyle(EditsPalette.ink)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
                     .accessibilityIdentifier("live.mosey.glass.viewAllBadges")
                 }
 
@@ -5215,7 +5263,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                 if let quickCheckInError {
                     Label(quickCheckInError, systemImage: "exclamationmark.circle")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(Color(hex: "D93025"))
+                        .foregroundStyle(Color.saveError)
                 }
 
                 if quickWantToGo.isEmpty {
@@ -5263,7 +5311,6 @@ struct LiveMoseyUpwardGlassSheet: View {
                                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.75))
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .savvyPressFeedback()
                             .disabled(quickCheckingInPlaceID != nil)
                             .accessibilityIdentifier("live.mosey.glass.quickRow.\(place.id.uuidString)")
@@ -5273,7 +5320,10 @@ struct LiveMoseyUpwardGlassSheet: View {
 
                 Divider().overlay(EditsPalette.hairline)
 
-                Button(action: onOpenFullCheckInSheet) {
+                Button {
+                    SaveHaptics.tap()
+                    onOpenFullCheckInSheet()
+                } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .font(.caption.weight(.bold))
@@ -5289,7 +5339,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback()
                 .accessibilityIdentifier("live.mosey.glass.searchMore")
             }
             .padding(14)
@@ -5309,7 +5359,7 @@ struct LiveMoseyUpwardGlassSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(badge.code)
-                            .font(.system(size: 16, weight: .black, design: .rounded))
+                            .font(.system(size: 16, weight: .black))
                             .tracking(0.8)
                         Spacer(minLength: 4)
                         Text("\(badge.visitedCount)")
@@ -5345,26 +5395,25 @@ struct LiveMoseyUpwardGlassSheet: View {
                         .stroke(isSelected ? EditsPalette.ink : EditsPalette.ink.opacity(0.72), lineWidth: 1.1)
                 )
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: isSelected)
             .accessibilityIdentifier("live.mosey.glass.city.\(badge.id)")
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(badge.code)
-                        .font(.system(size: 16, weight: .black, design: .rounded))
+                        .font(.system(size: 16, weight: .black))
                         .tracking(0.8)
                         .foregroundStyle(EditsPalette.muted.opacity(0.65))
                     Spacer(minLength: 4)
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(EditsPalette.muted)
                 }
                 Text(badge.displayName(language: language.language))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(EditsPalette.muted)
                 Text(copy("Visit 1 to unlock", "去過 1 間即解鎖", "去过 1 家即解锁", "1件訪問で解放", "1곳 방문 시 잠금 해제"))
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.caption2.weight(.medium))
                     .foregroundStyle(EditsPalette.muted.opacity(0.85))
                     .lineLimit(1)
             }

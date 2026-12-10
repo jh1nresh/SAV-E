@@ -130,6 +130,7 @@ struct SaveApp: App {
     @State private var openedTrip: SharedTripData?
     @State private var openedList: SaveCollaborativeList?
     @State private var openedReferral: SaveReferralProfile?
+    @State private var linkErrorTitle: String?
     @State private var linkErrorMessage: String?
     @State private var verifiedAccountGeneration: Int?
     @State private var deferredAccountScopedLink: DeferredAccountScopedLink?
@@ -285,6 +286,7 @@ struct SaveApp: App {
                     openedTrip = nil
                     openedList = nil
                     openedReferral = nil
+                    linkErrorTitle = nil
                     linkErrorMessage = nil
                 }
             }
@@ -293,6 +295,7 @@ struct SaveApp: App {
                 openedTrip = nil
                 openedList = nil
                 openedReferral = nil
+                linkErrorTitle = nil
                 linkErrorMessage = nil
             }
         } message: {
@@ -358,7 +361,7 @@ struct SaveApp: App {
             SavvyOneLineOpeningView(
                 showsGetStartedCTA: true,
                 onGetStarted: {
-                    withAnimation(.easeInOut(duration: 0.28)) {
+                    withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.28)) {
                         hasCompletedOnboarding = true
                         hasCompletedOneLineWelcome = true
 #if DEBUG
@@ -381,7 +384,7 @@ struct SaveApp: App {
                 AuthLoadingView()
             case .unauthenticated:
                 SignInView(onBack: {
-                    withAnimation(.easeInOut(duration: 0.28)) {
+                    withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.28)) {
                         hasCompletedOneLineWelcome = false
                     }
                 })
@@ -529,6 +532,7 @@ struct SaveApp: App {
         }
         openedList = nil
         openedReferral = nil
+        linkErrorTitle = nil
         linkErrorMessage = nil
         guard ClipPlaceHandoff.shouldResetHandoffOnAccountChange(
             previousUserId: previousUserId,
@@ -673,16 +677,21 @@ struct SaveApp: App {
     }
 
     private func presentListJoinFailure(_ error: Error, incomingURL: URL) {
-        openedList = SaveCollaborativeList(
-            title: languageSettings.localized(
-                english: "Could not open list",
-                traditionalChinese: "無法打開清單",
-                simplifiedChinese: "无法打开清单",
-                japanese: "リストを開けませんでした",
-                korean: "목록을 열 수 없습니다"
-            ),
-            note: error.localizedDescription,
-            viewerRole: .viewer
+        print("Savvy list join failed: \(error.localizedDescription)")
+        openedList = nil
+        linkErrorTitle = languageSettings.localized(
+            english: "Could not open list",
+            traditionalChinese: "無法打開清單",
+            simplifiedChinese: "无法打开清单",
+            japanese: "リストを開けませんでした",
+            korean: "목록을 열 수 없습니다"
+        )
+        linkErrorMessage = languageSettings.localized(
+            english: "This shared list link couldn’t be opened right now. Check your connection or ask for a new invite link.",
+            traditionalChinese: "目前無法開啟這份共同清單連結。請檢查網路後再試，或請朋友重新分享邀請連結。",
+            simplifiedChinese: "目前无法打开这份共享清单链接。请检查网络后再试，或请朋友重新分享邀请链接。",
+            japanese: "現在この共有リストのリンクを開けません。通信環境を確認するか、新しい招待リンクを共有してもらってください。",
+            korean: "지금은 이 공유 리스트 링크를 열 수 없어요. 연결을 확인하거나 새 초대 링크를 받아 다시 시도해 주세요."
         )
         presentOpenedList(nil, incomingURL: incomingURL)
     }
@@ -730,6 +739,13 @@ struct SaveApp: App {
             return
         }
         guard let profile else {
+            linkErrorTitle = languageSettings.localized(
+                english: "Could not load friend profile",
+                traditionalChinese: "無法載入朋友資料",
+                simplifiedChinese: "无法加载朋友资料",
+                japanese: "友人のプロフィールを読み込めませんでした",
+                korean: "친구 프로필을 불러올 수 없음"
+            )
             linkErrorMessage = languageSettings.localized(
                 english: "This friend profile could not be loaded right now. Check your connection and try again. If it keeps failing, ask your friend to share a new Savvy profile link.",
                 traditionalChinese: "目前無法載入這位朋友的資料。請檢查網路後再試一次；若持續失敗，再請朋友重新分享 Savvy 個人連結。",
@@ -772,12 +788,12 @@ struct SaveApp: App {
 
     private var linkAlertTitle: String {
         if linkErrorMessage != nil {
-            return languageSettings.localized(
-                english: "Could not load friend profile",
-                traditionalChinese: "無法載入朋友資料",
-                simplifiedChinese: "无法加载朋友资料",
-                japanese: "友人のプロフィールを読み込めませんでした",
-                korean: "친구 프로필을 불러올 수 없음"
+            return linkErrorTitle ?? languageSettings.localized(
+                english: "Could not open link",
+                traditionalChinese: "無法開啟連結",
+                simplifiedChinese: "无法打开链接",
+                japanese: "リンクを開けませんでした",
+                korean: "링크를 열 수 없습니다"
             )
         }
         if openedReferral != nil {
@@ -804,30 +820,62 @@ struct SaveApp: App {
     private func referralReadyMessage(_ profile: SaveReferralProfile) -> String {
         switch languageSettings.language {
         case .english:
-            return "\(profile.displayName)'s starter map pack is ready. Savvy will finish the follow after install/open and unlock your first AI itinerary from their places."
+            return "\(profile.displayName)’s starter map pack is ready. Sign in to follow them and plan your first trip from their spots."
         case .traditionalChinese:
-            return "\(profile.displayName) 的入門地圖包準備好了。安裝或打開後，Savvy 會完成追蹤，並用這些地點解鎖你的第一份 AI 行程。"
+            return "\(profile.displayName) 的入門地圖包準備好了。登入後就會完成追蹤，並用這些好店展開你的第一趟行程。"
         case .simplifiedChinese:
-            return "\(profile.displayName) 的入门地图包已就绪。安装或打开后，Savvy 会完成关注，并用这些地点解锁你的第一份 AI 行程。"
+            return "\(profile.displayName) 的入门地图包已就绪。登录后就会完成关注，并用这些好店规划你的第一趟行程。"
         case .japanese:
-            return "\(profile.displayName) さんのスターターマップパックが準備できました。インストールまたは起動後にフォローを完了し、これらの場所から最初の AI 行程を作成できます。"
+            return "\(profile.displayName) さんのスターターマップパックが準備できました。サインインするとフォローが完了し、これらの場所から最初の行程を作れます。"
         case .korean:
-            return "\(profile.displayName)님의 스타터 맵 팩이 준비되었습니다. 설치 또는 실행 후 팔로우가 완료되며, 이 장소들로 첫 번째 AI 일정을 만들 수 있습니다."
+            return "\(profile.displayName)님의 스타터 맵 팩이 준비되었어요. 로그인하면 팔로우가 완료되고, 이 장소들로 첫 여행 일정을 짤 수 있어요."
+        }
+    }
+
+    private func localizedRoleName(_ role: SaveListRole) -> String {
+        switch role {
+        case .owner:
+            return languageSettings.localized(
+                english: "owner",
+                traditionalChinese: "擁有者",
+                simplifiedChinese: "拥有者",
+                japanese: "オーナー",
+                korean: "소유자"
+            )
+        case .editor:
+            return languageSettings.localized(
+                english: "editor",
+                traditionalChinese: "編輯者",
+                simplifiedChinese: "编辑者",
+                japanese: "編集者",
+                korean: "편집자"
+            )
+        case .viewer:
+            return languageSettings.localized(
+                english: "viewer",
+                traditionalChinese: "檢視者",
+                simplifiedChinese: "查看者",
+                japanese: "閲覧者",
+                korean: "보기 전용"
+            )
         }
     }
 
     private func listReadyMessage(_ list: SaveCollaborativeList) -> String {
+        let role = localizedRoleName(list.viewerRole)
+        let count = list.items.count
         switch languageSettings.language {
         case .english:
-            return "\(list.title) joined as \(list.viewerRole.displayName.lowercased()). \(list.items.count) places are ready in Lists."
+            let placeWord = count == 1 ? "place is" : "places are"
+            return "Joined “\(list.title)” as \(role). \(count) \(placeWord) ready in Trips."
         case .traditionalChinese:
-            return "你已加入「\(list.title)」，目前角色是 \(list.viewerRole.displayName.lowercased())。清單裡有 \(list.items.count) 個地點。"
+            return "你已以\(role)身分加入「\(list.title)」，清單裡有 \(count) 個地點。"
         case .simplifiedChinese:
-            return "你已加入“\(list.title)”，当前角色为 \(list.viewerRole.displayName.lowercased())。清单里有 \(list.items.count) 个地点。"
+            return "你已以\(role)身份加入“\(list.title)”，清单里有 \(count) 个地点。"
         case .japanese:
-            return "「\(list.title)」に \(list.viewerRole.displayName.lowercased()) として参加しました。リストに \(list.items.count) 件の場所があります。"
+            return "「\(list.title)」に\(role)として参加しました。リストに \(count) 件の場所があります。"
         case .korean:
-            return "‘\(list.title)’에 \(list.viewerRole.displayName.lowercased()) 역할로 참여했습니다. 목록에 \(list.items.count)곳의 장소가 있습니다."
+            return "‘\(list.title)’에 \(role) 권한으로 참여했어요. 리스트에 장소 \(count)곳이 있어요."
         }
     }
 
@@ -1228,7 +1276,7 @@ private struct AuthenticatedRootView: View {
         case .emptyRestoredAccount:
             return languageSettings.localized(
                 english: "This login has no Map Stamps or Review items. Your original data has not been deleted. Sign out and use the exact method and account you used before.",
-                traditionalChinese: "這個登入沒有地圖章或 Review 紀錄。你的原始資料沒有被刪除；請登出並用之前的登入方式與同一個帳號重新登入。",
+                traditionalChinese: "這個登入沒有地圖章或待確認紀錄。你的原始資料沒有被刪除；請登出並用之前的登入方式與同一個帳號重新登入。",
                 simplifiedChinese: "该登录账号没有地图章或待确认记录。你的原始数据未被删除；请退出登录，并使用之前的登录方式和同一个账号重新登录。",
                 japanese: "このログインにはマップスタンプも確認待ちもありません。元のデータは削除されていません。サインアウトして以前と同じ方法・アカウントでサインインしてください。",
                 korean: "이 로그인에는 맵 스탬프나 확인 대기 항목이 없습니다. 기존 데이터는 삭제되지 않았으니 로그아웃 후 이전과 동일한 방식과 계정으로 다시 로그인해 주세요."
@@ -1309,8 +1357,8 @@ private struct AuthenticatedRootView: View {
             )
         case .existingAccount(let stamps, let reviewItems):
             return languageSettings.localized(
-                english: "Savvy found \(stamps) Map Stamps and \(reviewItems) Review items. Confirm once before this phone’s local map is attached.",
-                traditionalChinese: "Savvy 找到 \(stamps) 個地圖章與 \(reviewItems) 筆 Review。請先確認一次，才會連結這支手機上的本機地圖。",
+                english: "Savvy found \(stamps) Map \(stamps == 1 ? "Stamp" : "Stamps") and \(reviewItems) Review \(reviewItems == 1 ? "item" : "items"). Confirm once before this phone’s local map is attached.",
+                traditionalChinese: "Savvy 找到 \(stamps) 個地圖章與 \(reviewItems) 筆待確認項目。請先確認一次，才會連結這支手機上的本機地圖。",
                 simplifiedChinese: "Savvy 找到 \(stamps) 个地图章和 \(reviewItems) 条待确认记录。请先确认一次，再关联这部手机的本地地图。",
                 japanese: "マップスタンプ \(stamps) 件と確認待ち \(reviewItems) 件が見つかりました。この端末の地図を連携する前に一度ご確認ください。",
                 korean: "맵 스탬프 \(stamps)개와 확인 대기 \(reviewItems)건을 찾았습니다. 이 기기의 로컬 지도를 연결하기 전에 한 번 확인해 주세요."
@@ -1318,7 +1366,7 @@ private struct AuthenticatedRootView: View {
         case .emptyAccount:
             return languageSettings.localized(
                 english: "This existing profile has 0 Map Stamps and 0 Review items. Continue only if you intentionally want this account on this phone.",
-                traditionalChinese: "這個既有帳號目前有 0 個地圖章與 0 筆 Review。只有在你確定要在這支手機使用此帳號時才繼續。",
+                traditionalChinese: "這個既有帳號目前有 0 個地圖章與 0 筆待確認項目。只有在你確定要在這支手機使用此帳號時才繼續。",
                 simplifiedChinese: "该已有账号目前有 0 个地图章和 0 条待确认记录。请仅在你确定要在这部手机使用此账号时继续。",
                 japanese: "この既存プロフィールにはマップスタンプ 0 件、確認待ち 0 件です。この端末でこのアカウントを使う場合のみ続けてください。",
                 korean: "이 기존 프로필에는 맵 스탬프 0개와 확인 대기 0건이 있습니다. 이 기기에서 이 계정을 사용하려는 경우에만 계속해 주세요."
@@ -1413,50 +1461,63 @@ private struct AccountAccessView: View {
                 }
 
                 VStack(spacing: 10) {
-                    Button(primaryTitle) {
+                    Button {
+                        SaveHaptics.tap()
                         run(primaryAction)
+                    } label: {
+                        Text(primaryTitle)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 50)
+                            .padding(.horizontal, 14)
+                            .background(AuthEditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(AuthEditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier(primaryAccessibilityID)
 
                     if let secondaryTitle, let secondaryAction {
-                        Button(secondaryTitle) {
+                        Button {
+                            SaveHaptics.tap()
                             run(secondaryAction)
+                        } label: {
+                            Text(secondaryTitle)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(AuthEditsPalette.ink)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 50)
+                                .padding(.horizontal, 14)
+                                .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(AuthEditsPalette.hairline, lineWidth: 0.5)
+                                )
                         }
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(AuthEditsPalette.ink)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .background(AuthEditsPalette.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(AuthEditsPalette.hairline, lineWidth: 0.5)
-                        )
+                        .savvyPressFeedback()
                         .accessibilityIdentifier(secondaryAccessibilityID ?? "")
                     }
 
                     if let tertiaryTitle, let tertiaryAction {
-                        Button(tertiaryTitle) {
+                        Button {
+                            SaveHaptics.tap()
                             tertiaryAction()
+                        } label: {
+                            Text(tertiaryTitle)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(AuthEditsPalette.muted)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                         }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AuthEditsPalette.muted)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
+                        .savvyPressFeedback()
                         .accessibilityIdentifier(tertiaryAccessibilityID ?? "")
                     }
                 }
-                .buttonStyle(.plain)
                 .disabled(isWorking)
 
-                if isWorking {
-                    ProgressView()
-                        .tint(AuthEditsPalette.ink)
-                }
+                ProgressView()
+                    .tint(AuthEditsPalette.ink)
+                    .frame(height: 22)
+                    .opacity(isWorking ? 1 : 0)
+                    .accessibilityHidden(!isWorking)
             }
             .padding(24)
             .frame(maxWidth: 420)
@@ -1878,7 +1939,8 @@ struct SavvyOneLineOpeningView: View {
                         .frame(minWidth: 44, minHeight: 36)
                         .background(AuthEditsPalette.field, in: Capsule())
                         .overlay(Capsule().stroke(AuthEditsPalette.hairline, lineWidth: 0.75))
-                        .contentShape(Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
                     .padding(.trailing, 20)
@@ -1931,6 +1993,7 @@ struct SavvyOneLineOpeningView: View {
                         .foregroundStyle(AuthEditsPalette.ink)
                     Spacer()
                     Button {
+                        SaveHaptics.tap()
                         showsLanguageSheet = false
                     } label: {
                         Image(systemName: "xmark")
@@ -1938,8 +2001,10 @@ struct SavvyOneLineOpeningView: View {
                             .foregroundStyle(AuthEditsPalette.ink)
                             .frame(width: 36, height: 36)
                             .background(AuthEditsPalette.field, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
                     .accessibilityLabel(languageSettings.localized(
                         english: "Close",
                         traditionalChinese: "關閉",
@@ -1973,7 +2038,7 @@ struct SavvyOneLineOpeningView: View {
                                 .stroke(selected ? AuthEditsPalette.ink : AuthEditsPalette.hairline, lineWidth: selected ? 1.5 : 0.75)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("onboarding.language.\(choice.rawValue)")
                 }
@@ -2061,7 +2126,7 @@ struct SignInView: View {
     @State private var isLoading = false
     @State private var stageAppeared = false
     @State private var focusedActionID: String?
-    @State private var errorTitle = "Can't Sign In"
+    @State private var errorTitle = ""
     @State private var errorMessage: String?
 
     private var trimmedEmail: String {
@@ -2141,6 +2206,7 @@ struct SignInView: View {
 
                             if showEmailCode {
                                 Button {
+                                    SaveHaptics.tap()
                                     focusedActionID = nil
                                     verificationCode = ""
                                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
@@ -2158,22 +2224,22 @@ struct SignInView: View {
                                         .foregroundStyle(SavvyCutoutEditorialPalette.muted)
                                         .frame(maxWidth: .infinity, minHeight: 44)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
                                 .disabled(isLoading)
                                 .accessibilityIdentifier("signin.backToOptions")
                             }
 
-                            if isLoading {
-                                HStack(spacing: 10) {
-                                    ProgressView().tint(SavvyCutoutEditorialPalette.ink)
-                                    Text(signingInLabel)
-                                        .font(.system(size: 14))
-                                }
-                                .foregroundStyle(SavvyCutoutEditorialPalette.muted)
-                                .padding(.top, 4)
-                                .accessibilityElement(children: .combine)
-                                .accessibilityIdentifier("signin.loading")
+                            HStack(spacing: 10) {
+                                ProgressView().tint(SavvyCutoutEditorialPalette.ink)
+                                Text(signingInLabel)
+                                    .font(.system(size: 14))
                             }
+                            .foregroundStyle(SavvyCutoutEditorialPalette.muted)
+                            .frame(height: 22)
+                            .opacity(isLoading ? 1 : 0)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityHidden(!isLoading)
+                            .accessibilityIdentifier("signin.loading")
                         }
                         .padding(20)
                         .frame(maxWidth: 420, alignment: .leading)
@@ -2257,7 +2323,10 @@ struct SignInView: View {
                 UIAccessibility.post(notification: .announcement, argument: signingInLabel)
             }
         }
-        .alert(errorTitle, isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+        .alert(
+            errorTitle.isEmpty ? languageSettings.text(.cantSignIn) : errorTitle,
+            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+        ) {
             Button(languageSettings.text(.ok)) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
@@ -2324,11 +2393,11 @@ struct SignInView: View {
                 .accessibilityIdentifier("signin.title")
 
                 Text(languageSettings.localized(
-                    english: "Sync your private map, notes & saved links across devices.",
-                    traditionalChinese: "同步你的私人地圖、筆記與收藏連結。",
-                    simplifiedChinese: "同步你的私人地图、笔记与收藏链接。",
-                    japanese: "プライベート地図・メモ・保存リンクをすべてのデバイスで同期します。",
-                    korean: "나만의 지도, 메모, 저장한 링크를 모든 기기에서 동기화하세요."
+                    english: "Your saved places, check-ins, and trips — synced across your devices.",
+                    traditionalChinese: "你的收藏好店、到店打卡與城市行程，跨裝置同步帶著走。",
+                    simplifiedChinese: "你的收藏好店、到店打卡与城市行程，跨设备同步带着走。",
+                    japanese: "保存した場所、チェックイン、旅の予定をすべてのデバイスで同期します。",
+                    korean: "저장한 장소, 체크인, 여행 일정을 모든 기기에서 동기화하세요."
                 ))
                 .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(SavvyCutoutEditorialPalette.muted)
@@ -2344,25 +2413,16 @@ struct SignInView: View {
     private func presentAuthError(_ error: Error) {
         let rawMessage = error.localizedDescription
         print("Savvy sign-in failed: \(rawMessage)")
+        SaveHaptics.warning()
 
         if rawMessage.contains("disallowed_login_method") || rawMessage.contains("not allowed") {
             errorTitle = languageSettings.text(.googleNotEnabled)
             errorMessage = languageSettings.text(.googleNotEnabledMessage)
-        } else if rawMessage.contains("invalid_native_app_id") {
+        } else if rawMessage.contains("invalid_native_app_id")
+            || rawMessage.contains("Invalid app client ID")
+            || rawMessage.contains("Missing Privy config") {
             errorTitle = languageSettings.text(.appNotAllowed)
             errorMessage = languageSettings.text(.appNotAllowedMessage)
-        } else if rawMessage.contains("Invalid app client ID") {
-            errorTitle = languageSettings.text(.authSetupNeeded)
-            errorMessage = languageSettings.localized(
-                english: "Check the iOS client ID in Privy and try again.",
-                traditionalChinese: "請檢查 Privy 裡的 iOS client ID，然後再試一次。",
-                simplifiedChinese: "请检查 Privy 中的 iOS client ID，然后重试。",
-                japanese: "Privy の iOS クライアント ID を確認してもう一度お試しください。",
-                korean: "Privy의 iOS 클라이언트 ID를 확인한 뒤 다시 시도해 주세요."
-            )
-        } else if rawMessage.contains("Missing Privy config") {
-            errorTitle = languageSettings.text(.authSetupNeeded)
-            errorMessage = rawMessage
         } else {
             errorTitle = languageSettings.text(.cantSignIn)
             errorMessage = languageSettings.text(.genericSignInError)
@@ -2372,10 +2432,14 @@ struct SignInView: View {
     private var appleSignInButton: some View {
         SignInWithAppleButton {
             guard !isLoading else { return }
+            SaveHaptics.tap()
             isLoading = true
             Task {
                 defer { isLoading = false }
-                do { try await authService.signInWithApple() }
+                do {
+                    try await authService.signInWithApple()
+                    SaveHaptics.stamp()
+                }
                 catch { presentAuthError(error) }
             }
         }
@@ -2388,10 +2452,14 @@ struct SignInView: View {
     private var googleSignInButton: some View {
         Button(action: {
             guard !isLoading else { return }
+            SaveHaptics.tap()
             isLoading = true
             Task {
                 defer { isLoading = false }
-                do { try await authService.signInWithGoogle() }
+                do {
+                    try await authService.signInWithGoogle()
+                    SaveHaptics.stamp()
+                }
                 catch { presentAuthError(error) }
             }
         }) {
@@ -2422,6 +2490,7 @@ struct SignInView: View {
         VStack(alignment: .leading, spacing: 12) {
             if !showEmailCode && focusedActionID == nil {
                 Button {
+                    SaveHaptics.tap()
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                         isEmailExpanded.toggle()
                     }
@@ -2493,10 +2562,14 @@ struct SignInView: View {
                     onFocusChange: { focusedActionID = $0 }
                 ) {
                     guard !isLoading else { return }
+                    SaveHaptics.tap()
                     isLoading = true
                     Task {
                         defer { isLoading = false }
-                        do { try await authService.verifyEmailCode(verificationCode) }
+                        do {
+                            try await authService.verifyEmailCode(verificationCode)
+                            SaveHaptics.stamp()
+                        }
                         catch { presentAuthError(error) }
                     }
                 }
@@ -2512,12 +2585,14 @@ struct SignInView: View {
                     onFocusChange: { focusedActionID = $0 }
                 ) {
                     guard !isLoading else { return }
+                    SaveHaptics.tap()
                     isLoading = true
                     Task {
                         defer { isLoading = false }
                         do {
                             email = trimmedEmail
                             try await authService.signInWithEmail(trimmedEmail)
+                            SaveHaptics.select()
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                                 showEmailCode = true
                             }
@@ -2563,6 +2638,7 @@ enum PendingOnboardingClueAccess {
 
 private struct SignInInputRow: View {
     @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let placeholder: String
     @Binding var text: String
     let buttonTitle: String
@@ -2632,7 +2708,7 @@ private struct SignInInputRow: View {
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SignInCutoutPressStyle(reduceMotion: reduceMotion))
             .accessibilityIdentifier(buttonAccessibilityID)
             .id(buttonAccessibilityID)
             .disabled(isDisabled)

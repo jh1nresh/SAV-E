@@ -76,7 +76,7 @@ final class GeminiCaptionVenueExtractor: SocialCaptionVenueExtractor {
 
         let prompt = SocialCaptionVenueExtractionPolicy.prompt(caption: boundedCaption)
         do {
-            let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 256)
+            let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 1_024)
             return Self.parseExtraction(from: text)
         } catch {
             // Fail safe: any transport/parse error degrades to the deterministic

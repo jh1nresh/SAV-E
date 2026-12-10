@@ -109,9 +109,15 @@ struct LivePlaceDetail: View {
             .onChange(of: pin.place.status) { _, nextStatus in
                 currentStatus = nextStatus
             }
+            .onChange(of: pin.origin) { previousOrigin, nextOrigin in
+                if previousOrigin != .saved && nextOrigin == .saved {
+                    SaveHaptics.stamp()
+                }
+            }
             .onChange(of: saveError) { _, nextError in
                 if let nextError, !nextError.isEmpty {
                     currentStatus = pin.place.status
+                    SaveHaptics.warning()
                 }
             }
             .onDisappear {
@@ -156,6 +162,7 @@ struct LivePlaceDetail: View {
                 titleVisibility: .visible
             ) {
                 Button(copy("Remove from Saved", "取消收藏", "取消收藏", "保存から削除", "저장 취소"), role: .destructive) {
+                    SaveHaptics.warning()
                     performDeletePlace()
                 }
                 Button(copy("Cancel", "取消", "取消", "キャンセル", "취소"), role: .cancel) {}
@@ -203,8 +210,8 @@ struct LivePlaceDetail: View {
                     if pin.origin == .saved {
                         personalStatusAndNoteSection
                     } else if let saveError, !saveError.isEmpty {
-                        Label(saveError, systemImage: "exclamationmark.circle")
-                            .font(.subheadline).foregroundStyle(EditsPalette.ink)
+                        Label(saveError, systemImage: "exclamationmark.circle.fill")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(Color.saveError)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("live.place.saveError")
                     }
@@ -316,17 +323,13 @@ struct LivePlaceDetail: View {
                     .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(EditsPalette.hairline, lineWidth: 0.5))
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback()
                 .disabled(onUpdatePlace == nil || isSaving || isDeleting)
                 .accessibilityIdentifier("live.place.note")
             }
-            if isSaving || isDeleting {
-                ProgressView()
-                    .accessibilityLabel(isDeleting ? copy("Removing…", "移除中…", "移除中…", "削除中…", "삭제 중…") : copy("Saving…", "儲存中…", "保存中…", "保存中…", "저장 중…"))
-            }
             if let errorMessage = actionError ?? saveError, !errorMessage.isEmpty {
-                Label(errorMessage, systemImage: "exclamationmark.circle")
-                    .font(.subheadline).foregroundStyle(EditsPalette.ink)
+                Label(errorMessage, systemImage: "exclamationmark.circle.fill")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.saveError)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("live.place.saveError")
             }
@@ -436,6 +439,7 @@ struct LivePlaceDetail: View {
 
     private func handleVisitStatusToggle(_ status: PlaceStatus) {
         guard !isSaving, currentStatus != status, let onChangeVisitStatus else { return }
+        SaveHaptics.select()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
             currentStatus = status
         }
@@ -544,7 +548,7 @@ struct LivePlaceDetail: View {
                     .lineLimit(1)
                 if let rating = pin.place.googleRating ?? pin.place.rating, rating > 0 {
                     Text("·")
-                    Image(systemName: "star.fill").font(.system(size: 11))
+                    Image(systemName: "star.fill").font(.caption2.weight(.semibold))
                     Text(String(format: "%.1f", rating)).monospacedDigit()
                 }
                 if let price = pin.place.priceRange?.trimmingCharacters(in: .whitespacesAndNewlines), !price.isEmpty {
@@ -590,7 +594,7 @@ struct LivePlaceDetail: View {
             }
         } else {
             VStack(spacing: 10) {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     directionsAction
                     if taxiCardModel != nil { showDriverAction }
                     primaryAction
@@ -643,22 +647,23 @@ struct LivePlaceDetail: View {
 
     private var showDriverAction: some View {
         Button {
+            SaveHaptics.tap()
             taxiCardPresented = true
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: "car.fill")
                     .font(.system(size: 13, weight: .semibold))
                 Text(copy("Show Driver", "給司機看", "给司机看", "運転手に見せる", "기사님께 보여주기"))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+                    .allowsTightening(true)
+                    .minimumScaleFactor(0.75)
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(EditsPalette.ink)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, minHeight: 46)
             .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityLabel(copy("Show driver full-screen address card", "打開給司機看的大字地址卡", "打开给司机看的大字地址卡", "運転手向けの大画面住所カードを開く", "기사님께 보여줄 큰 글씨 주소 카드 열기"))
         .accessibilityIdentifier("live.place.showDriver")
@@ -702,7 +707,7 @@ struct LivePlaceDetail: View {
                     if onDeletePlace != nil {
                         Divider()
                         Button(role: .destructive) {
-                            SaveHaptics.tap()
+                            SaveHaptics.warning()
                             deleteConfirmationPresented = true
                         } label: {
                             Label(copy("Remove from Saved", "取消收藏", "取消收藏", "保存から削除", "저장 취소"), systemImage: "trash")
@@ -710,7 +715,7 @@ struct LivePlaceDetail: View {
                         .accessibilityIdentifier("live.place.savedMenu.delete")
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         if isDeleting {
                             ProgressView().tint(EditsPalette.ink)
                         } else {
@@ -719,53 +724,59 @@ struct LivePlaceDetail: View {
                         }
                         Text(copy("Saved", "已收藏", "已收藏", "保存済み", "저장됨"))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .allowsTightening(true)
+                            .minimumScaleFactor(0.78)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(EditsPalette.muted)
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(EditsPalette.ink)
-                    .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+                    .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 46)
                     .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .disabled(isSaving || isDeleting)
                 .accessibilityIdentifier("live.place.savedMenu")
             } else {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: "bookmark.fill")
                         .font(.system(size: 13, weight: .semibold))
                     Text(copy("Saved", "已收藏", "已收藏", "保存済み", "저장됨"))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        .allowsTightening(true)
+                        .minimumScaleFactor(0.78)
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(EditsPalette.ink)
-                .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+                .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 46)
                 .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityIdentifier("live.place.savedBadge")
             }
         } else {
             Button {
+                SaveHaptics.tap()
                 onSave?()
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     if isSaving {
-                        ProgressView().tint(EditsPalette.ink)
+                        ProgressView().controlSize(.small).tint(EditsPalette.ink)
                     } else {
                         Image(systemName: "bookmark")
                             .font(.system(size: 13, weight: .semibold))
                     }
                     Text(isSaving ? copy("Saving…", "儲存中…", "保存中…", "保存中…", "저장 중…") : copy("Save", "收藏", "收藏", "保存", "저장"))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        .allowsTightening(true)
+                        .minimumScaleFactor(0.78)
+                        .contentTransition(.opacity)
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(EditsPalette.ink)
-                .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+                .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 46)
                 .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSaving)
             }
-            .buttonStyle(.plain)
+            .savvyPressFeedback()
             .disabled(isSaving || onSave == nil)
             .accessibilityIdentifier("live.place.save")
         }
@@ -785,7 +796,14 @@ struct LivePlaceDetail: View {
             } catch {
                 await MainActor.run {
                     isDeleting = false
-                    actionError = error.localizedDescription
+                    SaveHaptics.warning()
+                    actionError = copy(
+                        "Couldn’t remove this place right now. Please try again.",
+                        "暫時無法移除這個地點，請稍後再試。",
+                        "暂时无法移除该地点，请稍后再试。",
+                        "現在この場所を削除できませんでした。もう一度お試しください。",
+                        "지금은 이 장소를 삭제할 수 없어요. 다시 시도해 주세요."
+                    )
                 }
             }
         }
@@ -805,27 +823,31 @@ struct LivePlaceDetail: View {
                 .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                 .background(selected ? EditsPalette.ink : EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain).disabled(isSaving || onChangeVisitStatus == nil)
-        .savvyPressFeedback()
+        .disabled(isSaving || onChangeVisitStatus == nil)
+        .savvyPressFeedback(prominent: selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("live.place.visit.\(status.rawValue)")
     }
 
     private var directionsAction: some View {
-        Button(action: onDirections) {
-            HStack(spacing: 5) {
+        Button {
+            SaveHaptics.tap()
+            onDirections()
+        } label: {
+            HStack(spacing: 4) {
                 Image(systemName: "arrow.turn.up.right")
                     .font(.system(size: 13, weight: .semibold))
                 Text(copy("Directions", "路線", "路线", "経路", "길찾기"))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+                    .allowsTightening(true)
+                    .minimumScaleFactor(0.78)
             }
             .font(.subheadline.weight(.semibold)).foregroundStyle(Color.white)
-            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+            .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 46)
             .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain).disabled(!pin.place.isMapKitMappable)
-        .savvyPressFeedback()
+        .disabled(!pin.place.isMapKitMappable)
+        .savvyPressFeedback(prominent: true)
         .accessibilityIdentifier("live.place.directions")
     }
 
@@ -956,14 +978,9 @@ struct LivePlaceDetail: View {
                     }
                 }.accessibilityIdentifier("live.place.businessPhoto")
             } else if isHydratingCover || websitePhoto.isLoading {
-                // Fixed 196pt neutral skeleton prevents vertical layout shift when async photos arrive.
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(EditsPalette.searchField)
-                    ProgressView()
-                        .tint(EditsPalette.muted)
-                }
-                .frame(maxWidth: .infinity).frame(height: 196)
+                // Fixed 196pt Reduce-Motion-safe monochrome skeleton prevents vertical layout shift.
+                LivePlacePhotoSkeletonView(reduceMotion: reduceMotion)
+                    .frame(maxWidth: .infinity).frame(height: 196)
             } else {
                 // Reserve the exact 196pt gallery height so hydration never shifts content below.
                 VStack(spacing: 8) {
@@ -1356,14 +1373,16 @@ struct LivePlaceTaxiCardSheet: View {
                         .foregroundStyle(EditsPalette.muted)
                 }
                 Spacer(minLength: 12)
-                Button(action: onClose) {
+                Button {
+                    SaveHaptics.tap()
+                    onClose()
+                } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(EditsPalette.ink)
                         .frame(width: 44, height: 44)
                         .background(EditsPalette.searchField, in: Circle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(copy("Close driver card", "關閉給司機看", "关闭给司机看", "運転手向けカードを閉じる", "기사님용 카드 닫기"))
                 .accessibilityIdentifier("live.place.taxi.close")
@@ -1409,6 +1428,7 @@ struct LivePlaceTaxiCardSheet: View {
             Spacer(minLength: 0)
 
             Button {
+                SaveHaptics.select()
                 let text = model.copyableText
                 if let onCopyAddress {
                     onCopyAddress(text)
@@ -1431,8 +1451,7 @@ struct LivePlaceTaxiCardSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(EditsPalette.ink, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            .buttonStyle(.plain)
-            .savvyPressFeedback()
+            .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier("live.place.taxi.copy")
         }
         .padding(.horizontal, 24)
@@ -2089,17 +2108,20 @@ struct LiveSavedPlaceEditorSheet: View {
                                 ForEach(PlaceCategory.allCases, id: \.self) { category in
                                     let selected = categoryDraft == category
                                     Button {
-                                        SaveHaptics.tap()
+                                        SaveHaptics.select()
                                         categoryDraft = category
                                     } label: {
                                         Label(category.displayName(language: language.language), systemImage: category.iconName)
-                                            .font(.subheadline.weight(.semibold))
+                                            .font(.subheadline.weight(selected ? .bold : .medium))
                                             .foregroundStyle(selected ? Color.white : EditsPalette.ink)
                                             .padding(.horizontal, 12)
-                                            .frame(minHeight: 38)
+                                            .frame(minHeight: 36)
                                             .background(selected ? EditsPalette.ink : EditsPalette.searchField, in: Capsule())
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .savvyPressFeedback(prominent: selected)
+                                    .accessibilityAddTraits(selected ? .isSelected : [])
                                 }
                             }
                         }
@@ -2116,9 +2138,9 @@ struct LiveSavedPlaceEditorSheet: View {
                     }
 
                     if let errorMessage, !errorMessage.isEmpty {
-                        Label(errorMessage, systemImage: "exclamationmark.circle")
-                            .font(.subheadline)
-                            .foregroundStyle(EditsPalette.ink)
+                        Label(errorMessage, systemImage: "exclamationmark.circle.fill")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.saveError)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -2171,12 +2193,20 @@ struct LiveSavedPlaceEditorSheet: View {
                 try await onSave(updated)
                 await MainActor.run {
                     isSaving = false
+                    SaveHaptics.stamp()
                     dismiss()
                 }
             } catch {
                 await MainActor.run {
                     isSaving = false
-                    errorMessage = error.localizedDescription
+                    SaveHaptics.warning()
+                    errorMessage = copy(
+                        "Couldn’t save your changes right now. Please try again.",
+                        "暫時無法儲存變更，請稍後再試。",
+                        "暂时无法保存更改，请稍后再试。",
+                        "現在変更を保存できませんでした。もう一度お試しください。",
+                        "지금은 변경 사항을 저장할 수 없어요. 다시 시도해 주세요."
+                    )
                 }
             }
         }
@@ -2210,6 +2240,7 @@ struct LiveAddToSharedListSheet: View {
     @Environment(\.appLanguageSettings) private var language
     @State private var newListTitle = ""
     @State private var statusMessage: String?
+    @State private var isStatusError = false
     @State private var addedListIDs: Set<UUID>
 
     init(
@@ -2283,8 +2314,9 @@ struct LiveAddToSharedListSheet: View {
                                             Text(list.title)
                                                 .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(EditsPalette.ink)
-                                            Text(copy("\(list.items.count) places", "\(list.items.count) 個地點", "\(list.items.count) 个地点", "\(list.items.count) 件", "장소 \(list.items.count)곳"))
+                                            Text(copy("\(list.items.count) \(list.items.count == 1 ? "place" : "places")", "\(list.items.count) 個地點", "\(list.items.count) 个地点", "\(list.items.count) 件", "장소 \(list.items.count)곳"))
                                                 .font(.caption)
+                                                .monospacedDigit()
                                                 .foregroundStyle(EditsPalette.muted)
                                         }
                                         Spacer()
@@ -2296,15 +2328,15 @@ struct LiveAddToSharedListSheet: View {
                                     .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                                     .background(EditsPalette.searchField, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .savvyPressFeedback()
                             }
                         }
                     }
 
                     if let statusMessage, !statusMessage.isEmpty {
-                        Text(statusMessage)
+                        Label(statusMessage, systemImage: isStatusError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(EditsPalette.ink)
+                            .foregroundStyle(isStatusError ? Color.saveError : EditsPalette.ink)
                     }
                 }
                 .padding(20)
@@ -2328,9 +2360,19 @@ struct LiveAddToSharedListSheet: View {
         do {
             try onAddToList(list.id)
             addedListIDs.insert(list.id)
+            isStatusError = false
+            SaveHaptics.stamp()
             statusMessage = copy("Added to \(list.title).", "已加入「\(list.title)」。", "已加入“\(list.title)”。", "「\(list.title)」に追加しました。", "'\(list.title)'에 추가했어요.")
         } catch {
-            statusMessage = error.localizedDescription
+            isStatusError = true
+            SaveHaptics.warning()
+            statusMessage = copy(
+                "Couldn’t add to this list right now. Please try again.",
+                "暫時無法加入這份清單，請稍後再試。",
+                "暂时无法加入此清单，请稍后再试。",
+                "現在このリストに追加できませんでした。もう一度お試しください。",
+                "지금은 이 리스트에 추가할 수 없어요. 다시 시도해 주세요."
+            )
         }
     }
 
@@ -2348,6 +2390,28 @@ struct LiveAddToSharedListSheet: View {
             japanese: japanese,
             korean: korean
         )
+    }
+}
+
+private struct LivePlacePhotoSkeletonView: View {
+    let reduceMotion: Bool
+    @State private var isPulsing = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(EditsPalette.searchField)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(EditsPalette.hairline.opacity(0.75), lineWidth: 0.5)
+            )
+            .opacity(reduceMotion ? 1.0 : (isPulsing ? 0.58 : 1.0))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+                    isPulsing = true
+                }
+            }
+            .accessibilityHidden(true)
     }
 }
 #endif

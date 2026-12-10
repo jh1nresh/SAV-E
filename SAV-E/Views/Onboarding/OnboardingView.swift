@@ -546,7 +546,7 @@ struct OnboardingView: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.25)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                             showsOneLineIntro = false
                         }
                     }
@@ -571,7 +571,7 @@ struct OnboardingView: View {
                 let holdMillis = Int((SavvyOneLineOpeningView.drawDuration + 0.35) * 1000)
                 try? await Task.sleep(for: .milliseconds(holdMillis))
                 guard !Task.isCancelled, showsOneLineIntro else { return }
-                withAnimation(.easeOut(duration: 0.42)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.42)) {
                     showsOneLineIntro = false
                 }
             }

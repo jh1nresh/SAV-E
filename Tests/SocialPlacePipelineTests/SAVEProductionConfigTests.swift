@@ -7300,13 +7300,37 @@ final class SAVEProductionConfigTests: XCTestCase {
 
     @MainActor
     func testSharedGeminiModelFallbacksPreferStrongFlashWithStableFallback() {
-        XCTAssertEqual(SAVEProductionConfig.defaultGeminiModelFallbacks, ["gemini-3.5-flash", "gemini-2.5-flash"])
+        XCTAssertEqual(
+            SAVEProductionConfig.defaultGeminiModelFallbacks,
+            ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-2.5-flash"]
+        )
 
-        let url = SAVEProductionConfig.geminiGenerateContentURL(apiKey: "test-key", model: "gemini-3.5-flash")
+        let url = SAVEProductionConfig.geminiGenerateContentURL(apiKey: "test-key", model: "gemini-4-hydrogen")
         XCTAssertEqual(
             url.absoluteString,
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=test-key"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=test-key"
         )
+
+        let baseBody: [String: Any] = [
+            "contents": [["parts": [["text": "hello"]]]],
+            "generationConfig": ["maxOutputTokens": 1024]
+        ]
+        let hydrogenBody = SAVEProductionConfig.normalizedGeminiRequestBody(baseBody, for: "gemini-4-hydrogen")
+        let hydrogenThinking = (hydrogenBody["generationConfig"] as? [String: Any])?["thinkingConfig"] as? [String: Any]
+        XCTAssertEqual(hydrogenThinking?["thinkingLevel"] as? String, "low")
+
+        let invalidBudgetBody: [String: Any] = [
+            "contents": [["parts": [["text": "hello"]]]],
+            "generationConfig": ["thinkingConfig": ["thinkingBudget": 0, "thinkingLevel": "minimal"]]
+        ]
+        let sanitizedHydrogen = SAVEProductionConfig.normalizedGeminiRequestBody(invalidBudgetBody, for: "gemini-4-hydrogen")
+        let sanitizedThinking = (sanitizedHydrogen["generationConfig"] as? [String: Any])?["thinkingConfig"] as? [String: Any]
+        XCTAssertEqual(sanitizedThinking?["thinkingLevel"] as? String, "low")
+        XCTAssertNil(sanitizedThinking?["thinkingBudget"])
+
+        let flash25Body = SAVEProductionConfig.normalizedGeminiRequestBody(hydrogenBody, for: "gemini-2.5-flash")
+        let flash25Config = flash25Body["generationConfig"] as? [String: Any]
+        XCTAssertNil(flash25Config?["thinkingConfig"])
     }
 
     @MainActor

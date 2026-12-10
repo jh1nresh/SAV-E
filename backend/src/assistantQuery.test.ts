@@ -162,30 +162,50 @@ test("normalizeAssistantQueryRequest enforces strict payload bounds and normaliz
   assert.equal(normalized.places[1]?.status, "visited");
 });
 
-test("resolveAssistantGeminiModel prioritizes Gemini 3 defaults, strips models/ prefix, and falls back to gemini-2.5-flash", () => {
+test("resolveAssistantGeminiModel prioritizes Gemini 4 Hydrogen defaults, strips models/ prefix, and falls back to gemini-2.5-flash", () => {
   assert.equal(resolveAssistantGeminiModel({ SAVE_GEMINI_PROXY_MODELS: "gemini-3.5-flash,gemini-2.5-flash" }), "gemini-3.5-flash");
-  assert.equal(resolveAssistantGeminiModel({}), "gemini-3.5-flash");
-  assert.equal(resolveAssistantGeminiModel({ SAVE_GEMINI_PROXY_MODELS: " , " }), "gemini-3.5-flash");
+  assert.equal(resolveAssistantGeminiModel({}), "gemini-4-hydrogen");
+  assert.equal(resolveAssistantGeminiModel({ SAVE_GEMINI_PROXY_MODELS: " , " }), "gemini-4-hydrogen");
   assert.deepEqual(resolveAssistantGeminiModels({}), [
+    "gemini-4-hydrogen",
     "gemini-3.5-flash",
-    "gemini-3-flash-preview",
     "gemini-2.5-flash",
   ]);
   assert.deepEqual(
     resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "gemini-1.5-flash,models/gemini-3.5-flash,gemini-3.5-flash" }),
-    ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"],
+    ["gemini-3.5-flash", "gemini-4-hydrogen", "gemini-2.5-flash"],
   );
   assert.deepEqual(
     resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "models/gemini-3-pro-preview" }),
-    ["gemini-3-pro-preview", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"],
+    ["gemini-3-pro-preview", "gemini-4-hydrogen", "gemini-3.5-flash", "gemini-2.5-flash"],
   );
   assert.deepEqual(
     resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "gemini-1.5-pro,gemini-1.5-flash-8b" }),
-    ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"],
+    ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-2.5-flash"],
   );
   assert.deepEqual(
     resolveAssistantGeminiModels({ SAVE_GEMINI_PROXY_MODELS: "m1,m2,m3,m4,m5" }),
     ["m1", "m2", "m3", "gemini-2.5-flash"],
+  );
+
+  // Hydrogen must receive thinkingLevel:"low" instead of thinkingBudget:0 (which returns HTTP 400).
+  const hydrogenPayload = buildGeminiAssistantPayload(
+    { query: "台北咖啡", locale: "zh-Hant", city: "台北", places: [] },
+    { enableGoogleMaps: false },
+    { disableThinking: true, model: "gemini-4-hydrogen" },
+  );
+  assert.deepEqual(
+    (hydrogenPayload.generationConfig as Record<string, unknown>).thinkingConfig,
+    { thinkingLevel: "low" },
+  );
+  const flash25Payload = buildGeminiAssistantPayload(
+    { query: "台北咖啡", locale: "zh-Hant", city: "台北", places: [] },
+    { enableGoogleMaps: false },
+    { disableThinking: true, model: "gemini-2.5-flash" },
+  );
+  assert.deepEqual(
+    (flash25Payload.generationConfig as Record<string, unknown>).thinkingConfig,
+    { thinkingBudget: 0 },
   );
 });
 
@@ -689,7 +709,7 @@ test("executeAssistantQuery attaches googleMaps tools for Taipei when supportsGr
   assert.equal(retryRes.statusCode, 200);
   if (retryRes.statusCode === 200) {
     assert.equal(retryRes.body.mode, "gemini");
-    assert.equal(retryRes.body.model, "gemini-3.5-flash");
+    assert.equal(retryRes.body.model, "gemini-4-hydrogen");
     assert.deepEqual(retryRes.body.matchedPlaceIds, ["tw-2"]);
     assert.equal(retryRes.body.groundingPlaces, undefined);
   }
@@ -884,7 +904,7 @@ test("executeAssistantQuery falls back to gemini-2.5-flash with grounding on 404
     assert.ok(!serializedWarnings.includes(secretKey), "warnings must never log API keys");
     assert.ok(!serializedWarnings.includes("PRIVATE_QUERY_TOKEN"), "warnings must never log query text");
 
-    // Non-grounding Mainland China query falls back across gemini-3.5-flash (404) -> gemini-3-flash-preview (429) -> gemini-2.5-flash (200).
+    // Non-grounding Mainland China query falls back across gemini-3.5-flash (404) -> gemini-4-hydrogen (429) -> gemini-2.5-flash (200).
     warnings.length = 0;
     const cnRes = await executeAssistantQuery(
       {
@@ -906,7 +926,7 @@ test("executeAssistantQuery falls back to gemini-2.5-flash with grounding on 404
               { status: 404 },
             );
           }
-          if (url.includes("models/gemini-3-flash-preview:generateContent")) {
+          if (url.includes("models/gemini-4-hydrogen:generateContent")) {
             return Response.json(
               { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota exceeded" } },
               { status: 429 },
@@ -945,7 +965,7 @@ test("executeAssistantQuery falls back to gemini-2.5-flash with grounding on 404
     assert.deepEqual(warnings[1], [
       "[assistant] gemini_upstream_error",
       {
-        model: "gemini-3-flash-preview",
+        model: "gemini-4-hydrogen",
         status: 429,
         grounding: false,
         errorCode: "RESOURCE_EXHAUSTED",
@@ -979,7 +999,7 @@ test("executeAssistantQuery falls back to gemini-2.5-flash with grounding on 404
           if (url.includes("models/gemini-2.5-flash:generateContent")) {
             return Response.json({ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
           }
-          if (url.includes("models/gemini-3-flash-preview:generateContent")) {
+          if (url.includes("models/gemini-4-hydrogen:generateContent")) {
             return Response.json({ error: { code: 404, status: "NOT_FOUND" } }, { status: 404 });
           }
           return Response.json({
@@ -1204,7 +1224,7 @@ test("ASSISTANT_GEMINI_TIMEOUT_MS is 20s, thinkingConfig defaults to budget 0 wi
         fetchImpl: async (input) => {
           const url = String(input);
           billingFallbackUrls.push(url);
-          if (url.includes("models/gemini-3.5-flash:generateContent")) {
+          if (url.includes("models/gemini-4-hydrogen:generateContent")) {
             return Response.json(
               { error: { code: 402, status: "RESOURCE_EXHAUSTED", message: "billing required" } },
               { status: 402 },
@@ -1232,14 +1252,14 @@ test("ASSISTANT_GEMINI_TIMEOUT_MS is 20s, thinkingConfig defaults to budget 0 wi
     assert.equal(billingFallbackRes.statusCode, 200);
     if (billingFallbackRes.statusCode === 200) {
       assert.equal(billingFallbackRes.body.mode, "gemini");
-      assert.equal(billingFallbackRes.body.model, "gemini-3-flash-preview");
+      assert.equal(billingFallbackRes.body.model, "gemini-3.5-flash");
       assert.deepEqual(billingFallbackRes.body.groundingPlaces, [
         { title: "興波咖啡", uri: "https://maps.google.com/?cid=555", placeId: "ChIJ_sk" },
       ]);
     }
     assert.equal(billingFallbackUrls.length, 2);
-    assert.match(billingFallbackUrls[0] ?? "", /models\/gemini-3\.5-flash:generateContent/);
-    assert.match(billingFallbackUrls[1] ?? "", /models\/gemini-3-flash-preview:generateContent/);
+    assert.match(billingFallbackUrls[0] ?? "", /models\/gemini-4-hydrogen:generateContent/);
+    assert.match(billingFallbackUrls[1] ?? "", /models\/gemini-3\.5-flash:generateContent/);
   } finally {
     console.warn = origWarn;
   }

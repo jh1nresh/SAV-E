@@ -52,9 +52,9 @@ final class SaveSearchIntentEvalTests: XCTestCase {
     }
 
     @MainActor
-    func testGeminiModelOrderPrimary35FlashWith25FlashFallback() {
+    func testGeminiModelOrderPrimaryHydrogenWithStableFallbacks() {
         XCTAssertEqual(SaveAIService.defaultModelFallbacks, SAVEProductionConfig.defaultGeminiModelFallbacks)
-        XCTAssertEqual(SaveAIService.defaultModelFallbacks, ["gemini-3.5-flash", "gemini-2.5-flash"])
+        XCTAssertEqual(SaveAIService.defaultModelFallbacks, ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-2.5-flash"])
     }
 
     func testMemoryOutcomeFailureFixturesCoverRequiredScrubbedGroups() throws {

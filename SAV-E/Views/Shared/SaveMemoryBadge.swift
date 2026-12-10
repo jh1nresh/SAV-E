@@ -191,6 +191,13 @@ struct SaveStampMomentView: View {
         .saveNotebookPage(cornerRadius: 20)
         .shadow(color: Color.saveCocoa.opacity(0.15), radius: 12, x: 0, y: 6)
         .onAppear(perform: playStampSequence)
+        .onChange(of: reduceMotion) { _, reduced in
+            guard reduced else { return }
+            stamped = true
+            settled = true
+            textRevealed = true
+            inkRipple = true
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(languageSettings.localized(
             english: "\(headline) saved as a Map Stamp",
@@ -227,6 +234,7 @@ struct SaveStampMomentView: View {
     }
 
     private var stampRotation: Double {
+        if reduceMotion { return 0 }
         if settled { return -2 }
         return stamped ? -5 : -16
     }

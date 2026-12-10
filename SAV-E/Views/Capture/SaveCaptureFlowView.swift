@@ -9,6 +9,7 @@ import ImageIO
 /// `capture.*` / `ai.quotaExhausted` accessibility identifiers.
 struct SaveCaptureFlowView: View {
     @Environment(\.appLanguageSettings) private var languageSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tripName: String?
     let initialText: String
     let existingPlaces: [Place]
@@ -48,9 +49,10 @@ struct SaveCaptureFlowView: View {
         static let ink = Color(hex: "111111")
         static let muted = Color(hex: "6E6E73")
         static let disabledInk = Color(hex: "8E8E93")
+        static let disabledButtonInk = Color(hex: "55555A")
         static let action = Color(hex: "111111")
         static let actionInk = Color.white
-        static let errorInk = Color(hex: "D93025")
+        static let errorInk = Color.saveError
         static let inputRadius: CGFloat = 18
         static let cardRadius: CGFloat = 20
         static let ctaHeight: CGFloat = 50
@@ -224,7 +226,10 @@ struct SaveCaptureFlowView: View {
                 .accessibilityIdentifier("ai.quotaExhausted")
             }
 
-            Button(action: analyze) {
+            Button {
+                SaveHaptics.tap()
+                analyze()
+            } label: {
                 HStack(spacing: 8) {
                     if isAnalyzing {
                         ProgressView()
@@ -232,7 +237,7 @@ struct SaveCaptureFlowView: View {
                             .tint(Appearance.actionInk)
                     } else if canSubmitDraft {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .accessibilityHidden(true)
                     }
                     Text(isAnalyzing
@@ -252,7 +257,7 @@ struct SaveCaptureFlowView: View {
                          ))
                 }
                 .font(Appearance.strong(15.5))
-                .foregroundStyle(canSubmitDraft ? Appearance.actionInk : Appearance.disabledInk)
+                .foregroundStyle(canSubmitDraft ? Appearance.actionInk : Appearance.disabledButtonInk)
                 .frame(maxWidth: .infinity)
                 .frame(height: controlHeight)
                 .background(
@@ -260,13 +265,12 @@ struct SaveCaptureFlowView: View {
                     in: Capsule()
                 )
             }
-            .buttonStyle(.plain)
             .disabled(!canSubmitDraft)
-            .savvyPressFeedback(prominent: true, plain: false)
+            .savvyPressFeedback(prominent: true)
             .accessibilityIdentifier("capture.analyze")
 
             Text(savedCountText)
-                .font(.system(size: 12, weight: .medium))
+                .font(.caption.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(Appearance.muted)
                 .padding(.horizontal, 12)
@@ -303,6 +307,7 @@ struct SaveCaptureFlowView: View {
             .accessibilityIdentifier("capture.header")
 
             Button {
+                SaveHaptics.tap()
                 if pendingSingleCandidate != nil {
                     deferSinglePlaceConfirmation()
                 } else {
@@ -313,7 +318,6 @@ struct SaveCaptureFlowView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback()
             .disabled(isAnalyzing || isConfirmingSinglePlace)
             .accessibilityLabel(localized(
@@ -430,16 +434,16 @@ struct SaveCaptureFlowView: View {
 
             if !sharedText.isEmpty && !isBusy {
                 Button {
+                    SaveHaptics.tap()
                     sharedText = ""
                     errorMessage = nil
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Appearance.disabledInk)
-                        .frame(width: 34, height: 34)
+                        .foregroundStyle(Appearance.muted)
+                        .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
                 .savvyPressFeedback()
                 .accessibilityLabel(localized(
                     "Clear input",
@@ -538,7 +542,8 @@ struct SaveCaptureFlowView: View {
             ) {
                 isInputFocused = false
                 errorMessage = nil
-                withAnimation(.snappy(duration: 0.22)) {
+                SaveHaptics.select()
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                     isGoogleMapsListHelperExpanded.toggle()
                 }
                 if isGoogleMapsListHelperExpanded {
@@ -599,11 +604,12 @@ struct SaveCaptureFlowView: View {
             }
 
             Button {
+                SaveHaptics.tap()
                 pasteAndAnalyzeGoogleMapsList()
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                     Text(localized(
                         "Paste list link & import",
                         "貼上清單連結並解析",
@@ -611,13 +617,12 @@ struct SaveCaptureFlowView: View {
                         "リストリンクを貼って読み込む",
                         "리스트 링크 붙여넣고 가져오기"
                     ))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(Appearance.actionInk)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background(Appearance.action, in: Capsule())
             }
-            .buttonStyle(.plain)
             .savvyPressFeedback(prominent: true)
             .disabled(isBusy)
             .accessibilityIdentifier("capture.gmapsListPasteAndImport")
@@ -649,13 +654,13 @@ struct SaveCaptureFlowView: View {
                     "または Google Takeout ファイルをインポート",
                     "또는 Google Takeout 파일 가져오기"
                 ))
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.footnote.weight(.medium))
             }
             .foregroundStyle(Appearance.muted)
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .savvyPressFeedback()
         .disabled(isBusy)
         .accessibilityLabel(localized(
             "Import Google Takeout",
@@ -670,6 +675,7 @@ struct SaveCaptureFlowView: View {
     private func pasteAndAnalyzeGoogleMapsList() {
         let clipboard = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !clipboard.isEmpty else {
+            SaveHaptics.warning()
             errorMessage = localized(
                 "Clipboard is empty. Copy a public Google Maps list link first, or paste it into the field above.",
                 "剪貼簿目前沒有連結。請先在 Google Maps 複製公開清單連結，或直接貼到上方輸入欄。",
@@ -736,7 +742,6 @@ struct SaveCaptureFlowView: View {
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .savvyPressFeedback()
         .accessibilityIdentifier(identifier)
     }
@@ -779,14 +784,14 @@ struct SaveCaptureFlowView: View {
                     "最近の保存",
                     "최근 저장"
                 ))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(Appearance.muted)
                 Text(place.name)
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Appearance.ink)
                     .lineLimit(1)
                 Text(meta)
-                    .font(.system(size: 12))
+                    .font(.caption)
                     .foregroundStyle(Appearance.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -879,6 +884,7 @@ struct SaveCaptureFlowView: View {
             // Dismissing Capture must not write a late OCR result into the draft.
         } catch {
             guard !Task.isCancelled else { return }
+            SaveHaptics.warning()
             errorMessage = localized(
                 "Could not read place text in this photo. Choose a clear sign or screenshot, or type the place name.",
                 "無法辨識照片中的地點文字。請選擇清晰的招牌或截圖，或輸入地點名稱。",
@@ -902,6 +908,7 @@ struct SaveCaptureFlowView: View {
             do {
                 let candidateIDs = try await onImport(trimmedText)
                 guard !candidateIDs.isEmpty else {
+                    SaveHaptics.warning()
                     errorMessage = localized(
                         "No place clue was found. Add the post caption, city, or a map link and try again.",
                         "沒有找到地點線索。請補上貼文文字、城市或地圖連結後再試。",
@@ -916,12 +923,17 @@ struct SaveCaptureFlowView: View {
                    let exactCandidate = resolveSingleCandidate(candidateIDs) {
                     isInputFocused = false
                     singlePlaceHandled = false
-                    pendingSingleCandidate = exactCandidate
-                    pendingSingleCandidateIDs = candidateIDs
+                    SaveHaptics.select()
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                        pendingSingleCandidate = exactCandidate
+                        pendingSingleCandidateIDs = candidateIDs
+                    }
                     return
                 }
+                SaveHaptics.select()
                 onComplete(candidateIDs)
             } catch ReviewCandidateError.sourceAlreadyReviewed {
+                SaveHaptics.warning()
                 errorMessage = localized(
                     "This source was already saved or reviewed. No new review was added.",
                     "這個來源已收藏或處理過，沒有新增待確認項目。",
@@ -930,6 +942,7 @@ struct SaveCaptureFlowView: View {
                     "이 출처는 이미 저장되었거나 확인 완료되었어요. 새로운 확인 대기 장소가 추가되지 않았습니다."
                 )
             } catch {
+                SaveHaptics.warning()
                 errorMessage = localized(
                     "Analysis could not finish. Please try again later.",
                     "分析暫時無法完成，請稍後再試。",
@@ -949,6 +962,7 @@ struct SaveCaptureFlowView: View {
             defer { isConfirmingSinglePlace = false }
             do {
                 let savedPlace = try await onConfirmSingleCandidate(candidate)
+                SaveHaptics.stamp()
                 pendingSingleCandidate = nil
                 pendingSingleCandidateIDs = []
                 if let onSavedSinglePlace {
@@ -957,6 +971,7 @@ struct SaveCaptureFlowView: View {
                     onCancel()
                 }
             } catch ReviewCandidateError.alreadySavedMapStamp(let existingName) {
+                SaveHaptics.warning()
                 singlePlaceHandled = true
                 errorMessage = localized(
                     "\(existingName) is already in your Saved places.",
@@ -966,6 +981,7 @@ struct SaveCaptureFlowView: View {
                     "‘\(existingName)’은(는) 이미 저장한 장소에 있어요."
                 )
             } catch SavePlaceLimitError.parkedInUnplacedInbox {
+                SaveHaptics.warning()
                 singlePlaceHandled = true
                 errorMessage = localized(
                     "Saved places limit reached. Kept in To review so nothing is lost.",
@@ -975,6 +991,7 @@ struct SaveCaptureFlowView: View {
                     "무료 저장 한도에 도달했어요. 놓치지 않도록 확인 대기 목록에 보관해 두었습니다."
                 )
             } catch {
+                SaveHaptics.warning()
                 errorMessage = localized(
                     "Could not save right now. Try again or review later.",
                     "暫時無法存進收藏，請再試一次或稍後確認。",
@@ -1044,6 +1061,7 @@ struct SaveCaptureFlowView: View {
             VStack(spacing: SaveSpace.sm) {
                 if singlePlaceHandled {
                     Button {
+                        SaveHaptics.tap()
                         deferSinglePlaceConfirmation()
                     } label: {
                         Text(localized(
@@ -1059,11 +1077,11 @@ struct SaveCaptureFlowView: View {
                             .frame(height: controlHeight)
                             .background(Appearance.action, in: Capsule())
                     }
-                    .buttonStyle(.plain)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier("capture.quickConfirm.done")
                 } else {
                     Button {
+                        SaveHaptics.tap()
                         confirmSinglePlace(candidate)
                     } label: {
                         HStack(spacing: SaveSpace.xs) {
@@ -1071,7 +1089,7 @@ struct SaveCaptureFlowView: View {
                                 ProgressView().tint(Appearance.actionInk)
                             } else {
                                 Image(systemName: "bookmark.fill")
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.subheadline.weight(.semibold))
                             }
                             Text(isConfirmingSinglePlace
                                  ? localized(
@@ -1095,12 +1113,12 @@ struct SaveCaptureFlowView: View {
                         .frame(height: controlHeight)
                         .background(Appearance.action, in: Capsule())
                     }
-                    .buttonStyle(.plain)
                     .disabled(isConfirmingSinglePlace)
                     .savvyPressFeedback(prominent: true)
                     .accessibilityIdentifier("capture.quickConfirm.save")
 
                     Button {
+                        SaveHaptics.tap()
                         deferSinglePlaceConfirmation()
                     } label: {
                         Text(localized(
@@ -1117,7 +1135,6 @@ struct SaveCaptureFlowView: View {
                             .background(Color.white, in: Capsule())
                             .overlay(Capsule().stroke(Appearance.border, lineWidth: 0.5))
                     }
-                    .buttonStyle(.plain)
                     .disabled(isConfirmingSinglePlace)
                     .savvyPressFeedback()
                     .accessibilityIdentifier("capture.quickConfirm.defer")

@@ -1,7 +1,7 @@
 import { LinkPlaceIntelligence, placePopularity } from "./linkPlaceIntelligence.js";
 import { analyzeSocialCaption } from "./socialSemanticExtraction.js";
 import { capturedSourceTexts, recordCapturedSourceText, completeEmptySourceAnalysis, prepareCandidate, reconcileSavedCandidates, reuseCapture, supersedeSourceOnlyCandidates, duplicateCandidateGroups, supersededCandidateID, externalCandidateEvidence, sameCandidateIdentity, isGenericSourceOnlyCandidate, supersededCandidateIDs } from "./memoryStorage.js";
-import { AnalysisControlError, AnalysisUsageStore, analysisID, analysisLimits, analysisPrices, geminiTokens, trackAnalysisOperation, withAnalysisUsage } from "./analysisUsage.js";
+import { AnalysisControlError, AnalysisUsageStore, analysisID, analysisLimits, analysisPrices, geminiTokens, normalizeGeminiGenerationConfig, trackAnalysisOperation, withAnalysisUsage } from "./analysisUsage.js";
 import { runAnalysisRecovery } from "./analysisRecovery.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
@@ -2902,7 +2902,7 @@ async function handleLLMProxy(request:IncomingMessage,response:ServerResponse,se
   await analysisUsageStore.owner(userId,aid);
   if(!(process.env.GEMINI_API_KEY ?? process.env.GOOGLE_GEMINI_API_KEY)) throw new AnalysisControlError(503,"analysis_controls_unavailable","Gemini analysis is not configured");
   const model=geminiProxyModel(body.model);
-  const geminiBody=geminiProxyBody(body);
+  const geminiBody=geminiProxyBody(body, model);
   // A text-only caption request has no images, cached content, tools or billable grounding.
   const contents=geminiBody.contents;
   if(!Array.isArray(contents) || contents.length !== 1 || !contents[0] || typeof contents[0] !== "object") throw new ApiError(400,"Analysis requires one text input");
@@ -2941,7 +2941,7 @@ async function handleLLMProxyUnmetered(
   if (!apiKey) throw new ApiError(503, "Gemini proxy is not configured");
 
   const model = geminiProxyModel(body.model);
-  const geminiBody = geminiProxyBody(body);
+  const geminiBody = geminiProxyBody(body, model);
   const startedAt = Date.now();
   let upstream: Response;
   try {
@@ -3200,8 +3200,8 @@ async function recordAIUsageEvent(userId: string, event: AIUsageEvent): Promise<
 }
 
 function geminiProxyModel(value: unknown): string {
-  const model = typeof value === "string" && value.trim() ? value.trim() : "gemini-3.5-flash";
-  const allowed = new Set((process.env.SAVE_GEMINI_PROXY_MODELS ?? "gemini-3.5-flash,gemini-2.5-flash")
+  const model = typeof value === "string" && value.trim() ? value.trim() : "gemini-4-hydrogen";
+  const allowed = new Set((process.env.SAVE_GEMINI_PROXY_MODELS ?? "gemini-4-hydrogen,gemini-3.5-flash,gemini-2.5-flash")
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean));
@@ -3209,12 +3209,16 @@ function geminiProxyModel(value: unknown): string {
   return model;
 }
 
-function geminiProxyBody(body: JsonBody): JsonBody {
+function geminiProxyBody(body: JsonBody, model: string): JsonBody {
   const contents = body.contents;
   if (!Array.isArray(contents) || contents.length === 0) throw new ApiError(400, "contents is required");
   const result: JsonBody = { contents };
-  if (body.generationConfig && typeof body.generationConfig === "object" && !Array.isArray(body.generationConfig)) {
-    result.generationConfig = body.generationConfig as JsonBody;
+  const rawConfig = body.generationConfig && typeof body.generationConfig === "object" && !Array.isArray(body.generationConfig)
+    ? body.generationConfig as JsonBody
+    : undefined;
+  const normalizedConfig = normalizeGeminiGenerationConfig(model, rawConfig);
+  if (normalizedConfig) {
+    result.generationConfig = normalizedConfig as JsonBody;
   }
   if (body.systemInstruction && typeof body.systemInstruction === "object" && !Array.isArray(body.systemInstruction)) {
     result.systemInstruction = body.systemInstruction as JsonBody;

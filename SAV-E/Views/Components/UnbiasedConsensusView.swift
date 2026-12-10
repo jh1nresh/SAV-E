@@ -8,6 +8,24 @@ enum ConsensusCardStyle {
     case liveCard
 }
 
+private enum ConsensusSemanticPalette {
+    static let emeraldInk = Color(light: "177045", dark: "A7F3C2")
+    static let emeraldFill = Color(light: "DEF5E8", dark: "173928")
+    static let emeraldTintFill = Color(light: "EBF8F0", dark: "162E22")
+    static let emeraldDot = Color(light: "1E8550", dark: "52D68A")
+    static let emeraldStroke = Color(light: "B5E2C8", dark: "2E6F4E")
+
+    static let amberInk = Color(light: "9A4E08", dark: "FCD385")
+    static let amberTintFill = Color(light: "FDF3E7", dark: "332414")
+    static let amberDot = Color(light: "C46A10", dark: "F5AE4B")
+
+    static let blueInk = Color(light: "1E5296", dark: "9BC5FF")
+    static let blueButtonFill = Color(light: "1E5296", dark: "3A7BD5")
+    static let blueTintFill = Color(light: "EDF4FC", dark: "19293D")
+    static let blueSoftButtonFill = Color(light: "DCEBFA", dark: "223854")
+    static let blueStroke = Color(light: "C4D9F2", dark: "2E4C73")
+}
+
 // MARK: - Compact Saved Card Indicator Pill
 
 /// Lightweight badge shown on Saved cards when unbiased cross-platform insights exist.
@@ -29,26 +47,26 @@ struct ConsensusIndicatorPill: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "checkmark.shield.fill")
-                .font(.system(size: 9, weight: .bold))
+                .font(.caption2.weight(.bold))
             Text(resolved.compactBadgeLabel(language: language))
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(.caption2.weight(.semibold))
                 .lineLimit(1)
         }
-        .foregroundStyle(isDarkSurface ? Color(red: 0.72, green: 0.96, blue: 0.80) : Color(red: 0.10, green: 0.45, blue: 0.28))
+        .foregroundStyle(isDarkSurface ? Color(hex: "B8F5CC") : ConsensusSemanticPalette.emeraldInk)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .background(
             Capsule().fill(
                 isDarkSurface
-                    ? Color(red: 0.10, green: 0.28, blue: 0.20).opacity(0.92)
-                    : Color(red: 0.88, green: 0.96, blue: 0.91)
+                    ? Color(hex: "1A4733").opacity(0.92)
+                    : ConsensusSemanticPalette.emeraldFill
             )
         )
         .overlay(
             Capsule().strokeBorder(
                 isDarkSurface
-                    ? Color(red: 0.45, green: 0.85, blue: 0.62).opacity(0.45)
-                    : Color(red: 0.14, green: 0.50, blue: 0.32).opacity(0.28),
+                    ? Color(hex: "73D99E").opacity(0.45)
+                    : ConsensusSemanticPalette.emeraldStroke,
                 lineWidth: 0.8
             )
         )
@@ -133,9 +151,9 @@ struct UnbiasedConsensusSection: View {
                 bulletBlock(
                     title: copy("Real highlights", "真實亮點", "真实亮点", "良いポイント", "실제 장점"),
                     icon: "hand.thumbsup.fill",
-                    headerTint: Color(red: 0.10, green: 0.48, blue: 0.30),
-                    dotTint: Color(red: 0.14, green: 0.58, blue: 0.36),
-                    fill: Color(red: 0.14, green: 0.58, blue: 0.36).opacity(0.08),
+                    headerTint: ConsensusSemanticPalette.emeraldInk,
+                    dotTint: ConsensusSemanticPalette.emeraldDot,
+                    fill: ConsensusSemanticPalette.emeraldTintFill,
                     items: displayHighlightsList,
                     identifier: "savvy.consensus.highlights"
                 )
@@ -145,9 +163,9 @@ struct UnbiasedConsensusSection: View {
                 bulletBlock(
                     title: copy("Honest watch-outs", "避雷提醒", "避坑提醒", "注意点", "솔직한 주의사항"),
                     icon: "exclamationmark.triangle.fill",
-                    headerTint: Color(red: 0.72, green: 0.38, blue: 0.06),
-                    dotTint: Color(red: 0.84, green: 0.48, blue: 0.10),
-                    fill: Color(red: 0.88, green: 0.54, blue: 0.12).opacity(0.10),
+                    headerTint: ConsensusSemanticPalette.amberInk,
+                    dotTint: ConsensusSemanticPalette.amberDot,
+                    fill: ConsensusSemanticPalette.amberTintFill,
                     items: displayCaveatsList,
                     identifier: "savvy.consensus.caveats"
                 )
@@ -200,10 +218,10 @@ struct UnbiasedConsensusSection: View {
 
     @ViewBuilder
     private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
             .fill(surfaceFill)
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
             )
     }
@@ -262,10 +280,10 @@ struct UnbiasedConsensusSection: View {
                 .font(.caption2.weight(.semibold))
                 .lineLimit(1)
         }
-        .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
+        .foregroundStyle(ConsensusSemanticPalette.emeraldInk)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(Color(red: 0.87, green: 0.96, blue: 0.91), in: Capsule())
+        .background(ConsensusSemanticPalette.emeraldFill, in: Capsule())
         .accessibilityIdentifier("savvy.consensus.zeroAdBadge")
     }
 
@@ -391,6 +409,7 @@ struct UnbiasedConsensusSection: View {
                 ForEach(Array(mustOrderDishes.prefix(8))) { dish in
                     let isCopied = copiedDishID == dish.id
                     Button {
+                        SaveHaptics.select()
                         UIPasteboard.general.string = dish.copyableMenuName(isEnglishSpeakingCity: isEnglishCity)
                         copiedDishID = dish.id
                     } label: {
@@ -402,8 +421,8 @@ struct UnbiasedConsensusSection: View {
                                 .multilineTextAlignment(.leading)
                             if isCopied {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(ConsensusSemanticPalette.emeraldInk)
                             }
                         }
                         .padding(.horizontal, 10)
@@ -416,13 +435,15 @@ struct UnbiasedConsensusSection: View {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(
                                     isCopied
-                                        ? Color(red: 0.14, green: 0.50, blue: 0.32).opacity(0.45)
+                                        ? ConsensusSemanticPalette.emeraldStroke
                                         : Color.primary.opacity(0.12),
                                     lineWidth: 0.9
                                 )
                         )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
                     .accessibilityIdentifier("savvy.consensus.mustOrder.\(dish.id)")
                 }
             }
@@ -436,6 +457,7 @@ struct UnbiasedConsensusSection: View {
         return VStack(alignment: .leading, spacing: 6) {
             Button {
                 guard !isRefreshingReviews else { return }
+                SaveHaptics.tap()
                 refreshStatus = nil
                 Task { refreshStatus = await consensusStore.refreshPlaceReviews(savvyPlaceID: placeID) }
             } label: {
@@ -463,17 +485,17 @@ struct UnbiasedConsensusSection: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(primaryInk)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color.primary.opacity(0.05))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
                 )
             }
-            .buttonStyle(.plain)
+            .savvyPressFeedback()
             .disabled(isRefreshingReviews)
             .accessibilityIdentifier("savvy.consensus.refreshButton")
 
@@ -489,8 +511,8 @@ struct UnbiasedConsensusSection: View {
     }
 
     private func refreshStatusPresentation(for status: PlaceReviewRefreshStatus) -> (message: String, color: Color) {
-        let green = Color(red: 0.09, green: 0.44, blue: 0.27)
-        let amber = Color(red: 0.72, green: 0.38, blue: 0.06)
+        let green = ConsensusSemanticPalette.emeraldInk
+        let amber = ConsensusSemanticPalette.amberInk
         switch status {
         case .updated(let added) where added > 0:
             return (copy(
@@ -539,7 +561,7 @@ struct UnbiasedConsensusSection: View {
                 "暂时无法连接实时查询，请稍后再试",
                 "現在リアルタイム検索を利用できません。後ほどお試しください",
                 "실시간 후기 조회에 연결할 수 없어요. 나중에 다시 시도해 주세요"
-            ), amber)
+            ), Color.saveError)
         }
     }
 
@@ -599,7 +621,7 @@ struct UnbiasedConsensusSection: View {
                                         .font(.caption2)
                                         .foregroundStyle(secondaryInk)
                                     Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.caption2.weight(.bold))
                                         .foregroundStyle(secondaryInk)
                                 }
                                 .foregroundStyle(primaryInk)
@@ -611,8 +633,10 @@ struct UnbiasedConsensusSection: View {
                                 .overlay(
                                     Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
                                 )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .savvyPressFeedback()
                             .accessibilityIdentifier("savvy.consensus.sourcePill.\(source.linkId)")
                         }
                     }
@@ -636,8 +660,8 @@ struct UnbiasedConsensusSection: View {
                                             .foregroundStyle(secondaryInk)
                                         if source.trustTier == "verified_viral" {
                                             Text(copy("Popular", "熱門討論", "热门讨论", "話題", "인기"))
-                                                .font(.caption2.weight(.medium))
-                                                .foregroundStyle(Color.accentColor)
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(ConsensusSemanticPalette.emeraldInk)
                                         }
                                     }
                                     Text(source.evidenceQuote)
@@ -663,6 +687,7 @@ struct UnbiasedConsensusSection: View {
 
             if verifiedSources.count > 3 {
                 Button {
+                    SaveHaptics.tap()
                     showAllSources.toggle()
                 } label: {
                     Label(
@@ -672,10 +697,11 @@ struct UnbiasedConsensusSection: View {
                         systemImage: showAllSources ? "chevron.up" : "chevron.down"
                     )
                     .font(.caption.weight(.semibold))
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
+                .savvyPressFeedback()
+                .foregroundStyle(primaryInk)
             }
         }
     }
@@ -691,10 +717,13 @@ struct UnbiasedConsensusSection: View {
                     .foregroundStyle(secondaryInk)
                 if anySubmitted {
                     Spacer(minLength: 4)
-                    Text(copy("Recorded, thank you ✓", "已記錄，感謝回饋 ✓", "已记录，感谢反馈 ✓", "記録しました。ありがとうございます ✓", "기록되었습니다. 감사합니다 ✓"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.09, green: 0.44, blue: 0.27))
-                        .accessibilityIdentifier("savvy.consensus.feedbackConfirmation")
+                    Label(
+                        copy("Recorded, thank you", "已記錄，感謝回饋", "已记录，感谢反馈", "記録しました。ありがとうございます", "기록되었습니다. 감사합니다"),
+                        systemImage: "checkmark.circle.fill"
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(ConsensusSemanticPalette.emeraldInk)
+                    .accessibilityIdentifier("savvy.consensus.feedbackConfirmation")
                 } else if feedbackFailed {
                     Spacer(minLength: 4)
                     Text(copy(
@@ -705,7 +734,7 @@ struct UnbiasedConsensusSection: View {
                         "전송하지 못했어요 — 탭해서 다시 시도"
                     ))
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.72, green: 0.38, blue: 0.06))
+                    .foregroundStyle(Color.saveError)
                     .accessibilityIdentifier("savvy.consensus.feedbackError")
                 }
             }
@@ -716,6 +745,7 @@ struct UnbiasedConsensusSection: View {
                         let submitted = consensusStore.hasSubmittedFeedback(savvyPlaceId: placeID, signal: signal)
                         Button {
                             guard !submitted else { return }
+                            SaveHaptics.tap()
                             feedbackFailed = false
                             Task {
                                 let ok = await consensusStore.submitFeedback(
@@ -725,9 +755,11 @@ struct UnbiasedConsensusSection: View {
                                     socialLinkId: verifiedSources.first?.linkId
                                 )
                                 if ok {
+                                    SaveHaptics.stamp()
                                     recentlyRecordedFeedback = true
                                     feedbackFailed = false
                                 } else {
+                                    SaveHaptics.warning()
                                     feedbackFailed = true
                                 }
                             }
@@ -737,12 +769,12 @@ struct UnbiasedConsensusSection: View {
                                     .font(.caption2.weight(.semibold))
                                 if submitted {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.caption2.weight(.bold))
                                 }
                             }
                             .foregroundStyle(
                                 submitted
-                                    ? Color(red: 0.09, green: 0.44, blue: 0.27)
+                                    ? ConsensusSemanticPalette.emeraldInk
                                     : primaryInk
                             )
                             .padding(.horizontal, 10)
@@ -750,20 +782,22 @@ struct UnbiasedConsensusSection: View {
                             .background(
                                 Capsule().fill(
                                     submitted
-                                        ? Color(red: 0.87, green: 0.96, blue: 0.91)
+                                        ? ConsensusSemanticPalette.emeraldFill
                                         : Color.primary.opacity(0.055)
                                 )
                             )
                             .overlay(
                                 Capsule().strokeBorder(
                                     submitted
-                                        ? Color(red: 0.14, green: 0.50, blue: 0.32).opacity(0.35)
+                                        ? ConsensusSemanticPalette.emeraldStroke
                                         : Color.primary.opacity(0.11),
                                     lineWidth: 0.8
                                 )
                             )
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .savvyPressFeedback()
                         .disabled(submitted)
                         .accessibilityIdentifier("savvy.consensus.feedback.\(signal.rawValue)")
                     }
@@ -925,7 +959,7 @@ struct InboundChinaSurvivalStrip: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            .foregroundStyle(Color(red: 0.14, green: 0.34, blue: 0.62))
+            .foregroundStyle(ConsensusSemanticPalette.blueInk)
 
             VStack(alignment: .leading, spacing: 6) {
                 if kit.hasVerifiedMetroExit {
@@ -1001,7 +1035,10 @@ struct InboundChinaSurvivalStrip: View {
             .foregroundStyle(.primary)
 
             HStack(spacing: 8) {
-                Button(action: onOpenTaxiCard) {
+                Button {
+                    SaveHaptics.tap()
+                    onOpenTaxiCard()
+                } label: {
                     Label(
                         language.localized(
                             english: "Chinese Taxi Card",
@@ -1013,15 +1050,16 @@ struct InboundChinaSurvivalStrip: View {
                         systemImage: "car.fill"
                     )
                     .font(.caption.weight(.bold))
-                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .foregroundStyle(.white)
-                    .background(Color(red: 0.13, green: 0.36, blue: 0.68), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(ConsensusSemanticPalette.blueButtonFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .savvyPressFeedback(prominent: true)
                 .accessibilityIdentifier("savvy.china.taxiCardButton")
 
                 if let amapURL = kit.validAmapURL {
                     Button {
+                        SaveHaptics.tap()
                         openURL(amapURL)
                     } label: {
                         Label(
@@ -1036,11 +1074,11 @@ struct InboundChinaSurvivalStrip: View {
                         )
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 12)
-                        .frame(minHeight: 40)
-                        .foregroundStyle(Color(red: 0.13, green: 0.36, blue: 0.68))
-                        .background(Color(red: 0.13, green: 0.36, blue: 0.68).opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .frame(minHeight: 44)
+                        .foregroundStyle(ConsensusSemanticPalette.blueInk)
+                        .background(ConsensusSemanticPalette.blueSoftButtonFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
                     .accessibilityIdentifier("savvy.china.amapButton")
                 }
             }
@@ -1049,11 +1087,11 @@ struct InboundChinaSurvivalStrip: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(red: 0.13, green: 0.36, blue: 0.68).opacity(0.08))
+                .fill(ConsensusSemanticPalette.blueTintFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color(red: 0.13, green: 0.36, blue: 0.68).opacity(0.22), lineWidth: 1)
+                .strokeBorder(ConsensusSemanticPalette.blueStroke, lineWidth: 1)
         )
         .accessibilityIdentifier("savvy.china.survivalStrip")
     }
@@ -1108,7 +1146,7 @@ struct ChinaTaxiCardSheet: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.99, green: 0.98, blue: 0.94).ignoresSafeArea()
+            Color.white.ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 24) {
                 HStack {
@@ -1123,15 +1161,26 @@ struct ChinaTaxiCardSheet: View {
                         systemImage: "car.fill"
                     )
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.13, green: 0.36, blue: 0.68))
+                    .foregroundStyle(Color(hex: "111111"))
                     Spacer()
-                    Button(action: onClose) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(Color.black.opacity(0.45))
+                    Button {
+                        SaveHaptics.tap()
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Color(hex: "111111"))
                             .frame(width: 44, height: 44)
+                            .background(Color(hex: "F2F2F5"), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
+                    .accessibilityLabel(language.localized(
+                        english: "Close",
+                        traditionalChinese: "關閉",
+                        simplifiedChinese: "关闭",
+                        japanese: "閉じる",
+                        korean: "닫기"
+                    ))
                     .accessibilityIdentifier("savvy.china.taxiCardClose")
                 }
 
@@ -1140,17 +1189,17 @@ struct ChinaTaxiCardSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("师傅，您好！请带我去这个地址：")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color.black.opacity(0.65))
+                        .foregroundStyle(Color(hex: "6E6E73"))
 
                     Text(place.simplifiedChineseName)
-                        .font(.system(size: 38, weight: .heavy, design: .rounded))
-                        .foregroundStyle(Color.black)
+                        .font(.system(size: 38, weight: .heavy))
+                        .foregroundStyle(Color(hex: "111111"))
                         .minimumScaleFactor(0.65)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text(driverAddressText)
                         .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(Color.black.opacity(0.88))
+                        .foregroundStyle(Color(hex: "111111"))
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
 
@@ -1160,22 +1209,23 @@ struct ChinaTaxiCardSheet: View {
                             Text("附近地铁：\(kit.nearestMetroExit)")
                         }
                         .font(.headline)
-                        .foregroundStyle(Color(red: 0.13, green: 0.36, blue: 0.68))
+                        .foregroundStyle(Color(hex: "111111"))
                         .padding(.top, 6)
                     }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(Color.black.opacity(0.14), lineWidth: 2)
+                        .strokeBorder(Color(hex: "E5E5EA"), lineWidth: 1)
                 )
 
                 Spacer(minLength: 8)
 
                 HStack(spacing: 12) {
                     Button {
+                        SaveHaptics.select()
                         UIPasteboard.general.string = "\(place.simplifiedChineseName) \(driverAddressText)"
                         copiedAddress = true
                     } label: {
@@ -1200,11 +1250,14 @@ struct ChinaTaxiCardSheet: View {
                         .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .foregroundStyle(.white)
-                        .background(Color.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Color(hex: "111111"), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback(prominent: true)
 
-                    Button(action: onClose) {
+                    Button {
+                        SaveHaptics.tap()
+                        onClose()
+                    } label: {
                         Text(language.localized(
                             english: "Done",
                             traditionalChinese: "關閉",
@@ -1215,14 +1268,15 @@ struct ChinaTaxiCardSheet: View {
                         .font(.body.weight(.semibold))
                         .padding(.horizontal, 22)
                         .frame(minHeight: 52)
-                        .foregroundStyle(Color.black)
-                        .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .foregroundStyle(Color(hex: "111111"))
+                        .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .savvyPressFeedback()
                 }
             }
             .padding(24)
         }
+        .preferredColorScheme(.light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("savvy.china.taxiCardSheet")
     }

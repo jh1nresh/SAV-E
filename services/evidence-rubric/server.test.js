@@ -19,6 +19,7 @@ test("evaluateRubric returns normalized Gemini JSON verdict", async () => {
         const body = JSON.parse(init.body);
         assert.equal(body.generationConfig.responseMimeType, "application/json");
         assert.equal(body.generationConfig.responseSchema.type, "object");
+        assert.equal(body.generationConfig.thinkingConfig, undefined);
         return new Response(JSON.stringify({
           candidates: [
             {
@@ -43,6 +44,23 @@ test("evaluateRubric returns normalized Gemini JSON verdict", async () => {
     confidence_reason: "Source and media evidence cite the same venue and address.",
     missing_info: ["Verified coordinates", "User confirmation before saving as Map Stamp"],
   });
+});
+
+test("evaluateRubric defaults to gemini-4-hydrogen with low thinking level", async () => {
+  await evaluateRubric(
+    { candidate: { name: "Test Cafe" } },
+    {
+      geminiKey: "test-key",
+      fetchImpl: async (url, init) => {
+        assert.match(String(url), /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-4-hydrogen:generateContent\?key=/);
+        const body = JSON.parse(init.body);
+        assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingLevel: "low" });
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ evidence_tier: "weak", confidence_reason: "Limited evidence.", missing_info: ["Address"] }) }] } }],
+        }), { status: 200 });
+      },
+    },
+  );
 });
 
 test("server requires bearer token for rubric route", async () => {
