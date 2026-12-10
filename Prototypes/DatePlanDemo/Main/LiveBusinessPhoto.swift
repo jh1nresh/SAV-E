@@ -1783,6 +1783,12 @@ final class LiveMapLookAroundCache {
         }
     }
 
+    private nonisolated final class CancellableSceneRequest: @unchecked Sendable {
+        let raw: MKLookAroundSceneRequest
+        init(_ raw: MKLookAroundSceneRequest) { self.raw = raw }
+        func cancel() { raw.cancel() }
+    }
+
     private nonisolated final class CancellableSnapshotter: @unchecked Sendable {
         let raw: MKLookAroundSnapshotter
         init(_ raw: MKLookAroundSnapshotter) { self.raw = raw }
@@ -1795,12 +1801,12 @@ final class LiveMapLookAroundCache {
         if LivePlanningReviewFixture.isRequested { return .unavailable }
 #endif
         guard !Task.isCancelled else { return .cancelled }
-        let request = MKLookAroundSceneRequest(coordinate: coordinate)
+        let sceneRequest = CancellableSceneRequest(MKLookAroundSceneRequest(coordinate: coordinate))
         do {
             let scene: MKLookAroundScene? = try await withTaskCancellationHandler {
-                try await request.scene
+                try await sceneRequest.raw.scene
             } onCancel: {
-                request.cancel()
+                sceneRequest.cancel()
             }
             guard !Task.isCancelled else { return .cancelled }
             guard let scene else { return .unavailable }

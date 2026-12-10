@@ -436,6 +436,15 @@ class AgentContractLintTests(unittest.TestCase):
         self.assertIn("LivePlanningReviewUITests", (ROOT / "scripts/select-ios-tests.py").read_text(encoding="utf-8"))
         self.assertIn("SAVEOnboardingCarouselTests", (ROOT / "scripts/select-ios-tests.py").read_text(encoding="utf-8"))
 
+    def test_look_around_scene_request_uses_sendable_cancel_wrapper(self):
+        photo = (ROOT / "Prototypes/DatePlanDemo/Main/LiveBusinessPhoto.swift").read_text(encoding="utf-8")
+        self.assertIn("CancellableSceneRequest", photo)
+        self.assertNotIn(
+            "let request = MKLookAroundSceneRequest(coordinate: coordinate)",
+            photo,
+            "Raw MKLookAroundSceneRequest captured in @Sendable onCancel fails Swift 6 compilation on Xcode 26.6",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

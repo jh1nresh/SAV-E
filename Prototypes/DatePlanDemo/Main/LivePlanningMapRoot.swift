@@ -624,17 +624,7 @@ struct LivePlanningMapRoot: View {
             }
         }
         .task(id: shouldRefreshOuting) {
-            guard shouldRefreshOuting, !Task.isCancelled, sessionIsCurrent else { return }
-            outing.resumeAfterNavigation()
-            let previousSnapshot = outing.snapshotRevision
-            if let listID = guideListToOpen {
-                guideListToOpen = nil
-                await outing.selectList(listID)
-            } else {
-                await outing.refresh()
-            }
-            guard !Task.isCancelled, shouldRefreshOuting, sessionIsCurrent else { return }
-            if outing.snapshotRevision == previousSnapshot { plan.cancel(); selectedStops = [] }
+            await refreshOutingIfNeeded()
         }
         .preferredColorScheme(.light)
         .tint(EditsPalette.ink)
@@ -2790,55 +2780,116 @@ struct LivePlanningMapRoot: View {
         )
     }
 
+    private func refreshOutingIfNeeded() async {
+        guard shouldRefreshOuting, !Task.isCancelled, sessionIsCurrent else { return }
+        outing.resumeAfterNavigation()
+        let previousSnapshot = outing.snapshotRevision
+        if let listID = guideListToOpen {
+            guideListToOpen = nil
+            await outing.selectList(listID)
+        } else {
+            await outing.refresh()
+        }
+        guard !Task.isCancelled, shouldRefreshOuting, sessionIsCurrent else { return }
+        if outing.snapshotRevision == previousSnapshot {
+            plan.cancel()
+            selectedStops = []
+        }
+    }
+
     @ViewBuilder private func placeCard(_ pin: LiveMapPlace) -> some View {
         let isCanonicalDiscovery = pin.origin == .publicPost && pin.id.hasPrefix("canonical:")
         let key = LivePublicDiscoveryVenueKey(savedPlace: pin.place)
-        let owned = (pin.origin == .saved || isCanonicalDiscovery)
-            ? (mapVM.places.first(where: { $0.id == pin.place.id }) ?? key.flatMap { key in
-                mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
-            })
-            : key.flatMap { key in
-                mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
-            }
+        let owned = ownedSavedPlace(for: pin, key: key, isCanonicalDiscovery: isCanonicalDiscovery)
+        let detailPin = resolvedDetailPin(for: pin, owned: owned, isCanonicalDiscovery: isCanonicalDiscovery)
+        if pin.origin == .publicPost,
+           let venue = discovery.page?.venues.first(where: { "public:\($0.id)" == pin.id }) {
+            publicDiscoveryDetailCard(pin: pin, venue: venue, owned: owned)
+        } else if pin.origin != .publicPost || isCanonicalDiscovery {
+            savedOrCandidateDetailCard(pin: pin, resolvedDetailPin: detailPin, key: key, owned: owned)
+        }
+    }
+
+    private func ownedSavedPlace(
+        for pin: LiveMapPlace,
+        key: LivePublicDiscoveryVenueKey?,
+        isCanonicalDiscovery: Bool
+    ) -> Place? {
+        if pin.origin == .saved || isCanonicalDiscovery,
+           let direct = mapVM.places.first(where: { $0.id == pin.place.id }) {
+            return direct
+        }
+        guard let key else { return nil }
+        return mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
+    }
+
+    private func resolvedDetailPin(
+        for pin: LiveMapPlace,
+        owned: Place?,
+        isCanonicalDiscovery: Bool
+    ) -> LiveMapPlace {
         let detailPin: LiveMapPlace = {
             guard pin.origin != .publicPost, let owned else { return pin }
             var current = LiveMapPlace.savedDetail(owned)
             current.nativeMapItem = pin.nativeMapItem
             return current
         }()
-        let resolvedDetailPin: LiveMapPlace = {
-            guard isCanonicalDiscovery, let owned else { return detailPin }
-            return LiveMapPlace.savedDetail(owned)
-        }()
-        if pin.origin == .publicPost,
-           let venue = discovery.page?.venues.first(where: { "public:\($0.id)" == pin.id }) {
-            LivePublicDiscoveryDetail(venue: venue, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
-                alreadySaved: owned != nil,
-                isSaving: savingPinID != nil, saveError: saveError,
-                onSave: { save(pin) }, onDirections: {
-                    let item = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
-                    item.name = pin.place.name
-                    item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
-                }, onClose: { selected = nil }, discoveryExpiresAt: discovery.page?.expiresAt,
-                onGuideDestination: { target in
-                    guard sessionIsCurrent, scenePhase == .active else { return }
-                    pendingGuideDestination = target
-                    selected = nil
-                }, canReadPost: { post in
-                    guard sessionIsCurrent, scenePhase == .active,
-                          selected?.id == pin.id, let page = discovery.page,
-                          Date() < page.expiresAt else { return false }
-                    return page.venues.first(where: { $0.id == venue.id })?.posts.contains(post) == true
-                }, initialPlatformFilter: exploreState.sourceFilter.socialPlatformKey)
-        } else if pin.origin != .publicPost || isCanonicalDiscovery {
-          let matchedPublicVenue: LivePublicDiscoveryVenue? = key.flatMap { venueKey in
-              discovery.page?.venues.first {
-                  LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey
-              }
-          }
-          LivePlaceDetail(
-            pin: resolvedDetailPin, isSaving: savingPinID != nil, saveError: saveError,
-            ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
+        guard isCanonicalDiscovery, let owned else { return detailPin }
+        return LiveMapPlace.savedDetail(owned)
+    }
+
+    private func publicDiscoveryDetailCard(
+        pin: LiveMapPlace,
+        venue: LivePublicDiscoveryVenue,
+        owned: Place?
+    ) -> some View {
+        LivePublicDiscoveryDetail(
+            venue: venue,
+            ownerSubject: ownerSubject,
+            sessionGeneration: sessionGeneration,
+            alreadySaved: owned != nil,
+            isSaving: savingPinID != nil,
+            saveError: saveError,
+            onSave: { save(pin) },
+            onDirections: {
+                let item = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
+                item.name = pin.place.name
+                item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+            },
+            onClose: { selected = nil },
+            discoveryExpiresAt: discovery.page?.expiresAt,
+            onGuideDestination: { target in
+                guard sessionIsCurrent, scenePhase == .active else { return }
+                pendingGuideDestination = target
+                selected = nil
+            },
+            canReadPost: { post in
+                guard sessionIsCurrent, scenePhase == .active,
+                      selected?.id == pin.id, let page = discovery.page,
+                      Date() < page.expiresAt else { return false }
+                return page.venues.first(where: { $0.id == venue.id })?.posts.contains(post) == true
+            },
+            initialPlatformFilter: exploreState.sourceFilter.socialPlatformKey
+        )
+    }
+
+    private func savedOrCandidateDetailCard(
+        pin: LiveMapPlace,
+        resolvedDetailPin: LiveMapPlace,
+        key: LivePublicDiscoveryVenueKey?,
+        owned: Place?
+    ) -> some View {
+        let matchedPublicVenue: LivePublicDiscoveryVenue? = key.flatMap { venueKey in
+            discovery.page?.venues.first {
+                LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey
+            }
+        }
+        return LivePlaceDetail(
+            pin: resolvedDetailPin,
+            isSaving: savingPinID != nil,
+            saveError: saveError,
+            ownerSubject: ownerSubject,
+            sessionGeneration: sessionGeneration,
             publicVenue: matchedPublicVenue,
             onSave: owned != nil || pin.confirmationCandidate == nil ? nil : { save(pin) },
             onShowOnMap: destination == .map ? nil : {
@@ -2878,7 +2929,6 @@ struct LivePlanningMapRoot: View {
                 { listID in try mapVM.addPlace(savedPlace, toListID: listID) }
             }
         )
-        }
     }
 
     private func updateSavedPlace(_ updated: Place) async throws {
