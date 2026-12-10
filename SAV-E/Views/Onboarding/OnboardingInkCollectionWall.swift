@@ -386,13 +386,15 @@ struct OnboardingCollectionWallState: Equatable, Sendable {
     private(set) var scrollOffset: CGFloat
     private(set) var horizontalYawDegrees: Double
     private(set) var selectedSpotID: String
+    private(set) var selectedStarterIDs: [String]
     private(set) var manualStampOverrides: [String: Bool]
 
     init(
         step: OnboardingStep = .clue,
         reduceMotion: Bool = false,
         introSettled: Bool? = nil,
-        selectedSpotID: String = OnboardingExampleSpot.curatedCatalog[0].id
+        selectedSpotID: String = OnboardingExampleSpot.curatedCatalog[0].id,
+        selectedStarterIDs: [String] = OnboardingStarterSpot.defaultSelectedIDs
     ) {
         self.step = step
         self.reduceMotion = reduceMotion
@@ -400,6 +402,7 @@ struct OnboardingCollectionWallState: Equatable, Sendable {
         self.scrollOffset = 0
         self.horizontalYawDegrees = 0
         self.selectedSpotID = selectedSpotID
+        self.selectedStarterIDs = selectedStarterIDs
         self.manualStampOverrides = [:]
     }
 
@@ -440,6 +443,9 @@ struct OnboardingCollectionWallState: Equatable, Sendable {
     }
 
     func isStamped(_ spot: OnboardingExampleSpot) -> Bool {
+        if let starterID = spot.linkedStarterID {
+            return selectedStarterIDs.contains(starterID)
+        }
         if let override = manualStampOverrides[spot.id] {
             return override
         }
@@ -496,9 +502,18 @@ struct OnboardingCollectionWallState: Equatable, Sendable {
     mutating func toggleStamp(for spot: OnboardingExampleSpot) -> Bool {
         interruptIntro()
         selectedSpotID = spot.id
+        if let starterID = spot.linkedStarterID {
+            return toggleStarter(starterID)
+        }
         let next = !isStamped(spot)
         manualStampOverrides[spot.id] = next
         return next
+    }
+
+    @discardableResult
+    mutating func toggleStarter(_ starterID: String) -> Bool {
+        selectedStarterIDs = OnboardingStarterSpot.toggle(starterID, in: selectedStarterIDs)
+        return selectedStarterIDs.contains(starterID)
     }
 
     private static func clamp(_ value: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat {
@@ -611,16 +626,16 @@ private struct OnboardingVerifiedSpotImage: View {
 /// the Living Savvy Companion Avatar (`SavvyMiniCompanionEyes`).
 struct OnboardingInkCollectionWall: View {
     let step: OnboardingStep
+    @Binding var wallState: OnboardingCollectionWallState
     var compact: Bool = false
     var onDragStateChanged: ((Bool) -> Void)? = nil
-    var onTileToggled: ((OnboardingExampleSpot, Bool, Int) -> Void)? = nil
+    var onTileToggled: ((OnboardingExampleSpot, Bool) -> Void)? = nil
 
     @Environment(\.appLanguageSettings) private var languageSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicType
 
-    @State private var wallState = OnboardingCollectionWallState()
     @State private var dragStartOffset: CGFloat = 0
     @State private var isDragging = false
 
@@ -810,16 +825,15 @@ struct OnboardingInkCollectionWall: View {
         let tileHeight: CGFloat = compact ? 100 : 114
 
         return Button {
-            let nowStamped: Bool
-            if visual.isStamped {
-                SaveHaptics.tap()
-            } else {
-                SaveHaptics.stamp()
-            }
-            nowStamped = withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)) {
+            let nowStamped = withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)) {
                 wallState.toggleStamp(for: spot)
             }
-            onTileToggled?(spot, nowStamped, wallState.stampedCount(in: spots))
+            if nowStamped {
+                SaveHaptics.stamp()
+            } else {
+                SaveHaptics.tap()
+            }
+            onTileToggled?(spot, nowStamped)
         } label: {
             Group {
                 if visual.usesWhiteMatteStampFrame {

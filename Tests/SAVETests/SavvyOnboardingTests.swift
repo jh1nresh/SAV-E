@@ -370,13 +370,166 @@ final class SavvyOnboardingTests: XCTestCase {
 
         state.sync(step: .mapStamp, reduceMotion: false)
         XCTAssertEqual(state.tiltDegreesX, 8)
-        XCTAssertEqual(state.stampedCount(in: spots), spots.count)
+        let unlinkedCount = spots.filter { $0.linkedStarterID == nil }.count
+        XCTAssertEqual(state.stampedCount(in: spots), unlinkedCount + OnboardingStarterSpot.defaultSelectedIDs.count)
         let stampedVisual = state.visualState(for: unvisitedSpot)
         XCTAssertTrue(stampedVisual.isStamped)
         XCTAssertTrue(stampedVisual.usesWhiteMatteStampFrame)
         XCTAssertEqual(stampedVisual.badgeSymbolName, "checkmark.circle.fill")
         XCTAssertEqual(stampedVisual.statusGlyph, "✓")
         XCTAssertEqual(stampedVisual.photoSaturation, 1.0)
+    }
+
+    func testLinkedWallTilesAndStarterSelectionsShareSingleSourceOfTruthAcrossAllStepsAndSequences() {
+        let spots = OnboardingExampleSpot.curatedCatalog
+        let starters = OnboardingStarterSpot.taipeiStarters
+        let starterIDs = starters.map(\.id)
+        let linkedSpots = spots.filter { $0.linkedStarterID != nil }
+        let unlinkedSpots = spots.filter { $0.linkedStarterID == nil }
+
+        // 1-to-1 bijection between starter picks and starter-linked wall tiles
+        XCTAssertEqual(linkedSpots.count, starters.count)
+        XCTAssertEqual(Set(linkedSpots.compactMap(\.linkedStarterID)), Set(starterIDs))
+        for spot in linkedSpots {
+            let starterID = spot.linkedStarterID!
+            XCTAssertEqual(
+                spot.startsStampedOnPreview,
+                OnboardingStarterSpot.defaultSelectedIDs.contains(starterID),
+                "Preview default for \(spot.id) must match defaultSelectedIDs"
+            )
+        }
+
+        func assertSynchronized(
+            _ state: OnboardingCollectionWallState,
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) {
+            for spot in linkedSpots {
+                let starterID = spot.linkedStarterID!
+                let expectedSelected = state.selectedStarterIDs.contains(starterID)
+                XCTAssertEqual(
+                    state.isStamped(spot),
+                    expectedSelected,
+                    "Linked tile \(spot.id) out of sync with starter \(starterID) on step \(state.step)",
+                    file: file,
+                    line: line
+                )
+                let visual = state.visualState(for: spot)
+                XCTAssertEqual(visual.isStamped, expectedSelected, file: file, line: line)
+                XCTAssertEqual(visual.photoSaturation, expectedSelected ? 1.0 : 0.0, file: file, line: line)
+                XCTAssertEqual(
+                    visual.usesWhiteMatteStampFrame,
+                    state.step == .mapStamp && expectedSelected,
+                    file: file,
+                    line: line
+                )
+                XCTAssertNil(
+                    state.manualStampOverrides[spot.id],
+                    "Linked tile \(spot.id) must derive state from selectedStarterIDs, not manualStampOverrides",
+                    file: file,
+                    line: line
+                )
+            }
+        }
+
+        // Parameterized over all steps x all 2^N initial starter selection subsets
+        let subsetCount = 1 << starterIDs.count
+        for step in OnboardingStep.allCases {
+            for mask in 0..<subsetCount {
+                let initialSelection = starterIDs.enumerated().compactMap { index, id in
+                    (mask & (1 << index)) != 0 ? id : nil
+                }
+
+                // Wall-tile single-tap invariant for every linked tile
+                for spot in linkedSpots {
+                    var state = OnboardingCollectionWallState(
+                        step: step,
+                        reduceMotion: false,
+                        selectedStarterIDs: initialSelection
+                    )
+                    assertSynchronized(state)
+
+                    let wasSelected = initialSelection.contains(spot.linkedStarterID!)
+                    let firstTapStamped = state.toggleStamp(for: spot)
+                    XCTAssertEqual(
+                        firstTapStamped,
+                        !wasSelected,
+                        "First tap on \(spot.id) at step \(step) must immediately flip selection"
+                    )
+                    assertSynchronized(state)
+
+                    let secondTapStamped = state.toggleStamp(for: spot)
+                    XCTAssertEqual(secondTapStamped, wasSelected)
+                    assertSynchronized(state)
+                }
+
+                // Starter-chip single-tap invariant for every starter ID
+                for starter in starters {
+                    var state = OnboardingCollectionWallState(
+                        step: step,
+                        reduceMotion: false,
+                        selectedStarterIDs: initialSelection
+                    )
+                    let wasSelected = initialSelection.contains(starter.id)
+                    let nowSelected = state.toggleStarter(starter.id)
+                    XCTAssertEqual(nowSelected, !wasSelected)
+                    assertSynchronized(state)
+                }
+            }
+        }
+
+        // End-to-end sequence reproducing Step 3 Din Tai Fung + chip deselect + unlinked tile independence
+        var flow = OnboardingCollectionWallState(step: .clue, reduceMotion: false)
+        assertSynchronized(flow)
+        flow.sync(step: .candidate, reduceMotion: false)
+        assertSynchronized(flow)
+        flow.sync(step: .mapStamp, reduceMotion: false)
+        assertSynchronized(flow)
+
+        let yongkang = linkedSpots.first(where: { $0.linkedStarterID == "starter.hidden-moon-cafe" })!
+        let dinTaiFung = linkedSpots.first(where: { $0.linkedStarterID == "starter.fubon-art-museum" })!
+        let raohe = linkedSpots.first(where: { $0.linkedStarterID == "starter.raohe-pepper-bun" })!
+        let unlinked = unlinkedSpots[0]
+
+        XCTAssertTrue(flow.isStamped(yongkang))
+        XCTAssertFalse(flow.isStamped(dinTaiFung))
+        XCTAssertFalse(flow.isStamped(raohe))
+        XCTAssertEqual(flow.stampedCount(in: spots), unlinkedSpots.count + 1)
+
+        // Tapping Din Tai Fung ONCE immediately stamps AND selects its starter
+        XCTAssertTrue(flow.toggleStamp(for: dinTaiFung))
+        XCTAssertTrue(flow.selectedStarterIDs.contains("starter.fubon-art-museum"))
+        XCTAssertEqual(flow.stampedCount(in: spots), unlinkedSpots.count + 2)
+        assertSynchronized(flow)
+
+        // Deselecting Din Tai Fung via starter chip immediately unstamps its wall photo
+        XCTAssertFalse(flow.toggleStarter("starter.fubon-art-museum"))
+        XCTAssertFalse(flow.isStamped(dinTaiFung))
+        XCTAssertEqual(flow.stampedCount(in: spots), unlinkedSpots.count + 1)
+        assertSynchronized(flow)
+
+        // Deselecting Yongkang via starter chip leaves 0 starters selected and Yongkang unstamped
+        XCTAssertFalse(flow.toggleStarter("starter.hidden-moon-cafe"))
+        XCTAssertEqual(flow.selectedStarterIDs, [])
+        XCTAssertFalse(flow.isStamped(yongkang))
+        XCTAssertEqual(flow.stampedCount(in: spots), unlinkedSpots.count)
+        assertSynchronized(flow)
+
+        // Selecting Raohe via wall tile + unlinked tile toggle leaves starter selection untouched
+        XCTAssertTrue(flow.toggleStamp(for: raohe))
+        let startersBeforeUnlinkedTap = flow.selectedStarterIDs
+        let unlinkedBefore = flow.isStamped(unlinked)
+        XCTAssertEqual(flow.toggleStamp(for: unlinked), !unlinkedBefore)
+        XCTAssertEqual(flow.selectedStarterIDs, startersBeforeUnlinkedTap)
+        assertSynchronized(flow)
+
+        // Navigating back and forth preserves exact synchronization
+        flow.sync(step: .candidate, reduceMotion: false)
+        assertSynchronized(flow)
+        flow.sync(step: .clue, reduceMotion: false)
+        assertSynchronized(flow)
+        flow.sync(step: .mapStamp, reduceMotion: false)
+        assertSynchronized(flow)
     }
 
     func testWallDragClampsAndReduceMotion2DFallback() {

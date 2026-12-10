@@ -383,11 +383,10 @@ struct OnboardingView: View {
     @State private var step: OnboardingStep
     @State private var selectedSource: OnboardingSocialSource = .instagram
     @State private var selectedBacklog: OnboardingBacklogTier = .medium
-    @State private var selectedStarterIDs: [String] = OnboardingStarterSpot.defaultSelectedIDs
+    @State private var wallState: OnboardingCollectionWallState
     @State private var wordSwapIndex = 0
     @State private var isDraggingWall = false
     @State private var recentlyStamped = false
-    @State private var latestWallStampedCount = 2
     @State private var companionPulse = 0
     @State private var showsLanguage = false
     @State private var showsInput = false
@@ -401,6 +400,7 @@ struct OnboardingView: View {
     private let onComplete: (String?) -> Void
 
     private var language: AppLanguage { languageSettings.language }
+    private var selectedStarterIDs: [String] { wallState.selectedStarterIDs }
 
     init(
         isReplay: Bool = false,
@@ -417,12 +417,19 @@ struct OnboardingView: View {
 #else
         let initialStep: OnboardingStep = .clue
 #endif
+        let reduceMotionEnabled = UIAccessibility.isReduceMotionEnabled
         _step = State(initialValue: initialStep)
+        _wallState = State(
+            initialValue: OnboardingCollectionWallState(
+                step: initialStep,
+                reduceMotion: reduceMotionEnabled
+            )
+        )
         _showsOneLineIntro = State(
             initialValue: Self.shouldShowOneLineIntro(
                 isReplay: isReplay,
                 initialStep: initialStep,
-                reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                reduceMotion: reduceMotionEnabled,
                 arguments: ProcessInfo.processInfo.arguments
             )
         )
@@ -451,7 +458,7 @@ struct OnboardingView: View {
             recentlyStamped: recentlyStamped,
             selectedSource: selectedSource,
             selectedBacklog: selectedBacklog,
-            stampedCount: latestWallStampedCount,
+            stampedCount: wallState.stampedCount(),
             language: language,
             reduceMotion: reduceMotion
         )
@@ -471,6 +478,7 @@ struct OnboardingView: View {
                         VStack(spacing: 0) {
                             OnboardingInkCollectionWall(
                                 step: step,
+                                wallState: $wallState,
                                 compact: compact,
                                 onDragStateChanged: { dragging in
                                     isDraggingWall = dragging
@@ -479,15 +487,11 @@ struct OnboardingView: View {
                                         companionPulse += 1
                                     }
                                 },
-                                onTileToggled: { spot, isNowStamped, stampedCount in
-                                    latestWallStampedCount = stampedCount
+                                onTileToggled: { spot, isNowStamped in
                                     recentlyStamped = isNowStamped
                                     companionPulse += 1
-                                    if let starterID = spot.linkedStarterID {
-                                        let isInStarter = selectedStarterIDs.contains(starterID)
-                                        if isNowStamped != isInStarter {
-                                            toggleStarterSpot(starterID)
-                                        }
+                                    if spot.linkedStarterID != nil, !isReplay {
+                                        SavvyOnboardingStarterStore.save(spotIDs: wallState.selectedStarterIDs)
                                     }
                                 }
                             )
@@ -1563,8 +1567,9 @@ struct OnboardingView: View {
     }
 
     private func toggleStarterSpot(_ spotID: String) {
-        let updated = OnboardingStarterSpot.toggle(spotID, in: selectedStarterIDs)
-        let added = updated.count > selectedStarterIDs.count
+        let added = withAnimation(reduceMotion ? nil : SaveTheme.Motion.stampSpring) {
+            wallState.toggleStarter(spotID)
+        }
         if added {
             SaveHaptics.stamp()
             recentlyStamped = true
@@ -1573,11 +1578,8 @@ struct OnboardingView: View {
             recentlyStamped = false
         }
         companionPulse += 1
-        withAnimation(reduceMotion ? nil : SaveTheme.Motion.stampSpring) {
-            selectedStarterIDs = updated
-        }
         if !isReplay {
-            SavvyOnboardingStarterStore.save(spotIDs: updated)
+            SavvyOnboardingStarterStore.save(spotIDs: wallState.selectedStarterIDs)
         }
     }
 
@@ -1607,6 +1609,7 @@ struct OnboardingView: View {
                 : .spring(response: 0.36, dampingFraction: 0.80))
         withAnimation(animation) {
             step = next
+            wallState.sync(step: next, reduceMotion: reduceMotion)
         }
     }
 
