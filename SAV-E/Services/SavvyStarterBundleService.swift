@@ -12,11 +12,29 @@ enum StarterBundleSource: String, Codable, Equatable, Sendable {
     func badgeTitle(language: AppLanguage) -> String {
         switch self {
         case .savvyConsensus:
-            return language.localized(english: "Savvy Zero-Ad Picks", traditionalChinese: "Savvy 無業配精選")
+            return language.localized(
+                english: "Savvy Zero-Ad Picks",
+                traditionalChinese: "Savvy 無業配精選",
+                simplifiedChinese: "Savvy 无广精选",
+                japanese: "Savvy PRなし厳選",
+                korean: "Savvy 광고 없는 추천"
+            )
         case .localFavorites:
-            return language.localized(english: "Local Starter Picks", traditionalChinese: "在地精選入門包")
+            return language.localized(
+                english: "Local Starter Picks",
+                traditionalChinese: "在地精選入門包",
+                simplifiedChinese: "本地精选入门包",
+                japanese: "ローカル厳選スターター",
+                korean: "로컬 추천 스타터"
+            )
         case .appleMapsNearby:
-            return language.localized(english: "Nearby Local Spots", traditionalChinese: "附近在地好店")
+            return language.localized(
+                english: "Nearby Local Spots",
+                traditionalChinese: "附近在地好店",
+                simplifiedChinese: "附近本地好店",
+                japanese: "近くのローカルスポット",
+                korean: "주변 로컬 스팟"
+            )
         }
     }
 
@@ -81,6 +99,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
     let id: String
     let englishName: String
     let chineseName: String
+    let simplifiedChineseName: String
+    let japaneseName: String
+    let koreanName: String
     let queryCity: String
     let latitude: Double
     let longitude: Double
@@ -91,6 +112,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
         id: String,
         englishName: String,
         chineseName: String,
+        simplifiedChineseName: String? = nil,
+        japaneseName: String? = nil,
+        koreanName: String? = nil,
         queryCity: String,
         latitude: Double,
         longitude: Double,
@@ -100,6 +124,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
         self.id = id
         self.englishName = englishName
         self.chineseName = chineseName
+        self.simplifiedChineseName = simplifiedChineseName ?? chineseName
+        self.japaneseName = japaneseName ?? englishName
+        self.koreanName = koreanName ?? englishName
         self.queryCity = queryCity
         self.latitude = latitude
         self.longitude = longitude
@@ -108,16 +135,31 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
     }
 
     func label(language: AppLanguage) -> String {
-        language.localized(english: englishName, traditionalChinese: chineseName)
+        language.localized(
+            english: englishName,
+            traditionalChinese: chineseName,
+            simplifiedChinese: simplifiedChineseName,
+            japanese: japaneseName,
+            korean: koreanName
+        )
     }
 
     func placeCountLabel(language: AppLanguage) -> String {
         if placeCount <= 0 {
-            return language.localized(english: "Curated", traditionalChinese: "精選")
+            return language.localized(
+                english: "Curated",
+                traditionalChinese: "精選",
+                simplifiedChinese: "精选",
+                japanese: "厳選",
+                korean: "엄선"
+            )
         }
         return language.localized(
             english: placeCount == 1 ? "1 spot" : "\(placeCount) spots",
-            traditionalChinese: "\(placeCount) 間"
+            traditionalChinese: "\(placeCount) 間",
+            simplifiedChinese: "\(placeCount) 家",
+            japanese: "\(placeCount)件",
+            korean: "\(placeCount)곳"
         )
     }
 
@@ -127,6 +169,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             id: "taipei",
             englishName: "Taipei",
             chineseName: "台北",
+            simplifiedChineseName: "台北",
+            japaneseName: "台北",
+            koreanName: "타이베이",
             queryCity: "Taipei",
             latitude: 25.0439,
             longitude: 121.5360,
@@ -137,6 +182,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             id: "shanghai",
             englishName: "Shanghai",
             chineseName: "上海",
+            simplifiedChineseName: "上海",
+            japaneseName: "上海",
+            koreanName: "상하이",
             queryCity: "Shanghai",
             latitude: 31.2227,
             longitude: 121.4599,
@@ -147,6 +195,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             id: "los_angeles",
             englishName: "Los Angeles",
             chineseName: "洛杉磯",
+            simplifiedChineseName: "洛杉矶",
+            japaneseName: "ロサンゼルス",
+            koreanName: "로스앤젤레스",
             queryCity: "Los Angeles, CA",
             latitude: 34.0755,
             longitude: -118.3143,
@@ -157,6 +208,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             id: "tokyo",
             englishName: "Tokyo",
             chineseName: "東京",
+            simplifiedChineseName: "东京",
+            japaneseName: "東京",
+            koreanName: "도쿄",
             queryCity: "Tokyo",
             latitude: 35.6883,
             longitude: 139.7098,
@@ -167,6 +221,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             id: "seoul",
             englishName: "Seoul",
             chineseName: "首爾",
+            simplifiedChineseName: "首尔",
+            japaneseName: "ソウル",
+            koreanName: "서울",
             queryCity: "Seoul",
             latitude: 37.5534,
             longitude: 126.9942,
@@ -177,6 +234,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             id: "hong_kong",
             englishName: "Hong Kong",
             chineseName: "香港",
+            simplifiedChineseName: "香港",
+            japaneseName: "香港",
+            koreanName: "홍콩",
             queryCity: "Hong Kong",
             latitude: 22.2870,
             longitude: 114.1572,
@@ -187,6 +247,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             id: "new_york",
             englishName: "New York",
             chineseName: "紐約",
+            simplifiedChineseName: "纽约",
+            japaneseName: "ニューヨーク",
+            koreanName: "뉴욕",
             queryCity: "New York, NY",
             latitude: 40.7369,
             longitude: -73.9882,
@@ -197,6 +260,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             id: "austin",
             englishName: "Austin",
             chineseName: "奧斯汀",
+            simplifiedChineseName: "奥斯汀",
+            japaneseName: "オースティン",
+            koreanName: "오스틴",
             queryCity: "Austin, TX",
             latitude: 30.2699,
             longitude: -97.7391,
@@ -214,97 +280,118 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
     private struct CityMetadata: Sendable {
         let englishName: String
         let chineseName: String
+        let simplifiedChineseName: String
+        let japaneseName: String
+        let koreanName: String
         let queryCity: String
         let aliases: [String]
+
+        init(
+            englishName: String,
+            chineseName: String,
+            simplifiedChineseName: String? = nil,
+            japaneseName: String? = nil,
+            koreanName: String? = nil,
+            queryCity: String,
+            aliases: [String]
+        ) {
+            self.englishName = englishName
+            self.chineseName = chineseName
+            self.simplifiedChineseName = simplifiedChineseName ?? chineseName
+            self.japaneseName = japaneseName ?? englishName
+            self.koreanName = koreanName ?? englishName
+            self.queryCity = queryCity
+            self.aliases = aliases
+        }
     }
 
     private static let metadataBySlug: [String: CityMetadata] = [
         // Taiwan
-        "taipei": CityMetadata(englishName: "Taipei", chineseName: "台北", queryCity: "Taipei", aliases: ["taipei city", "tpe", "臺北", "台北市", "臺北市"]),
-        "new_taipei": CityMetadata(englishName: "New Taipei", chineseName: "新北", queryCity: "New Taipei", aliases: ["new taipei city", "newtaipei", "新北市", "板橋"]),
-        "tainan": CityMetadata(englishName: "Tainan", chineseName: "台南", queryCity: "Tainan", aliases: ["臺南", "台南市", "臺南市"]),
-        "kaohsiung": CityMetadata(englishName: "Kaohsiung", chineseName: "高雄", queryCity: "Kaohsiung", aliases: ["khh", "高雄市"]),
-        "taichung": CityMetadata(englishName: "Taichung", chineseName: "台中", queryCity: "Taichung", aliases: ["臺中", "台中市", "臺中市"]),
-        "taoyuan": CityMetadata(englishName: "Taoyuan", chineseName: "桃園", queryCity: "Taoyuan", aliases: ["桃园", "桃園市"]),
-        "chiayi": CityMetadata(englishName: "Chiayi", chineseName: "嘉義", queryCity: "Chiayi", aliases: ["嘉义", "嘉義市"]),
-        "hsinchu": CityMetadata(englishName: "Hsinchu", chineseName: "新竹", queryCity: "Hsinchu", aliases: ["新竹市"]),
-        "yilan": CityMetadata(englishName: "Yilan", chineseName: "宜蘭", queryCity: "Yilan", aliases: ["宜兰", "宜蘭縣"]),
-        "hualien": CityMetadata(englishName: "Hualien", chineseName: "花蓮", queryCity: "Hualien", aliases: ["花莲", "花蓮縣"]),
-        "pingtung": CityMetadata(englishName: "Pingtung", chineseName: "屏東", queryCity: "Pingtung", aliases: ["屏东", "屏東縣", "墾丁"]),
-        "changhua": CityMetadata(englishName: "Changhua", chineseName: "彰化", queryCity: "Changhua", aliases: ["彰化縣"]),
-        "taitung": CityMetadata(englishName: "Taitung", chineseName: "台東", queryCity: "Taitung", aliases: ["臺東", "台东", "台東縣", "臺東縣"]),
-        "nantou": CityMetadata(englishName: "Nantou", chineseName: "南投", queryCity: "Nantou", aliases: ["南投縣"]),
-        "keelung": CityMetadata(englishName: "Keelung", chineseName: "基隆", queryCity: "Keelung", aliases: ["基隆市"]),
-        "yunlin": CityMetadata(englishName: "Yunlin", chineseName: "雲林", queryCity: "Yunlin", aliases: ["云林", "雲林縣"]),
-        "miaoli": CityMetadata(englishName: "Miaoli", chineseName: "苗栗", queryCity: "Miaoli", aliases: ["苗栗縣"]),
-        "penghu": CityMetadata(englishName: "Penghu", chineseName: "澎湖", queryCity: "Penghu", aliases: ["澎湖縣"]),
-        "kinmen": CityMetadata(englishName: "Kinmen", chineseName: "金門", queryCity: "Kinmen", aliases: ["金门", "金門縣"]),
-        "lienchiang": CityMetadata(englishName: "Matsu", chineseName: "馬祖", queryCity: "Lienchiang", aliases: ["lienchiang", "連江", "连江", "马祖", "連江縣"]),
+        "taipei": CityMetadata(englishName: "Taipei", chineseName: "台北", simplifiedChineseName: "台北", japaneseName: "台北", koreanName: "타이베이", queryCity: "Taipei", aliases: ["taipei city", "tpe", "臺北", "台北市", "臺北市"]),
+        "new_taipei": CityMetadata(englishName: "New Taipei", chineseName: "新北", simplifiedChineseName: "新北", japaneseName: "新北", koreanName: "신베이", queryCity: "New Taipei", aliases: ["new taipei city", "newtaipei", "新北市", "板橋"]),
+        "tainan": CityMetadata(englishName: "Tainan", chineseName: "台南", simplifiedChineseName: "台南", japaneseName: "台南", koreanName: "타이난", queryCity: "Tainan", aliases: ["臺南", "台南市", "臺南市"]),
+        "kaohsiung": CityMetadata(englishName: "Kaohsiung", chineseName: "高雄", simplifiedChineseName: "高雄", japaneseName: "高雄", koreanName: "가오슝", queryCity: "Kaohsiung", aliases: ["khh", "高雄市"]),
+        "taichung": CityMetadata(englishName: "Taichung", chineseName: "台中", simplifiedChineseName: "台中", japaneseName: "台中", koreanName: "타이중", queryCity: "Taichung", aliases: ["臺中", "台中市", "臺中市"]),
+        "taoyuan": CityMetadata(englishName: "Taoyuan", chineseName: "桃園", simplifiedChineseName: "桃园", japaneseName: "桃園", koreanName: "타오위안", queryCity: "Taoyuan", aliases: ["桃园", "桃園市"]),
+        "chiayi": CityMetadata(englishName: "Chiayi", chineseName: "嘉義", simplifiedChineseName: "嘉义", japaneseName: "嘉義", koreanName: "자이", queryCity: "Chiayi", aliases: ["嘉义", "嘉義市"]),
+        "hsinchu": CityMetadata(englishName: "Hsinchu", chineseName: "新竹", simplifiedChineseName: "新竹", japaneseName: "新竹", koreanName: "신주", queryCity: "Hsinchu", aliases: ["新竹市"]),
+        "yilan": CityMetadata(englishName: "Yilan", chineseName: "宜蘭", simplifiedChineseName: "宜兰", japaneseName: "宜蘭", koreanName: "이란", queryCity: "Yilan", aliases: ["宜兰", "宜蘭縣"]),
+        "hualien": CityMetadata(englishName: "Hualien", chineseName: "花蓮", simplifiedChineseName: "花莲", japaneseName: "花蓮", koreanName: "화롄", queryCity: "Hualien", aliases: ["花莲", "花蓮縣"]),
+        "pingtung": CityMetadata(englishName: "Pingtung", chineseName: "屏東", simplifiedChineseName: "屏东", japaneseName: "屏東", koreanName: "핑둥", queryCity: "Pingtung", aliases: ["屏东", "屏東縣", "墾丁"]),
+        "changhua": CityMetadata(englishName: "Changhua", chineseName: "彰化", simplifiedChineseName: "彰化", japaneseName: "彰化", koreanName: "장화", queryCity: "Changhua", aliases: ["彰化縣"]),
+        "taitung": CityMetadata(englishName: "Taitung", chineseName: "台東", simplifiedChineseName: "台东", japaneseName: "台東", koreanName: "타이둥", queryCity: "Taitung", aliases: ["臺東", "台东", "台東縣", "臺東縣"]),
+        "nantou": CityMetadata(englishName: "Nantou", chineseName: "南投", simplifiedChineseName: "南投", japaneseName: "南投", koreanName: "난터우", queryCity: "Nantou", aliases: ["南投縣"]),
+        "keelung": CityMetadata(englishName: "Keelung", chineseName: "基隆", simplifiedChineseName: "基隆", japaneseName: "基隆", koreanName: "지룽", queryCity: "Keelung", aliases: ["基隆市"]),
+        "yunlin": CityMetadata(englishName: "Yunlin", chineseName: "雲林", simplifiedChineseName: "云林", japaneseName: "雲林", koreanName: "윈린", queryCity: "Yunlin", aliases: ["云林", "雲林縣"]),
+        "miaoli": CityMetadata(englishName: "Miaoli", chineseName: "苗栗", simplifiedChineseName: "苗栗", japaneseName: "苗栗", koreanName: "먀오리", queryCity: "Miaoli", aliases: ["苗栗縣"]),
+        "penghu": CityMetadata(englishName: "Penghu", chineseName: "澎湖", simplifiedChineseName: "澎湖", japaneseName: "澎湖", koreanName: "펑후", queryCity: "Penghu", aliases: ["澎湖縣"]),
+        "kinmen": CityMetadata(englishName: "Kinmen", chineseName: "金門", simplifiedChineseName: "金门", japaneseName: "金門", koreanName: "진먼", queryCity: "Kinmen", aliases: ["金门", "金門縣"]),
+        "lienchiang": CityMetadata(englishName: "Matsu", chineseName: "馬祖", simplifiedChineseName: "马祖", japaneseName: "馬祖", koreanName: "마쭈", queryCity: "Lienchiang", aliases: ["lienchiang", "連江", "连江", "马祖", "連江縣"]),
 
         // Mainland China
-        "shanghai": CityMetadata(englishName: "Shanghai", chineseName: "上海", queryCity: "Shanghai", aliases: ["sha", "pvg", "上海市"]),
-        "beijing": CityMetadata(englishName: "Beijing", chineseName: "北京", queryCity: "Beijing", aliases: ["pek", "peking", "北京市"]),
-        "guangzhou": CityMetadata(englishName: "Guangzhou", chineseName: "廣州", queryCity: "Guangzhou", aliases: ["can", "canton", "广州", "廣州市"]),
-        "shenzhen": CityMetadata(englishName: "Shenzhen", chineseName: "深圳", queryCity: "Shenzhen", aliases: ["szx", "深圳市"]),
-        "chengdu": CityMetadata(englishName: "Chengdu", chineseName: "成都", queryCity: "Chengdu", aliases: ["ctu", "成都市"]),
-        "hangzhou": CityMetadata(englishName: "Hangzhou", chineseName: "杭州", queryCity: "Hangzhou", aliases: ["hgh", "杭州市"]),
-        "xiamen": CityMetadata(englishName: "Xiamen", chineseName: "廈門", queryCity: "Xiamen", aliases: ["xmn", "厦门", "廈門市"]),
-        "xian": CityMetadata(englishName: "Xi'an", chineseName: "西安", queryCity: "Xi'an", aliases: ["xi'an", "xi an", "xi_an", "xiy", "西安市"]),
-        "suzhou": CityMetadata(englishName: "Suzhou", chineseName: "蘇州", queryCity: "Suzhou", aliases: ["苏州", "蘇州市"]),
-        "chongqing": CityMetadata(englishName: "Chongqing", chineseName: "重慶", queryCity: "Chongqing", aliases: ["ckg", "重庆", "重慶市"]),
+        "shanghai": CityMetadata(englishName: "Shanghai", chineseName: "上海", simplifiedChineseName: "上海", japaneseName: "上海", koreanName: "상하이", queryCity: "Shanghai", aliases: ["sha", "pvg", "上海市"]),
+        "beijing": CityMetadata(englishName: "Beijing", chineseName: "北京", simplifiedChineseName: "北京", japaneseName: "北京", koreanName: "베이징", queryCity: "Beijing", aliases: ["pek", "peking", "北京市"]),
+        "guangzhou": CityMetadata(englishName: "Guangzhou", chineseName: "廣州", simplifiedChineseName: "广州", japaneseName: "広州", koreanName: "광저우", queryCity: "Guangzhou", aliases: ["can", "canton", "广州", "廣州市"]),
+        "shenzhen": CityMetadata(englishName: "Shenzhen", chineseName: "深圳", simplifiedChineseName: "深圳", japaneseName: "深圳", koreanName: "선전", queryCity: "Shenzhen", aliases: ["szx", "深圳市"]),
+        "chengdu": CityMetadata(englishName: "Chengdu", chineseName: "成都", simplifiedChineseName: "成都", japaneseName: "成都", koreanName: "청두", queryCity: "Chengdu", aliases: ["ctu", "成都市"]),
+        "hangzhou": CityMetadata(englishName: "Hangzhou", chineseName: "杭州", simplifiedChineseName: "杭州", japaneseName: "杭州", koreanName: "항저우", queryCity: "Hangzhou", aliases: ["hgh", "杭州市"]),
+        "xiamen": CityMetadata(englishName: "Xiamen", chineseName: "廈門", simplifiedChineseName: "厦门", japaneseName: "厦門", koreanName: "샤먼", queryCity: "Xiamen", aliases: ["xmn", "厦门", "廈門市"]),
+        "xian": CityMetadata(englishName: "Xi'an", chineseName: "西安", simplifiedChineseName: "西安", japaneseName: "西安", koreanName: "시안", queryCity: "Xi'an", aliases: ["xi'an", "xi an", "xi_an", "xiy", "西安市"]),
+        "suzhou": CityMetadata(englishName: "Suzhou", chineseName: "蘇州", simplifiedChineseName: "苏州", japaneseName: "蘇州", koreanName: "쑤저우", queryCity: "Suzhou", aliases: ["苏州", "蘇州市"]),
+        "chongqing": CityMetadata(englishName: "Chongqing", chineseName: "重慶", simplifiedChineseName: "重庆", japaneseName: "重慶", koreanName: "충칭", queryCity: "Chongqing", aliases: ["ckg", "重庆", "重慶市"]),
 
         // Hong Kong & Macau
-        "hong_kong": CityMetadata(englishName: "Hong Kong", chineseName: "香港", queryCity: "Hong Kong", aliases: ["hk", "hkg", "hongkong"]),
-        "macau": CityMetadata(englishName: "Macau", chineseName: "澳門", queryCity: "Macau", aliases: ["macao", "mfm", "澳门"]),
+        "hong_kong": CityMetadata(englishName: "Hong Kong", chineseName: "香港", simplifiedChineseName: "香港", japaneseName: "香港", koreanName: "홍콩", queryCity: "Hong Kong", aliases: ["hk", "hkg", "hongkong"]),
+        "macau": CityMetadata(englishName: "Macau", chineseName: "澳門", simplifiedChineseName: "澳门", japaneseName: "マカオ", koreanName: "마카오", queryCity: "Macau", aliases: ["macao", "mfm", "澳门"]),
 
         // Japan
-        "tokyo": CityMetadata(englishName: "Tokyo", chineseName: "東京", queryCity: "Tokyo", aliases: ["tyo", "东京", "東京都", "东京都"]),
-        "osaka": CityMetadata(englishName: "Osaka", chineseName: "大阪", queryCity: "Osaka", aliases: ["osa", "kix", "大阪市", "大阪府"]),
-        "kyoto": CityMetadata(englishName: "Kyoto", chineseName: "京都", queryCity: "Kyoto", aliases: ["京都市", "京都府"]),
-        "sapporo": CityMetadata(englishName: "Sapporo", chineseName: "札幌", queryCity: "Sapporo", aliases: ["cts", "hokkaido", "北海道", "札幌市"]),
-        "fukuoka": CityMetadata(englishName: "Fukuoka", chineseName: "福岡", queryCity: "Fukuoka", aliases: ["fuk", "福冈", "福岡市"]),
-        "okinawa": CityMetadata(englishName: "Okinawa", chineseName: "沖繩", queryCity: "Okinawa", aliases: ["oka", "naha", "冲绳", "那霸"]),
-        "nagoya": CityMetadata(englishName: "Nagoya", chineseName: "名古屋", queryCity: "Nagoya", aliases: ["ngo", "名古屋市"]),
+        "tokyo": CityMetadata(englishName: "Tokyo", chineseName: "東京", simplifiedChineseName: "东京", japaneseName: "東京", koreanName: "도쿄", queryCity: "Tokyo", aliases: ["tyo", "东京", "東京都", "东京都"]),
+        "osaka": CityMetadata(englishName: "Osaka", chineseName: "大阪", simplifiedChineseName: "大阪", japaneseName: "大阪", koreanName: "오사카", queryCity: "Osaka", aliases: ["osa", "kix", "大阪市", "大阪府"]),
+        "kyoto": CityMetadata(englishName: "Kyoto", chineseName: "京都", simplifiedChineseName: "京都", japaneseName: "京都", koreanName: "교토", queryCity: "Kyoto", aliases: ["京都市", "京都府"]),
+        "sapporo": CityMetadata(englishName: "Sapporo", chineseName: "札幌", simplifiedChineseName: "札幌", japaneseName: "札幌", koreanName: "삿포로", queryCity: "Sapporo", aliases: ["cts", "hokkaido", "北海道", "札幌市"]),
+        "fukuoka": CityMetadata(englishName: "Fukuoka", chineseName: "福岡", simplifiedChineseName: "福冈", japaneseName: "福岡", koreanName: "후쿠오카", queryCity: "Fukuoka", aliases: ["fuk", "福冈", "福岡市"]),
+        "okinawa": CityMetadata(englishName: "Okinawa", chineseName: "沖繩", simplifiedChineseName: "冲绳", japaneseName: "沖縄", koreanName: "오키나와", queryCity: "Okinawa", aliases: ["oka", "naha", "冲绳", "那霸"]),
+        "nagoya": CityMetadata(englishName: "Nagoya", chineseName: "名古屋", simplifiedChineseName: "名古屋", japaneseName: "名古屋", koreanName: "나고야", queryCity: "Nagoya", aliases: ["ngo", "名古屋市"]),
 
         // South Korea
-        "seoul": CityMetadata(englishName: "Seoul", chineseName: "首爾", queryCity: "Seoul", aliases: ["sel", "icn", "首尔", "서울"]),
-        "busan": CityMetadata(englishName: "Busan", chineseName: "釜山", queryCity: "Busan", aliases: ["pus", "부산"]),
-        "jeju": CityMetadata(englishName: "Jeju", chineseName: "濟州", queryCity: "Jeju", aliases: ["cju", "济州", "濟州島", "济州岛", "제주"]),
+        "seoul": CityMetadata(englishName: "Seoul", chineseName: "首爾", simplifiedChineseName: "首尔", japaneseName: "ソウル", koreanName: "서울", queryCity: "Seoul", aliases: ["sel", "icn", "首尔", "서울"]),
+        "busan": CityMetadata(englishName: "Busan", chineseName: "釜山", simplifiedChineseName: "釜山", japaneseName: "釜山", koreanName: "부산", queryCity: "Busan", aliases: ["pus", "부산"]),
+        "jeju": CityMetadata(englishName: "Jeju", chineseName: "濟州", simplifiedChineseName: "济州", japaneseName: "済州", koreanName: "제주", queryCity: "Jeju", aliases: ["cju", "济州", "濟州島", "济州岛", "제주"]),
 
         // United States
-        "los_angeles": CityMetadata(englishName: "Los Angeles", chineseName: "洛杉磯", queryCity: "Los Angeles, CA", aliases: ["la", "l.a.", "losangeles", "socal", "洛杉矶"]),
-        "new_york": CityMetadata(englishName: "New York", chineseName: "紐約", queryCity: "New York, NY", aliases: ["nyc", "ny", "new york city", "newyork", "manhattan", "brooklyn", "纽约"]),
-        "san_francisco": CityMetadata(englishName: "San Francisco", chineseName: "舊金山", queryCity: "San Francisco, CA", aliases: ["sf", "sfo", "bay area", "sanfrancisco", "旧金山", "三藩市"]),
-        "austin": CityMetadata(englishName: "Austin", chineseName: "奧斯汀", queryCity: "Austin, TX", aliases: ["atx", "奥斯汀"]),
-        "minneapolis": CityMetadata(englishName: "Minneapolis", chineseName: "明尼阿波利斯", queryCity: "Minneapolis, MN", aliases: ["msp", "twin cities"]),
-        "atlanta": CityMetadata(englishName: "Atlanta", chineseName: "亞特蘭大", queryCity: "Atlanta, GA", aliases: ["atl", "亚特兰大"]),
-        "dallas": CityMetadata(englishName: "Dallas", chineseName: "達拉斯", queryCity: "Dallas, TX", aliases: ["dfw", "dal", "达拉斯"]),
-        "denver": CityMetadata(englishName: "Denver", chineseName: "丹佛", queryCity: "Denver, CO", aliases: ["den"]),
-        "houston": CityMetadata(englishName: "Houston", chineseName: "休士頓", queryCity: "Houston, TX", aliases: ["hou", "iah", "休斯顿", "休斯敦"]),
-        "new_orleans": CityMetadata(englishName: "New Orleans", chineseName: "紐奧良", queryCity: "New Orleans, LA", aliases: ["nola", "msy", "新奥尔良"]),
-        "san_jose": CityMetadata(englishName: "San Jose", chineseName: "聖荷西", queryCity: "San Jose, CA", aliases: ["sj", "sjc", "silicon valley", "圣何塞", "矽谷"]),
-        "san_diego": CityMetadata(englishName: "San Diego", chineseName: "聖地牙哥", queryCity: "San Diego, CA", aliases: ["sd", "san", "圣地亚哥"]),
-        "honolulu": CityMetadata(englishName: "Honolulu", chineseName: "檀香山", queryCity: "Honolulu, HI", aliases: ["hnl", "hawaii", "oahu", "夏威夷", "火奴魯魯", "火奴鲁鲁"]),
-        "philadelphia": CityMetadata(englishName: "Philadelphia", chineseName: "費城", queryCity: "Philadelphia, PA", aliases: ["philly", "phl", "费城"]),
-        "portland": CityMetadata(englishName: "Portland", chineseName: "波特蘭", queryCity: "Portland, OR", aliases: ["pdx", "波特兰"]),
-        "chicago": CityMetadata(englishName: "Chicago", chineseName: "芝加哥", queryCity: "Chicago, IL", aliases: ["chi", "ord"]),
-        "orlando": CityMetadata(englishName: "Orlando", chineseName: "奧蘭多", queryCity: "Orlando, FL", aliases: ["mco", "奥兰多"]),
-        "nashville": CityMetadata(englishName: "Nashville", chineseName: "納什維爾", queryCity: "Nashville, TN", aliases: ["bna", "纳什维尔"]),
-        "salt_lake_city": CityMetadata(englishName: "Salt Lake City", chineseName: "鹽湖城", queryCity: "Salt Lake City, UT", aliases: ["slc", "盐湖城"]),
-        "las_vegas": CityMetadata(englishName: "Las Vegas", chineseName: "拉斯維加斯", queryCity: "Las Vegas, NV", aliases: ["vegas", "las", "拉斯维加斯"]),
-        "miami": CityMetadata(englishName: "Miami", chineseName: "邁阿密", queryCity: "Miami, FL", aliases: ["mia", "迈阿密"]),
-        "washington_dc": CityMetadata(englishName: "Washington, D.C.", chineseName: "華盛頓特區", queryCity: "Washington, DC", aliases: ["dc", "d.c.", "washington", "washington dc", "dmv", "華盛頓", "华盛顿"]),
-        "phoenix": CityMetadata(englishName: "Phoenix", chineseName: "鳳凰城", queryCity: "Phoenix, AZ", aliases: ["phx", "凤凰城"]),
-        "seattle": CityMetadata(englishName: "Seattle", chineseName: "西雅圖", queryCity: "Seattle, WA", aliases: ["sea", "西雅图"]),
-        "boston": CityMetadata(englishName: "Boston", chineseName: "波士頓", queryCity: "Boston, MA", aliases: ["bos", "波士顿"]),
+        "los_angeles": CityMetadata(englishName: "Los Angeles", chineseName: "洛杉磯", simplifiedChineseName: "洛杉矶", japaneseName: "ロサンゼルス", koreanName: "로스앤젤레스", queryCity: "Los Angeles, CA", aliases: ["la", "l.a.", "losangeles", "socal", "洛杉矶"]),
+        "new_york": CityMetadata(englishName: "New York", chineseName: "紐約", simplifiedChineseName: "纽约", japaneseName: "ニューヨーク", koreanName: "뉴욕", queryCity: "New York, NY", aliases: ["nyc", "ny", "new york city", "newyork", "manhattan", "brooklyn", "纽约"]),
+        "san_francisco": CityMetadata(englishName: "San Francisco", chineseName: "舊金山", simplifiedChineseName: "旧金山", japaneseName: "サンフランシスコ", koreanName: "샌프란시스코", queryCity: "San Francisco, CA", aliases: ["sf", "sfo", "bay area", "sanfrancisco", "旧金山", "三藩市"]),
+        "austin": CityMetadata(englishName: "Austin", chineseName: "奧斯汀", simplifiedChineseName: "奥斯汀", japaneseName: "オースティン", koreanName: "오스틴", queryCity: "Austin, TX", aliases: ["atx", "奥斯汀"]),
+        "minneapolis": CityMetadata(englishName: "Minneapolis", chineseName: "明尼阿波利斯", simplifiedChineseName: "明尼阿波利斯", japaneseName: "ミネアポリス", koreanName: "미니애폴리스", queryCity: "Minneapolis, MN", aliases: ["msp", "twin cities"]),
+        "atlanta": CityMetadata(englishName: "Atlanta", chineseName: "亞特蘭大", simplifiedChineseName: "亚特兰大", japaneseName: "アトランタ", koreanName: "애틀랜타", queryCity: "Atlanta, GA", aliases: ["atl", "亚特兰大"]),
+        "dallas": CityMetadata(englishName: "Dallas", chineseName: "達拉斯", simplifiedChineseName: "达拉斯", japaneseName: "ダラス", koreanName: "댈러스", queryCity: "Dallas, TX", aliases: ["dfw", "dal", "达拉斯"]),
+        "denver": CityMetadata(englishName: "Denver", chineseName: "丹佛", simplifiedChineseName: "丹佛", japaneseName: "デンバー", koreanName: "덴버", queryCity: "Denver, CO", aliases: ["den"]),
+        "houston": CityMetadata(englishName: "Houston", chineseName: "休士頓", simplifiedChineseName: "休斯顿", japaneseName: "ヒューストン", koreanName: "휴스턴", queryCity: "Houston, TX", aliases: ["hou", "iah", "休斯顿", "休斯敦"]),
+        "new_orleans": CityMetadata(englishName: "New Orleans", chineseName: "紐奧良", simplifiedChineseName: "新奥尔良", japaneseName: "ニューオーリンズ", koreanName: "뉴올리언스", queryCity: "New Orleans, LA", aliases: ["nola", "msy", "新奥尔良"]),
+        "san_jose": CityMetadata(englishName: "San Jose", chineseName: "聖荷西", simplifiedChineseName: "圣何塞", japaneseName: "サンノゼ", koreanName: "산호세", queryCity: "San Jose, CA", aliases: ["sj", "sjc", "silicon valley", "圣何塞", "矽谷"]),
+        "san_diego": CityMetadata(englishName: "San Diego", chineseName: "聖地牙哥", simplifiedChineseName: "圣地亚哥", japaneseName: "サンディエゴ", koreanName: "샌디에이고", queryCity: "San Diego, CA", aliases: ["sd", "san", "圣地亚哥"]),
+        "honolulu": CityMetadata(englishName: "Honolulu", chineseName: "檀香山", simplifiedChineseName: "檀香山", japaneseName: "ホノルル", koreanName: "호놀룰루", queryCity: "Honolulu, HI", aliases: ["hnl", "hawaii", "oahu", "夏威夷", "火奴魯魯", "火奴鲁鲁"]),
+        "philadelphia": CityMetadata(englishName: "Philadelphia", chineseName: "費城", simplifiedChineseName: "费城", japaneseName: "フィラデルフィア", koreanName: "필라델피아", queryCity: "Philadelphia, PA", aliases: ["philly", "phl", "费城"]),
+        "portland": CityMetadata(englishName: "Portland", chineseName: "波特蘭", simplifiedChineseName: "波特兰", japaneseName: "ポートランド", koreanName: "포틀랜드", queryCity: "Portland, OR", aliases: ["pdx", "波特兰"]),
+        "chicago": CityMetadata(englishName: "Chicago", chineseName: "芝加哥", simplifiedChineseName: "芝加哥", japaneseName: "シカゴ", koreanName: "시카고", queryCity: "Chicago, IL", aliases: ["chi", "ord"]),
+        "orlando": CityMetadata(englishName: "Orlando", chineseName: "奧蘭多", simplifiedChineseName: "奥兰多", japaneseName: "オーランド", koreanName: "올랜도", queryCity: "Orlando, FL", aliases: ["mco", "奥兰多"]),
+        "nashville": CityMetadata(englishName: "Nashville", chineseName: "納什維爾", simplifiedChineseName: "纳什维尔", japaneseName: "ナッシュビル", koreanName: "내슈빌", queryCity: "Nashville, TN", aliases: ["bna", "纳什维尔"]),
+        "salt_lake_city": CityMetadata(englishName: "Salt Lake City", chineseName: "鹽湖城", simplifiedChineseName: "盐湖城", japaneseName: "ソルトレイクシティ", koreanName: "솔트레이크시티", queryCity: "Salt Lake City, UT", aliases: ["slc", "盐湖城"]),
+        "las_vegas": CityMetadata(englishName: "Las Vegas", chineseName: "拉斯維加斯", simplifiedChineseName: "拉斯维加斯", japaneseName: "ラスベガス", koreanName: "라스베이거스", queryCity: "Las Vegas, NV", aliases: ["vegas", "las", "拉斯维加斯"]),
+        "miami": CityMetadata(englishName: "Miami", chineseName: "邁阿密", simplifiedChineseName: "迈阿密", japaneseName: "マイアミ", koreanName: "마이애미", queryCity: "Miami, FL", aliases: ["mia", "迈阿密"]),
+        "washington_dc": CityMetadata(englishName: "Washington, D.C.", chineseName: "華盛頓特區", simplifiedChineseName: "华盛顿特区", japaneseName: "ワシントンD.C.", koreanName: "워싱턴 D.C.", queryCity: "Washington, DC", aliases: ["dc", "d.c.", "washington", "washington dc", "dmv", "華盛頓", "华盛顿"]),
+        "phoenix": CityMetadata(englishName: "Phoenix", chineseName: "鳳凰城", simplifiedChineseName: "凤凰城", japaneseName: "フェニックス", koreanName: "피닉스", queryCity: "Phoenix, AZ", aliases: ["phx", "凤凰城"]),
+        "seattle": CityMetadata(englishName: "Seattle", chineseName: "西雅圖", simplifiedChineseName: "西雅图", japaneseName: "シアトル", koreanName: "시애틀", queryCity: "Seattle, WA", aliases: ["sea", "西雅图"]),
+        "boston": CityMetadata(englishName: "Boston", chineseName: "波士頓", simplifiedChineseName: "波士顿", japaneseName: "ボストン", koreanName: "보스턴", queryCity: "Boston, MA", aliases: ["bos", "波士顿"]),
 
         // Australia
-        "melbourne": CityMetadata(englishName: "Melbourne", chineseName: "墨爾本", queryCity: "Melbourne", aliases: ["mel", "墨尔本"]),
-        "cairns": CityMetadata(englishName: "Cairns", chineseName: "凱恩斯", queryCity: "Cairns", aliases: ["cns", "凯恩斯"]),
-        "sydney": CityMetadata(englishName: "Sydney", chineseName: "雪梨", queryCity: "Sydney", aliases: ["syd", "悉尼"]),
-        "brisbane": CityMetadata(englishName: "Brisbane", chineseName: "布里斯本", queryCity: "Brisbane", aliases: ["bne", "布里斯班"]),
-        "perth": CityMetadata(englishName: "Perth", chineseName: "伯斯", queryCity: "Perth", aliases: ["per", "珀斯"]),
-        "gold_coast": CityMetadata(englishName: "Gold Coast", chineseName: "黃金海岸", queryCity: "Gold Coast", aliases: ["ool", "黄金海岸"]),
+        "melbourne": CityMetadata(englishName: "Melbourne", chineseName: "墨爾本", simplifiedChineseName: "墨尔本", japaneseName: "メルボルン", koreanName: "멜버른", queryCity: "Melbourne", aliases: ["mel", "墨尔本"]),
+        "cairns": CityMetadata(englishName: "Cairns", chineseName: "凱恩斯", simplifiedChineseName: "凯恩斯", japaneseName: "ケアンズ", koreanName: "케언스", queryCity: "Cairns", aliases: ["cns", "凯恩斯"]),
+        "sydney": CityMetadata(englishName: "Sydney", chineseName: "雪梨", simplifiedChineseName: "悉尼", japaneseName: "シドニー", koreanName: "시드니", queryCity: "Sydney", aliases: ["syd", "悉尼"]),
+        "brisbane": CityMetadata(englishName: "Brisbane", chineseName: "布里斯本", simplifiedChineseName: "布里斯班", japaneseName: "ブリスベン", koreanName: "브리즈번", queryCity: "Brisbane", aliases: ["bne", "布里斯班"]),
+        "perth": CityMetadata(englishName: "Perth", chineseName: "伯斯", simplifiedChineseName: "珀斯", japaneseName: "パース", koreanName: "퍼스", queryCity: "Perth", aliases: ["per", "珀斯"]),
+        "gold_coast": CityMetadata(englishName: "Gold Coast", chineseName: "黃金海岸", simplifiedChineseName: "黄金海岸", japaneseName: "ゴールドコースト", koreanName: "골드코스트", queryCity: "Gold Coast", aliases: ["ool", "黄金海岸"]),
     ]
 
     private static let slugAliasNormalization: [String: String] = [
@@ -390,6 +477,9 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
                     id: slug,
                     englishName: meta?.englishName ?? fallbackTitle,
                     chineseName: meta?.chineseName ?? fallbackTitle,
+                    simplifiedChineseName: meta?.simplifiedChineseName ?? meta?.chineseName ?? fallbackTitle,
+                    japaneseName: meta?.japaneseName ?? meta?.englishName ?? fallbackTitle,
+                    koreanName: meta?.koreanName ?? meta?.englishName ?? fallbackTitle,
                     queryCity: meta?.queryCity ?? fallbackTitle,
                     latitude: centerLat,
                     longitude: centerLng,
@@ -540,9 +630,18 @@ struct StarterBundleCityPreset: Identifiable, Equatable, Sendable {
             .first
             .map(String.init) ?? preset.queryCity
         let spacedID = preset.id.replacingOccurrences(of: "_", with: " ")
-        let primaryLabel = preferredLanguage == .traditionalChinese ? preset.chineseName : preset.englishName
-        let secondaryLabel = preferredLanguage == .traditionalChinese ? preset.englishName : preset.chineseName
-        return [primaryLabel, secondaryLabel, primaryQueryCity, preset.id, spacedID] + preset.aliases
+        let primaryLabel = preset.label(language: preferredLanguage)
+        return [
+            primaryLabel,
+            preset.englishName,
+            preset.chineseName,
+            preset.simplifiedChineseName,
+            preset.japaneseName,
+            preset.koreanName,
+            primaryQueryCity,
+            preset.id,
+            spacedID,
+        ] + preset.aliases
     }
 
     private static func normalizeSearchToken(_ raw: String) -> String {
@@ -607,12 +706,18 @@ enum StarterBundleLocationMode: Equatable, Sendable {
         case .permissionDenied:
             return language.localized(
                 english: "Location is off — pick a Savvy city below",
-                traditionalChinese: "定位已關閉，直接挑選 Savvy 已收錄城市"
+                traditionalChinese: "定位已關閉，直接挑選 Savvy 已收錄城市",
+                simplifiedChinese: "定位已关闭，直接挑选 Savvy 已收录城市",
+                japanese: "位置情報がオフです — 下の Savvy 対応都市から選択",
+                korean: "위치가 꺼져 있어요 — 아래 Savvy 지원 도시를 선택하세요"
             )
         case .locationUnavailable:
             return language.localized(
                 english: "Couldn’t detect your city — pick a Savvy city below",
-                traditionalChinese: "暫時無法取得定位，直接挑選 Savvy 已收錄城市"
+                traditionalChinese: "暫時無法取得定位，直接挑選 Savvy 已收錄城市",
+                simplifiedChinese: "暂时无法获取定位，直接挑选 Savvy 已收录城市",
+                japanese: "現在地を取得できませんでした — 下の Savvy 対応都市から選択",
+                korean: "현재 도시를 확인할 수 없어요 — 아래 Savvy 지원 도시를 선택하세요"
             )
         }
     }
@@ -625,12 +730,18 @@ enum StarterBundleLocationMode: Equatable, Sendable {
         case .permissionDenied:
             return language.localized(
                 english: "Browse \(count) covered cities with zero-ad local picks, or search any city by name. Nothing is saved until you confirm.",
-                traditionalChinese: "瀏覽 \(count) 座已收錄的無業配精選城市，或直接輸入任何城市名稱搜尋。確認之前不會加入任何地點。"
+                traditionalChinese: "瀏覽 \(count) 座已收錄的無業配精選城市，或直接輸入任何城市名稱搜尋。確認之前不會加入任何地點。",
+                simplifiedChinese: "浏览 \(count) 座已收录的无广精选城市，或直接输入任何城市名称搜索。确认前不会保存任何地点。",
+                japanese: "PRなしの地元厳選スポットが揃う\(count)の対応都市を見るか、都市名で検索できます。確認するまで保存されません。",
+                korean: "광고 없는 로컬 추천이 담긴 \(count)개 지원 도시를 둘러보거나 원하는 도시를 검색해 보세요. 확인 전에는 저장되지 않아요."
             )
         case .locationUnavailable:
             return language.localized(
                 english: "Pick from \(count) covered cities below, or type any city above to build a local bundle. Nothing is saved until you confirm.",
-                traditionalChinese: "從下方 \(count) 座已收錄城市挑選，或在上方輸入任何城市建立精選包。確認之前不會加入任何地點。"
+                traditionalChinese: "從下方 \(count) 座已收錄城市挑選，或在上方輸入任何城市建立精選包。確認之前不會加入任何地點。",
+                simplifiedChinese: "从下方 \(count) 座已收录城市挑选，或在上方输入任何城市生成精选包。确认前不会保存任何地点。",
+                japanese: "下の\(count)の対応都市から選ぶか、上で都市名を入力してローカルパックを作成できます。確認するまで保存されません。",
+                korean: "아래 \(count)개 지원 도시에서 고르거나 위에서 도시를 입력해 로컬 팩을 만들어 보세요. 확인 전에는 저장되지 않아요."
             )
         }
     }
@@ -638,11 +749,29 @@ enum StarterBundleLocationMode: Equatable, Sendable {
     func locateButtonTitle(language: AppLanguage) -> String {
         switch self {
         case .ready:
-            return language.localized(english: "Use my current city", traditionalChinese: "定位我現在的城市")
+            return language.localized(
+                english: "Use my current city",
+                traditionalChinese: "定位我現在的城市",
+                simplifiedChinese: "定位我当前的城市",
+                japanese: "現在の都市を使う",
+                korean: "현재 도시 사용"
+            )
         case .permissionDenied:
-            return language.localized(english: "Try locating again", traditionalChinese: "重新嘗試定位")
+            return language.localized(
+                english: "Try locating again",
+                traditionalChinese: "重新嘗試定位",
+                simplifiedChinese: "重新尝试定位",
+                japanese: "もう一度現在地を取得",
+                korean: "위치 다시 시도"
+            )
         case .locationUnavailable:
-            return language.localized(english: "Retry current city", traditionalChinese: "重新定位目前城市")
+            return language.localized(
+                english: "Retry current city",
+                traditionalChinese: "重新定位目前城市",
+                simplifiedChinese: "重新定位当前城市",
+                japanese: "現在地を再取得",
+                korean: "현재 도시 다시 찾기"
+            )
         }
     }
 }
@@ -1195,7 +1324,7 @@ final class SavvyStarterBundleService {
 
         guard !matching.isEmpty else { return [] }
 
-        let preferChinese = language == .traditionalChinese
+        let preferChinese = language.isChinese
         let ranked = matching.sorted { lhs, rhs in
             if lhs.unbiasedConsensus.sourceCount != rhs.unbiasedConsensus.sourceCount {
                 return lhs.unbiasedConsensus.sourceCount > rhs.unbiasedConsensus.sourceCount
@@ -1204,7 +1333,7 @@ final class SavvyStarterBundleService {
         }
 
         let mapped = ranked.map { record -> StarterBundlePlace in
-            let name = record.displayName(chinese: preferChinese)
+            let name = record.displayName(language: language)
             let address: String = {
                 if let addr = record.address?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
                     return addr

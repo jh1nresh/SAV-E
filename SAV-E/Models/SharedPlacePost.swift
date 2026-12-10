@@ -91,9 +91,30 @@ enum SharedPostFilter: String, CaseIterable, Identifiable {
     var id: Self { self }
     func title(_ language: AppLanguage) -> String {
         switch self {
-        case .all: language.localized(english: "All", traditionalChinese: "全部")
-        case .wantToGo: language.localized(english: "Want to go", traditionalChinese: "想去")
-        case .visited: language.localized(english: "Visited", traditionalChinese: "去過")
+        case .all:
+            language.localized(
+                english: "All",
+                traditionalChinese: "全部",
+                simplifiedChinese: "全部",
+                japanese: "すべて",
+                korean: "전체"
+            )
+        case .wantToGo:
+            language.localized(
+                english: "Want to go",
+                traditionalChinese: "想去",
+                simplifiedChinese: "想去",
+                japanese: "行きたい",
+                korean: "가고 싶음"
+            )
+        case .visited:
+            language.localized(
+                english: "Visited",
+                traditionalChinese: "去過",
+                simplifiedChinese: "去过",
+                japanese: "訪問済み",
+                korean: "방문함"
+            )
         }
     }
 }

@@ -9,7 +9,7 @@ import XCTest
 final class OnboardingSampleClueTests: XCTestCase {
     @MainActor
     func testUntouchedSampleIsNotImported() {
-        for language in [AppLanguage.english, .traditionalChinese] {
+        for language in AppLanguage.allCases {
             let sample = OnboardingView.sampleClue(language: language)
             XCTAssertNil(
                 OnboardingView.clueWorthKeeping(rawClue: sample, language: language),

@@ -17,6 +17,24 @@ nonisolated enum OnboardingCutoutWordSwap {
                 Pair(struck: "連結", replacement: "地圖", highlightHex: "E4EFE7"),
                 Pair(struck: "貼文", replacement: "旅程", highlightHex: "F9F0CF"),
             ]
+        case .simplifiedChinese:
+            return [
+                Pair(struck: "截图", replacement: "好店", highlightHex: "FCDDEA"),
+                Pair(struck: "链接", replacement: "地图", highlightHex: "E4EFE7"),
+                Pair(struck: "帖子", replacement: "旅程", highlightHex: "F9F0CF"),
+            ]
+        case .japanese:
+            return [
+                Pair(struck: "スクショ", replacement: "名店", highlightHex: "FCDDEA"),
+                Pair(struck: "リンク", replacement: "地図", highlightHex: "E4EFE7"),
+                Pair(struck: "投稿", replacement: "旅", highlightHex: "F9F0CF"),
+            ]
+        case .korean:
+            return [
+                Pair(struck: "스크린샷", replacement: "맛집", highlightHex: "FCDDEA"),
+                Pair(struck: "링크", replacement: "지도", highlightHex: "E4EFE7"),
+                Pair(struck: "게시물", replacement: "여행", highlightHex: "F9F0CF"),
+            ]
         case .english:
             return [
                 Pair(struck: "screenshot", replacement: "spot", highlightHex: "FCDDEA"),
@@ -46,8 +64,20 @@ enum OnboardingSocialSource: String, CaseIterable, Identifiable, Equatable, Send
         switch self {
         case .instagram: return "Instagram"
         case .threads: return "Threads"
-        case .xiaohongshu: return "小紅書"
-        case .maps: return language.localized(english: "Maps", traditionalChinese: "地圖")
+        case .xiaohongshu: return language.localized(
+            english: "小紅書",
+            traditionalChinese: "小紅書",
+            simplifiedChinese: "小红书",
+            japanese: "小紅書",
+            korean: "샤오홍슈"
+        )
+        case .maps: return language.localized(
+            english: "Maps",
+            traditionalChinese: "地圖",
+            simplifiedChinese: "地图",
+            japanese: "地図",
+            korean: "지도"
+        )
         }
     }
 
@@ -55,8 +85,20 @@ enum OnboardingSocialSource: String, CaseIterable, Identifiable, Equatable, Send
         switch self {
         case .instagram: return "IG"
         case .threads: return "Threads"
-        case .xiaohongshu: return "小紅書"
-        case .maps: return language.localized(english: "Maps", traditionalChinese: "地圖")
+        case .xiaohongshu: return language.localized(
+            english: "小紅書",
+            traditionalChinese: "小紅書",
+            simplifiedChinese: "小红书",
+            japanese: "小紅書",
+            korean: "샤오홍슈"
+        )
+        case .maps: return language.localized(
+            english: "Maps",
+            traditionalChinese: "地圖",
+            simplifiedChinese: "地图",
+            japanese: "地図",
+            korean: "지도"
+        )
         }
     }
 
@@ -65,22 +107,34 @@ enum OnboardingSocialSource: String, CaseIterable, Identifiable, Equatable, Send
         case .instagram:
             return language.localized(
                 english: "Share any IG Reel or post to Savvy — keep the link right beside the spot.",
-                traditionalChinese: "看到心動的 IG 貼文或 Reels，一按分享存進 Savvy，原連結一起留著。"
+                traditionalChinese: "看到心動的 IG 貼文或 Reels，一按分享存進 Savvy，原連結一起留著。",
+                simplifiedChinese: "看到心动的 IG 帖子或 Reels，一键分享存进 Savvy，原链接一起留着。",
+                japanese: "気になる IG の投稿やリールを Savvy に共有するだけで、元のリンクも場所と一緒に残せます。",
+                korean: "마음에 드는 IG 릴스나 게시물을 Savvy로 공유하면 원본 링크도 장소 옆에 함께 남겨져요."
             )
         case .threads:
             return language.localized(
                 english: "Share any Threads pick to Savvy — no more great spots buried in screenshots.",
-                traditionalChinese: "刷到 Threads 網友口袋名單，一按分享存進 Savvy，不再埋沒在相簿裡。"
+                traditionalChinese: "刷到 Threads 網友口袋名單，一按分享存進 Savvy，不再埋沒在相簿裡。",
+                simplifiedChinese: "刷到 Threads 网友推荐的宝藏店铺，一键分享存进 Savvy，不再埋没在相册里。",
+                japanese: "Threads で見つけたおすすめを Savvy に共有。もうスクショの山に埋もれません。",
+                korean: "Threads에서 발견한 맛집을 Savvy로 공유하세요. 더 이상 스크린샷 속에 묻히지 않아요."
             )
         case .xiaohongshu:
             return language.localized(
                 english: "Share any 小紅書 guide to Savvy — turn saved posts into real spots on your map.",
-                traditionalChinese: "看到小紅書探店筆記，一按分享存進 Savvy，把珍藏變成地圖上的真店。"
+                traditionalChinese: "看到小紅書探店筆記，一按分享存進 Savvy，把珍藏變成地圖上的真店。",
+                simplifiedChinese: "看到小红书探店笔记，一键分享存进 Savvy，把收藏变成地图上的真实好店。",
+                japanese: "小紅書の投稿を Savvy に共有するだけで、保存した記事が地図上の実店舗になります。",
+                korean: "샤오홍슈 가이드를 Savvy로 공유하면 저장한 게시물이 지도의 실제 장소로 바뀝니다."
             )
         case .maps:
             return language.localized(
                 english: "Bring scattered Maps pins into Savvy — paired with real stories and zero-ad notes.",
-                traditionalChinese: "把散落在地圖裡的星號收進 Savvy，配上真實口碑與無業配筆記。"
+                traditionalChinese: "把散落在地圖裡的星號收進 Savvy，配上真實口碑與無業配筆記。",
+                simplifiedChinese: "把散落在地图里的标星收进 Savvy，配上真实口碑与无广笔记。",
+                japanese: "散らばったマップのピンを Savvy にまとめて、リアルな口コミとPRなしメモと一緒に管理。",
+                korean: "흩어져 있던 지도의 핀을 Savvy에 모으고 진짜 후기와 광고 없는 메모를 함께 담아 보세요."
             )
         }
     }
@@ -88,13 +142,37 @@ enum OnboardingSocialSource: String, CaseIterable, Identifiable, Equatable, Send
     func step3Eyebrow(language: AppLanguage) -> String {
         switch self {
         case .instagram:
-            return language.localized(english: "YOUR INSTAGRAM STARTER WALL", traditionalChinese: "你的 IG 專屬初始相片牆")
+            return language.localized(
+                english: "YOUR INSTAGRAM STARTER WALL",
+                traditionalChinese: "你的 IG 專屬初始相片牆",
+                simplifiedChinese: "你的 IG 专属初始照片墙",
+                japanese: "あなたの INSTAGRAM スターターウォール",
+                korean: "나만의 INSTAGRAM 스타터 월"
+            )
         case .threads:
-            return language.localized(english: "YOUR THREADS STARTER WALL", traditionalChinese: "你的 THREADS 專屬初始相片牆")
+            return language.localized(
+                english: "YOUR THREADS STARTER WALL",
+                traditionalChinese: "你的 THREADS 專屬初始相片牆",
+                simplifiedChinese: "你的 THREADS 专属初始照片墙",
+                japanese: "あなたの THREADS スターターウォール",
+                korean: "나만의 THREADS 스타터 월"
+            )
         case .xiaohongshu:
-            return language.localized(english: "YOUR 小紅書 STARTER WALL", traditionalChinese: "你的小紅書專屬初始相片牆")
+            return language.localized(
+                english: "YOUR 小紅書 STARTER WALL",
+                traditionalChinese: "你的小紅書專屬初始相片牆",
+                simplifiedChinese: "你的小红书专属初始照片墙",
+                japanese: "あなたの小紅書スターターウォール",
+                korean: "나만의 샤오홍슈 스타터 월"
+            )
         case .maps:
-            return language.localized(english: "YOUR MAPS STARTER WALL", traditionalChinese: "你的地圖專屬初始相片牆")
+            return language.localized(
+                english: "YOUR MAPS STARTER WALL",
+                traditionalChinese: "你的地圖專屬初始相片牆",
+                simplifiedChinese: "你的地图专属初始照片墙",
+                japanese: "あなたのマップ・スターターウォール",
+                korean: "나만의 지도 스타터 월"
+            )
         }
     }
 
@@ -102,8 +180,20 @@ enum OnboardingSocialSource: String, CaseIterable, Identifiable, Equatable, Send
         switch self {
         case .instagram: return "IG"
         case .threads: return "Threads"
-        case .xiaohongshu: return "小紅書"
-        case .maps: return language.localized(english: "Maps", traditionalChinese: "地圖")
+        case .xiaohongshu: return language.localized(
+            english: "小紅書",
+            traditionalChinese: "小紅書",
+            simplifiedChinese: "小红书",
+            japanese: "小紅書",
+            korean: "샤오홍슈"
+        )
+        case .maps: return language.localized(
+            english: "Maps",
+            traditionalChinese: "地圖",
+            simplifiedChinese: "地图",
+            japanese: "地図",
+            korean: "지도"
+        )
         }
     }
 }
@@ -129,17 +219,26 @@ enum OnboardingBacklogTier: String, CaseIterable, Identifiable, Equatable, Senda
         case .small:
             return language.localized(
                 english: "Keep your next 20 spots off messy screenshots.",
-                traditionalChinese: "別讓這 20 間口袋名單埋在相簿裡。"
+                traditionalChinese: "別讓這 20 間口袋名單埋在相簿裡。",
+                simplifiedChinese: "别让这 20 家宝藏店铺埋在相册里。",
+                japanese: "次の 20 件は、もうスクショに埋もれさせない。",
+                korean: "앞으로의 20곳은 지저분한 스크린샷 속에 묻어 두지 마세요."
             )
         case .medium:
             return language.localized(
                 english: "Rescue 60+ spots before they get forgotten.",
-                traditionalChinese: "把這 60+ 間差點被遺忘的好店救回地圖。"
+                traditionalChinese: "把這 60+ 間差點被遺忘的好店救回地圖。",
+                simplifiedChinese: "把这 60+ 家差点被遗忘的好店救回地图。",
+                japanese: "忘れかけた 60 件以上の名店を、地図へ救い出そう。",
+                korean: "잊히기 전에 60곳 이상의 맛집을 지도로 구출해 보세요."
             )
         case .large:
             return language.localized(
                 english: "Turn 100+ buried saves into a weekend map.",
-                traditionalChinese: "讓 100+ 則埋沒的珍藏，變成這週末的地圖。"
+                traditionalChinese: "讓 100+ 則埋沒的珍藏，變成這週末的地圖。",
+                simplifiedChinese: "让 100+ 条埋没的收藏，变成这周末的地图。",
+                japanese: "埋もれた 100 件以上の保存を、週末の地図に変えよう。",
+                korean: "묻혀 있던 100곳 이상의 저장 목록을 주말 지도로 바꿔 보세요."
             )
         }
     }
@@ -150,17 +249,26 @@ enum OnboardingBacklogTier: String, CaseIterable, Identifiable, Equatable, Senda
         case .small:
             return language.localized(
                 english: "Rescued from screenshots — ready to keep your next 20 \(noun) saves organized.",
-                traditionalChinese: "已收錄無業配真店，隨時接住你接下來的 20 間 \(noun) 口袋名單。"
+                traditionalChinese: "已收錄無業配真店，隨時接住你接下來的 20 間 \(noun) 口袋名單。",
+                simplifiedChinese: "已收录无广真店，随时接住你接下来的 20 家 \(noun) 宝藏名单。",
+                japanese: "スクショから救出済み。これからの \(noun) の 20 件もすっきり整理できます。",
+                korean: "스크린샷에서 정리 완료 — 앞으로의 \(noun) 20곳도 깔끔하게 모아 드릴게요."
             )
         case .medium:
             return language.localized(
                 english: "Rescued from screenshots — ready to bring in your 60+ \(noun) saves.",
-                traditionalChinese: "已收錄無業配真店，隨時把你 60+ 則 \(noun) 珍藏一鍵匯入。"
+                traditionalChinese: "已收錄無業配真店，隨時把你 60+ 則 \(noun) 珍藏一鍵匯入。",
+                simplifiedChinese: "已收录无广真店，随时把你 60+ 条 \(noun) 收藏一键导入。",
+                japanese: "スクショから救出済み。あなたの \(noun) 保存 60 件以上もすぐ取り込めます。",
+                korean: "스크린샷에서 정리 완료 — 쌓아 둔 \(noun) 60곳 이상도 바로 불러올 준비가 됐어요."
             )
         case .large:
             return language.localized(
                 english: "Rescued from screenshots — ready to turn your 100+ \(noun) saves into a weekend map.",
-                traditionalChinese: "已收錄無業配真店，準備把你 100+ 則 \(noun) 珍藏變成這週末的地圖。"
+                traditionalChinese: "已收錄無業配真店，準備把你 100+ 則 \(noun) 珍藏變成這週末的地圖。",
+                simplifiedChinese: "已收录无广真店，准备把你 100+ 条 \(noun) 收藏变成这周末的地图。",
+                japanese: "スクショから救出済み。100 件以上の \(noun) 保存を週末の地図に変える準備ができました。",
+                korean: "스크린샷에서 정리 완료 — 100곳 이상의 \(noun) 저장 목록을 주말 지도로 바꿀 준비가 됐어요."
             )
         }
     }
@@ -172,11 +280,20 @@ struct OnboardingStarterSpot: Identifiable, Equatable, Sendable {
     let id: String
     let englishName: String
     let chineseName: String
+    let simplifiedChineseName: String
+    let japaneseName: String
+    let koreanName: String
     let bundledFileName: String?
     let assetName: String?
 
     func displayName(language: AppLanguage) -> String {
-        language.localized(english: englishName, traditionalChinese: chineseName)
+        language.localized(
+            english: englishName,
+            traditionalChinese: chineseName,
+            simplifiedChinese: simplifiedChineseName,
+            japanese: japaneseName,
+            korean: koreanName
+        )
     }
 
     static let taipeiStarters: [OnboardingStarterSpot] = [
@@ -184,6 +301,9 @@ struct OnboardingStarterSpot: Identifiable, Equatable, Sendable {
             id: "starter.raohe-pepper-bun",
             englishName: "Raohe Market",
             chineseName: "饒河夜市",
+            simplifiedChineseName: "饶河夜市",
+            japaneseName: "饒河夜市",
+            koreanName: "라오허 야시장",
             bundledFileName: "raohe-pepper-bun.jpg",
             assetName: nil
         ),
@@ -191,6 +311,9 @@ struct OnboardingStarterSpot: Identifiable, Equatable, Sendable {
             id: "starter.hidden-moon-cafe",
             englishName: "Hidden Moon",
             chineseName: "隱月咖啡",
+            simplifiedChineseName: "隐月咖啡",
+            japaneseName: "隠月カフェ",
+            koreanName: "히든문 카페",
             bundledFileName: nil,
             assetName: "OnboardingNightCafe"
         ),
@@ -198,6 +321,9 @@ struct OnboardingStarterSpot: Identifiable, Equatable, Sendable {
             id: "starter.fubon-art-museum",
             englishName: "Fubon Art",
             chineseName: "富邦美術館",
+            simplifiedChineseName: "富邦美术馆",
+            japaneseName: "富邦美術館",
+            koreanName: "푸방 미술관",
             bundledFileName: "fubon-museum.jpg",
             assetName: nil
         ),
@@ -218,18 +344,27 @@ struct OnboardingStarterSpot: Identifiable, Equatable, Sendable {
         guard savedCount > 0 else {
             return language.localized(
                 english: "Tap spots to save",
-                traditionalChinese: "點擊照片直接收藏"
+                traditionalChinese: "點擊照片直接收藏",
+                simplifiedChinese: "点击照片直接收藏",
+                japanese: "タップして保存",
+                korean: "장소를 탭해 저장"
             )
         }
         if savedCount >= totalCount {
             return language.localized(
                 english: "\(savedCount) saved",
-                traditionalChinese: "已收藏 \(savedCount) 間"
+                traditionalChinese: "已收藏 \(savedCount) 間",
+                simplifiedChinese: "已收藏 \(savedCount) 家",
+                japanese: "\(savedCount) 件保存済み",
+                korean: "\(savedCount)곳 저장됨"
             )
         }
         return language.localized(
             english: "\(savedCount)/\(totalCount) saved",
-            traditionalChinese: "已收藏 \(savedCount)/\(totalCount)"
+            traditionalChinese: "已收藏 \(savedCount)/\(totalCount)",
+            simplifiedChinese: "已收藏 \(savedCount)/\(totalCount)",
+            japanese: "\(savedCount)/\(totalCount) 件保存済み",
+            korean: "\(savedCount)/\(totalCount) 저장됨"
         )
     }
 }
@@ -366,7 +501,13 @@ struct OnboardingView: View {
                         SavvyOneLineOpeningView()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        Text(languageSettings.localized(english: "Tap to skip", traditionalChinese: "輕點略過"))
+                        Text(languageSettings.localized(
+                            english: "Tap to skip",
+                            traditionalChinese: "輕點略過",
+                            simplifiedChinese: "轻点跳过",
+                            japanese: "タップしてスキップ",
+                            korean: "탭하여 건너뛰기"
+                        ))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color(hex: "6E6E73"))
                             .padding(.horizontal, 12)
@@ -377,13 +518,19 @@ struct OnboardingView: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.25)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                             showsOneLineIntro = false
                         }
                     }
                     .transition(.opacity)
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(languageSettings.localized(english: "Skip intro animation", traditionalChinese: "略過開場動畫"))
+                    .accessibilityLabel(languageSettings.localized(
+                        english: "Skip intro animation",
+                        traditionalChinese: "略過開場動畫",
+                        simplifiedChinese: "跳过开场动画",
+                        japanese: "イントロをスキップ",
+                        korean: "인트로 애니메이션 건너뛰기"
+                    ))
                     .accessibilityIdentifier("onboarding.oneLineIntro")
                 }
             }
@@ -396,7 +543,7 @@ struct OnboardingView: View {
                 let holdMillis = Int((SavvyOneLineOpeningView.drawDuration + 0.35) * 1000)
                 try? await Task.sleep(for: .milliseconds(holdMillis))
                 guard !Task.isCancelled, showsOneLineIntro else { return }
-                withAnimation(.easeOut(duration: 0.42)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.42)) {
                     showsOneLineIntro = false
                 }
             }
@@ -458,7 +605,13 @@ struct OnboardingView: View {
                         .contentShape(Circle())
                 }
                 .savvyPressFeedback()
-                .accessibilityLabel(text("Back", "返回"))
+                .accessibilityLabel(text(
+                    "Back",
+                    "返回",
+                    "返回",
+                    "戻る",
+                    "뒤로"
+                ))
                 .accessibilityIdentifier("onboarding.back")
             } else {
                 SaveFirstRunBrandLockup(compact: true, onDarkPhoto: true)
@@ -480,7 +633,7 @@ struct OnboardingView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .accessibilityHidden(true)
                     if !dynamicType.isAccessibilitySize {
-                        Text(language == .english ? "EN" : "繁中")
+                        Text(languageBadgeText)
                             .font(.system(.caption, design: .rounded, weight: .bold))
                     }
                 }
@@ -491,7 +644,13 @@ struct OnboardingView: View {
                 .contentShape(Capsule())
             }
             .savvyPressFeedback()
-            .accessibilityLabel(text("Choose language", "選擇語言"))
+            .accessibilityLabel(text(
+                "Choose language",
+                "選擇語言",
+                "选择语言",
+                "言語を選択",
+                "언어 선택"
+            ))
             .accessibilityIdentifier("onboarding.language")
 
             if isReplay {
@@ -507,7 +666,13 @@ struct OnboardingView: View {
                         .contentShape(Circle())
                 }
                 .savvyPressFeedback()
-                .accessibilityLabel(text("Close tutorial", "關閉教學"))
+                .accessibilityLabel(text(
+                    "Close tutorial",
+                    "關閉教學",
+                    "关闭教程",
+                    "チュートリアルを閉じる",
+                    "튜토리얼 닫기"
+                ))
                 .accessibilityIdentifier("onboarding.close")
             }
         }
@@ -533,7 +698,13 @@ struct OnboardingView: View {
         .modifier(OnboardingHeroGlassModifier(shape: Capsule()))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            text("Step \(step.stepNumber) of 3", "第 \(step.stepNumber) 步，共 3 步")
+            text(
+                "Step \(step.stepNumber) of 3",
+                "第 \(step.stepNumber) 步，共 3 步",
+                "第 \(step.stepNumber) 步，共 3 步",
+                "ステップ \(step.stepNumber) / 3",
+                "3단계 중 \(step.stepNumber)단계"
+            )
         )
     }
 
@@ -599,7 +770,13 @@ struct OnboardingView: View {
                 .clipped()
                 .transition(.opacity)
                 .accessibilityLabel(
-                    text("Warm dusk boutique cafe facade", "溫暖黃昏的精品咖啡店門面")
+                    text(
+                        "Warm dusk boutique cafe facade",
+                        "溫暖黃昏的精品咖啡店門面",
+                        "温暖黄昏的精品咖啡店门面",
+                        "夕暮れの温かな雰囲気のカフェ外観",
+                        "따뜻한 해 질 녘 감성 카페 외관"
+                    )
                 )
 
         case .candidate:
@@ -608,7 +785,13 @@ struct OnboardingView: View {
                 .clipped()
                 .transition(.opacity)
                 .accessibilityLabel(
-                    text("Warm local breakfast table in Taipei", "台北在地早餐桌面實景")
+                    text(
+                        "Warm local breakfast table in Taipei",
+                        "台北在地早餐桌面實景",
+                        "台北本地早餐桌面实景",
+                        "台北のローカル朝ごはんのテーブル",
+                        "타이베이 로컬 아침 식사 테이블"
+                    )
                 )
 
         case .mapStamp:
@@ -741,8 +924,20 @@ struct OnboardingView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(
             isSaved
-                ? text("\(spotName), saved", "\(spotName)，已收藏")
-                : text("Save \(spotName)", "收藏 \(spotName)")
+                ? text(
+                    "\(spotName), saved",
+                    "\(spotName)，已收藏",
+                    "\(spotName)，已收藏",
+                    "\(spotName)、保存済み",
+                    "\(spotName), 저장됨"
+                )
+                : text(
+                    "Save \(spotName)",
+                    "收藏 \(spotName)",
+                    "收藏 \(spotName)",
+                    "\(spotName)を保存",
+                    "\(spotName) 저장"
+                )
         )
         .accessibilityAddTraits(isSaved ? .isSelected : [])
         .accessibilityIdentifier("onboarding.starter.\(spot.id)")
@@ -786,7 +981,13 @@ struct OnboardingView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 9, weight: .bold))
-                    Text(text("Share", "分享"))
+                    Text(text(
+                        "Share",
+                        "分享",
+                        "分享",
+                        "シェア",
+                        "공유"
+                    ))
                         .font(.system(.caption2, design: .rounded, weight: .bold))
                 }
                 .foregroundStyle(Color.white)
@@ -812,7 +1013,13 @@ struct OnboardingView: View {
 
                 Spacer(minLength: 4)
 
-                Text(text("EXAMPLE", "示範素材"))
+                Text(text(
+                    "EXAMPLE",
+                    "示範素材",
+                    "示例素材",
+                    "サンプル",
+                    "예시"
+                ))
                     .font(.system(.caption2, design: .rounded, weight: .semibold))
                     .foregroundStyle(SaveBrandUI.muted.opacity(0.85))
                     .lineLimit(1)
@@ -822,7 +1029,10 @@ struct OnboardingView: View {
             .accessibilityLabel(
                 text(
                     "Share from \(selectedSource.chipLabel(language: .english)) to Savvy",
-                    "從 \(selectedSource.chipLabel(language: .traditionalChinese)) 按分享就能存進 Savvy"
+                    "從 \(selectedSource.chipLabel(language: .traditionalChinese)) 按分享就能存進 Savvy",
+                    "从 \(selectedSource.chipLabel(language: .simplifiedChinese)) 点分享就能存进 Savvy",
+                    "\(selectedSource.chipLabel(language: .japanese)) から共有して Savvy に保存",
+                    "\(selectedSource.chipLabel(language: .korean))에서 공유해 Savvy에 저장"
                 )
             )
             .accessibilityIdentifier("onboarding.shareCue")
@@ -830,7 +1040,10 @@ struct OnboardingView: View {
             Text(
                 text(
                     "“A little patio. Saving this for a slow afternoon.”",
-                    "「有小庭院的咖啡店，下次想在這裡待一下午。」"
+                    "「有小庭院的咖啡店，下次想在這裡待一下午。」",
+                    "“有小庭院的咖啡店，下次想在这里待一下午。”",
+                    "「小さな中庭のあるカフェ。ゆっくり過ごす午後のために保存。」",
+                    "“작은 마당이 있는 카페. 여유로운 오후를 위해 저장해 둬야지.”"
                 )
             )
             .font(.system(.subheadline, design: .rounded, weight: .semibold))
@@ -915,14 +1128,32 @@ struct OnboardingView: View {
                 }
 
                 HStack(spacing: 6) {
-                    Text(step == .candidate ? text("Review Candidate", "待確認地點") : text("Map Stamp · Example", "地圖章・範例"))
+                    Text(step == .candidate ? text(
+                        "Review Candidate",
+                        "待確認地點",
+                        "待确认地点",
+                        "確認待ちの場所",
+                        "확인 대기 장소"
+                    ) : text(
+                        "Map Stamp · Example",
+                        "地圖章・範例",
+                        "地图章・示例",
+                        "マップスタンプ・例",
+                        "맵 스탬프 · 예시"
+                    ))
                         .font(.system(.caption2, design: .rounded, weight: .bold))
                         .foregroundStyle(SaveBrandUI.brand)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(SaveBrandUI.soft.opacity(0.9), in: Capsule())
 
-                    Text(text("Quiet patio · 15m brunch wait", "安靜庭院・週末約等 15 分"))
+                    Text(text(
+                        "Quiet patio · 15m brunch wait",
+                        "安靜庭院・週末約等 15 分",
+                        "安静庭院·周末约等 15 分钟",
+                        "静かな中庭・ブランチ約15分待ち",
+                        "조용한 마당 · 브런치 약 15분 대기"
+                    ))
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(SaveBrandUI.muted)
                         .lineLimit(1)
@@ -962,7 +1193,13 @@ struct OnboardingView: View {
                     .foregroundStyle(SaveBrandUI.ink)
                     .lineLimit(1)
 
-                Text(text("Tap any spot to save", "點照片加入收藏"))
+                Text(text(
+                    "Tap any spot to save",
+                    "點照片加入收藏",
+                    "点照片加入收藏",
+                    "気になる場所をタップして保存",
+                    "마음에 드는 장소를 탭해 저장"
+                ))
                     .font(.system(.caption2, design: .rounded, weight: .medium))
                     .foregroundStyle(SaveBrandUI.muted)
                     .lineLimit(1)
@@ -1020,7 +1257,13 @@ struct OnboardingView: View {
             Image(systemName: "checkmark.shield.fill")
                 .font(.system(size: 10, weight: .bold))
                 .accessibilityHidden(true)
-            Text(text("Zero-Ad", "無業配"))
+            Text(text(
+                "Zero-Ad",
+                "無業配",
+                "无广告",
+                "PRなし",
+                "광고 없음"
+            ))
                 .font(.system(.caption2, design: .rounded, weight: .bold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1069,7 +1312,10 @@ struct OnboardingView: View {
             Text(
                 text(
                     "How many saved spots are buried in your phone?",
-                    "你手機裡積了多少「以後要去」的截圖或珍藏？"
+                    "你手機裡積了多少「以後要去」的截圖或珍藏？",
+                    "你手机里攒了多少“以后要去”的截图或收藏？",
+                    "スマホの中に、いつか行きたいスクショや保存が何件眠っていますか？",
+                    "휴대폰 속에 나중에 가려고 저장해 둔 스크린샷이나 장소가 얼마나 쌓여 있나요?"
                 )
             )
             .font(.system(.caption, design: .rounded, weight: .bold))
@@ -1163,12 +1409,18 @@ struct OnboardingView: View {
                         in: Capsule()
                     )
             } else if step == .candidate {
-                Text(text("ZERO-AD CONSENSUS", "真實口碑・零業配"))
-                    .tracking(language == .english ? 0.8 : 1.2)
+                Text(text(
+                    "ZERO-AD CONSENSUS",
+                    "真實口碑・零業配",
+                    "真实口碑·零广告",
+                    "リアル評価・PRなし",
+                    "진짜 후기 · 광고 없음"
+                ))
+                    .tracking(eyebrowTracking)
                     .foregroundStyle(emeraldInk)
             } else {
                 Text(selectedSource.step3Eyebrow(language: language))
-                    .tracking(language == .english ? 0.8 : 1.2)
+                    .tracking(eyebrowTracking)
                     .foregroundStyle(coralAccent)
             }
         }
@@ -1237,13 +1489,25 @@ struct OnboardingView: View {
     @ViewBuilder
     private var secondaryActions: some View {
         if step == .candidate {
-            Button(text("Not this place", "不是這個地方")) {
+            Button(text(
+                "Not this place",
+                "不是這個地方",
+                "不是这个地方",
+                "この場所ではない",
+                "이 장소가 아니에요"
+            )) {
                 SaveHaptics.tap()
                 showsRejection = true
             }
             .accessibilityIdentifier("onboarding.reject")
         } else if !isReplay && step == .clue {
-            Button(text("I have a post", "我有想存的貼文")) {
+            Button(text(
+                "I have a post",
+                "我有想存的貼文",
+                "我有想存的帖子",
+                "保存したい投稿がある",
+                "저장할 게시물이 있어요"
+            )) {
                 SaveHaptics.tap()
                 showsInput = true
             }
@@ -1259,15 +1523,30 @@ struct OnboardingView: View {
 
     private var skipActionTitle: String {
         if isReplay {
-            return text("Close tutorial", "關閉教學")
+            return text(
+                "Close tutorial",
+                "關閉教學",
+                "关闭教程",
+                "チュートリアルを閉じる",
+                "튜토리얼 닫기"
+            )
         }
         if step == .mapStamp && !selectedStarterIDs.isEmpty {
             return text(
                 "Explore with \(selectedStarterIDs.count) saved",
-                "帶著 \(selectedStarterIDs.count) 間開始逛"
+                "帶著 \(selectedStarterIDs.count) 間開始逛",
+                "带着 \(selectedStarterIDs.count) 家开始逛",
+                "保存した \(selectedStarterIDs.count) 件と探索を始める",
+                "저장한 \(selectedStarterIDs.count)곳과 함께 둘러보기"
             )
         }
-        return text("Explore first", "先逛逛")
+        return text(
+            "Explore first",
+            "先逛逛",
+            "先逛逛",
+            "まず見てみる",
+            "먼저 둘러보기"
+        )
     }
 
     // MARK: - Adaptive Brand Sheets
@@ -1293,7 +1572,13 @@ struct OnboardingView: View {
                             .contentShape(Circle())
                     }
                     .savvyPressFeedback()
-                    .accessibilityLabel(text("Close", "關閉"))
+                    .accessibilityLabel(text(
+                        "Close",
+                        "關閉",
+                        "关闭",
+                        "閉じる",
+                        "닫기"
+                    ))
                     .accessibilityIdentifier("onboarding.language.close")
                 }
 
@@ -1359,10 +1644,22 @@ struct OnboardingView: View {
                         .contentShape(Circle())
                 }
                 .savvyPressFeedback()
-                .accessibilityLabel(text("Back", "返回"))
+                .accessibilityLabel(text(
+                    "Back",
+                    "返回",
+                    "返回",
+                    "戻る",
+                    "뒤로"
+                ))
                 .accessibilityIdentifier("onboarding.cancelInput")
 
-                Text(text("Your first place", "你的第一個地點"))
+                Text(text(
+                    "Your first place",
+                    "你的第一個地點",
+                    "你的第一个地点",
+                    "最初の場所",
+                    "첫 번째 장소"
+                ))
                     .font(.system(.title3, design: .rounded, weight: .bold))
                     .foregroundStyle(SaveBrandUI.ink)
                     .lineLimit(1)
@@ -1374,7 +1671,13 @@ struct OnboardingView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: SaveSpace.md) {
-                    Text(text("What caught your eye?", "哪個地方讓你心動？"))
+                    Text(text(
+                        "What caught your eye?",
+                        "哪個地方讓你心動？",
+                        "哪个地方让你心动？",
+                        "気になっている場所は？",
+                        "마음에 든 장소가 있나요?"
+                    ))
                         .font(.system(.title2, design: .rounded, weight: .bold))
                         .foregroundStyle(SaveBrandUI.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1382,7 +1685,10 @@ struct OnboardingView: View {
                     Text(
                         text(
                             "Paste a link, a caption, or a place note. After sign-in, you can review it before anything is saved.",
-                            "貼上連結、貼文內容或地點筆記。登入後再檢查線索，由你決定是否保存。"
+                            "貼上連結、貼文內容或地點筆記。登入後再檢查線索，由你決定是否保存。",
+                            "粘贴链接、帖子内容或地点笔记。登录后再核对线索，由你决定是否保存。",
+                            "リンクや投稿の文、メモを貼り付けてください。サインイン後に確認してから保存できます。",
+                            "링크, 게시물 문구 또는 메모를 붙여넣어 주세요. 로그인 후 직접 확인하고 저장할 수 있어요."
                         )
                     )
                     .font(.system(.subheadline, design: .rounded))
@@ -1394,7 +1700,10 @@ struct OnboardingView: View {
                             Text(
                                 text(
                                     "e.g. a link, cafe name, or neighborhood note…",
-                                    "例如：貼文連結、店名，或巷口筆記…"
+                                    "例如：貼文連結、店名，或巷口筆記…",
+                                    "例如：帖子链接、店名，或街角笔记…",
+                                    "例：投稿のリンク、カフェ名、エリアのメモなど…",
+                                    "예: 게시물 링크, 카페 이름, 동네 메모…"
                                 )
                             )
                             .font(.system(.body, design: .rounded))
@@ -1412,7 +1721,13 @@ struct OnboardingView: View {
                             .padding(SaveSpace.sm)
                             .frame(minHeight: 172)
                             .savvyInputFeedback()
-                            .accessibilityLabel(text("Your place clue", "你的地點線索"))
+                            .accessibilityLabel(text(
+                                "Your place clue",
+                                "你的地點線索",
+                                "你的地点线索",
+                                "場所の手がかり",
+                                "장소 단서"
+                            ))
                             .accessibilityIdentifier("onboarding.clueEditor")
                     }
                     .background(
@@ -1435,7 +1750,13 @@ struct OnboardingView: View {
                 SaveHaptics.stamp()
                 finishOnboarding(with: clue)
             } label: {
-                Text(text("Continue with my clue", "帶著我的線索繼續"))
+                Text(text(
+                    "Continue with my clue",
+                    "帶著我的線索繼續",
+                    "带着我的线索继续",
+                    "この手がかりで続ける",
+                    "내 단서로 계속하기"
+                ))
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .foregroundStyle(SaveBrandUI.actionInk)
                     .frame(maxWidth: .infinity, minHeight: 54)
@@ -1458,7 +1779,13 @@ struct OnboardingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: SaveSpace.lg) {
                 HStack(alignment: .top, spacing: SaveSpace.sm) {
-                    Text(text("Keep the clue. Try another match.", "線索留下，再找找。"))
+                    Text(text(
+                        "Keep the clue. Try another match.",
+                        "線索留下，再找找。",
+                        "线索留下，再找找。",
+                        "手がかりを残して、別の候補を探す。",
+                        "단서를 남기고 다른 후보를 찾아보세요."
+                    ))
                         .font(.system(.title2, design: .rounded, weight: .bold))
                         .foregroundStyle(SaveBrandUI.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1475,7 +1802,13 @@ struct OnboardingView: View {
                             .contentShape(Circle())
                     }
                     .savvyPressFeedback()
-                    .accessibilityLabel(text("Close", "關閉"))
+                    .accessibilityLabel(text(
+                        "Close",
+                        "關閉",
+                        "关闭",
+                        "閉じる",
+                        "닫기"
+                    ))
                     .accessibilityIdentifier("onboarding.reject.close")
                 }
 
@@ -1486,7 +1819,10 @@ struct OnboardingView: View {
                     Text(
                         text(
                             "In Savvy, you can add an address or choose another place. Nothing is saved until you confirm. This walkthrough uses one fictional cafe.",
-                            "在 Savvy 裡，你可以補上地址或改選其他地點；確認之前都不會保存。這段教學只用一間虛構咖啡店示範。"
+                            "在 Savvy 裡，你可以補上地址或改選其他地點；確認之前都不會保存。這段教學只用一間虛構咖啡店示範。",
+                            "在 Savvy 里，你可以补上地址或改选其他地点；确认之前都不会保存。这段引导只用一家虚构咖啡店示范。",
+                            "Savvy では住所を追加したり別の場所を選んだりできます。確認するまで保存されません。このガイドでは架空のカフェを例にしています。",
+                            "Savvy에서는 주소를 추가하거나 다른 장소를 선택할 수 있어요. 확인하기 전에는 아무것도 저장되지 않으며, 이 안내는 가상의 카페 예시를 사용합니다."
                         )
                     )
                     .font(.system(.subheadline, design: .rounded))
@@ -1498,7 +1834,13 @@ struct OnboardingView: View {
                     SaveHaptics.tap()
                     showsRejection = false
                 } label: {
-                    Text(text("Back to the example", "回到範例"))
+                    Text(text(
+                        "Back to the example",
+                        "回到範例",
+                        "回到示例",
+                        "サンプルに戻る",
+                        "예시로 돌아가기"
+                    ))
                         .font(.system(.headline, design: .rounded, weight: .bold))
                         .foregroundStyle(SaveBrandUI.actionInk)
                         .frame(maxWidth: .infinity, minHeight: 52)
@@ -1588,8 +1930,38 @@ struct OnboardingView: View {
         }
     }
 
-    private func text(_ english: String, _ chinese: String) -> String {
-        languageSettings.localized(english: english, traditionalChinese: chinese)
+    private var languageBadgeText: String {
+        switch language {
+        case .english: return "EN"
+        case .traditionalChinese: return "繁中"
+        case .simplifiedChinese: return "简中"
+        case .japanese: return "日本語"
+        case .korean: return "한국어"
+        }
+    }
+
+    private var eyebrowTracking: CGFloat {
+        switch language {
+        case .english: return 0.8
+        case .traditionalChinese, .simplifiedChinese, .japanese: return 1.2
+        case .korean: return 0.6
+        }
+    }
+
+    private func text(
+        _ english: String,
+        _ traditionalChinese: String,
+        _ simplifiedChinese: String,
+        _ japanese: String,
+        _ korean: String
+    ) -> String {
+        languageSettings.localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     // MARK: - Pure Testable Logic
@@ -1618,12 +1990,18 @@ struct OnboardingView: View {
         guard savedCount > 0 else {
             return language.localized(
                 english: "Your first wall is ready.",
-                traditionalChinese: "你的第一座相片牆好了。"
+                traditionalChinese: "你的第一座相片牆好了。",
+                simplifiedChinese: "你的第一面照片墙好了。",
+                japanese: "最初のウォールができました。",
+                korean: "첫 번째 갤러리 월이 준비됐어요."
             )
         }
         return language.localized(
             english: "\(savedCount) ad-free \(savedCount == 1 ? "spot" : "spots") ready.",
-            traditionalChinese: "\(savedCount) 間無業配真店已就位。"
+            traditionalChinese: "\(savedCount) 間無業配真店已就位。",
+            simplifiedChinese: "\(savedCount) 家无广真店已就位。",
+            japanese: "PRなしのリアルなお店 \(savedCount) 件が揃いました。",
+            korean: "광고 없는 진짜 장소 \(savedCount)곳이 준비됐어요."
         )
     }
 
@@ -1647,7 +2025,10 @@ struct OnboardingView: View {
     static func sampleClue(language: AppLanguage) -> String {
         language.localized(
             english: "IG Reel: quiet cafe with a tiny patio near the station, tagged @hidden.moon.cafe",
-            traditionalChinese: "IG Reels：捷運站旁有小庭院的安靜咖啡店，標記 @hidden.moon.cafe"
+            traditionalChinese: "IG Reels：捷運站旁有小庭院的安靜咖啡店，標記 @hidden.moon.cafe",
+            simplifiedChinese: "IG Reels：地铁站旁带小庭院的安静咖啡店，标记 @hidden.moon.cafe",
+            japanese: "IG リール：駅近くにある小さな中庭付きの静かなカフェ、@hidden.moon.cafe タグ付き",
+            korean: "IG 릴스: 역 근처 작은 테라스가 있는 조용한 카페, @hidden.moon.cafe 태그"
         )
     }
 }
@@ -1682,17 +2063,26 @@ enum OnboardingStep: Int, CaseIterable, Equatable, Sendable {
         case .clue:
             return language.localized(
                 english: "Some places deserve\nmore than a like.",
-                traditionalChinese: "想去的地方，\n不只按個喜歡。"
+                traditionalChinese: "想去的地方，\n不只按個喜歡。",
+                simplifiedChinese: "想去的地方，\n不只点个赞。",
+                japanese: "「いいね」だけでは\n足りない場所がある。",
+                korean: "좋아요만 누르기엔\n아까운 장소가 있어요."
             )
         case .candidate:
             return language.localized(
                 english: "Real consensus.\nYou have the final say.",
-                traditionalChinese: "真實口碑，\n最後由你確認。"
+                traditionalChinese: "真實口碑，\n最後由你確認。",
+                simplifiedChinese: "真实口碑，\n最后由你确认。",
+                japanese: "リアルな評価を見て、\n最後に決めるのはあなた。",
+                korean: "진짜 후기를 보고,\n마지막 선택은 직접."
             )
         case .mapStamp:
             return language.localized(
                 english: "From someday\nto your own map.",
-                traditionalChinese: "把「下次想去」，\n留在自己的地圖。"
+                traditionalChinese: "把「下次想去」，\n留在自己的地圖。",
+                simplifiedChinese: "把“下次想去”，\n留在自己的地图。",
+                japanese: "「いつか行きたい」を、\n自分だけの地図に。",
+                korean: "‘언젠가 가고 싶은 곳’을,\n나만의 지도에 남겨요."
             )
         }
     }
@@ -1702,17 +2092,26 @@ enum OnboardingStep: Int, CaseIterable, Equatable, Sendable {
         case .clue:
             return language.localized(
                 english: "Share an IG, Threads, or XHS post and keep the original link beside the spot.",
-                traditionalChinese: "分享 IG、Threads 或小紅書貼文，原連結與地點一起留著。"
+                traditionalChinese: "分享 IG、Threads 或小紅書貼文，原連結與地點一起留著。",
+                simplifiedChinese: "分享 IG、Threads 或小红书帖子，原链接与地点一起留着。",
+                japanese: "IG・Threads・小紅書の投稿を共有すると、元のリンクも場所と一緒に残せます。",
+                korean: "IG, Threads, 샤오홍슈 게시물을 공유하면 원본 링크가 장소 옆에 함께 남아요."
             )
         case .candidate:
             return language.localized(
                 english: "Savvy surfaces ad-free highlights and honest caveats before you save.",
-                traditionalChinese: "Savvy 幫你整理無業配亮點與老實提醒，確認後才加入收藏。"
+                traditionalChinese: "Savvy 幫你整理無業配亮點與老實提醒，確認後才加入收藏。",
+                simplifiedChinese: "Savvy 帮你整理无广亮点与实在提醒，确认后才加入收藏。",
+                japanese: "保存前に Savvy がPRなしの見どころと正直な注意点をまとめます。",
+                korean: "저장하기 전에 Savvy가 광고 없는 핵심 포인트와 솔직한 주의사항을 정리해 드려요."
             )
         case .mapStamp:
             return language.localized(
                 english: "Every confirmed spot joins your private gallery wall, map, and walk.",
-                traditionalChinese: "每個確認的地點，都會成為私人相片牆、地圖與散步紀錄。"
+                traditionalChinese: "每個確認的地點，都會成為私人相片牆、地圖與散步紀錄。",
+                simplifiedChinese: "每个确认的地点，都会进入你的私人照片墙、地图与散步记录。",
+                japanese: "確認した場所はすべて、プライベートウォール・地図・散歩記録にまとまります。",
+                korean: "확인한 모든 장소는 나만의 갤러리 월, 지도, 산책 기록에 차곡차곡 쌓여요."
             )
         }
     }
@@ -1720,14 +2119,38 @@ enum OnboardingStep: Int, CaseIterable, Equatable, Sendable {
     func primaryTitle(language: AppLanguage, isReplay: Bool = false) -> String {
         switch self {
         case .clue:
-            return language.localized(english: "Try this example", traditionalChinese: "用這個範例試試")
+            return language.localized(
+                english: "Try this example",
+                traditionalChinese: "用這個範例試試",
+                simplifiedChinese: "用这个示例试试",
+                japanese: "この例で試す",
+                korean: "이 예시로 해보기"
+            )
         case .candidate:
-            return language.localized(english: "Confirm & build my wall", traditionalChinese: "確認並生成我的地圖牆")
+            return language.localized(
+                english: "Confirm & build my wall",
+                traditionalChinese: "確認並生成我的地圖牆",
+                simplifiedChinese: "确认并生成我的地图墙",
+                japanese: "確認してウォールを作る",
+                korean: "확인하고 내 지도 월 만들기"
+            )
         case .mapStamp:
             if isReplay {
-                return language.localized(english: "Back to Passport", traditionalChinese: "返回護照")
+                return language.localized(
+                    english: "Back to Passport",
+                    traditionalChinese: "返回護照",
+                    simplifiedChinese: "返回护照",
+                    japanese: "パスポートに戻る",
+                    korean: "패스포트로 돌아가기"
+                )
             }
-            return language.localized(english: "Save my first place", traditionalChinese: "存我的第一個地點")
+            return language.localized(
+                english: "Save my first place",
+                traditionalChinese: "存我的第一個地點",
+                simplifiedChinese: "存我的第一个地点",
+                japanese: "最初の場所を保存する",
+                korean: "첫 번째 장소 저장하기"
+            )
         }
     }
 }

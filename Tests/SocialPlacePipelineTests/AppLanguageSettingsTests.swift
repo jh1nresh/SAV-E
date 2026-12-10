@@ -7,8 +7,21 @@ final class AppLanguageSettingsTests: XCTestCase {
     func testSystemLanguageUsesPreferenceOrderAndSupportedFallback() {
         XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["en-US", "zh-Hant-TW"]), .english)
         XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["zh-Hant-TW", "en-US"]), .traditionalChinese)
-        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["ja-JP", "en-GB", "zh-Hant"]), .english)
-        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["ja-JP", "zh-TW", "en"]), .traditionalChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["zh-TW"]), .traditionalChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["zh-HK"]), .traditionalChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["zh-Hant"]), .traditionalChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["zh-Hans"]), .simplifiedChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["zh-Hans-CN", "en-US"]), .simplifiedChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["zh-CN"]), .simplifiedChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["zh-SG"]), .simplifiedChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["ja-JP", "en-GB", "zh-Hant"]), .japanese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["ja"]), .japanese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["ko-KR", "en-US"]), .korean)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["ko"]), .korean)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["fr-FR", "en-GB", "zh-Hant"]), .english)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["fr-FR", "zh-TW", "en"]), .traditionalChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["fr-FR", "zh-CN", "en"]), .simplifiedChinese)
+        XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["fr-FR", "ko-KR", "en"]), .korean)
         XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage(["fr-FR"]), .english)
         XCTAssertEqual(AppLanguageSettings.resolveSystemLanguage([]), .english)
     }
@@ -31,6 +44,21 @@ final class AppLanguageSettingsTests: XCTestCase {
         XCTAssertEqual(settings.language, .traditionalChinese)
         XCTAssertEqual(settings.locale.identifier, "zh-Hant")
         XCTAssertNil(defaults.string(forKey: "save.appLanguage"))
+
+        preferred = ["zh-Hans-CN"]
+        settings.refreshSystemLanguage()
+        XCTAssertEqual(settings.language, .simplifiedChinese)
+        XCTAssertEqual(settings.locale.identifier, "zh-Hans")
+
+        preferred = ["ja-JP"]
+        settings.refreshSystemLanguage()
+        XCTAssertEqual(settings.language, .japanese)
+        XCTAssertEqual(settings.locale.identifier, "ja")
+
+        preferred = ["ko-KR"]
+        settings.refreshSystemLanguage()
+        XCTAssertEqual(settings.language, .korean)
+        XCTAssertEqual(settings.locale.identifier, "ko")
     }
 
     @MainActor
@@ -40,16 +68,23 @@ final class AppLanguageSettingsTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         var preferred = ["zh-Hant"]
         let settings = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { preferred })
-        settings.language = .english
-        XCTAssertEqual(settings.preference, .english)
-        settings.refreshSystemLanguage()
-        XCTAssertEqual(settings.language, .english)
-        XCTAssertEqual(AppLanguageSettings(userDefaults: defaults, preferredLanguages: { preferred }).language, .english)
+
+        for language in AppLanguage.allCases {
+            settings.language = language
+            XCTAssertEqual(settings.language, language)
+            XCTAssertEqual(settings.preference.rawValue, language.rawValue)
+            settings.refreshSystemLanguage()
+            XCTAssertEqual(settings.language, language)
+            let reloaded = AppLanguageSettings(userDefaults: defaults, preferredLanguages: { preferred })
+            XCTAssertEqual(reloaded.language, language)
+            XCTAssertEqual(reloaded.preference.rawValue, language.rawValue)
+        }
+
         settings.preference = .system
         XCTAssertEqual(settings.language, .traditionalChinese)
-        preferred = ["en-US"]
+        preferred = ["ja-JP"]
         settings.refreshSystemLanguage()
-        XCTAssertEqual(settings.language, .english)
+        XCTAssertEqual(settings.language, .japanese)
         XCTAssertEqual(AppLanguageSettings(userDefaults: defaults, preferredLanguages: { ["zh-Hant"] }).preference, .system)
     }
 
@@ -58,7 +93,7 @@ final class AppLanguageSettingsTests: XCTestCase {
         let suite = "AppLanguageSettingsTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        for preference in [AppLanguagePreference.english, .traditionalChinese] {
+        for preference in AppLanguagePreference.allCases where preference != .system {
             defaults.set(preference.rawValue, forKey: "save.appLanguage")
             XCTAssertEqual(AppLanguageSettings(userDefaults: defaults).preference, preference)
         }
@@ -67,14 +102,89 @@ final class AppLanguageSettingsTests: XCTestCase {
     }
 
     @MainActor
-    func testTraditionalChineseSharedLabelsDoNotFallBackToEnglish() {
+    func testAllFiveLanguagesHaveDisplayNamesFollowIOSAndServiceInstructions() {
+        XCTAssertEqual(AppLanguage.allCases, [.english, .traditionalChinese, .simplifiedChinese, .japanese, .korean])
+        XCTAssertEqual(AppLanguagePreference.allCases, [.system, .english, .traditionalChinese, .simplifiedChinese, .japanese, .korean])
+
+        XCTAssertEqual(AppLanguage.english.displayName, "English")
+        XCTAssertEqual(AppLanguage.traditionalChinese.displayName, "繁體中文")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.displayName, "简体中文")
+        XCTAssertEqual(AppLanguage.japanese.displayName, "日本語")
+        XCTAssertEqual(AppLanguage.korean.displayName, "한국어")
+
+        for language in AppLanguage.allCases {
+            let followIOS = AppLanguagePreference.system.displayName(language: language)
+            XCTAssertFalse(followIOS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if language != .english {
+                XCTAssertNotEqual(followIOS, "Follow iOS", "Follow iOS must be localized for \(language)")
+            }
+            XCTAssertFalse(language.serviceOutputInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+
+        XCTAssertTrue(AppLanguage.traditionalChinese.serviceOutputInstruction.contains("Map Stamp into natural Traditional Chinese"))
+        XCTAssertTrue(AppLanguage.simplifiedChinese.serviceOutputInstruction.contains("Simplified Chinese"))
+        XCTAssertTrue(AppLanguage.japanese.serviceOutputInstruction.contains("Japanese"))
+        XCTAssertTrue(AppLanguage.korean.serviceOutputInstruction.contains("Korean"))
+    }
+
+    @MainActor
+    func testAllSaveTextKeysAreNonEmptyAndLocalizedAcrossAllFiveLanguages() {
+        let languageNeutralKeys: Set<SaveTextKey> = [.appName, .ok]
+        for key in SaveTextKey.allCases {
+            let english = SaveText.text(key, language: .english)
+            XCTAssertFalse(english.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty English for \(key)")
+            for language in AppLanguage.allCases {
+                let value = SaveText.text(key, language: language)
+                XCTAssertFalse(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty \(language) for \(key)")
+                if language != .english && !languageNeutralKeys.contains(key) {
+                    XCTAssertNotEqual(value, english, "\(key) should not silently fall back to English for \(language)")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testCountHelpersAreLocalizedAcrossAllFiveLanguages() {
+        let suite = "AppLanguageSettingsTests.Counts.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppLanguageSettings(userDefaults: defaults)
+
+        for language in AppLanguage.allCases {
+            settings.language = language
+            for count in [1, 3] {
+                XCTAssertTrue(settings.memoWaitingText(count).contains("\(count)"))
+                XCTAssertTrue(settings.savedCountText(count).contains("\(count)"))
+                XCTAssertTrue(settings.visitedCountText(count).contains("\(count)"))
+                XCTAssertTrue(settings.proofBackedCountText(count).contains("\(count)"))
+                XCTAssertTrue(settings.cityCountText(count).contains("\(count)"))
+                XCTAssertTrue(settings.waitingPlaceText(count).contains("\(count)"))
+            }
+            if language != .english {
+                XCTAssertNotEqual(settings.savedCountText(2), "2 Map Stamps")
+                XCTAssertNotEqual(settings.visitedCountText(2), "2 visited places")
+                XCTAssertNotEqual(settings.cityCountText(2), "2 city stamps")
+            }
+        }
+    }
+
+    @MainActor
+    func testSharedLabelsDoNotFallBackToEnglishAcrossAllNonEnglishLanguages() {
         XCTAssertEqual(PlaceCategory.cafe.displayName(language: .traditionalChinese), "咖啡")
         XCTAssertEqual(PlaceStatus.wantToGo.memoryCardLabel(language: .traditionalChinese), "地圖章")
         XCTAssertEqual(PlaceVisibility.publicGuide.displayName(language: .traditionalChinese), "分享推薦")
         XCTAssertEqual(SaveSocialLens.trending.title(language: .traditionalChinese), "熱門")
         XCTAssertEqual(SaveSearchObjectType.mapVisibleUnsavedPlace.displayName(language: .traditionalChinese), "尚未保存")
         XCTAssertEqual(SaveSearchUserState.sourceOnly.displayName(language: .traditionalChinese), "還需要線索")
-        XCTAssertTrue(AppLanguage.traditionalChinese.serviceOutputInstruction.contains("Map Stamp into natural Traditional Chinese"))
+
+        for language in AppLanguage.allCases where language != .english {
+            XCTAssertNotEqual(PlaceCategory.cafe.displayName(language: language), "Cafe")
+            XCTAssertNotEqual(PlaceStatus.wantToGo.memoryCardLabel(language: language), "Map Stamp")
+            XCTAssertNotEqual(PlaceVisibility.publicGuide.displayName(language: language), "Share recommendation")
+            XCTAssertNotEqual(SaveSocialLens.trending.title(language: language), "Trending")
+            XCTAssertNotEqual(SaveSearchObjectType.mapVisibleUnsavedPlace.displayName(language: language), "Not saved yet")
+            XCTAssertNotEqual(SaveSearchUserState.sourceOnly.displayName(language: language), "Needs one more clue")
+        }
     }
 
     @MainActor
@@ -140,6 +250,20 @@ final class AppLanguageSettingsTests: XCTestCase {
             "分享一個地點"
         ])
         XCTAssertFalse(chineseSuggestions.contains { $0.contains("行程") || $0.contains("規劃") })
+
+        for language in AppLanguage.allCases {
+            let suggestions = SaveMVPDrawerEntryCopy.suggestions(language: language)
+            XCTAssertEqual(suggestions.count, 6, "Expected 6 suggestions for \(language)")
+            for item in suggestions {
+                XCTAssertFalse(item.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if language != .english {
+                XCTAssertNotEqual(suggestions, englishSuggestions)
+            }
+            let note = SaveMVPDrawerEntryCopy.focusNote(language: language)
+            XCTAssertFalse(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+
         XCTAssertTrue(SaveMVPDrawerEntryCopy.focusNote(language: .english).contains("place-memory loop"))
         XCTAssertTrue(SaveMVPDrawerEntryCopy.focusNote(language: .traditionalChinese).contains("地點記憶流程"))
     }
@@ -163,6 +287,48 @@ final class AppLanguageSettingsTests: XCTestCase {
         wait(for: [invalidated], timeout: 1)
         XCTAssertEqual(settings.text(.language), "語言")
         XCTAssertEqual(userDefaults.string(forKey: "save.appLanguage"), AppLanguage.traditionalChinese.rawValue)
+    }
+
+    @MainActor
+    func testCityLabelsShareExtensionLanguageAndConsensusHelpersCoverAllFiveLanguages() {
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "losAngeles", language: .english), "Los Angeles")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "losAngeles", language: .traditionalChinese), "洛杉磯")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "losAngeles", language: .simplifiedChinese), "洛杉矶")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "losAngeles", language: .japanese), "ロサンゼルス")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "losAngeles", language: .korean), "로스앤젤레스")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "seoul", language: .simplifiedChinese), "首尔")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "seoul", language: .japanese), "ソウル")
+        XCTAssertEqual(SaveHomeSearch.cityLabel(for: "seoul", language: .korean), "서울")
+
+        XCTAssertEqual(ShareExtensionLanguage.current(preferredLanguages: ["zh-Hans-CN"]), .simplifiedChinese)
+        XCTAssertEqual(ShareExtensionLanguage.current(preferredLanguages: ["zh-Hant-TW"]), .traditionalChinese)
+        XCTAssertEqual(ShareExtensionLanguage.current(preferredLanguages: ["ja-JP"]), .japanese)
+        XCTAssertEqual(ShareExtensionLanguage.current(preferredLanguages: ["ko-KR"]), .korean)
+        XCTAssertEqual(ShareExtensionLanguage.current(preferredLanguages: ["fr-FR"]), .english)
+
+        let kit = InboundChinaKit(
+            zhTaxiCard: "上海市黄浦区",
+            nearestMetroExit: "南京东路 2 号口",
+            paymentSupport: ["alipay_foreign_card", "cash_cny"],
+            orderingMode: "qr_table_order",
+            bookingFriction: "walk_in_ok",
+            amapMapUrl: nil
+        )
+        for language in AppLanguage.allCases {
+            XCTAssertFalse(kit.displayPaymentLabel("alipay_foreign_card", language: language).isEmpty)
+            XCTAssertNotNil(kit.displayOrderingMode(language: language))
+            XCTAssertNotNil(kit.displayBookingFriction(language: language))
+            for signal in PlaceTrustFeedbackSignal.allCases {
+                let title = signal.chipTitle(language: language)
+                XCTAssertFalse(title.isEmpty)
+                if language != .english {
+                    XCTAssertNotEqual(title, signal.chipTitle(language: .english))
+                }
+            }
+        }
+        XCTAssertEqual(kit.displayPaymentLabel("alipay_foreign_card", language: .simplifiedChinese), "支付宝外卡")
+        XCTAssertEqual(kit.displayPaymentLabel("alipay_foreign_card", language: .japanese), "Alipay（海外カード）")
+        XCTAssertEqual(kit.displayPaymentLabel("alipay_foreign_card", language: .korean), "알리페이(해외 카드)")
     }
 
     @MainActor

@@ -83,10 +83,24 @@ private enum SharePlanVisitIntent: String, CaseIterable {
     case wantToGo = "want_to_go"
     case visited = "visited"
 
-    func label(isChinese: Bool) -> String {
+    func label(language: ShareExtensionLanguage = .current()) -> String {
         switch self {
-        case .wantToGo: return isChinese ? "想去" : "Want to go"
-        case .visited: return isChinese ? "去過" : "Been here"
+        case .wantToGo:
+            return language.localized(
+                english: "Want to go",
+                traditionalChinese: "想去",
+                simplifiedChinese: "想去",
+                japanese: "行きたい",
+                korean: "가고 싶어요"
+            )
+        case .visited:
+            return language.localized(
+                english: "Been here",
+                traditionalChinese: "去過",
+                simplifiedChinese: "去过",
+                japanese: "行った",
+                korean: "가봤어요"
+            )
         }
     }
 
@@ -652,7 +666,13 @@ private struct ShareCheckingStepRow: View {
 }
 
 private struct ShareCaptureFooter: View {
-    var text: String = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "確認後保存至 Savvy" : "Confirm to save to Savvy"
+    var text: String = ShareExtensionLanguage.current().localized(
+        english: "Confirm to save to Savvy",
+        traditionalChinese: "確認後保存至 Savvy",
+        simplifiedChinese: "确认后保存至 Savvy",
+        japanese: "確認して Savvy に保存",
+        korean: "확인 후 Savvy에 저장"
+    )
 
     var body: some View {
         HStack(spacing: 8) {
@@ -865,7 +885,23 @@ struct ShareExtensionView: View {
                             .frame(width: 56, height: 56)
                             .background(SaveTheme.canvas, in: Circle())
                             .overlay(Circle().stroke(SaveTheme.hairline, lineWidth: 0.5))
-                        Text(isSocialAnalysis ? shareText("分析未完成", "Analysis incomplete") : "Savvy needs one more clue")
+                        Text(
+                            isSocialAnalysis
+                                ? shareText(
+                                    english: "Analysis incomplete",
+                                    traditionalChinese: "分析未完成",
+                                    simplifiedChinese: "分析未完成",
+                                    japanese: "解析を完了できませんでした",
+                                    korean: "분석이 완료되지 않았어요"
+                                )
+                                : shareText(
+                                    english: "Savvy needs one more clue",
+                                    traditionalChinese: "Savvy 還需要一個線索",
+                                    simplifiedChinese: "Savvy 还需要一条线索",
+                                    japanese: "もうひとつ手がかりが必要です",
+                                    korean: "단서가 하나 더 필요해요"
+                                )
+                        )
                             .font(ShareAtlasType.display(21, relativeTo: .title3))
                             .foregroundStyle(SaveTheme.ink)
                         if let host = ShareDisplayHost.compactHost(from: sharedURL) {
@@ -879,7 +915,13 @@ struct ShareExtensionView: View {
                         if isSocialAnalysis {
                             if offersAnalysisRetry {
                                 ShareScrapbookButton(
-                                    title: shareText("重新分析", "Retry analysis"),
+                                    title: shareText(
+                                        english: "Retry analysis",
+                                        traditionalChinese: "重新分析",
+                                        simplifiedChinese: "重新分析",
+                                        japanese: "再解析する",
+                                        korean: "다시 분석하기"
+                                    ),
                                     systemImage: "arrow.clockwise",
                                     isPrimary: true
                                 ) {
@@ -892,7 +934,13 @@ struct ShareExtensionView: View {
                                 .accessibilityIdentifier("share.capture.retryAnalysis")
                             }
                             ShareScrapbookButton(
-                                title: shareText("先保存來源", "Keep source"),
+                                title: shareText(
+                                    english: "Keep source",
+                                    traditionalChinese: "先保存來源",
+                                    simplifiedChinese: "先保存来源",
+                                    japanese: "元情報を保存",
+                                    korean: "출처 먼저 보관"
+                                ),
                                 systemImage: "bookmark",
                                 isPrimary: false,
                                 action: keepSocialSource
@@ -900,14 +948,36 @@ struct ShareExtensionView: View {
                             .accessibilityIdentifier("share.capture.keepSource")
                         } else if canKeepSharedWebSource {
                             ShareScrapbookButton(
-                                title: shareText("先保存來源", "Keep source"),
+                                title: shareText(
+                                    english: "Keep source",
+                                    traditionalChinese: "先保存來源",
+                                    simplifiedChinese: "先保存来源",
+                                    japanese: "元情報を保存",
+                                    korean: "출처 먼저 보관"
+                                ),
                                 systemImage: "bookmark",
                                 isPrimary: true,
                                 action: keepSharedWebSource
                             )
                             .accessibilityIdentifier("share.capture.keepSource")
                         }
-                        Text((isSocialAnalysis || canKeepSharedWebSource) ? shareText("來源尚未加入地圖。", "No place has been added to your map.") : "Try sharing a map link, a clearer caption, or a frame with the place name.")
+                        Text(
+                            (isSocialAnalysis || canKeepSharedWebSource)
+                                ? shareText(
+                                    english: "No place has been added to your map.",
+                                    traditionalChinese: "來源尚未加入地圖。",
+                                    simplifiedChinese: "来源尚未加入地图。",
+                                    japanese: "まだ地図には追加されていません。",
+                                    korean: "아직 지도에 추가된 장소가 없어요."
+                                )
+                                : shareText(
+                                    english: "Try sharing a map link, a clearer caption, or a frame with the place name.",
+                                    traditionalChinese: "試試分享地圖連結、更清楚的貼文內容，或有店名的畫面。",
+                                    simplifiedChinese: "试试分享地图链接、更清晰的帖子内容，或包含店名的画面。",
+                                    japanese: "地図リンクや分かりやすい本文、店名が写った画面を共有してみてください。",
+                                    korean: "지도 링크나 더 명확한 게시물, 장소 이름이 보이는 화면을 공유해 보세요."
+                                )
+                        )
                             .font(ShareAtlasType.body(12))
                             .foregroundStyle(SaveTheme.muted)
                             .multilineTextAlignment(.center)
@@ -941,7 +1011,23 @@ struct ShareExtensionView: View {
             .toolbarBackground(SaveTheme.canvas, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(socialSelection?.completed.isEmpty == false ? shareText("完成", "Done") : shareText("取消", "Cancel")) {
+                    Button(
+                        socialSelection?.completed.isEmpty == false
+                            ? shareText(
+                                english: "Done",
+                                traditionalChinese: "完成",
+                                simplifiedChinese: "完成",
+                                japanese: "完了",
+                                korean: "완료"
+                            )
+                            : shareText(
+                                english: "Cancel",
+                                traditionalChinese: "取消",
+                                simplifiedChinese: "取消",
+                                japanese: "キャンセル",
+                                korean: "취소"
+                            )
+                    ) {
                         if socialSelection?.completed.isEmpty == false {
                             extensionContext?.completeRequest(returningItems: nil)
                         } else {
@@ -964,7 +1050,13 @@ struct ShareExtensionView: View {
                 .ignoresSafeArea()
         }
         .confirmationDialog(
-            shareText("選擇外送平台", "Choose delivery app"),
+            shareText(
+                english: "Choose delivery app",
+                traditionalChinese: "選擇外送平台",
+                simplifiedChinese: "选择外卖平台",
+                japanese: "デリバリーアプリを選択",
+                korean: "배달 앱 선택"
+            ),
             isPresented: $showingDeliveryPicker,
             titleVisibility: .visible
         ) {
@@ -975,7 +1067,13 @@ struct ShareExtensionView: View {
                     }
                 }
             }
-            Button(shareText("取消", "Cancel"), role: .cancel) {}
+            Button(shareText(
+                english: "Cancel",
+                traditionalChinese: "取消",
+                simplifiedChinese: "取消",
+                japanese: "キャンセル",
+                korean: "취소"
+            ), role: .cancel) {}
         }
         .overlay(alignment: .bottom) {
             if let toast = handoffToastMessage {
@@ -1025,7 +1123,13 @@ struct ShareExtensionView: View {
                     ShareHostBadge(host: host)
                 }
                 Spacer()
-                ShareStatusPill(text: shareText("解析地點線索中", "Checking place clues"))
+                ShareStatusPill(text: shareText(
+                    english: "Checking place clues",
+                    traditionalChinese: "解析地點線索中",
+                    simplifiedChinese: "解析地点线索中",
+                    japanese: "場所の手がかりを確認中",
+                    korean: "장소 단서 확인 중"
+                ))
             }
             .padding(.top, 4)
 
@@ -1034,12 +1138,24 @@ struct ShareExtensionView: View {
                     ShareCategoryGlyph(systemImage: "magnifyingglass")
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(shareText("正在讀取分享內容", "Reading the shared post"))
+                        Text(shareText(
+                            english: "Reading the shared post",
+                            traditionalChinese: "正在讀取分享內容",
+                            simplifiedChinese: "正在读取分享内容",
+                            japanese: "共有された投稿を読み込み中",
+                            korean: "공유된 게시물을 읽는 중"
+                        ))
                             .font(ShareAtlasType.display(20, relativeTo: .title3))
                             .foregroundStyle(SaveTheme.ink)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        Text("Savvy is looking for a real place name before it creates a review card.")
+                        Text(shareText(
+                            english: "Savvy is looking for a real place name before it creates a review card.",
+                            traditionalChinese: "Savvy 正在尋找真實店名，再為你建立待確認卡片。",
+                            simplifiedChinese: "Savvy 正在识别真实店名，再为你生成待确认卡片。",
+                            japanese: "確認カードを作成する前に、Savvy が実際の店名を探しています。",
+                            korean: "확인 카드를 만들기 전에 Savvy가 실제 장소 이름을 찾고 있어요."
+                        ))
                             .font(ShareAtlasType.body(13))
                             .foregroundStyle(SaveTheme.muted)
                             .lineSpacing(2)
@@ -1047,24 +1163,66 @@ struct ShareExtensionView: View {
                     }
                 }
 
-                ShareBadge(text: "No map pin until the place is confirmed")
+                ShareBadge(text: shareText(
+                    english: "No map pin until the place is confirmed",
+                    traditionalChinese: "確認地點前不會釘上地圖",
+                    simplifiedChinese: "确认地点前不会添加到地图",
+                    japanese: "確認するまで地図には追加されません",
+                    korean: "장소를 확인하기 전에는 지도에 추가되지 않아요"
+                ))
 
                 VStack(spacing: 8) {
                     ShareCheckingStepRow(
                         systemImage: "link",
-                        title: "Source received",
-                        subtitle: shareText("已收到連結；保存後才能稍後處理。", "Link received. Keep it to continue later.")
+                        title: shareText(
+                            english: "Source received",
+                            traditionalChinese: "已收到來源",
+                            simplifiedChinese: "已收到来源",
+                            japanese: "元情報を受信しました",
+                            korean: "출처를 받았어요"
+                        ),
+                        subtitle: shareText(
+                            english: "Link received. Keep it to continue later.",
+                            traditionalChinese: "已收到連結；保存後才能稍後處理。",
+                            simplifiedChinese: "已收到链接；保存后即可稍后处理。",
+                            japanese: "リンクを受け取りました。保存すればあとから続けられます。",
+                            korean: "링크를 받았습니다. 보관해 두면 나중에 이어서 처리할 수 있어요."
+                        )
                     )
                     ShareCheckingStepRow(
                         systemImage: "text.magnifyingglass",
-                        title: "Finding place names",
-                        subtitle: "Captions, handles, and visible clues are being checked.",
+                        title: shareText(
+                            english: "Finding place names",
+                            traditionalChinese: "辨識店名線索",
+                            simplifiedChinese: "识别店名线索",
+                            japanese: "店名を探しています",
+                            korean: "장소 이름 찾는 중"
+                        ),
+                        subtitle: shareText(
+                            english: "Captions, handles, and visible clues are being checked.",
+                            traditionalChinese: "正在比對貼文文字、帳號與畫面線索。",
+                            simplifiedChinese: "正在比对帖子文字、账号与画面线索。",
+                            japanese: "本文、アカウント名、見える手がかりを確認しています。",
+                            korean: "본문, 계정, 화면 속 단서를 확인하고 있어요."
+                        ),
                         isActive: true
                     )
                     ShareCheckingStepRow(
                         systemImage: "rectangle.stack.badge.plus",
-                        title: "Review Candidate next",
-                        subtitle: "Possible places wait in Review before saving."
+                        title: shareText(
+                            english: "Review Candidate next",
+                            traditionalChinese: "下一步：待確認地點",
+                            simplifiedChinese: "下一步：待确认地点",
+                            japanese: "次：確認待ちに追加",
+                            korean: "다음: 확인 대기 목록"
+                        ),
+                        subtitle: shareText(
+                            english: "Possible places wait in Review before saving.",
+                            traditionalChinese: "候選地點會先留在待確認清單，由你核對後再儲存。",
+                            simplifiedChinese: "候选地点会先留在待确认列表，经你核对后再保存。",
+                            japanese: "候補の場所は保存前に確認待ちに保管されます。",
+                            korean: "후보 장소는 저장 전에 확인 대기에서 기다립니다."
+                        )
                     )
                 }
             }
@@ -1077,13 +1235,25 @@ struct ShareExtensionView: View {
 
             if isSocialAnalysis {
                 ShareScrapbookButton(
-                    title: shareText("先保存，稍後在 Savvy 處理", "Keep source for later in Savvy"),
+                    title: shareText(
+                        english: "Keep source for later in Savvy",
+                        traditionalChinese: "先保存，稍後在 Savvy 處理",
+                        simplifiedChinese: "先保存，稍后在 Savvy 处理",
+                        japanese: "元情報を保存してあとで Savvy で確認",
+                        korean: "먼저 보관하고 나중에 Savvy에서 확인"
+                    ),
                     systemImage: "bookmark",
                     isPrimary: true,
                     action: keepSocialSource
                 )
                 .accessibilityIdentifier("share.capture.keepWhileAnalyzing")
-                Text(shareText("只保留來源線索，尚未加入地圖。", "Keeps the source clue without adding a place to your map."))
+                Text(shareText(
+                    english: "Keeps the source clue without adding a place to your map.",
+                    traditionalChinese: "只保留來源線索，尚未加入地圖。",
+                    simplifiedChinese: "只保留来源线索，尚未加入地图。",
+                    japanese: "手がかりだけを残し、地図にはまだ追加しません。",
+                    korean: "출처 단서만 보관하며 아직 지도에 추가하지 않아요."
+                ))
                     .font(ShareAtlasType.body(12))
                     .foregroundStyle(SaveTheme.muted)
                     .multilineTextAlignment(.center)
@@ -1109,7 +1279,29 @@ struct ShareExtensionView: View {
     private var savedConfirmationView: some View {
         VStack(spacing: 14) {
             ShareStatusPill(
-                text: savedSourceOnly ? (Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "來源線索已保存" : "Source clue saved") : savedReviewCandidateCount == nil ? "Map Stamp saved" : "Added to Review",
+                text: savedSourceOnly
+                    ? shareText(
+                        english: "Source clue saved",
+                        traditionalChinese: "來源線索已保存",
+                        simplifiedChinese: "来源线索已保存",
+                        japanese: "手がかりを保存しました",
+                        korean: "출처 단서 저장됨"
+                    )
+                    : savedReviewCandidateCount == nil
+                        ? shareText(
+                            english: "Map Stamp saved",
+                            traditionalChinese: "地圖章已保存",
+                            simplifiedChinese: "地图章已保存",
+                            japanese: "マップスタンプを保存しました",
+                            korean: "맵 스탬프 저장됨"
+                        )
+                        : shareText(
+                            english: "Added to Review",
+                            traditionalChinese: "已加入待確認",
+                            simplifiedChinese: "已加入待确认",
+                            japanese: "確認待ちに追加しました",
+                            korean: "확인 대기에 추가됨"
+                        ),
                 prominent: true
             )
 
@@ -1135,13 +1327,68 @@ struct ShareExtensionView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    ShareEvidenceRow(text: "Source saved", isComplete: true)
+                    ShareEvidenceRow(
+                        text: shareText(
+                            english: "Source saved",
+                            traditionalChinese: "來源已保存",
+                            simplifiedChinese: "来源已保存",
+                            japanese: "元情報を保存しました",
+                            korean: "출처 저장됨"
+                        ),
+                        isComplete: true
+                    )
                     if savedSourceOnly {
-                        ShareEvidenceRow(text: savedAnalysisPending ? semanticPendingLabel : "Exact place still needed", isComplete: false)
-                        ShareEvidenceRow(text: Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "開啟 Savvy 完成分析" : "Open Savvy to finish analysis", isComplete: false)
+                        ShareEvidenceRow(
+                            text: savedAnalysisPending
+                                ? semanticPendingLabel
+                                : shareText(
+                                    english: "Exact place still needed",
+                                    traditionalChinese: "仍需確認確切地點",
+                                    simplifiedChinese: "仍需确认确切地点",
+                                    japanese: "正確な場所の確認が必要です",
+                                    korean: "정확한 장소 확인 필요"
+                                ),
+                            isComplete: false
+                        )
+                        ShareEvidenceRow(
+                            text: shareText(
+                                english: "Open Savvy to finish analysis",
+                                traditionalChinese: "開啟 Savvy 完成分析",
+                                simplifiedChinese: "打开 Savvy 完成分析",
+                                japanese: "Savvy を開いて解析を完了",
+                                korean: "Savvy를 열어 분석 완료하기"
+                            ),
+                            isComplete: false
+                        )
                     } else {
-                        ShareEvidenceRow(text: savedReviewCandidateCount == nil ? "Map pin ready" : "Waiting in Review", isComplete: true)
-                        ShareEvidenceRow(text: "Open Savvy to confirm", isComplete: savedReviewCandidateCount != nil)
+                        ShareEvidenceRow(
+                            text: savedReviewCandidateCount == nil
+                                ? shareText(
+                                    english: "Map pin ready",
+                                    traditionalChinese: "地圖標記已就緒",
+                                    simplifiedChinese: "地图标记已就绪",
+                                    japanese: "マップピンの準備完了",
+                                    korean: "지도 핀 준비 완료"
+                                )
+                                : shareText(
+                                    english: "Waiting in Review",
+                                    traditionalChinese: "已在待確認清單等待",
+                                    simplifiedChinese: "已在待确认列表等待",
+                                    japanese: "確認待ちに保管中",
+                                    korean: "확인 대기 목록에 보관됨"
+                                ),
+                            isComplete: true
+                        )
+                        ShareEvidenceRow(
+                            text: shareText(
+                                english: "Open Savvy to confirm",
+                                traditionalChinese: "開啟 Savvy 確認",
+                                simplifiedChinese: "打开 Savvy 确认",
+                                japanese: "Savvy を開いて確認",
+                                korean: "Savvy를 열어 확인하기"
+                            ),
+                            isComplete: savedReviewCandidateCount != nil
+                        )
                     }
                 }
                 .padding(12)
@@ -1151,7 +1398,13 @@ struct ShareExtensionView: View {
                         .stroke(SaveTheme.hairline, lineWidth: 0.5)
                 )
 
-                Text("Closing in a moment...")
+                Text(shareText(
+                    english: "Closing in a moment...",
+                    traditionalChinese: "即將自動關閉…",
+                    simplifiedChinese: "即将自动关闭…",
+                    japanese: "まもなく閉じます…",
+                    korean: "잠시 후 닫힙니다…"
+                ))
                     .font(ShareAtlasType.strong(12))
                     .foregroundStyle(SaveTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -1173,30 +1426,80 @@ struct ShareExtensionView: View {
 
     private var savedConfirmationTitle: String {
         if reviewCandidates.contains(where: { $0.reviewState == "analysis_pending" }) {
-            return Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "來源已保存，分析待完成" : "Source saved; analysis pending"
+            return shareText(
+                english: "Source saved; analysis pending",
+                traditionalChinese: "來源已保存，分析待完成",
+                simplifiedChinese: "来源已保存，分析待完成",
+                japanese: "元情報を保存しました（解析待ち）",
+                korean: "출처 저장됨 · 분석 대기 중"
+            )
         }
         guard let count = savedReviewCandidateCount else {
-            return "Saved to Savvy"
+            return shareText(
+                english: "Saved to Savvy",
+                traditionalChinese: "已保存至 Savvy",
+                simplifiedChinese: "已保存至 Savvy",
+                japanese: "Savvy に保存しました",
+                korean: "Savvy에 저장됨"
+            )
         }
-        return count == 1 ? "Review Candidate added" : "\(count) Review Candidates added"
+        return count == 1
+            ? shareText(
+                english: "Review Candidate added",
+                traditionalChinese: "已加入 1 個待確認地點",
+                simplifiedChinese: "已加入 1 个待确认地点",
+                japanese: "確認待ちの場所を 1 件追加しました",
+                korean: "확인 대기 장소 1곳 추가됨"
+            )
+            : shareText(
+                english: "\(count) Review Candidates added",
+                traditionalChinese: "已加入 \(count) 個待確認地點",
+                simplifiedChinese: "已加入 \(count) 个待确认地点",
+                japanese: "確認待ちの場所を \(count) 件追加しました",
+                korean: "확인 대기 장소 \(count)곳 추가됨"
+            )
     }
 
     private var savedConfirmationSubtitle: String {
         if reviewCandidates.contains(where: { $0.reviewState == "analysis_pending" }) {
-            return Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "開啟 Savvy 完成分析與地圖核對。" : "Open Savvy to finish analysis and map verification."
+            return shareText(
+                english: "Open Savvy to finish analysis and map verification.",
+                traditionalChinese: "開啟 Savvy 完成分析與地圖核對。",
+                simplifiedChinese: "打开 Savvy 完成分析与地图核对。",
+                japanese: "Savvy を開いて解析と地図での確認を完了してください。",
+                korean: "Savvy를 열어 분석과 지도 확인을 완료해 주세요."
+            )
         }
         guard let count = savedReviewCandidateCount else {
-            return "Open the app to see it on your map."
+            return shareText(
+                english: "Open the app to see it on your map.",
+                traditionalChinese: "開啟 App 即可在地圖上看到。",
+                simplifiedChinese: "打开 App 即可在地图上看到。",
+                japanese: "アプリを開くと地図上で確認できます。",
+                korean: "앱을 열면 지도에서 바로 볼 수 있어요."
+            )
         }
         return count == 1
-            ? "It will wait in Savvy Review before becoming a Map Stamp."
-            : "They will wait in Savvy Review before becoming Map Stamps."
+            ? shareText(
+                english: "It will wait in Savvy Review before becoming a Map Stamp.",
+                traditionalChinese: "它會先留在 Savvy 待確認清單，確認後再變成地圖章。",
+                simplifiedChinese: "它会先留在 Savvy 待确认列表，确认后再变成地图章。",
+                japanese: "マップスタンプになる前に Savvy の確認待ちに保管されます。",
+                korean: "맵 스탬프가 되기 전 Savvy 확인 대기 목록에 보관됩니다."
+            )
+            : shareText(
+                english: "They will wait in Savvy Review before becoming Map Stamps.",
+                traditionalChinese: "這些地點會先留在 Savvy 待確認清單，確認後再變成地圖章。",
+                simplifiedChinese: "这些地点会先留在 Savvy 待确认列表，确认后再变成地图章。",
+                japanese: "マップスタンプになる前に Savvy の確認待ちに保管されます。",
+                korean: "맵 스탬프가 되기 전 Savvy 확인 대기 목록에 보관됩니다."
+            )
     }
 
     // MARK: - Unified Edits Monochrome Light "Plan to review" Floating Agent Sheet
 
-    private var isChineseLocale: Bool {
-        Locale.preferredLanguages.first?.hasPrefix("zh") == true
+    private var shareLanguage: ShareExtensionLanguage {
+        .current()
     }
 
     private func planSourceBadge(urlString: String?, isScreenshot: Bool) -> some View {
@@ -1205,7 +1508,13 @@ struct ShareExtensionView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "photo")
                         .font(.system(size: 11, weight: .semibold))
-                    Text(shareText("截圖", "Screenshot"))
+                    Text(shareText(
+                        english: "Screenshot",
+                        traditionalChinese: "截圖",
+                        simplifiedChinese: "截图",
+                        japanese: "スクショ",
+                        korean: "스크린샷"
+                    ))
                         .font(.system(size: 12, weight: .medium))
                 }
                 .foregroundStyle(SaveTheme.muted)
@@ -1219,7 +1528,13 @@ struct ShareExtensionView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "text.quote")
                         .font(.system(size: 11, weight: .semibold))
-                    Text(shareText("文字", "Text"))
+                    Text(shareText(
+                        english: "Text",
+                        traditionalChinese: "文字",
+                        simplifiedChinese: "文字",
+                        japanese: "テキスト",
+                        korean: "텍스트"
+                    ))
                         .font(.system(size: 12, weight: .medium))
                 }
                 .foregroundStyle(SaveTheme.muted)
@@ -1243,7 +1558,13 @@ struct ShareExtensionView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(shareText("Plan to review", "Plan to review"))
+                    Text(shareText(
+                        english: "Plan to review",
+                        traditionalChinese: "待確認計畫",
+                        simplifiedChinese: "待确认计划",
+                        japanese: "確認プラン",
+                        korean: "확인할 항목"
+                    ))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(SaveTheme.muted)
                         .lineLimit(1)
@@ -1328,7 +1649,7 @@ struct ShareExtensionView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: intent.systemImage)
                                     .font(.system(size: 11, weight: .semibold))
-                                Text(intent.label(isChinese: isChineseLocale))
+                                Text(intent.label(language: shareLanguage))
                                     .font(.system(size: 12, weight: .semibold))
                             }
                             .foregroundStyle(isSelected ? SaveTheme.canvas : SaveTheme.ink)
@@ -1353,8 +1674,20 @@ struct ShareExtensionView: View {
                         Image(systemName: planQuickNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "plus.bubble" : "text.bubble.fill")
                             .font(.system(size: 11, weight: .semibold))
                         Text(planQuickNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                             ? shareText("補一句備註", "Add note")
-                             : shareText("已加備註", "Note added"))
+                             ? shareText(
+                                 english: "Add note",
+                                 traditionalChinese: "補一句備註",
+                                 simplifiedChinese: "补一句备注",
+                                 japanese: "メモを追加",
+                                 korean: "메모 추가"
+                             )
+                             : shareText(
+                                 english: "Note added",
+                                 traditionalChinese: "已加備註",
+                                 simplifiedChinese: "已加备注",
+                                 japanese: "メモ済み",
+                                 korean: "메모 추가됨"
+                             ))
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
                     }
@@ -1370,7 +1703,13 @@ struct ShareExtensionView: View {
 
             if showQuickNoteField || isEditingPlan {
                 TextField(
-                    shareText("例如：週六晚上跟朋友吃、必點鴨血…", "e.g. Saturday dinner with friends, must-order…"),
+                    shareText(
+                        english: "e.g. Saturday dinner with friends, must-order…",
+                        traditionalChinese: "例如：週六晚上跟朋友吃、必點鴨血…",
+                        simplifiedChinese: "例如：周六晚上跟朋友聚餐、必点招牌菜…",
+                        japanese: "例：土曜の夜に友人と、名物メニュー…",
+                        korean: "예: 토요일 저녁 친구들과, 대표 메뉴…"
+                    ),
                     text: $planQuickNote
                 )
                 .font(.system(size: 13, weight: .regular))
@@ -1425,6 +1764,61 @@ struct ShareExtensionView: View {
         }
     }
 
+    private func localizedCategoryLabel(_ category: String) -> String {
+        switch category {
+        case "food":
+            return shareText(
+                english: "Food",
+                traditionalChinese: "美食",
+                simplifiedChinese: "美食",
+                japanese: "グルメ",
+                korean: "맛집"
+            )
+        case "cafe":
+            return shareText(
+                english: "Cafe",
+                traditionalChinese: "咖啡廳",
+                simplifiedChinese: "咖啡馆",
+                japanese: "カフェ",
+                korean: "카페"
+            )
+        case "bar":
+            return shareText(
+                english: "Bar",
+                traditionalChinese: "酒吧",
+                simplifiedChinese: "酒吧",
+                japanese: "バー",
+                korean: "바"
+            )
+        case "attraction":
+            return shareText(
+                english: "Attraction",
+                traditionalChinese: "景點",
+                simplifiedChinese: "景点",
+                japanese: "スポット",
+                korean: "명소"
+            )
+        case "stay":
+            return shareText(
+                english: "Stay",
+                traditionalChinese: "住宿",
+                simplifiedChinese: "住宿",
+                japanese: "宿泊",
+                korean: "숙소"
+            )
+        case "shopping":
+            return shareText(
+                english: "Shopping",
+                traditionalChinese: "逛街",
+                simplifiedChinese: "购物",
+                japanese: "ショッピング",
+                korean: "쇼핑"
+            )
+        default:
+            return category.capitalized
+        }
+    }
+
     private func categoryEditorRow(selected: String, onSelect: @escaping (String) -> Void) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -1434,7 +1828,7 @@ struct ShareExtensionView: View {
                         HStack(spacing: 4) {
                             Image(systemName: iconForCategory(cat))
                                 .font(.system(size: 10, weight: .semibold))
-                            Text(cat.capitalized)
+                            Text(localizedCategoryLabel(cat))
                                 .font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(isSelected ? SaveTheme.canvas : SaveTheme.ink)
@@ -1476,7 +1870,13 @@ struct ShareExtensionView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "person.2")
                                     .font(.system(size: 10, weight: .semibold))
-                                Text(shareText("\(party) 人", "\(party) people"))
+                                Text(shareText(
+                                    english: "\(party) people",
+                                    traditionalChinese: "\(party) 人",
+                                    simplifiedChinese: "\(party) 人",
+                                    japanese: "\(party) 名",
+                                    korean: "\(party)명"
+                                ))
                                     .font(.system(size: 11, weight: .semibold))
                                     .monospacedDigit()
                             }
@@ -1508,12 +1908,30 @@ struct ShareExtensionView: View {
         }
         if candidates.count == 1, let first = candidates.first {
             if first.isSourceOnly {
-                return shareText("先保留這筆靈感來源", "Keep this source clue")
+                return shareText(
+                    english: "Keep this source clue",
+                    traditionalChinese: "先保留這筆靈感來源",
+                    simplifiedChinese: "先保留这条灵感来源",
+                    japanese: "この手がかりを保存",
+                    korean: "이 출처 단서 보관"
+                )
             }
             let cleanName = ShareDisplayHost.sanitizeDisplayLine(first.candidateName)
-            return shareText("儲存「\(cleanName)」", "Save \(cleanName)")
+            return shareText(
+                english: "Save \(cleanName)",
+                traditionalChinese: "儲存「\(cleanName)」",
+                simplifiedChinese: "保存“\(cleanName)”",
+                japanese: "「\(cleanName)」を保存",
+                korean: "'\(cleanName)' 저장"
+            )
         }
-        return shareText("找到 \(candidates.count) 個待確認地點", "Found \(candidates.count) places to review")
+        return shareText(
+            english: "Found \(candidates.count) places to review",
+            traditionalChinese: "找到 \(candidates.count) 個待確認地點",
+            simplifiedChinese: "找到 \(candidates.count) 个待确认地点",
+            japanese: "確認待ちの場所が \(candidates.count) 件見つかりました",
+            korean: "확인할 장소 \(candidates.count)곳을 찾았어요"
+        )
     }
 
     private func inferredPlanSteps(for candidates: [PendingReviewCandidate]) -> [String] {
@@ -1523,20 +1941,62 @@ struct ShareExtensionView: View {
         if candidates.count == 1, let first = candidates.first {
             if first.isSourceOnly {
                 return [
-                    shareText("保留原文來源到待確認清單", "Keep the source clue in Review"),
-                    shareText("回 Savvy 補上店名或地址再釘上地圖", "Add the venue or address in Savvy before pinning")
+                    shareText(
+                        english: "Keep the source clue in Review",
+                        traditionalChinese: "保留原文來源到待確認清單",
+                        simplifiedChinese: "保留原文来源到待确认列表",
+                        japanese: "元の手がかりを確認待ちに保存",
+                        korean: "원본 출처 단서를 확인 대기에 보관"
+                    ),
+                    shareText(
+                        english: "Add the venue or address in Savvy before pinning",
+                        traditionalChinese: "回 Savvy 補上店名或地址再釘上地圖",
+                        simplifiedChinese: "回 Savvy 补上店名或地址再添加到地图",
+                        japanese: "Savvy で店名や住所を追加してから地図にピン留め",
+                        korean: "Savvy에서 장소명이나 주소를 추가한 뒤 지도에 핀 추가"
+                    )
                 ]
             }
             return [
-                shareText("確認店名與分類，加入 Savvy 待確認", "Check place details and add to Savvy Review"),
+                shareText(
+                    english: "Check place details and add to Savvy Review",
+                    traditionalChinese: "確認店名與分類，加入 Savvy 待確認",
+                    simplifiedChinese: "确认店名与分类，加入 Savvy 待确认",
+                    japanese: "店名とカテゴリを確認して Savvy の確認待ちに追加",
+                    korean: "장소 이름과 카테고리를 확인하고 Savvy 확인 대기에 추가"
+                ),
                 first.address.isEmpty
-                    ? shareText("回 Savvy 補齊精確地址後即可釘上地圖", "Verify exact address in Savvy to pin on your map")
-                    : shareText("已擷取地址線索，確認後即可變成地圖標記", "Address clue ready; confirm in Savvy to pin")
+                    ? shareText(
+                        english: "Verify exact address in Savvy to pin on your map",
+                        traditionalChinese: "回 Savvy 補齊精確地址後即可釘上地圖",
+                        simplifiedChinese: "回 Savvy 补全精确地址后即可添加到地图",
+                        japanese: "Savvy で正確な住所を確認すると地図にピン留めできます",
+                        korean: "Savvy에서 정확한 주소를 확인하면 지도에 핀으로 추가돼요"
+                    )
+                    : shareText(
+                        english: "Address clue ready; confirm in Savvy to pin",
+                        traditionalChinese: "已擷取地址線索，確認後即可變成地圖標記",
+                        simplifiedChinese: "已提取地址线索，确认后即可添加为地图标记",
+                        japanese: "住所の手がかりを取得済み。Savvy で確認すると地図に追加されます",
+                        korean: "주소 단서를 찾았어요. Savvy에서 확인하면 지도에 추가돼요"
+                    )
             ]
         }
         return [
-            shareText("勾選想存的地點，一次加入待確認清單", "Pick the places to save into Savvy Review"),
-            shareText("確認細節前不會直接變成地圖標記", "Verify each place in Savvy before pinning on your map")
+            shareText(
+                english: "Pick the places to save into Savvy Review",
+                traditionalChinese: "勾選想存的地點，一次加入待確認清單",
+                simplifiedChinese: "勾选想存的地点，一并加入待确认列表",
+                japanese: "残したい場所を選んでまとめて確認待ちに追加",
+                korean: "저장할 장소를 선택해 Savvy 확인 대기에 한 번에 추가"
+            ),
+            shareText(
+                english: "Verify each place in Savvy before pinning on your map",
+                traditionalChinese: "確認細節前不會直接變成地圖標記",
+                simplifiedChinese: "确认细节前不会直接添加为地图标记",
+                japanese: "詳細を確認するまで地図には直接追加されません",
+                korean: "세부 정보를 확인하기 전에는 지도에 바로 추가되지 않아요"
+            )
         ]
     }
 
@@ -1549,23 +2009,48 @@ struct ShareExtensionView: View {
         let handoffActions = ShareHandoffResolver.secondaryHandoffActions(
             suggestedActions: responseSuggestedActions,
             quickFacts: responseQuickFacts,
-            isSourceOnly: false
+            isSourceOnly: false,
+            language: shareLanguage
         )
 
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     planHeaderBar(
-                        headline: shareText("儲存「\(displayName)」到地圖", "Save \(displayName)"),
+                        headline: shareText(
+                            english: "Save \(displayName)",
+                            traditionalChinese: "儲存「\(displayName)」到地圖",
+                            simplifiedChinese: "保存“\(displayName)”到地图",
+                            japanese: "「\(displayName)」をマップに保存",
+                            korean: "'\(displayName)' 지도에 저장"
+                        ),
                         sourceURL: sharedURL,
                         isScreenshot: false,
-                        statusBadgeText: shareText("座標已就緒", "Map ready")
+                        statusBadgeText: shareText(
+                            english: "Map ready",
+                            traditionalChinese: "座標已就緒",
+                            simplifiedChinese: "坐标已就绪",
+                            japanese: "地図に追加可能",
+                            korean: "지도 준비됨"
+                        )
                     )
 
                     planSummaryStrip(
                         steps: [
-                            shareText("核對地點名稱、分類與想去的狀態", "Check place name, category, and visit status"),
-                            shareText("確認後直接加入你的 Savvy 地圖收藏", "Confirm to save straight into your Savvy map")
+                            shareText(
+                                english: "Check place name, category, and visit status",
+                                traditionalChinese: "核對地點名稱、分類與想去的狀態",
+                                simplifiedChinese: "核对地点名称、分类与想去状态",
+                                japanese: "店名・カテゴリ・訪問ステータスを確認",
+                                korean: "장소 이름, 카테고리, 방문 상태를 확인하세요"
+                            ),
+                            shareText(
+                                english: "Confirm to save straight into your Savvy map",
+                                traditionalChinese: "確認後直接加入你的 Savvy 地圖收藏",
+                                simplifiedChinese: "确认后直接加入你的 Savvy 地图收藏",
+                                japanese: "確定するとそのまま Savvy マップに保存されます",
+                                korean: "확인하면 Savvy 지도에 바로 저장됩니다"
+                            )
                         ],
                         thumbnail: nil
                     )
@@ -1579,7 +2064,13 @@ struct ShareExtensionView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 if isEditingPlan {
                                     TextField(
-                                        shareText("地點名稱", "Place name"),
+                                        shareText(
+                                            english: "Place name",
+                                            traditionalChinese: "地點名稱",
+                                            simplifiedChinese: "地点名称",
+                                            japanese: "場所名",
+                                            korean: "장소 이름"
+                                        ),
                                         text: Binding(
                                             get: { editablePlaceName.isEmpty ? place.name : editablePlaceName },
                                             set: { editablePlaceName = $0 }
@@ -1597,7 +2088,15 @@ struct ShareExtensionView: View {
                                         .lineLimit(2)
                                 }
 
-                                Text(place.address.isEmpty ? shareText("已從地圖來源確認地址", "Address confirmed from source") : ShareDisplayHost.sanitizeDisplayLine(place.address))
+                                Text(place.address.isEmpty
+                                     ? shareText(
+                                         english: "Address confirmed from source",
+                                         traditionalChinese: "已從地圖來源確認地址",
+                                         simplifiedChinese: "已从地图来源确认地址",
+                                         japanese: "共有元から住所を確認済み",
+                                         korean: "출처에서 주소를 확인했어요"
+                                     )
+                                     : ShareDisplayHost.sanitizeDisplayLine(place.address))
                                     .font(ShareAtlasType.body(12.5))
                                     .foregroundStyle(SaveTheme.muted)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -1635,8 +2134,28 @@ struct ShareExtensionView: View {
 
             VStack(spacing: 8) {
                 planActionBar(
-                    editTitle: isEditingPlan ? shareText("完成", "Done") : shareText("編輯", "Edit"),
-                    confirmTitle: shareText("確認儲存", "Confirm & Save"),
+                    editTitle: isEditingPlan
+                        ? shareText(
+                            english: "Done",
+                            traditionalChinese: "完成",
+                            simplifiedChinese: "完成",
+                            japanese: "完了",
+                            korean: "완료"
+                        )
+                        : shareText(
+                            english: "Edit",
+                            traditionalChinese: "編輯",
+                            simplifiedChinese: "编辑",
+                            japanese: "編集",
+                            korean: "편집"
+                        ),
+                    confirmTitle: shareText(
+                        english: "Confirm & Save",
+                        traditionalChinese: "確認儲存",
+                        simplifiedChinese: "确认保存",
+                        japanese: "確認して保存",
+                        korean: "확인 후 저장"
+                    ),
                     confirmIdentifier: "share.capture.saveMapStamp",
                     onEdit: { isEditingPlan.toggle() },
                     onConfirm: savePlace
@@ -1666,17 +2185,36 @@ struct ShareExtensionView: View {
             ? ShareHandoffResolver.secondaryHandoffActions(
                 suggestedActions: responseSuggestedActions,
                 quickFacts: singleFacts,
-                isSourceOnly: candidates.first?.isSourceOnly ?? false
+                isSourceOnly: candidates.first?.isSourceOnly ?? false,
+                language: shareLanguage
             )
             : []
         let confirmLabel: String = {
             if candidates.count == 1, candidates.first?.isSourceOnly == true {
-                return shareText("確認保留來源", "Keep Source Clue")
+                return shareText(
+                    english: "Keep Source Clue",
+                    traditionalChinese: "確認保留來源",
+                    simplifiedChinese: "确认保留来源",
+                    japanese: "手がかりを保存",
+                    korean: "출처 단서 보관"
+                )
             }
             if candidates.count > 1 {
-                return shareText("確認儲存 (\(selectedCount))", "Confirm & Save (\(selectedCount))")
+                return shareText(
+                    english: "Confirm & Save (\(selectedCount))",
+                    traditionalChinese: "確認儲存 (\(selectedCount))",
+                    simplifiedChinese: "确认保存 (\(selectedCount))",
+                    japanese: "確認して保存 (\(selectedCount))",
+                    korean: "확인 후 저장 (\(selectedCount))"
+                )
             }
-            return shareText("確認儲存", "Confirm & Save")
+            return shareText(
+                english: "Confirm & Save",
+                traditionalChinese: "確認儲存",
+                simplifiedChinese: "确认保存",
+                japanese: "確認して保存",
+                korean: "확인 후 저장"
+            )
         }()
 
         return VStack(spacing: 0) {
@@ -1687,8 +2225,22 @@ struct ShareExtensionView: View {
                         sourceURL: firstSourceURL,
                         isScreenshot: isScreenshot,
                         statusBadgeText: screenshotPromptPlan?.mode == "gemini"
-                            ? shareText("AI 辨識", "AI parsed")
-                            : (candidates.first?.isSourceOnly == true ? shareText("來源線索", "Source clue") : nil)
+                            ? shareText(
+                                english: "AI parsed",
+                                traditionalChinese: "AI 辨識",
+                                simplifiedChinese: "AI 识别",
+                                japanese: "AI 解析",
+                                korean: "AI 인식"
+                            )
+                            : (candidates.first?.isSourceOnly == true
+                                ? shareText(
+                                    english: "Source clue",
+                                    traditionalChinese: "來源線索",
+                                    simplifiedChinese: "来源线索",
+                                    japanese: "元の手がかり",
+                                    korean: "출처 단서"
+                                )
+                                : nil)
                     )
 
                     planSummaryStrip(
@@ -1727,7 +2279,13 @@ struct ShareExtensionView: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         if isEditingPlan {
                                             TextField(
-                                                shareText("地點名稱", "Place name"),
+                                                shareText(
+                                                    english: "Place name",
+                                                    traditionalChinese: "地點名稱",
+                                                    simplifiedChinese: "地点名称",
+                                                    japanese: "場所名",
+                                                    korean: "장소 이름"
+                                                ),
                                                 text: Binding(
                                                     get: { editableCandidateNames[index] ?? candidate.candidateName },
                                                     set: { editableCandidateNames[index] = $0 }
@@ -1799,8 +2357,11 @@ struct ShareExtensionView: View {
                     }
 
                     Text(shareText(
-                        "確認前不會直接變成地圖標記，會在 Savvy 待確認清單等你核對。",
-                        "Nothing becomes a Map Stamp until you confirm it in Savvy."
+                        english: "Nothing becomes a Map Stamp until you confirm it in Savvy.",
+                        traditionalChinese: "確認前不會直接變成地圖標記，會在 Savvy 待確認清單等你核對。",
+                        simplifiedChinese: "确认前不会直接添加为地图标记，会在 Savvy 待确认列表等你核对。",
+                        japanese: "Savvy で確認するまでマップスタンプにはなりません。",
+                        korean: "Savvy에서 확인하기 전에는 맵 스탬프가 되지 않습니다."
                     ))
                     .font(.system(size: 11.5, weight: .regular))
                     .foregroundStyle(SaveTheme.muted)
@@ -1819,7 +2380,21 @@ struct ShareExtensionView: View {
 
             VStack(spacing: 8) {
                 planActionBar(
-                    editTitle: isEditingPlan ? shareText("完成", "Done") : shareText("編輯", "Edit"),
+                    editTitle: isEditingPlan
+                        ? shareText(
+                            english: "Done",
+                            traditionalChinese: "完成",
+                            simplifiedChinese: "完成",
+                            japanese: "完了",
+                            korean: "완료"
+                        )
+                        : shareText(
+                            english: "Edit",
+                            traditionalChinese: "編輯",
+                            simplifiedChinese: "编辑",
+                            japanese: "編集",
+                            korean: "편집"
+                        ),
                     confirmTitle: confirmLabel,
                     confirmDisabled: selectedCount == 0,
                     confirmIdentifier: "share.capture.addToReview",
@@ -1853,7 +2428,7 @@ struct ShareExtensionView: View {
                 suggestedActions: row.candidate.suggestedActions ?? current.suggestedActions,
                 quickFacts: row.candidate.quickFacts ?? current.quickFacts,
                 isSourceOnly: false,
-                isChinese: isChineseLocale
+                language: shareLanguage
             )
         }()
 
@@ -1862,16 +2437,40 @@ struct ShareExtensionView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     planHeaderBar(
                         headline: current.rows.count == 1
-                            ? shareText("儲存「\(current.rows[0].candidate.name)」", "Save \(current.rows[0].candidate.name)")
-                            : shareText("找到 \(current.rows.count) 間推薦地點", "Found \(current.rows.count) places"),
+                            ? shareText(
+                                english: "Save \(current.rows[0].candidate.name)",
+                                traditionalChinese: "儲存「\(current.rows[0].candidate.name)」",
+                                simplifiedChinese: "保存“\(current.rows[0].candidate.name)”",
+                                japanese: "「\(current.rows[0].candidate.name)」を保存",
+                                korean: "'\(current.rows[0].candidate.name)' 저장"
+                            )
+                            : shareText(
+                                english: "Found \(current.rows.count) places",
+                                traditionalChinese: "找到 \(current.rows.count) 間推薦地點",
+                                simplifiedChinese: "找到 \(current.rows.count) 家推荐地点",
+                                japanese: "\(current.rows.count) 件の場所が見つかりました",
+                                korean: "\(current.rows.count)곳의 장소를 찾았어요"
+                            ),
                         sourceURL: current.sourceURL,
                         isScreenshot: false
                     )
 
                     planSummaryStrip(
                         steps: [
-                            shareText("勾選想收進 Savvy 的地點，一次儲存", "Select the places you want to keep together"),
-                            shareText("已核對的店直接進收藏，其餘先放待確認", "Matched places save directly; others stay in Review")
+                            shareText(
+                                english: "Select the places you want to keep together",
+                                traditionalChinese: "勾選想收進 Savvy 的地點，一次儲存",
+                                simplifiedChinese: "勾选想收进 Savvy 的地点，一并保存",
+                                japanese: "Savvy に残したい場所を選んでまとめて保存",
+                                korean: "Savvy에 보관할 장소를 선택해 한 번에 저장하세요"
+                            ),
+                            shareText(
+                                english: "Matched places save directly; others stay in Review",
+                                traditionalChinese: "已核對的店直接進收藏，其餘先放待確認",
+                                simplifiedChinese: "已核对的店直接进收藏，其余先放待确认",
+                                japanese: "確認済みの場所はそのまま保存、その他は確認待ちへ",
+                                korean: "확인된 장소는 바로 저장되고, 나머지는 확인 대기에 남아요"
+                            )
                         ],
                         thumbnail: nil
                     )
@@ -1888,7 +2487,13 @@ struct ShareExtensionView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "checklist")
                                     .font(.system(size: 12, weight: .semibold))
-                                Text(shareText("全選／取消全選", "Select / deselect all"))
+                                Text(shareText(
+                                    english: "Select / deselect all",
+                                    traditionalChinese: "全選／取消全選",
+                                    simplifiedChinese: "全选 / 取消全选",
+                                    japanese: "すべて選択 / 解除",
+                                    korean: "전체 선택 / 해제"
+                                ))
                                     .font(.system(size: 13, weight: .semibold))
                             }
                             .foregroundStyle(SaveTheme.ink)
@@ -1933,12 +2538,37 @@ struct ShareExtensionView: View {
 
                                         ShareQuickFactsStrip(facts: facts, compact: true)
 
-                                        Text(done ? shareText("已加入", "Added")
+                                        Text(done
+                                             ? shareText(
+                                                 english: "Added",
+                                                 traditionalChinese: "已加入",
+                                                 simplifiedChinese: "已加入",
+                                                 japanese: "追加済み",
+                                                 korean: "추가됨"
+                                             )
                                              : row.destination == .saved
-                                                ? shareText("已找到 · 加入收藏", "Matched · add to Saved")
+                                                ? shareText(
+                                                    english: "Matched · add to Saved",
+                                                    traditionalChinese: "已找到 · 加入收藏",
+                                                    simplifiedChinese: "已匹配 · 加入收藏",
+                                                    japanese: "一致 · 保存済みに追加",
+                                                    korean: "확인됨 · 저장됨에 추가"
+                                                )
                                                 : isAmbiguousBranch
-                                                    ? shareText("有多家分店 · 選擇分店", "Multiple branches · choose branch")
-                                                    : shareText("待補精確地址 · 先存待確認", "Location unclear · keep in Review"))
+                                                    ? shareText(
+                                                        english: "Multiple branches · choose branch",
+                                                        traditionalChinese: "有多家分店 · 選擇分店",
+                                                        simplifiedChinese: "有多家分店 · 选择分店",
+                                                        japanese: "複数店舗あり · 店舗を選択",
+                                                        korean: "여러 지점 있음 · 지점 선택"
+                                                    )
+                                                    : shareText(
+                                                        english: "Location unclear · keep in Review",
+                                                        traditionalChinese: "待補精確地址 · 先存待確認",
+                                                        simplifiedChinese: "待补精确地址 · 先存待确认",
+                                                        japanese: "住所が不明 · 確認待ちに保存",
+                                                        korean: "위치 불명확 · 확인 대기에 보관"
+                                                    ))
                                             .font(.system(size: 11.5, weight: .medium))
                                             .foregroundStyle(SaveTheme.muted)
                                     }
@@ -1965,7 +2595,13 @@ struct ShareExtensionView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "arrow.up.right.square")
                                     .font(.system(size: 12, weight: .semibold))
-                                Text(shareText("查看原文", "View original post"))
+                                Text(shareText(
+                                    english: "View original post",
+                                    traditionalChinese: "查看原文",
+                                    simplifiedChinese: "查看原文",
+                                    japanese: "元の投稿を見る",
+                                    korean: "원본 게시물 보기"
+                                ))
                                     .font(.system(size: 13, weight: .semibold))
                             }
                             .foregroundStyle(SaveTheme.ink)
@@ -1988,8 +2624,11 @@ struct ShareExtensionView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if !current.completed.isEmpty {
                     Text(shareText(
-                        "已加入：\(current.savedCount) 家收藏、\(current.reviewCount) 家待確認",
-                        "Added: \(current.savedCount) saved, \(current.reviewCount) to review"
+                        english: "Added: \(current.savedCount) saved, \(current.reviewCount) to review",
+                        traditionalChinese: "已加入：\(current.savedCount) 家收藏、\(current.reviewCount) 家待確認",
+                        simplifiedChinese: "已加入：\(current.savedCount) 家收藏、\(current.reviewCount) 家待确认",
+                        japanese: "追加済み：保存済み \(current.savedCount) 件、確認待ち \(current.reviewCount) 件",
+                        korean: "추가됨: 저장됨 \(current.savedCount)곳, 확인 대기 \(current.reviewCount)곳"
                     ))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(SaveTheme.ink)
@@ -2002,18 +2641,47 @@ struct ShareExtensionView: View {
                         .accessibilityIdentifier("share.selection.error")
                 }
                 Text(shareText(
-                    "本次：\(readyCount) 家收藏 · \(pendingCount) 家待確認",
-                    "Selection: \(readyCount) saved · \(pendingCount) to review"
+                    english: "Selection: \(readyCount) saved · \(pendingCount) to review",
+                    traditionalChinese: "本次：\(readyCount) 家收藏 · \(pendingCount) 家待確認",
+                    simplifiedChinese: "本次：\(readyCount) 家收藏 · \(pendingCount) 家待确认",
+                    japanese: "選択中：保存済み \(readyCount) 件 · 確認待ち \(pendingCount) 件",
+                    korean: "선택: 저장됨 \(readyCount)곳 · 확인 대기 \(pendingCount)곳"
                 ))
                 .font(.system(size: 11.5, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(SaveTheme.muted)
 
                 planActionBar(
-                    editTitle: isEditingPlan ? shareText("完成", "Done") : shareText("編輯", "Edit"),
+                    editTitle: isEditingPlan
+                        ? shareText(
+                            english: "Done",
+                            traditionalChinese: "完成",
+                            simplifiedChinese: "完成",
+                            japanese: "完了",
+                            korean: "완료"
+                        )
+                        : shareText(
+                            english: "Edit",
+                            traditionalChinese: "編輯",
+                            simplifiedChinese: "编辑",
+                            japanese: "編集",
+                            korean: "편집"
+                        ),
                     confirmTitle: isSavingSelection
-                        ? shareText("儲存中…", "Saving…")
-                        : shareText("確認儲存 (\(current.pendingSelection.count))", "Confirm & Save (\(current.pendingSelection.count))"),
+                        ? shareText(
+                            english: "Saving…",
+                            traditionalChinese: "儲存中…",
+                            simplifiedChinese: "保存中…",
+                            japanese: "保存中…",
+                            korean: "저장 중…"
+                        )
+                        : shareText(
+                            english: "Confirm & Save (\(current.pendingSelection.count))",
+                            traditionalChinese: "確認儲存 (\(current.pendingSelection.count))",
+                            simplifiedChinese: "确认保存 (\(current.pendingSelection.count))",
+                            japanese: "確認して保存 (\(current.pendingSelection.count))",
+                            korean: "확인 후 저장 (\(current.pendingSelection.count))"
+                        ),
                     confirmDisabled: confirmDisabled,
                     confirmIdentifier: "share.selection.confirm",
                     onEdit: { isEditingPlan.toggle() },
@@ -2094,18 +2762,46 @@ struct ShareExtensionView: View {
             .compactMap { evidenceCityHint(from: $0) }
             .first
         if candidate.reviewState == "analysis_pending" { return semanticPendingLabel }
-        return cityHint ?? "Needs exact address"
+        return cityHint ?? shareText(
+            english: "Needs exact address",
+            traditionalChinese: "待確認精確地址",
+            simplifiedChinese: "待确认精确地址",
+            japanese: "正確な住所が必要です",
+            korean: "정확한 주소 필요"
+        )
     }
 
     private func evidenceCityHint(from text: String) -> String? {
         let lower = text.lowercased()
-        if lower.contains("shilin") || text.contains("士林") { return "Taipei · near Shilin Station" }
-        if lower.contains("taipei") || text.contains("台北") { return "Taipei" }
+        if lower.contains("shilin") || text.contains("士林") {
+            return shareText(
+                english: "Taipei · near Shilin Station",
+                traditionalChinese: "台北 · 士林站周邊",
+                simplifiedChinese: "台北 · 士林站附近",
+                japanese: "台北・士林駅周辺",
+                korean: "타이베이 · 스린역 인근"
+            )
+        }
+        if lower.contains("taipei") || text.contains("台北") {
+            return shareText(
+                english: "Taipei",
+                traditionalChinese: "台北",
+                simplifiedChinese: "台北",
+                japanese: "台北",
+                korean: "타이베이"
+            )
+        }
         return nil
     }
 
     private var semanticPendingLabel: String {
-        Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "分析待完成" : "Analysis pending"
+        shareText(
+            english: "Analysis pending",
+            traditionalChinese: "分析待完成",
+            simplifiedChinese: "分析待完成",
+            japanese: "解析待ち",
+            korean: "분석 대기 중"
+        )
     }
 
     // MARK: - Extract & Parse
@@ -2113,7 +2809,13 @@ struct ShareExtensionView: View {
     private func extractAndParse() async {
         bindShareSessionOwnerIfNeeded()
         guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
-            parseError = "No content to parse"
+            parseError = shareText(
+                english: "No content to parse",
+                traditionalChinese: "沒有可解析的分享內容",
+                simplifiedChinese: "没有可解析的分享内容",
+                japanese: "解析できる内容がありません",
+                korean: "분석할 내용이 없습니다"
+            )
             isParsing = false
             return
         }
@@ -2181,13 +2883,25 @@ struct ShareExtensionView: View {
                 isParsing = false
                 return
             }
-            parseError = "Savvy could not read enough place text from this screenshot. Try sharing a clearer screenshot, caption, or map link."
+            parseError = shareText(
+                english: "Savvy could not read enough place text from this screenshot. Try sharing a clearer screenshot, caption, or map link.",
+                traditionalChinese: "Savvy 無法從這張截圖讀出足夠的地點文字。請改分享更清晰的截圖、貼文內容或地圖連結。",
+                simplifiedChinese: "Savvy 无法从这张截图读出足够的地点文字。请改分享更清晰的截图、帖子内容或地图链接。",
+                japanese: "このスクリーンショットからは場所の情報を十分に読み取れませんでした。より鮮明なスクリーンショット、本文、または地図リンクを共有してください。",
+                korean: "이 스크린샷에서 장소 정보를 충분히 읽지 못했어요. 더 선명한 스크린샷이나 본문, 지도 링크를 공유해 주세요."
+            )
             isParsing = false
             return
         }
 
         guard !content.isEmpty else {
-            parseError = "No URL or text found in shared content"
+            parseError = shareText(
+                english: "No URL or text found in shared content",
+                traditionalChinese: "分享內容中找不到網址或文字",
+                simplifiedChinese: "分享内容中找不到网址或文字",
+                japanese: "共有内容に URL またはテキストが見つかりませんでした",
+                korean: "공유된 내용에서 URL이나 텍스트를 찾지 못했어요"
+            )
             isParsing = false
             return
         }
@@ -2313,7 +3027,13 @@ struct ShareExtensionView: View {
         // Parse with Gemini only when the shared URL does not contain usable map coordinates.
         do {
             guard hasMeaningfulPlaceContext(aiContent, sourceURLString: parseContent) else {
-                throw NSError(domain: "save", code: 4, userInfo: [NSLocalizedDescriptionKey: "Share a map link or a post with a visible place name so Savvy does not guess the wrong city."])
+                throw NSError(domain: "save", code: 4, userInfo: [NSLocalizedDescriptionKey: shareText(
+                    english: "Share a map link or a post with a visible place name so Savvy does not guess the wrong city.",
+                    traditionalChinese: "請分享地圖連結或包含清楚店名的貼文，避免 Savvy 猜錯城市。",
+                    simplifiedChinese: "请分享地图链接或包含清晰店名的帖子，避免 Savvy 猜错城市。",
+                    japanese: "別の都市と誤認しないよう、地図リンクまたは店名が分かる投稿を共有してください。",
+                    korean: "Savvy가 다른 도시로 오인하지 않도록 지도 링크나 장소 이름이 보이는 게시물을 공유해 주세요."
+                )])
             }
             let aiPlace = try await parseWithGemini(content: aiContent, sourceURLString: parseContent)
             if hasReliableCoordinates(aiPlace) {
@@ -2323,7 +3043,13 @@ struct ShareExtensionView: View {
                 reviewCandidate = candidate
                 selectedCategory = candidate.category
             } else {
-                throw NSError(domain: "save", code: 5, userInfo: [NSLocalizedDescriptionKey: "Savvy could not identify one exact place from this post. Share the map link or include the place name."])
+                throw NSError(domain: "save", code: 5, userInfo: [NSLocalizedDescriptionKey: shareText(
+                    english: "Savvy could not identify one exact place from this post. Share the map link or include the place name.",
+                    traditionalChinese: "Savvy 無法從這則貼文辨識出確切地點。請分享地圖連結或附上店名。",
+                    simplifiedChinese: "Savvy 无法从这条帖子识别出确切地点。请分享地图链接或附上店名。",
+                    japanese: "この投稿から特定の場所を判別できませんでした。地図リンクを共有するか店名を含めてください。",
+                    korean: "이 게시물에서 정확한 장소를 찾지 못했어요. 지도 링크를 공유하거나 장소 이름을 함께 넣어 주세요."
+                )])
             }
         } catch {
             if let linkedName = SavePlaceLinkGate.linkedPlaceName(
@@ -2358,8 +3084,20 @@ struct ShareExtensionView: View {
         )
     }
 
-    private func shareText(_ chinese: String, _ english: String) -> String {
-        Locale.preferredLanguages.first?.hasPrefix("zh") == true ? chinese : english
+    private func shareText(
+        english: String,
+        traditionalChinese: String,
+        simplifiedChinese: String,
+        japanese: String,
+        korean: String
+    ) -> String {
+        ShareExtensionLanguage.current().localized(
+            english: english,
+            traditionalChinese: traditionalChinese,
+            simplifiedChinese: simplifiedChinese,
+            japanese: japanese,
+            korean: korean
+        )
     }
 
     private var socialCaption: String {
@@ -2490,13 +3228,23 @@ struct ShareExtensionView: View {
             }
             // Keep the per-row outcome visible until the user dismisses. Do not
             // claim a cloud save: these are durable, owner-scoped app handoffs.
-            selectionError = shareText("已保存到分享佇列，開啟 Savvy 查看收藏與待確認。",
-                                       "Saved to the share queue. Open Savvy to view Saved and To review.")
+            selectionError = shareText(
+                english: "Saved to the share queue. Open Savvy to view Saved and To review.",
+                traditionalChinese: "已保存到分享佇列，開啟 Savvy 查看收藏與待確認。",
+                simplifiedChinese: "已保存到分享队列，打开 Savvy 查看收藏与待确认。",
+                japanese: "共有キューに保存しました。Savvy を開いて保存済みと確認待ちを見てください。",
+                korean: "공유 대기열에 저장했어요. Savvy를 열어 저장됨과 확인 대기를 확인하세요."
+            )
         } catch {
             // Successful writes remain disabled; retry acts on unfinished rows.
             // Keep the picker rather than replacing it with an empty error page.
-            selectionError = parseError ?? shareText("部分地點尚未加入。已加入的會保留，請重試剩餘項目。",
-                                                       "Some places were not added. Completed items are kept; retry the remaining selection.")
+            selectionError = parseError ?? shareText(
+                english: "Some places were not added. Completed items are kept; retry the remaining selection.",
+                traditionalChinese: "部分地點尚未加入。已加入的會保留，請重試剩餘項目。",
+                simplifiedChinese: "部分地点尚未加入。已加入的会保留，请重试剩余项目。",
+                japanese: "一部の場所を追加できませんでした。追加済みの項目は保持されるため、残りを再試行してください。",
+                korean: "일부 장소가 추가되지 않았습니다. 완료된 항목은 유지되니 남은 항목을 다시 시도해 주세요."
+            )
             parseError = nil
         }
     }
@@ -2613,7 +3361,7 @@ struct ShareExtensionView: View {
         - category must be one of: food, cafe, bar, attraction, stay, shopping
         """
 
-        let text = try await generateGeminiText(prompt: prompt, temperature: 0.2, maxOutputTokens: 512)
+        let text = try await generateGeminiText(prompt: prompt, temperature: 0.2, maxOutputTokens: 1024)
 
         // Parse JSON from response
         var jsonString = text
@@ -2651,16 +3399,16 @@ struct ShareExtensionView: View {
             "generationConfig": ["temperature": temperature, "maxOutputTokens": maxOutputTokens]
         ]
 
-        let requestBody = try JSONSerialization.data(withJSONObject: body)
         var responseData: Data?
         var lastStatusCode = 0
 
         for model in SAVEProductionConfig.defaultGeminiModelFallbacks {
             let endpoint = SAVEProductionConfig.geminiGenerateContentURL(apiKey: apiKey, model: model)
+            let normalizedBody = SAVEProductionConfig.normalizedGeminiRequestBody(body, for: model)
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = requestBody
+            request.httpBody = try JSONSerialization.data(withJSONObject: normalizedBody)
 
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { continue }
@@ -2970,7 +3718,7 @@ struct ShareExtensionView: View {
             }
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = true
-            request.recognitionLanguages = ["zh-Hant", "zh-Hans", "en-US"]
+            request.recognitionLanguages = ["zh-Hant", "zh-Hans", "ja-JP", "ko-KR", "en-US"]
 
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             do {
@@ -3015,7 +3763,7 @@ struct ShareExtensionView: View {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
-        let locale = isChineseLocale ? "zh-Hant" : "en"
+        let locale = shareLanguage.rawValue
 
         guard let plan = await ShareScreenshotCaptureHelper.capturePlan(
             imageData: imageData,
@@ -4191,10 +4939,22 @@ struct ShareExtensionView: View {
     private func userFacingParseError(from error: Error) -> String {
         let nsError = error as NSError
         if nsError.code == 429 {
-            return "AI is busy right now. Try again in a minute."
+            return shareText(
+                english: "AI is busy right now. Try again in a minute.",
+                traditionalChinese: "AI 目前忙碌中，請稍候再試。",
+                simplifiedChinese: "AI 当前正忙，请稍后再试。",
+                japanese: "AI が混み合っています。少し待ってからもう一度お試しください。",
+                korean: "지금 AI 요청이 많아요. 잠시 후 다시 시도해 주세요."
+            )
         }
         if nsError.code == 401 || nsError.code == 403 {
-            return "AI access needs attention."
+            return shareText(
+                english: "AI access needs attention.",
+                traditionalChinese: "AI 存取權限需要重新確認。",
+                simplifiedChinese: "AI 访问权限需要重新确认。",
+                japanese: "AI へのアクセス設定を確認してください。",
+                korean: "AI 접근 권한을 확인해 주세요."
+            )
         }
         return error.localizedDescription
     }
@@ -4221,7 +4981,13 @@ struct ShareExtensionView: View {
                 parsedPlace = nil
                 return
             }
-            parseError = "Savvy needs reliable coordinates before saving a Map Stamp."
+            parseError = shareText(
+                english: "Savvy needs reliable coordinates before saving a Map Stamp.",
+                traditionalChinese: "儲存地圖章前，Savvy 需要可靠的地圖座標。",
+                simplifiedChinese: "保存地图章前，Savvy 需要可靠的地图坐标。",
+                japanese: "マップスタンプを保存するには正確な位置情報が必要です。",
+                korean: "맵 스탬프를 저장하려면 정확한 좌표가 필요합니다."
+            )
             return
         }
 
@@ -4271,7 +5037,13 @@ struct ShareExtensionView: View {
         )
 
         guard let fileURL = appGroupFileURL(named: SAVEProductionConfig.pendingPlacesFileName) else {
-            parseError = "Shared app storage is unavailable"
+            parseError = shareText(
+                english: "Shared app storage is unavailable",
+                traditionalChinese: "暫時無法存取共用儲存空間",
+                simplifiedChinese: "暂时无法访问共享存储空间",
+                japanese: "共有アプリストレージを利用できません",
+                korean: "공유 앱 저장소를 사용할 수 없습니다"
+            )
             return
         }
         guard appendPendingItems([pendingPlace], to: fileURL, as: PendingSharedPlace.self) else { return }
@@ -4298,7 +5070,13 @@ struct ShareExtensionView: View {
         guard shareSessionStillMatches(requireAnalysisCredential: !sourceFallback) else { return }
         guard !candidates.isEmpty else { return }
         guard let fileURL = appGroupFileURL(named: SAVEProductionConfig.pendingReviewCandidatesFileName) else {
-            parseError = "Shared app storage is unavailable"
+            parseError = shareText(
+                english: "Shared app storage is unavailable",
+                traditionalChinese: "暫時無法存取共用儲存空間",
+                simplifiedChinese: "暂时无法访问共享存储空间",
+                japanese: "共有アプリストレージを利用できません",
+                korean: "공유 앱 저장소를 사용할 수 없습니다"
+            )
             return
         }
 
@@ -4330,7 +5108,13 @@ struct ShareExtensionView: View {
     private func saveSourceOnlyMemory(_ source: String, reason: String) -> Bool {
         guard shareSessionStillMatches(requireAnalysisCredential: false) else { return false }
         guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SAVEProductionConfig.appGroupSuiteName) else {
-            parseError = "Shared app storage is unavailable"
+            parseError = shareText(
+                english: "Shared app storage is unavailable",
+                traditionalChinese: "暫時無法存取共用儲存空間",
+                simplifiedChinese: "暂时无法访问共享存储空间",
+                japanese: "共有アプリストレージを利用できません",
+                korean: "공유 앱 저장소를 사용할 수 없습니다"
+            )
             return false
         }
 
@@ -4368,7 +5152,13 @@ struct ShareExtensionView: View {
             } catch {
                 // Fail closed: an unreadable or unexpected vault must never be
                 // replaced with only the new source-only record.
-                parseError = "Couldn't read shared app storage"
+                parseError = shareText(
+                    english: "Couldn't read shared app storage",
+                    traditionalChinese: "無法讀取共用儲存空間",
+                    simplifiedChinese: "无法读取共享存储空间",
+                    japanese: "共有アプリストレージを読み込めませんでした",
+                    korean: "공유 앱 저장소를 읽을 수 없습니다"
+                )
                 saved = false
             }
         }
@@ -4392,7 +5182,13 @@ struct ShareExtensionView: View {
                 let data = try JSONEncoder().encode(existing + items)
                 success = write(data, to: coordinatedURL)
             } catch {
-                parseError = "Couldn't read shared app storage"
+                parseError = shareText(
+                    english: "Couldn't read shared app storage",
+                    traditionalChinese: "無法讀取共用儲存空間",
+                    simplifiedChinese: "无法读取共享存储空间",
+                    japanese: "共有アプリストレージを読み込めませんでした",
+                    korean: "공유 앱 저장소를 읽을 수 없습니다"
+                )
                 success = false
             }
         }
@@ -4409,7 +5205,13 @@ struct ShareExtensionView: View {
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         } catch {
-            parseError = "Couldn't prepare shared app storage"
+            parseError = shareText(
+                english: "Couldn't prepare shared app storage",
+                traditionalChinese: "無法準備共用儲存空間",
+                simplifiedChinese: "无法准备共享存储空间",
+                japanese: "共有アプリストレージを準備できませんでした",
+                korean: "공유 앱 저장소를 준비할 수 없습니다"
+            )
             return false
         }
         let coordinator = NSFileCoordinator(filePresenter: nil)
@@ -4418,7 +5220,13 @@ struct ShareExtensionView: View {
             work(coordinatedURL)
         }
         if coordinationError != nil {
-            parseError = "Couldn't coordinate shared app storage"
+            parseError = shareText(
+                english: "Couldn't coordinate shared app storage",
+                traditionalChinese: "無法協調共用儲存空間讀寫",
+                simplifiedChinese: "无法协调共享存储空间读写",
+                japanese: "共有アプリストレージを調整できませんでした",
+                korean: "공유 앱 저장소 동기화에 실패했습니다"
+            )
             return false
         }
         return true
@@ -4431,7 +5239,13 @@ struct ShareExtensionView: View {
             try data.write(to: fileURL, options: [.atomic])
             return true
         } catch {
-            parseError = "Couldn't write shared app storage"
+            parseError = shareText(
+                english: "Couldn't write shared app storage",
+                traditionalChinese: "無法寫入共用儲存空間",
+                simplifiedChinese: "无法写入共享存储空间",
+                japanese: "共有アプリストレージに書き込めませんでした",
+                korean: "공유 앱 저장소에 저장할 수 없습니다"
+            )
             return false
         }
     }
@@ -4468,7 +5282,13 @@ struct ShareExtensionView: View {
         ShareExtensionURLOpener.openTelURL(sanitizedTel, from: hostViewController) { accepted in
             if !accepted {
                 UIPasteboard.general.string = displayNumber
-                showHandoffToast(shareText("已複製電話：\(displayNumber)", "Phone copied: \(displayNumber)"))
+                showHandoffToast(shareText(
+                    english: "Phone copied: \(displayNumber)",
+                    traditionalChinese: "已複製電話：\(displayNumber)",
+                    simplifiedChinese: "已复制电话：\(displayNumber)",
+                    japanese: "電話番号をコピーしました：\(displayNumber)",
+                    korean: "전화번호가 복사되었습니다: \(displayNumber)"
+                ))
             }
         }
     }

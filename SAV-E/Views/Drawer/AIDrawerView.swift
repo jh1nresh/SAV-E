@@ -205,7 +205,13 @@ struct AIDrawerView: View {
             onRejectCandidate: { candidate in
                 performCandidateAction(
                     candidate,
-                    successMessage: languageSettings.localized(english: "Removed from Review.", traditionalChinese: "已從待確認移除。")
+                    successMessage: languageSettings.localized(
+                        english: "Removed from Review.",
+                        traditionalChinese: "已從待確認移除。",
+                        simplifiedChinese: "已从待确认中移除。",
+                        japanese: "確認待ちから削除しました。",
+                        korean: "확인 대기에서 삭제했어요."
+                    )
                 ) {
                     try await onRejectCandidate(candidate)
                     closeMapDetail()
@@ -214,7 +220,13 @@ struct AIDrawerView: View {
             onSaveCandidateAsSourceOnly: { candidate in
                 performCandidateAction(
                     candidate,
-                    successMessage: languageSettings.localized(english: "Source kept without creating a Map Stamp.", traditionalChinese: "已保留來源，不會建立地圖章。")
+                    successMessage: languageSettings.localized(
+                        english: "Source kept without creating a Map Stamp.",
+                        traditionalChinese: "已保留來源，不會建立地圖章。",
+                        simplifiedChinese: "已保留来源，不会创建地图章。",
+                        japanese: "マップスタンプを作らずに元情報のみ保存しました。",
+                        korean: "맵 스탬프를 만들지 않고 출처만 보관했어요."
+                    )
                 ) {
                     try await onSaveCandidateAsSourceOnly(candidate)
                     closeMapDetail()
@@ -224,7 +236,13 @@ struct AIDrawerView: View {
             onInvestigateCandidateMore: { candidate in
                 performCandidateAction(
                     candidate,
-                    successMessage: languageSettings.localized(english: "Review the updated clues.", traditionalChinese: "請確認更新後的線索。")
+                    successMessage: languageSettings.localized(
+                        english: "Review the updated clues.",
+                        traditionalChinese: "請確認更新後的線索。",
+                        simplifiedChinese: "请确认更新后的线索。",
+                        japanese: "更新された手がかりを確認してください。",
+                        korean: "업데이트된 단서를 확인해 주세요."
+                    )
                 ) {
                     try await onInvestigateCandidateMore(candidate)
                     if candidate.captureId != nil { openReviewInbox() }
@@ -293,10 +311,14 @@ struct AIDrawerView: View {
                 openReviewInbox()
                 addSpotStatus = languageSettings.localized(
                     english: "This source was already saved or reviewed. No new review was added.",
-                    traditionalChinese: "這個來源已收藏或處理過，沒有新增待確認項目。"
+                    traditionalChinese: "這個來源已收藏或處理過，沒有新增待確認項目。",
+                    simplifiedChinese: "这个来源已收藏或处理过，未新增待确认项目。",
+                    japanese: "この元情報はすでに保存または確認済みです。新しい確認待ちは追加されませんでした。",
+                    korean: "이 출처는 이미 저장했거나 확인한 항목이에요. 새로운 확인 대기 항목을 추가하지 않았어요."
                 )
             } catch {
-                addSpotStatus = error.localizedDescription
+                print("AIDrawer review candidate action failed: \(error.localizedDescription)")
+                addSpotStatus = friendlyActionErrorMessage()
             }
             candidateActionInFlight = nil
         }
@@ -311,13 +333,23 @@ struct AIDrawerView: View {
             do {
                 try await action()
                 let category = candidate.category?.displayName(language: languageSettings.language) ??
-                    languageSettings.localized(english: "place", traditionalChinese: "地點")
+                    languageSettings.localized(
+                        english: "place",
+                        traditionalChinese: "地點",
+                        simplifiedChinese: "地点",
+                        japanese: "場所",
+                        korean: "장소"
+                    )
                 addSpotStatus = languageSettings.localized(
                     english: "Map Stamp saved · +1 \(candidate.category?.displayName.lowercased() ?? "place")",
-                    traditionalChinese: "已保存地圖章 · +1 \(category)"
+                    traditionalChinese: "已保存地圖章 · +1 \(category)",
+                    simplifiedChinese: "已保存地图章 · +1 \(category)",
+                    japanese: "マップスタンプを保存しました · +1 \(category)",
+                    korean: "맵 스탬프 저장됨 · +1 \(category)"
                 )
             } catch {
-                addSpotStatus = error.localizedDescription
+                print("AIDrawer map candidate action failed: \(error.localizedDescription)")
+                addSpotStatus = friendlyActionErrorMessage()
             }
             mapCandidateActionInFlight = nil
         }
@@ -328,12 +360,26 @@ struct AIDrawerView: View {
             try await onSaveSocialPlace(place)
             addSpotStatus = languageSettings.localized(
                 english: "Saved \(place.name) to your Savvy.",
-                traditionalChinese: "已將「\(place.name)」保存到你的 Savvy。"
+                traditionalChinese: "已將「\(place.name)」保存到你的 Savvy。",
+                simplifiedChinese: "已将“\(place.name)”保存到你的 Savvy。",
+                japanese: "「\(place.name)」をあなたの Savvy に保存しました。",
+                korean: "‘\(place.name)’을(를) 내 Savvy에 저장했어요."
             )
             closeMapDetail()
         } catch {
-            addSpotStatus = error.localizedDescription
+            print("AIDrawer social place save failed: \(error.localizedDescription)")
+            addSpotStatus = friendlyActionErrorMessage()
         }
+    }
+
+    private func friendlyActionErrorMessage() -> String {
+        languageSettings.localized(
+            english: "Couldn’t finish that right now. Check your connection and try again.",
+            traditionalChinese: "暫時無法完成這個動作，請檢查網路後再試一次。",
+            simplifiedChinese: "暂时无法完成这个操作，请检查网络后再试一次。",
+            japanese: "現在この操作を完了できませんでした。通信環境を確認してもう一度お試しください。",
+            korean: "지금은 작업을 완료하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요."
+        )
     }
 
     private func openReviewInbox() {
@@ -373,7 +419,10 @@ struct AIDrawerView: View {
         viewModel.query = query
         addSpotStatus = languageSettings.localized(
             english: "Finding exact place for \(candidate.name). Review the map match before saving.",
-            traditionalChinese: "正在替「\(candidate.name)」找精確地點。保存前請先確認地圖結果。"
+            traditionalChinese: "正在替「\(candidate.name)」找精確地點。保存前請先確認地圖結果。",
+            simplifiedChinese: "正在为“\(candidate.name)”查找精确地点。保存前请先确认地图结果。",
+            japanese: "「\(candidate.name)」の正確な場所を探しています。保存前に地図の候補を確認してください。",
+            korean: "‘\(candidate.name)’의 정확한 장소를 찾고 있어요. 저장 전에 지도 후보를 확인해 주세요."
         )
         withAnimation { drawerDetent = .medium }
         onBeginExactSearchResolution(candidate)
@@ -386,7 +435,10 @@ struct AIDrawerView: View {
                 viewModel.mapCandidates = []
                 addSpotStatus = languageSettings.localized(
                     english: "No exact map match found for \(candidate.name). Add a city, address, or map link as another clue.",
-                    traditionalChinese: "找不到「\(candidate.name)」的精確地點。請再補城市、地址或地圖連結作為線索。"
+                    traditionalChinese: "找不到「\(candidate.name)」的精確地點。請再補城市、地址或地圖連結作為線索。",
+                    simplifiedChinese: "找不到“\(candidate.name)”的精确地点。请再补充城市、地址或地图链接作为线索。",
+                    japanese: "「\(candidate.name)」の正確な地図候補が見つかりませんでした。都市名・住所・地図リンクを手がかりとして追加してください。",
+                    korean: "‘\(candidate.name)’의 정확한 지도 후보를 찾지 못했어요. 도시, 주소 또는 지도 링크를 단서로 추가해 보세요."
                 )
                 openReviewCandidateDetail(candidate)
             } else {
@@ -455,7 +507,10 @@ struct AIDrawerView: View {
         let category = PlaceCategory.inferred(from: "\(candidate.name) \(candidate.address)")
         return languageSettings.localized(
             english: "Map Stamp saved · +1 \(category.displayName.lowercased()) place",
-            traditionalChinese: "已保存地圖章 · +1 \(category.displayName(language: languageSettings.language))"
+            traditionalChinese: "已保存地圖章 · +1 \(category.displayName(language: languageSettings.language))",
+            simplifiedChinese: "已保存地图章 · +1 \(category.displayName(language: languageSettings.language))",
+            japanese: "マップスタンプを保存しました · +1 \(category.displayName(language: languageSettings.language))",
+            korean: "맵 스탬프 저장됨 · +1 \(category.displayName(language: languageSettings.language))"
         )
     }
 
@@ -469,7 +524,10 @@ struct AIDrawerView: View {
         viewModel.query = candidate.refinementQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         addSpotStatus = languageSettings.localized(
             english: "Search for this place. Enter a city, address, or map link.",
-            traditionalChinese: "搜尋這個地點。請輸入城市、地址或地圖連結。"
+            traditionalChinese: "搜尋這個地點。請輸入城市、地址或地圖連結。",
+            simplifiedChinese: "搜索这个地点。请输入城市、地址或地图链接。",
+            japanese: "この場所を検索してください。都市名・住所・地図リンクを入力できます。",
+            korean: "이 장소를 검색해 보세요. 도시, 주소 또는 지도 링크를 입력하세요."
         )
         withAnimation { drawerDetent = .medium }
     }
@@ -622,7 +680,13 @@ struct MapDetailDrawerView: View {
 
     private var brandCaptureHeader: some View {
         HStack {
-            Text(languageSettings.localized(english: "Not saved", traditionalChinese: "尚未收藏"))
+            Text(languageSettings.localized(
+                english: "Not saved",
+                traditionalChinese: "尚未收藏",
+                simplifiedChinese: "尚未收藏",
+                japanese: "未保存",
+                korean: "미저장"
+            ))
                 .font(.subheadline.weight(.medium)).foregroundStyle(Color(hex: "66666B"))
             Spacer()
             Button(action: onClose) {
@@ -634,7 +698,13 @@ struct MapDetailDrawerView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain).foregroundStyle(Color(hex: "111111"))
-            .accessibilityLabel(languageSettings.localized(english: "Close place detail", traditionalChinese: "關閉地點詳情"))
+            .accessibilityLabel(languageSettings.localized(
+                english: "Close place detail",
+                traditionalChinese: "關閉地點詳情",
+                simplifiedChinese: "关闭地点详情",
+                japanese: "場所の詳細を閉じる",
+                korean: "장소 상세 닫기"
+            ))
             .accessibilityIdentifier("drawer.place.close")
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
@@ -654,7 +724,13 @@ struct MapDetailDrawerView: View {
     }
 
     private var brandSearchResultState: some View {
-        Label(languageSettings.localized(english: "Map search result · Not saved", traditionalChinese: "地圖搜尋結果・尚未收藏"), systemImage: "mappin.circle")
+        Label(languageSettings.localized(
+            english: "Map search result · Not saved",
+            traditionalChinese: "地圖搜尋結果・尚未收藏",
+            simplifiedChinese: "地图搜索结果·尚未收藏",
+            japanese: "地図の検索結果・未保存",
+            korean: "지도 검색 결과 · 미저장"
+        ), systemImage: "mappin.circle")
             .font(.subheadline.weight(.medium))
             .foregroundStyle(Color(hex: "66666B"))
             .fixedSize(horizontal: false, vertical: true)
@@ -680,14 +756,26 @@ struct MapDetailDrawerView: View {
                         .frame(width: 36, height: 36).background(Color(hex: "F2F2F5"), in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
-                }.accessibilityLabel(languageSettings.localized(english: "Share \(item.presentation.title)", traditionalChinese: "分享 \(item.presentation.title)"))
+                }.accessibilityLabel(languageSettings.localized(
+                    english: "Share \(item.presentation.title)",
+                    traditionalChinese: "分享 \(item.presentation.title)",
+                    simplifiedChinese: "分享 \(item.presentation.title)",
+                    japanese: "\(item.presentation.title) を共有",
+                    korean: "\(item.presentation.title) 공유"
+                ))
                 if let onOpenInbox {
                     Button(action: onOpenInbox) {
                         Image(systemName: "tray.full.fill")
                             .font(.system(size: 14, weight: .semibold))
                             .frame(width: 36, height: 36).background(Color(hex: "F2F2F5"), in: Circle())
                             .frame(width: 44, height: 44).contentShape(Circle())
-                    }.accessibilityLabel(languageSettings.localized(english: "Open Review", traditionalChinese: "打開待確認"))
+                    }.accessibilityLabel(languageSettings.localized(
+                        english: "Open Review",
+                        traditionalChinese: "打開待確認",
+                        simplifiedChinese: "打开待确认",
+                        japanese: "確認待ちを開く",
+                        korean: "확인 대기 열기"
+                    ))
                         .accessibilityIdentifier("drawer.openReview")
                 }
                 Button(action: onClose) {
@@ -695,7 +783,13 @@ struct MapDetailDrawerView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .frame(width: 36, height: 36).background(Color(hex: "F2F2F5"), in: Circle())
                         .frame(width: 44, height: 44).contentShape(Circle())
-                }.accessibilityLabel(languageSettings.localized(english: "Close place detail", traditionalChinese: "關閉地點詳情"))
+                }.accessibilityLabel(languageSettings.localized(
+                    english: "Close place detail",
+                    traditionalChinese: "關閉地點詳情",
+                    simplifiedChinese: "关闭地点详情",
+                    japanese: "場所の詳細を閉じる",
+                    korean: "장소 상세 닫기"
+                ))
                     .accessibilityIdentifier("drawer.place.close")
             }
             if !scrollsBrandSearchIdentity { brandSearchResultTitle }
@@ -811,15 +905,33 @@ private struct SelectedPlaceCapsule: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(languageSettings.localized(english: "Open \(item.presentation.title) details", traditionalChinese: "打開 \(item.presentation.title) 詳情"))
-            .accessibilityHint(languageSettings.localized(english: "Expands the selected place drawer", traditionalChinese: "展開選取的地點抽屜"))
+            .accessibilityLabel(languageSettings.localized(
+                english: "Open \(item.presentation.title) details",
+                traditionalChinese: "打開 \(item.presentation.title) 詳情",
+                simplifiedChinese: "打开 \(item.presentation.title) 详情",
+                japanese: "\(item.presentation.title) の詳細を開く",
+                korean: "\(item.presentation.title) 상세 열기"
+            ))
+            .accessibilityHint(languageSettings.localized(
+                english: "Expands the selected place drawer",
+                traditionalChinese: "展開選取的地點抽屜",
+                simplifiedChinese: "展开所选地点的抽屉",
+                japanese: "選択中の場所ドロワーを展開します",
+                korean: "선택한 장소 서랍을 펼칩니다"
+            ))
 
             if let onOpenInbox {
                 Button(action: onOpenInbox) {
                     SelectedPlaceCapsuleIcon(systemImage: "tray.full.fill")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(languageSettings.localized(english: "Open Review", traditionalChinese: "打開待確認"))
+                .accessibilityLabel(languageSettings.localized(
+                    english: "Open Review",
+                    traditionalChinese: "打開待確認",
+                    simplifiedChinese: "打开待确认",
+                    japanese: "確認待ちを開く",
+                    korean: "확인 대기 열기"
+                ))
                 .accessibilityIdentifier("drawer.openReview")
                 .frame(width: 44, height: 44)
             }
@@ -828,7 +940,13 @@ private struct SelectedPlaceCapsule: View {
                 SelectedPlaceCapsuleIcon(systemImage: "xmark")
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(languageSettings.localized(english: "Close selected place", traditionalChinese: "關閉已選地點"))
+            .accessibilityLabel(languageSettings.localized(
+                english: "Close selected place",
+                traditionalChinese: "關閉已選地點",
+                simplifiedChinese: "关闭已选地点",
+                japanese: "選択中の場所を閉じる",
+                korean: "선택한 장소 닫기"
+            ))
             .frame(width: 44, height: 44)
         }
         .padding(.horizontal, 10)
@@ -857,7 +975,13 @@ private struct SelectedPlaceCapsule: View {
         SavePlaceShareButton(content: item.shareContent) {
             SelectedPlaceCapsuleIcon(systemImage: "square.and.arrow.up")
         }
-        .accessibilityLabel(languageSettings.localized(english: "Share \(item.presentation.title)", traditionalChinese: "分享 \(item.presentation.title)"))
+        .accessibilityLabel(languageSettings.localized(
+            english: "Share \(item.presentation.title)",
+            traditionalChinese: "分享 \(item.presentation.title)",
+            simplifiedChinese: "分享 \(item.presentation.title)",
+            japanese: "\(item.presentation.title) を共有",
+            korean: "\(item.presentation.title) 공유"
+        ))
     }
 
     private var itemEyebrow: String {
@@ -868,27 +992,69 @@ private struct SelectedPlaceCapsule: View {
         switch item {
         case .savedPlace(let place):
             let memoryState = place.status == .visited
-                ? languageSettings.localized(english: "Tried memory", traditionalChinese: "去過的記憶")
-                : languageSettings.localized(english: "Saved memory", traditionalChinese: "已保存記憶")
+                ? languageSettings.localized(
+                    english: "Tried memory",
+                    traditionalChinese: "去過的記憶",
+                    simplifiedChinese: "去过的记忆",
+                    japanese: "訪問済みの記憶",
+                    korean: "가본 기억"
+                )
+                : languageSettings.localized(
+                    english: "Saved memory",
+                    traditionalChinese: "已保存記憶",
+                    simplifiedChinese: "已保存记忆",
+                    japanese: "保存済みの記憶",
+                    korean: "저장한 기억"
+                )
             return [place.category.displayName(language: languageSettings.language), memoryState].joined(separator: " · ")
         case .socialPlace(let place):
             return [
                 place.category.displayName(language: languageSettings.language),
-                languageSettings.localized(english: "Social signal", traditionalChinese: "社群訊號")
+                languageSettings.localized(
+                    english: "Social signal",
+                    traditionalChinese: "社群訊號",
+                    simplifiedChinese: "社区信号",
+                    japanese: "ソーシャルシグナル",
+                    korean: "소셜 시그널"
+                )
             ].joined(separator: " · ")
         case .reviewCandidate(let candidate):
             if candidate.hasSavableLocation {
                 let address = candidate.address.trimmingCharacters(in: .whitespacesAndNewlines)
                 return address.isEmpty
-                    ? languageSettings.localized(english: "Likely match", traditionalChinese: "可能符合")
+                    ? languageSettings.localized(
+                        english: "Likely match",
+                        traditionalChinese: "可能符合",
+                        simplifiedChinese: "可能匹配",
+                        japanese: "有力な候補",
+                        korean: "유력한 후보"
+                    )
                     : address
             }
             if let city = candidate.city, !city.isEmpty { return city }
-            return languageSettings.localized(english: "Source clue", traditionalChinese: "來源線索")
+            return languageSettings.localized(
+                english: "Source clue",
+                traditionalChinese: "來源線索",
+                simplifiedChinese: "来源线索",
+                japanese: "元の手がかり",
+                korean: "출처 단서"
+            )
         case .unsavedCandidate(let candidate):
             var parts = [
-                candidate.category?.displayName(language: languageSettings.language) ?? languageSettings.localized(english: "Place", traditionalChinese: "地點"),
-                languageSettings.localized(english: "Map search", traditionalChinese: "地圖搜尋")
+                candidate.category?.displayName(language: languageSettings.language) ?? languageSettings.localized(
+                    english: "Place",
+                    traditionalChinese: "地點",
+                    simplifiedChinese: "地点",
+                    japanese: "場所",
+                    korean: "장소"
+                ),
+                languageSettings.localized(
+                    english: "Map search",
+                    traditionalChinese: "地圖搜尋",
+                    simplifiedChinese: "地图搜索",
+                    japanese: "地図検索",
+                    korean: "지도 검색"
+                )
             ]
             if let distanceLabel = candidate.distanceLabel {
                 parts.append(distanceLabel)
@@ -901,13 +1067,37 @@ private struct SelectedPlaceCapsule: View {
 private func localizedEyebrow(for item: MapDetailDrawerItem, language: AppLanguage) -> String {
     switch item {
     case .savedPlace:
-        return language.localized(english: "Map Stamp · From your Savvy", traditionalChinese: "地圖章 · 來自你的 Savvy")
+        return language.localized(
+            english: "Map Stamp · From your Savvy",
+            traditionalChinese: "地圖章 · 來自你的 Savvy",
+            simplifiedChinese: "地图章 · 来自你的 Savvy",
+            japanese: "マップスタンプ · あなたの Savvy から",
+            korean: "맵 스탬프 · 내 Savvy에서"
+        )
     case .reviewCandidate(let candidate):
         return candidate.hasSavableLocation
-            ? language.localized(english: "Review Candidate · Check before saving", traditionalChinese: "待確認地點 · 保存前請先檢查")
-            : language.localized(english: "Clue · Needs exact place", traditionalChinese: "線索 · 需要精確地點")
+            ? language.localized(
+                english: "Review Candidate · Check before saving",
+                traditionalChinese: "待確認地點 · 保存前請先檢查",
+                simplifiedChinese: "待确认地点 · 保存前请先检查",
+                japanese: "確認待ちの場所 · 保存前に確認",
+                korean: "확인 대기 장소 · 저장 전 확인"
+            )
+            : language.localized(
+                english: "Clue · Needs exact place",
+                traditionalChinese: "線索 · 需要精確地點",
+                simplifiedChinese: "线索 · 需要精确地点",
+                japanese: "手がかり · 正確な場所が必要",
+                korean: "단서 · 정확한 장소 필요"
+            )
     case .unsavedCandidate, .socialPlace:
-        return language.localized(english: "Public discovery · Not saved yet", traditionalChinese: "公開探索 · 尚未保存")
+        return language.localized(
+            english: "Public discovery · Not saved yet",
+            traditionalChinese: "公開探索 · 尚未保存",
+            simplifiedChinese: "公开探索 · 尚未保存",
+            japanese: "公開スポット · 未保存",
+            korean: "공개 탐색 · 미저장"
+        )
     }
 }
 
@@ -1018,23 +1208,53 @@ private struct SocialPlaceDetailCard: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 detailRow(
-                    languageSettings.localized(english: "Category", traditionalChinese: "分類"),
+                    languageSettings.localized(
+                        english: "Category",
+                        traditionalChinese: "分類",
+                        simplifiedChinese: "分类",
+                        japanese: "カテゴリー",
+                        korean: "카테고리"
+                    ),
                     place.category.displayName(language: languageSettings.language)
                 )
                 detailRow(
-                    languageSettings.localized(english: "Address", traditionalChinese: "地址"),
+                    languageSettings.localized(
+                        english: "Address",
+                        traditionalChinese: "地址",
+                        simplifiedChinese: "地址",
+                        japanese: "住所",
+                        korean: "주소"
+                    ),
                     place.address.isEmpty
-                        ? languageSettings.localized(english: "Address unavailable", traditionalChinese: "尚無地址")
+                        ? languageSettings.localized(
+                            english: "Address unavailable",
+                            traditionalChinese: "尚無地址",
+                            simplifiedChinese: "暂无地址",
+                            japanese: "住所なし",
+                            korean: "주소 정보 없음"
+                        )
                         : place.address
                 )
                 if let signal = place.socialSignal {
                     detailRow(
-                        languageSettings.localized(english: "Social signal", traditionalChinese: "社群訊號"),
+                        languageSettings.localized(
+                            english: "Social signal",
+                            traditionalChinese: "社群訊號",
+                            simplifiedChinese: "社区信号",
+                            japanese: "ソーシャルシグナル",
+                            korean: "소셜 시그널"
+                        ),
                         signal.displayText
                     )
                 }
                 detailRow(
-                    languageSettings.localized(english: "Source", traditionalChinese: "來源"),
+                    languageSettings.localized(
+                        english: "Source",
+                        traditionalChinese: "來源",
+                        simplifiedChinese: "来源",
+                        japanese: "元情報",
+                        korean: "출처"
+                    ),
                     place.sourceConfirmationLabel(language: languageSettings.language)
                 )
             }
@@ -1044,7 +1264,13 @@ private struct SocialPlaceDetailCard: View {
 
             Button(action: onSave) {
                 Label(
-                    languageSettings.localized(english: "Save", traditionalChinese: "收藏"),
+                    languageSettings.localized(
+                        english: "Save",
+                        traditionalChinese: "收藏",
+                        simplifiedChinese: "收藏",
+                        japanese: "保存",
+                        korean: "저장"
+                    ),
                     systemImage: "bookmark"
                 )
                 .font(.body.weight(.semibold))
@@ -1141,7 +1367,13 @@ private struct ReviewCandidateDetailCard: View {
             }
             if let source = ReviewSourceReceiptPresentation(candidate: candidate).sourceURL,
                source.user == nil, source.password == nil, source.host != nil {
-                Link(languageSettings.localized(english: "View source", traditionalChinese: "查看來源"), destination: source)
+                Link(languageSettings.localized(
+                    english: "View source",
+                    traditionalChinese: "查看來源",
+                    simplifiedChinese: "查看来源",
+                    japanese: "元リンクを見る",
+                    korean: "출처 보기"
+                ), destination: source)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color(hex: "111111"))
                     .tint(Color(hex: "111111"))
@@ -1151,14 +1383,26 @@ private struct ReviewCandidateDetailCard: View {
                 if isResolvingInline {
                     HStack(spacing: 10) {
                         ProgressView().tint(Color(hex: "111111"))
-                        Text(languageSettings.localized(english: "Matching place…", traditionalChinese: "正在比對確切地點…"))
+                        Text(languageSettings.localized(
+                            english: "Matching place…",
+                            traditionalChinese: "正在比對確切地點…",
+                            simplifiedChinese: "正在匹配确切地点…",
+                            japanese: "場所を照合中…",
+                            korean: "정확한 장소 찾는 중…"
+                        ))
                             .font(.subheadline)
                             .foregroundStyle(Color(hex: "66666B"))
                     }
                     .padding(.vertical, 6)
                 } else if !inlineMatches.isEmpty, let onSaveMapCandidate {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(languageSettings.localized(english: "Confirm exact place", traditionalChinese: "點一下直接確認收藏"))
+                        Text(languageSettings.localized(
+                            english: "Confirm exact place",
+                            traditionalChinese: "點一下直接確認收藏",
+                            simplifiedChinese: "点一下直接确认收藏",
+                            japanese: "正確な場所を確認して保存",
+                            korean: "정확한 장소를 탭해 저장"
+                        ))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color(hex: "66666B"))
                         ForEach(inlineMatches.prefix(3), id: \.id) { match in
@@ -1179,7 +1423,13 @@ private struct ReviewCandidateDetailCard: View {
                                 Button {
                                     onSaveMapCandidate(mapCandidate(from: match))
                                 } label: {
-                                    Text(languageSettings.localized(english: "Save", traditionalChinese: "收藏"))
+                                    Text(languageSettings.localized(
+                                        english: "Save",
+                                        traditionalChinese: "收藏",
+                                        simplifiedChinese: "收藏",
+                                        japanese: "保存",
+                                        korean: "저장"
+                                    ))
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(Color.white)
                                         .padding(.horizontal, 16)
@@ -1194,8 +1444,13 @@ private struct ReviewCandidateDetailCard: View {
                         }
                     }
                 } else {
-                    Text(languageSettings.localized(english: "Which place did you mean? Choose its exact location before saving.",
-                                                    traditionalChinese: "找不到直接對應的分店，可手動搜尋確切地點。"))
+                    Text(languageSettings.localized(
+                        english: "Which place did you mean? Choose its exact location before saving.",
+                        traditionalChinese: "找不到直接對應的分店，可手動搜尋確切地點。",
+                        simplifiedChinese: "找不到直接对应的门店，可手动搜索确切地点。",
+                        japanese: "該当する店舗を特定できませんでした。保存前に正確な場所を検索して選んでください。",
+                        korean: "정확한 지점을 찾지 못했어요. 저장하기 전에 직접 검색해 위치를 선택해 주세요."
+                    ))
                         .font(.body).foregroundStyle(Color(hex: "66666B"))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1205,8 +1460,20 @@ private struct ReviewCandidateDetailCard: View {
                     HStack(spacing: 8) {
                         if isWorking { ProgressView().tint(.white) }
                         Text(primaryAction.confirmsMapStamp
-                             ? languageSettings.localized(english: "Save", traditionalChinese: "收藏")
-                             : languageSettings.localized(english: "Find this place", traditionalChinese: "搜尋其他地點"))
+                             ? languageSettings.localized(
+                                 english: "Save",
+                                 traditionalChinese: "收藏",
+                                 simplifiedChinese: "收藏",
+                                 japanese: "保存",
+                                 korean: "저장"
+                             )
+                             : languageSettings.localized(
+                                 english: "Find this place",
+                                 traditionalChinese: "搜尋其他地點",
+                                 simplifiedChinese: "搜索其他地点",
+                                 japanese: "この場所を探す",
+                                 korean: "이 장소 찾기"
+                             ))
                     }
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 52)
@@ -1217,7 +1484,13 @@ private struct ReviewCandidateDetailCard: View {
                 .accessibilityIdentifier("capture.place.save")
             } else {
                 Button(action: onFindExactPlace) {
-                    Text(languageSettings.localized(english: "Search another place", traditionalChinese: "搜尋其他地點"))
+                    Text(languageSettings.localized(
+                        english: "Search another place",
+                        traditionalChinese: "搜尋其他地點",
+                        simplifiedChinese: "搜索其他地点",
+                        japanese: "別の場所を検索",
+                        korean: "다른 장소 검색"
+                    ))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color(hex: "111111"))
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -1229,7 +1502,13 @@ private struct ReviewCandidateDetailCard: View {
             }
             if primaryAction.confirmsMapStamp {
                 Button(action: onFindExactPlace) {
-                    Text(languageSettings.localized(english: "Choose another place", traditionalChinese: "改選其他地點"))
+                    Text(languageSettings.localized(
+                        english: "Choose another place",
+                        traditionalChinese: "改選其他地點",
+                        simplifiedChinese: "改选其他地点",
+                        japanese: "別の場所を選ぶ",
+                        korean: "다른 장소 선택"
+                    ))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color(hex: "111111"))
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -1243,7 +1522,13 @@ private struct ReviewCandidateDetailCard: View {
                 Button {
                     (onFocusOnMap ?? onFindExactPlace)()
                 } label: {
-                    Text(languageSettings.localized(english: "View on map", traditionalChinese: "在地圖上查看"))
+                    Text(languageSettings.localized(
+                        english: "View on map",
+                        traditionalChinese: "在地圖上查看",
+                        simplifiedChinese: "在地图上查看",
+                        japanese: "地図で見る",
+                        korean: "지도에서 보기"
+                    ))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color(hex: "111111"))
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -1253,7 +1538,13 @@ private struct ReviewCandidateDetailCard: View {
                 .disabled(isWorking)
             } else if !primaryAction.confirmsMapStamp {
                 Button(action: onInvestigateMore) {
-                    Text(languageSettings.localized(english: "Investigate", traditionalChinese: "繼續調查"))
+                    Text(languageSettings.localized(
+                        english: "Investigate",
+                        traditionalChinese: "繼續調查",
+                        simplifiedChinese: "继续排查",
+                        japanese: "詳しく調べる",
+                        korean: "더 알아보기"
+                    ))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color(hex: "111111"))
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -1321,29 +1612,65 @@ private struct ReviewCandidateDetailCard: View {
 
     private var primaryActionTitle: String {
         if primaryAction.confirmsMapStamp {
-            return languageSettings.localized(english: "Confirm and save", traditionalChinese: "確認並儲存")
+            return languageSettings.localized(
+                english: "Confirm and save",
+                traditionalChinese: "確認並儲存",
+                simplifiedChinese: "确认并保存",
+                japanese: "確認して保存",
+                korean: "확인하고 저장"
+            )
         }
         return primaryAction.kind.displayName(language: languageSettings.language)
     }
 
     private var presentationEyebrow: String {
         if candidate.status == "source_only" {
-            return languageSettings.localized(english: "Source-only clue · Not on your map", traditionalChinese: "只留來源的線索 · 不會出現在地圖")
+            return languageSettings.localized(
+                english: "Source-only clue · Not on your map",
+                traditionalChinese: "只留來源的線索 · 不會出現在地圖",
+                simplifiedChinese: "仅留来源的线索 · 不会出现在地图上",
+                japanese: "元情報のみの手がかり · 地図には未表示",
+                korean: "출처 전용 단서 · 지도에 표시되지 않음"
+            )
         }
         return candidate.hasSavableLocation
-            ? languageSettings.localized(english: "Review Candidate · Check before saving", traditionalChinese: "待確認地點 · 保存前請先檢查")
-            : languageSettings.localized(english: "Clue · Needs exact place", traditionalChinese: "線索 · 需要精確地點")
+            ? languageSettings.localized(
+                english: "Review Candidate · Check before saving",
+                traditionalChinese: "待確認地點 · 保存前請先檢查",
+                simplifiedChinese: "待确认地点 · 保存前请先检查",
+                japanese: "確認待ちの場所 · 保存前に確認",
+                korean: "확인 대기 장소 · 저장 전 확인"
+            )
+            : languageSettings.localized(
+                english: "Clue · Needs exact place",
+                traditionalChinese: "線索 · 需要精確地點",
+                simplifiedChinese: "线索 · 需要精确地点",
+                japanese: "手がかり · 正確な場所が必要",
+                korean: "단서 · 정확한 장소 필요"
+            )
     }
 
     private var presentationContextLine: String {
         if candidate.hasSavableLocation {
             let address = candidate.address.trimmingCharacters(in: .whitespacesAndNewlines)
             return address.isEmpty
-                ? languageSettings.localized(english: "Likely match", traditionalChinese: "可能符合")
+                ? languageSettings.localized(
+                    english: "Likely match",
+                    traditionalChinese: "可能符合",
+                    simplifiedChinese: "可能匹配",
+                    japanese: "有力な候補",
+                    korean: "유력한 후보"
+                )
                 : address
         }
         if let city = candidate.city, !city.isEmpty { return city }
-        return languageSettings.localized(english: "Source clue", traditionalChinese: "來源線索")
+        return languageSettings.localized(
+            english: "Source clue",
+            traditionalChinese: "來源線索",
+            simplifiedChinese: "来源线索",
+            japanese: "元の手がかり",
+            korean: "출처 단서"
+        )
     }
 
     private func performPrimaryAction() {
@@ -1466,20 +1793,68 @@ private struct UnsavedMapCandidateCard: View {
             PlaceBusinessPhotoCarousel(imageURLs: displayPhotoURLStrings, isSearching: isEnrichingPhoto,
                 googlePlaceId: UUID(uuidString: displayCandidate.id) == nil ? displayCandidate.id : nil)
             VStack(alignment: .leading, spacing: 16) {
-                brandInfo("mappin.and.ellipse", languageSettings.localized(english: "Address", traditionalChinese: "地址"),
-                    displayCandidate.subtitle.isEmpty ? languageSettings.localized(english: "Address unavailable", traditionalChinese: "尚無地址") : displayCandidate.subtitle)
-                brandInfo("square.grid.2x2", languageSettings.localized(english: "Category", traditionalChinese: "分類"), categoryText)
-                if let ratingSummary { brandInfo("star", languageSettings.localized(english: "Rating", traditionalChinese: "評分"), ratingSummary) }
-                if let hoursText { brandInfo("clock", languageSettings.localized(english: "Hours", traditionalChinese: "營業時間"), hoursText) }
-                if let distance = displayCandidate.distanceLabel { brandInfo("location", languageSettings.localized(english: "Distance", traditionalChinese: "距離"), distance) }
-                brandInfo("map", languageSettings.localized(english: "Source", traditionalChinese: "來源"), sourceSummary)
+                brandInfo("mappin.and.ellipse", languageSettings.localized(
+                    english: "Address",
+                    traditionalChinese: "地址",
+                    simplifiedChinese: "地址",
+                    japanese: "住所",
+                    korean: "주소"
+                ),
+                    displayCandidate.subtitle.isEmpty ? languageSettings.localized(
+                        english: "Address unavailable",
+                        traditionalChinese: "尚無地址",
+                        simplifiedChinese: "暂无地址",
+                        japanese: "住所なし",
+                        korean: "주소 정보 없음"
+                    ) : displayCandidate.subtitle)
+                brandInfo("square.grid.2x2", languageSettings.localized(
+                    english: "Category",
+                    traditionalChinese: "分類",
+                    simplifiedChinese: "分类",
+                    japanese: "カテゴリー",
+                    korean: "카테고리"
+                ), categoryText)
+                if let ratingSummary { brandInfo("star", languageSettings.localized(
+                    english: "Rating",
+                    traditionalChinese: "評分",
+                    simplifiedChinese: "评分",
+                    japanese: "評価",
+                    korean: "평점"
+                ), ratingSummary) }
+                if let hoursText { brandInfo("clock", languageSettings.localized(
+                    english: "Hours",
+                    traditionalChinese: "營業時間",
+                    simplifiedChinese: "营业时间",
+                    japanese: "営業時間",
+                    korean: "영업시간"
+                ), hoursText) }
+                if let distance = displayCandidate.distanceLabel { brandInfo("location", languageSettings.localized(
+                    english: "Distance",
+                    traditionalChinese: "距離",
+                    simplifiedChinese: "距离",
+                    japanese: "距離",
+                    korean: "거리"
+                ), distance) }
+                brandInfo("map", languageSettings.localized(
+                    english: "Source",
+                    traditionalChinese: "來源",
+                    simplifiedChinese: "来源",
+                    japanese: "元情報",
+                    korean: "출처"
+                ), sourceSummary)
             }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             Button { onSave(displayCandidate) } label: {
                 HStack {
                     if isWorking { ProgressView().tint(.white) }
-                    Text(isWorking ? languageSettings.localized(english: "Saving…", traditionalChinese: "收藏中…")
+                    Text(isWorking ? languageSettings.localized(
+                        english: "Saving…",
+                        traditionalChinese: "收藏中…",
+                        simplifiedChinese: "收藏中…",
+                        japanese: "保存中…",
+                        korean: "저장 중…"
+                    )
                         : SaveSearchPrimaryAction.savePlace.displayName(language: languageSettings.language))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1489,7 +1864,13 @@ private struct UnsavedMapCandidateCard: View {
             }.savvyPressFeedback(prominent: true).disabled(isWorking).accessibilityIdentifier("drawer.unsaved.primaryAction")
             if let sourceURL = candidate.sourceURL, let url = URL(string: sourceURL) {
                 Link(destination: url) {
-                    Label(languageSettings.localized(english: "Open map source", traditionalChinese: "開啟地圖來源"), systemImage: "arrow.up.right.square")
+                    Label(languageSettings.localized(
+                        english: "Open map source",
+                        traditionalChinese: "開啟地圖來源",
+                        simplifiedChinese: "打开地图来源",
+                        japanese: "地図の元情報を開く",
+                        korean: "지도 출처 열기"
+                    ), systemImage: "arrow.up.right.square")
                         .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }.foregroundStyle(Color(hex: "111111")).tint(Color(hex: "111111"))
@@ -1552,7 +1933,13 @@ private struct UnsavedMapCandidateCard: View {
     private var quickTakeSummary: String {
         var parts = [
             categoryText,
-            languageSettings.localized(english: "unsaved map result", traditionalChinese: "未保存的地圖結果")
+            languageSettings.localized(
+                english: "unsaved map result",
+                traditionalChinese: "未保存的地圖結果",
+                simplifiedChinese: "未保存的地图结果",
+                japanese: "未保存の地図結果",
+                korean: "미저장 지도 결과"
+            )
         ]
         if let distanceLabel = displayCandidate.distanceLabel {
             parts.append(distanceLabel)
@@ -1564,17 +1951,35 @@ private struct UnsavedMapCandidateCard: View {
         guard ratingText != "—" || reviewText != nil else { return nil }
         var parts: [String] = []
         if ratingText != "—" {
-            parts.append(languageSettings.localized(english: "Rating \(ratingText)", traditionalChinese: "評分 \(ratingText)"))
+            parts.append(languageSettings.localized(
+                english: "Rating \(ratingText)",
+                traditionalChinese: "評分 \(ratingText)",
+                simplifiedChinese: "评分 \(ratingText)",
+                japanese: "評価 \(ratingText)",
+                korean: "평점 \(ratingText)"
+            ))
         }
         if let reviewText {
-            parts.append(languageSettings.localized(english: "\(reviewText) reviews", traditionalChinese: "\(reviewText) 則評論"))
+            parts.append(languageSettings.localized(
+                english: "\(reviewText) reviews",
+                traditionalChinese: "\(reviewText) 則評論",
+                simplifiedChinese: "\(reviewText) 条评论",
+                japanese: "\(reviewText) 件の口コミ",
+                korean: "리뷰 \(reviewText)개"
+            ))
         }
         return parts.joined(separator: " · ")
     }
 
     private var sourceSummary: String {
         if candidate.evidence.contains(where: { $0.localizedCaseInsensitiveCompare("Apple Maps POI") == .orderedSame }) {
-            return languageSettings.localized(english: "Selected from Apple Maps · Map search", traditionalChinese: "從 Apple 地圖選取 · 地圖搜尋")
+            return languageSettings.localized(
+                english: "Selected from Apple Maps · Map search",
+                traditionalChinese: "從 Apple 地圖選取 · 地圖搜尋",
+                simplifiedChinese: "从 Apple 地图选取 · 地图搜索",
+                japanese: "Apple マップから選択 · 地図検索",
+                korean: "Apple 지도에서 선택 · 지도 검색"
+            )
         }
         if let searchQuery = displayCandidate.evidence.compactMap({ line -> String? in
             guard let range = line.range(of: "Search:", options: [.caseInsensitive]) else {
@@ -1583,9 +1988,21 @@ private struct UnsavedMapCandidateCard: View {
             let value = line[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
             return value.isEmpty ? nil : value
         }).first {
-            return languageSettings.localized(english: "Map search · \(searchQuery)", traditionalChinese: "地圖搜尋 · \(searchQuery)")
+            return languageSettings.localized(
+                english: "Map search · \(searchQuery)",
+                traditionalChinese: "地圖搜尋 · \(searchQuery)",
+                simplifiedChinese: "地图搜索 · \(searchQuery)",
+                japanese: "地図検索 · \(searchQuery)",
+                korean: "지도 검색 · \(searchQuery)"
+            )
         }
-        return languageSettings.localized(english: "Map search", traditionalChinese: "地圖搜尋")
+        return languageSettings.localized(
+            english: "Map search",
+            traditionalChinese: "地圖搜尋",
+            simplifiedChinese: "地图搜索",
+            japanese: "地図検索",
+            korean: "지도 검색"
+        )
     }
 
     private var presentation: SavePlaceDrawerPresentation {
@@ -1593,10 +2010,22 @@ private struct UnsavedMapCandidateCard: View {
     }
 
     private var categoryText: String {
-        displayCandidate.category?.displayName(language: languageSettings.language) ?? languageSettings.localized(english: "Place", traditionalChinese: "地點")
+        displayCandidate.category?.displayName(language: languageSettings.language) ?? languageSettings.localized(
+            english: "Place",
+            traditionalChinese: "地點",
+            simplifiedChinese: "地点",
+            japanese: "場所",
+            korean: "장소"
+        )
     }
 
     private var unsavedStateText: String {
-        languageSettings.localized(english: "Public discovery · Not saved yet", traditionalChinese: "公開探索 · 尚未保存")
+        languageSettings.localized(
+            english: "Public discovery · Not saved yet",
+            traditionalChinese: "公開探索 · 尚未保存",
+            simplifiedChinese: "公开探索 · 尚未保存",
+            japanese: "公開スポット · 未保存",
+            korean: "공개 탐색 · 미저장"
+        )
     }
 }

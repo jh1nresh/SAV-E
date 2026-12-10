@@ -12,6 +12,12 @@ enum PlaceVisibilityUpdateError: LocalizedError {
             "This place's privacy setting is still updating. Wait for it to finish, then try again."
         case .traditionalChinese:
             "這個地點的隱私設定仍在更新，請等候完成後再試一次。"
+        case .simplifiedChinese:
+            "这个地点的隐私设置仍在更新，请等待完成后再试一次。"
+        case .japanese:
+            "この場所のプライバシー設定を更新中です。完了してからもう一度お試しください。"
+        case .korean:
+            "이 장소의 공개 설정을 업데이트하는 중이에요. 완료된 후 다시 시도해 주세요."
         }
     }
 

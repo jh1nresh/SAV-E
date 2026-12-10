@@ -159,6 +159,10 @@ nonisolated struct CanonicalMustOrderDish: Codable, Equatable, Hashable, Identif
         displayLabel(chinese: chinese, isEnglishSpeakingCity: false)
     }
 
+    func displayLabel(language: AppLanguage, isEnglishSpeakingCity: Bool = false) -> String {
+        displayLabel(chinese: language.isChinese, isEnglishSpeakingCity: isEnglishSpeakingCity)
+    }
+
     func displayLabel(chinese: Bool, isEnglishSpeakingCity: Bool) -> String {
         let e = trimmedNonEmpty(en) ?? ""
         let l = trimmedNonEmpty(local) ?? ""
@@ -264,9 +268,17 @@ nonisolated struct CanonicalSocialConsensus: Codable, Equatable, Sendable {
             || !trimmedNonEmpty(caveatsEn).isEmpty
     }
 
+    func displaySummary(language: AppLanguage) -> String {
+        displaySummary(chinese: language.isChinese)
+    }
+
     func displaySummary(chinese: Bool) -> String {
         if !chinese, let en = trimmedNonEmpty(summaryEn) { return en }
         return trimmedNonEmpty(summary) ?? ""
+    }
+
+    func displayHighlights(language: AppLanguage) -> [String] {
+        displayHighlights(chinese: language.isChinese)
     }
 
     func displayHighlights(chinese: Bool) -> [String] {
@@ -275,6 +287,10 @@ nonisolated struct CanonicalSocialConsensus: Codable, Equatable, Sendable {
             if !en.isEmpty { return en }
         }
         return trimmedNonEmpty(highlights)
+    }
+
+    func displayCaveats(language: AppLanguage) -> [String] {
+        displayCaveats(chinese: language.isChinese)
     }
 
     func displayCaveats(chinese: Bool) -> [String] {
@@ -339,36 +355,154 @@ nonisolated struct InboundChinaKit: Codable, Equatable, Sendable {
     }
 
     func displayPaymentLabel(_ code: String, chinese: Bool) -> String {
+        displayPaymentLabel(code, language: chinese ? .traditionalChinese : .english)
+    }
+
+    func displayPaymentLabel(_ code: String, language: AppLanguage) -> String {
         switch code {
-        case "alipay_foreign_card": return chinese ? "支付寶外卡" : "Alipay (foreign card)"
-        case "wechat_pay_foreign_card": return chinese ? "微信外卡" : "WeChat Pay (foreign card)"
-        case "cash_cny": return chinese ? "人民幣現金" : "Cash (CNY)"
-        case "unionpay": return chinese ? "銀聯卡" : "UnionPay"
-        case "visa_mastercard": return "Visa / Mastercard"
-        default: return chinese ? "付款方式待確認" : "Payment unverified"
+        case "alipay_foreign_card":
+            return language.localized(
+                english: "Alipay (foreign card)",
+                traditionalChinese: "支付寶外卡",
+                simplifiedChinese: "支付宝外卡",
+                japanese: "Alipay（海外カード）",
+                korean: "알리페이(해외 카드)"
+            )
+        case "wechat_pay_foreign_card":
+            return language.localized(
+                english: "WeChat Pay (foreign card)",
+                traditionalChinese: "微信外卡",
+                simplifiedChinese: "微信外卡",
+                japanese: "WeChat Pay（海外カード）",
+                korean: "위챗페이(해외 카드)"
+            )
+        case "cash_cny":
+            return language.localized(
+                english: "Cash (CNY)",
+                traditionalChinese: "人民幣現金",
+                simplifiedChinese: "人民币现金",
+                japanese: "現金（人民元）",
+                korean: "현금(위안화)"
+            )
+        case "unionpay":
+            return language.localized(
+                english: "UnionPay",
+                traditionalChinese: "銀聯卡",
+                simplifiedChinese: "银联卡",
+                japanese: "銀聯カード",
+                korean: "유니온페이"
+            )
+        case "visa_mastercard":
+            return "Visa / Mastercard"
+        default:
+            return language.localized(
+                english: "Payment unverified",
+                traditionalChinese: "付款方式待確認",
+                simplifiedChinese: "付款方式待确认",
+                japanese: "支払い方法未確認",
+                korean: "결제 수단 미확인"
+            )
         }
     }
 
     func displayOrderingMode(chinese: Bool) -> String? {
+        displayOrderingMode(language: chinese ? .traditionalChinese : .english)
+    }
+
+    func displayOrderingMode(language: AppLanguage) -> String? {
         guard Self.isVerifiedValue(orderingMode) else { return nil }
         switch orderingMode {
-        case "wechat_mini_program": return chinese ? "微信小程式點餐" : "WeChat mini-program"
-        case "alipay_mini_program": return chinese ? "支付寶小程式點餐" : "Alipay mini-program"
-        case "qr_table_order": return chinese ? "桌邊掃碼點餐" : "QR table ordering"
-        case "counter_verbal": return chinese ? "櫃檯口頭點餐" : "Counter order"
-        case "paper_menu": return chinese ? "紙本菜單" : "Paper menu"
+        case "wechat_mini_program":
+            return language.localized(
+                english: "WeChat mini-program",
+                traditionalChinese: "微信小程式點餐",
+                simplifiedChinese: "微信小程序点餐",
+                japanese: "WeChat ミニプログラム注文",
+                korean: "위챗 미니프로그램 주문"
+            )
+        case "alipay_mini_program":
+            return language.localized(
+                english: "Alipay mini-program",
+                traditionalChinese: "支付寶小程式點餐",
+                simplifiedChinese: "支付宝小程序点餐",
+                japanese: "Alipay ミニプログラム注文",
+                korean: "알리페이 미니프로그램 주문"
+            )
+        case "qr_table_order":
+            return language.localized(
+                english: "QR table ordering",
+                traditionalChinese: "桌邊掃碼點餐",
+                simplifiedChinese: "桌边扫码点餐",
+                japanese: "テーブルの QR 注文",
+                korean: "테이블 QR 주문"
+            )
+        case "counter_verbal":
+            return language.localized(
+                english: "Counter order",
+                traditionalChinese: "櫃檯口頭點餐",
+                simplifiedChinese: "柜台口头点餐",
+                japanese: "カウンターで口頭注文",
+                korean: "카운터 구두 주문"
+            )
+        case "paper_menu":
+            return language.localized(
+                english: "Paper menu",
+                traditionalChinese: "紙本菜單",
+                simplifiedChinese: "纸质菜单",
+                japanese: "紙のメニュー",
+                korean: "종이 메뉴판"
+            )
         default: return nil
         }
     }
 
     func displayBookingFriction(chinese: Bool) -> String? {
+        displayBookingFriction(language: chinese ? .traditionalChinese : .english)
+    }
+
+    func displayBookingFriction(language: AppLanguage) -> String? {
         guard Self.isVerifiedValue(bookingFriction) else { return nil }
         switch bookingFriction {
-        case "walk_in_ok": return chinese ? "現場可直接入座" : "Walk-in friendly"
-        case "queue_number_on_site": return chinese ? "現場取號排隊" : "On-site queue ticket"
-        case "wechat_queue_needed": return chinese ? "需微信線上取號" : "WeChat queue needed"
-        case "china_phone_required": return chinese ? "預約需大陸手機號" : "China phone required"
-        case "passport_online_booking": return chinese ? "需護照／台胞證實名預約" : "ID/passport booking"
+        case "walk_in_ok":
+            return language.localized(
+                english: "Walk-in friendly",
+                traditionalChinese: "現場可直接入座",
+                simplifiedChinese: "现场可直接入座",
+                japanese: "予約なしで入店可",
+                korean: "예약 없이 바로 입장 가능"
+            )
+        case "queue_number_on_site":
+            return language.localized(
+                english: "On-site queue ticket",
+                traditionalChinese: "現場取號排隊",
+                simplifiedChinese: "现场取号排队",
+                japanese: "店頭で整理券発券",
+                korean: "현장 번호표 대기"
+            )
+        case "wechat_queue_needed":
+            return language.localized(
+                english: "WeChat queue needed",
+                traditionalChinese: "需微信線上取號",
+                simplifiedChinese: "需微信线上取号",
+                japanese: "WeChat で事前順番待ちが必要",
+                korean: "위챗 온라인 대기표 필요"
+            )
+        case "china_phone_required":
+            return language.localized(
+                english: "China phone required",
+                traditionalChinese: "預約需大陸手機號",
+                simplifiedChinese: "预约需大陆手机号",
+                japanese: "予約に中国本土の電話番号が必要",
+                korean: "예약 시 중국 휴대폰 번호 필요"
+            )
+        case "passport_online_booking":
+            return language.localized(
+                english: "ID/passport booking",
+                traditionalChinese: "需護照／台胞證實名預約",
+                simplifiedChinese: "需证件实名预约",
+                japanese: "パスポート等での実名予約が必要",
+                korean: "여권 등 실명 예약 필요"
+            )
         default: return nil
         }
     }
@@ -470,14 +604,32 @@ nonisolated struct PlaceSocialSource: Codable, Equatable, Identifiable, Sendable
     }
 
     var platformDisplayName: String {
+        platformDisplayName(language: .traditionalChinese)
+    }
+
+    func platformDisplayName(language: AppLanguage) -> String {
         switch platform.lowercased() {
         case "threads": return "Threads"
         case "instagram": return "Instagram"
         case "youtube": return "YouTube"
-        case "xiaohongshu": return "小紅書"
+        case "xiaohongshu":
+            return language.localized(
+                english: "Xiaohongshu",
+                traditionalChinese: "小紅書",
+                simplifiedChinese: "小红书",
+                japanese: "小紅書",
+                korean: "샤오홍슈"
+            )
         case "ptt": return "PTT"
         case "reddit": return "Reddit"
-        case "blog": return "Blog"
+        case "blog":
+            return language.localized(
+                english: "Blog",
+                traditionalChinese: "部落格",
+                simplifiedChinese: "博客",
+                japanese: "ブログ",
+                korean: "블로그"
+            )
         default: return platform.capitalized
         }
     }
@@ -601,25 +753,42 @@ nonisolated struct CanonicalPlaceRecord: Codable, Equatable, Identifiable, Senda
 
     /// Preferred display title respecting user language.
     func displayName(chinese: Bool) -> String {
-        let preferred = chinese ? localizedNames?.zhHant : localizedNames?.en
+        displayName(language: chinese ? .traditionalChinese : .english)
+    }
+
+    func displayName(language: AppLanguage) -> String {
+        let preferred: String?
+        switch language {
+        case .traditionalChinese:
+            preferred = localizedNames?.zhHant ?? localizedNames?.zhHans
+        case .simplifiedChinese:
+            preferred = localizedNames?.zhHans ?? localizedNames?.zhHant
+        case .english, .japanese, .korean:
+            preferred = localizedNames?.en
+        }
         return trimmedNonEmpty(preferred) ?? canonicalName
     }
 
-    /// Secondary subtitle name (local signage / Chinese name in English mode; English / local signage in Chinese mode).
+    /// Secondary subtitle name (local signage / Chinese name in non-Chinese mode; English / local signage in Chinese mode).
     func secondaryDisplayName(chinese: Bool) -> String? {
-        let primary = displayName(chinese: chinese)
+        secondaryDisplayName(language: chinese ? .traditionalChinese : .english)
+    }
+
+    func secondaryDisplayName(language: AppLanguage) -> String? {
+        let primary = displayName(language: language)
         let candidate: String?
-        if chinese {
+        switch language {
+        case .traditionalChinese, .simplifiedChinese:
             if regionJurisdiction == .global,
                canonicalName.caseInsensitiveCompare(primary) != .orderedSame {
                 candidate = canonicalName
             } else {
                 candidate = trimmedNonEmpty(localizedNames?.en)
             }
-        } else {
+        case .english, .japanese, .korean:
             candidate = regionJurisdiction == .global
                 ? trimmedNonEmpty(canonicalName)
-                : (trimmedNonEmpty(localizedNames?.zhHant) ?? canonicalName)
+                : (trimmedNonEmpty(localizedNames?.zhHant) ?? trimmedNonEmpty(localizedNames?.zhHans) ?? canonicalName)
         }
         guard let candidate, candidate.caseInsensitiveCompare(primary) != .orderedSame else {
             return nil
@@ -662,12 +831,27 @@ nonisolated struct ResolvedPlaceConsensus: Equatable, Identifiable, Sendable {
 
     /// Compact badge copy for Saved cards, e.g. "無業配 · 2 則"
     func compactBadgeLabel(chinese: Bool) -> String {
+        compactBadgeLabel(language: chinese ? .traditionalChinese : .english)
+    }
+
+    func compactBadgeLabel(language: AppLanguage) -> String {
         let count = effectiveSourceCount
-        if chinese {
-            return count > 0 ? "無業配 · \(count) 則" : "無業配共識"
-        } else {
-            return count > 0 ? "Ad-free · \(count)" : "Ad-free"
+        if count > 0 {
+            return language.localized(
+                english: "Ad-free · \(count)",
+                traditionalChinese: "無業配 · \(count) 則",
+                simplifiedChinese: "无广 · \(count) 条",
+                japanese: "PRなし · \(count)件",
+                korean: "광고 없음 · \(count)개"
+            )
         }
+        return language.localized(
+            english: "Ad-free",
+            traditionalChinese: "無業配共識",
+            simplifiedChinese: "无广真实口碑",
+            japanese: "PRなし評価",
+            korean: "광고 없는 후기"
+        )
     }
 }
 

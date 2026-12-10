@@ -26,14 +26,70 @@ enum SaveSearchObjectType: String, Codable, CaseIterable, Hashable {
 
     func displayName(language: AppLanguage) -> String {
         switch self {
-        case .savedPlace: return language.localized(english: "Map Stamp", traditionalChinese: "地圖章")
-        case .pendingCandidate: return language.localized(english: "Review Candidate", traditionalChinese: "待確認地點")
-        case .sourceOnlyClue: return language.localized(english: "Clue", traditionalChinese: "線索")
-        case .triedMemory: return language.localized(english: "Visited Map Stamp", traditionalChinese: "去過的地圖章")
-        case .review: return language.localized(english: "Private review", traditionalChinese: "私人評論")
-        case .tripStop: return language.localized(english: "Trip stop", traditionalChinese: "行程地點")
-        case .mapVisibleUnsavedPlace: return language.localized(english: "Not saved yet", traditionalChinese: "尚未保存")
-        case .newRecommendation: return language.localized(english: "Recommendation", traditionalChinese: "推薦")
+        case .savedPlace:
+            return language.localized(
+                english: "Map Stamp",
+                traditionalChinese: "地圖章",
+                simplifiedChinese: "地图章",
+                japanese: "マップスタンプ",
+                korean: "맵 스탬프"
+            )
+        case .pendingCandidate:
+            return language.localized(
+                english: "Review Candidate",
+                traditionalChinese: "待確認地點",
+                simplifiedChinese: "待确认地点",
+                japanese: "確認待ちの場所",
+                korean: "확인 대기 장소"
+            )
+        case .sourceOnlyClue:
+            return language.localized(
+                english: "Clue",
+                traditionalChinese: "線索",
+                simplifiedChinese: "线索",
+                japanese: "手がかり",
+                korean: "단서"
+            )
+        case .triedMemory:
+            return language.localized(
+                english: "Visited Map Stamp",
+                traditionalChinese: "去過的地圖章",
+                simplifiedChinese: "去过的地图章",
+                japanese: "訪問済みマップスタンプ",
+                korean: "방문한 맵 스탬프"
+            )
+        case .review:
+            return language.localized(
+                english: "Private review",
+                traditionalChinese: "私人評論",
+                simplifiedChinese: "私密评价",
+                japanese: "非公開レビュー",
+                korean: "비공개 리뷰"
+            )
+        case .tripStop:
+            return language.localized(
+                english: "Trip stop",
+                traditionalChinese: "行程地點",
+                simplifiedChinese: "行程地点",
+                japanese: "行程スポット",
+                korean: "일정 장소"
+            )
+        case .mapVisibleUnsavedPlace:
+            return language.localized(
+                english: "Not saved yet",
+                traditionalChinese: "尚未保存",
+                simplifiedChinese: "尚未保存",
+                japanese: "未保存",
+                korean: "미저장"
+            )
+        case .newRecommendation:
+            return language.localized(
+                english: "Recommendation",
+                traditionalChinese: "推薦",
+                simplifiedChinese: "推荐",
+                japanese: "おすすめ",
+                korean: "추천"
+            )
         }
     }
 }
@@ -75,20 +131,118 @@ enum SaveSearchPrimaryAction: String, Codable, Hashable {
 
     func displayName(language: AppLanguage) -> String {
         switch self {
-        case .openSource: return language.localized(english: "Open source", traditionalChinese: "打開來源")
-        case .runRecovery: return language.localized(english: "Find exact place", traditionalChinese: "找出精確地點")
-        case .savePlace: return language.localized(english: "Save this place", traditionalChinese: "保存這個地點")
-        case .confirmMapStamp: return language.localized(english: "Confirm Map Stamp", traditionalChinese: "確認成地圖章")
-        case .planAround: return language.localized(english: "Plan around this", traditionalChinese: "用這裡規劃")
-        case .addToTrip: return language.localized(english: "Add to trip", traditionalChinese: "加入行程")
-        case .markTried: return language.localized(english: "Mark as tried", traditionalChinese: "標記為去過")
-        case .addReview: return language.localized(english: "Add private review", traditionalChinese: "新增私人評論")
-        case .addProof: return language.localized(english: "Add proof", traditionalChinese: "新增憑證")
-        case .showNearby: return language.localized(english: "Show nearby", traditionalChinese: "顯示附近")
-        case .recommendOrder: return language.localized(english: "What should I order?", traditionalChinese: "我該點什麼？")
-        case .addNote: return language.localized(english: "Add note", traditionalChinese: "新增筆記")
-        case .saveClue: return language.localized(english: "Save as clue", traditionalChinese: "保存成線索")
-        case .none: return language.localized(english: "No action", traditionalChinese: "沒有動作")
+        case .openSource:
+            return language.localized(
+                english: "Open source",
+                traditionalChinese: "打開來源",
+                simplifiedChinese: "打开来源",
+                japanese: "元情報を開く",
+                korean: "출처 열기"
+            )
+        case .runRecovery:
+            return language.localized(
+                english: "Find exact place",
+                traditionalChinese: "找出精確地點",
+                simplifiedChinese: "找出精确地点",
+                japanese: "正確な場所を探す",
+                korean: "정확한 장소 찾기"
+            )
+        case .savePlace:
+            return language.localized(
+                english: "Save this place",
+                traditionalChinese: "保存這個地點",
+                simplifiedChinese: "保存这个地点",
+                japanese: "この場所を保存",
+                korean: "이 장소 저장"
+            )
+        case .confirmMapStamp:
+            return language.localized(
+                english: "Confirm Map Stamp",
+                traditionalChinese: "確認成地圖章",
+                simplifiedChinese: "确认为地图章",
+                japanese: "マップスタンプとして確定",
+                korean: "맵 스탬프로 확인"
+            )
+        case .planAround:
+            return language.localized(
+                english: "Plan around this",
+                traditionalChinese: "用這裡規劃",
+                simplifiedChinese: "围绕这里规划",
+                japanese: "この周辺でプラン作成",
+                korean: "이곳 주변 일정 짜기"
+            )
+        case .addToTrip:
+            return language.localized(
+                english: "Add to trip",
+                traditionalChinese: "加入行程",
+                simplifiedChinese: "加入行程",
+                japanese: "旅行に追加",
+                korean: "일정에 추가"
+            )
+        case .markTried:
+            return language.localized(
+                english: "Mark as tried",
+                traditionalChinese: "標記為去過",
+                simplifiedChinese: "标记为去过",
+                japanese: "訪問済みにする",
+                korean: "방문함으로 표시"
+            )
+        case .addReview:
+            return language.localized(
+                english: "Add private review",
+                traditionalChinese: "新增私人評論",
+                simplifiedChinese: "添加私密评价",
+                japanese: "非公開レビューを追加",
+                korean: "비공개 리뷰 추가"
+            )
+        case .addProof:
+            return language.localized(
+                english: "Add proof",
+                traditionalChinese: "新增憑證",
+                simplifiedChinese: "添加凭证",
+                japanese: "根拠を追加",
+                korean: "근거 추가"
+            )
+        case .showNearby:
+            return language.localized(
+                english: "Show nearby",
+                traditionalChinese: "顯示附近",
+                simplifiedChinese: "显示附近",
+                japanese: "周辺を表示",
+                korean: "주변 보기"
+            )
+        case .recommendOrder:
+            return language.localized(
+                english: "What should I order?",
+                traditionalChinese: "我該點什麼？",
+                simplifiedChinese: "我该点什么？",
+                japanese: "何を注文すべき？",
+                korean: "무엇을 주문할까요?"
+            )
+        case .addNote:
+            return language.localized(
+                english: "Add note",
+                traditionalChinese: "新增筆記",
+                simplifiedChinese: "添加笔记",
+                japanese: "メモを追加",
+                korean: "메모 추가"
+            )
+        case .saveClue:
+            return language.localized(
+                english: "Save as clue",
+                traditionalChinese: "保存成線索",
+                simplifiedChinese: "保存为线索",
+                japanese: "手がかりとして保存",
+                korean: "단서로 저장"
+            )
+        case .none:
+            return language.localized(
+                english: "No action",
+                traditionalChinese: "沒有動作",
+                simplifiedChinese: "无操作",
+                japanese: "操作なし",
+                korean: "동작 없음"
+            )
         }
     }
 
@@ -260,24 +414,59 @@ enum SaveReviewNextStep: Equatable {
         } else { self = .locatePlace }
     }
 
-    var english: String {
+    var english: String { text(language: .english) }
+    var traditionalChinese: String { text(language: .traditionalChinese) }
+
+    func text(language: AppLanguage) -> String {
         switch self {
-        case .pendingAnalysis: return "Source saved; analysis still needs to finish."
-        case .chooseMatch: return "More than one map match. Check the branch and address."
-        case .confirm: return "Check the name and address before confirming."
-        case .addCity: return "Search for this place with a city, address, or map link."
-        case .addAddress: return "Search for this place with an address, caption, or map link."
-        case .locatePlace: return "An address is available; find and check its map match."
-        }
-    }
-    var traditionalChinese: String {
-        switch self {
-        case .pendingAnalysis: return "來源已保存，分析尚待完成。"
-        case .chooseMatch: return "有多個地圖結果，請核對分店和地址。"
-        case .confirm: return "確認前，請核對名稱和地址。"
-        case .addCity: return "用城市、地址或地圖連結搜尋這個地點。"
-        case .addAddress: return "用地址、貼文文字或地圖連結搜尋這個地點。"
-        case .locatePlace: return "已有地址，請找出並核對地圖結果。"
+        case .pendingAnalysis:
+            return language.localized(
+                english: "Source saved; analysis still needs to finish.",
+                traditionalChinese: "來源已保存，分析尚待完成。",
+                simplifiedChinese: "来源已保存，分析尚待完成。",
+                japanese: "ソースを保存しました。解析の完了待ちです。",
+                korean: "출처가 저장되었어요. 분석이 아직 진행 중입니다."
+            )
+        case .chooseMatch:
+            return language.localized(
+                english: "More than one map match. Check the branch and address.",
+                traditionalChinese: "有多個地圖結果，請核對分店和地址。",
+                simplifiedChinese: "有多个地图结果，请核对分店和地址。",
+                japanese: "地図の候補が複数あります。支店と住所をご確認ください。",
+                korean: "지도 검색 결과가 여러 개예요. 지점과 주소를 확인해 주세요."
+            )
+        case .confirm:
+            return language.localized(
+                english: "Check the name and address before confirming.",
+                traditionalChinese: "確認前，請核對名稱和地址。",
+                simplifiedChinese: "确认前，请核对名称和地址。",
+                japanese: "確定前に名称と住所をご確認ください。",
+                korean: "확인 전에 이름과 주소를 확인해 주세요."
+            )
+        case .addCity:
+            return language.localized(
+                english: "Search for this place with a city, address, or map link.",
+                traditionalChinese: "用城市、地址或地圖連結搜尋這個地點。",
+                simplifiedChinese: "用城市、地址或地图链接搜索这个地点。",
+                japanese: "都市名・住所・地図リンクでこの場所を検索してください。",
+                korean: "도시, 주소 또는 지도 링크로 이 장소를 검색해 보세요."
+            )
+        case .addAddress:
+            return language.localized(
+                english: "Search for this place with an address, caption, or map link.",
+                traditionalChinese: "用地址、貼文文字或地圖連結搜尋這個地點。",
+                simplifiedChinese: "用地址、帖子文字或地图链接搜索这个地点。",
+                japanese: "住所・投稿テキスト・地図リンクでこの場所を検索してください。",
+                korean: "주소, 게시물 내용 또는 지도 링크로 이 장소를 검색해 보세요."
+            )
+        case .locatePlace:
+            return language.localized(
+                english: "An address is available; find and check its map match.",
+                traditionalChinese: "已有地址，請找出並核對地圖結果。",
+                simplifiedChinese: "已有地址，请找出并核对地图结果。",
+                japanese: "住所があります。地図上の候補を見つけてご確認ください。",
+                korean: "주소가 있어요. 지도에서 일치하는 장소를 찾아 확인해 주세요."
+            )
         }
     }
 }
@@ -294,24 +483,41 @@ extension PlaceReviewCandidate {
 struct SaveReviewCandidateSavesRowDetail: Equatable {
     let knownEvidenceEnglish: String
     let knownEvidenceTraditionalChinese: String
+    let knownEvidenceSimplifiedChinese: String
+    let knownEvidenceJapanese: String
+    let knownEvidenceKorean: String
     let nextStep: SaveReviewNextStep
 
     init(candidate: PlaceReviewCandidate) {
         nextStep = candidate.reviewNextStep
         let isSourceClue = candidate.status == "source_only" || !candidate.hasSavableLocation
-        let evidence = Self.knownEvidence(candidate, isSourceClue: isSourceClue)
-        knownEvidenceEnglish = evidence.english
-        knownEvidenceTraditionalChinese = evidence.traditionalChinese
+        knownEvidenceEnglish = Self.knownEvidence(candidate, isSourceClue: isSourceClue, language: .english)
+        knownEvidenceTraditionalChinese = Self.knownEvidence(candidate, isSourceClue: isSourceClue, language: .traditionalChinese)
+        knownEvidenceSimplifiedChinese = Self.knownEvidence(candidate, isSourceClue: isSourceClue, language: .simplifiedChinese)
+        knownEvidenceJapanese = Self.knownEvidence(candidate, isSourceClue: isSourceClue, language: .japanese)
+        knownEvidenceKorean = Self.knownEvidence(candidate, isSourceClue: isSourceClue, language: .korean)
     }
 
-    var english: String {
-        if nextStep == .pendingAnalysis { return knownEvidenceEnglish }
-        return Self.combined(knownEvidenceEnglish, nextStep.english, separator: ". ")
-    }
+    var english: String { text(language: .english) }
+    var traditionalChinese: String { text(language: .traditionalChinese) }
 
-    var traditionalChinese: String {
-        if nextStep == .pendingAnalysis { return knownEvidenceTraditionalChinese }
-        return Self.combined(knownEvidenceTraditionalChinese, nextStep.traditionalChinese, separator: "。")
+    func text(language: AppLanguage) -> String {
+        let evidence = language.localized(
+            english: knownEvidenceEnglish,
+            traditionalChinese: knownEvidenceTraditionalChinese,
+            simplifiedChinese: knownEvidenceSimplifiedChinese,
+            japanese: knownEvidenceJapanese,
+            korean: knownEvidenceKorean
+        )
+        if nextStep == .pendingAnalysis { return evidence }
+        let separator: String
+        switch language {
+        case .english, .korean:
+            separator = ". "
+        case .traditionalChinese, .simplifiedChinese, .japanese:
+            separator = "。"
+        }
+        return Self.combined(evidence, nextStep.text(language: language), separator: separator)
     }
 
     static func combined(_ evidence: String, _ nextStep: String, separator: String = ". ") -> String {
@@ -329,34 +535,71 @@ struct SaveReviewCandidateSavesRowDetail: Equatable {
 
     private static func knownEvidence(
         _ candidate: PlaceReviewCandidate,
-        isSourceClue: Bool
-    ) -> (english: String, traditionalChinese: String) {
+        isSourceClue: Bool,
+        language: AppLanguage
+    ) -> String {
         if candidate.isAnalysisPending {
-            return ("Source saved; analysis pending", "來源已保存，分析待完成")
+            return language.localized(
+                english: "Source saved; analysis pending",
+                traditionalChinese: "來源已保存，分析待完成",
+                simplifiedChinese: "来源已保存，分析待完成",
+                japanese: "ソース保存済み・解析待ち",
+                korean: "출처 저장됨 · 분석 대기 중"
+            )
         }
         if isSourceClue {
-            return ("Missing exact place", "缺少精確地點")
+            return language.localized(
+                english: "Missing exact place",
+                traditionalChinese: "缺少精確地點",
+                simplifiedChinese: "缺少精确地点",
+                japanese: "正確な場所が未特定",
+                korean: "정확한 장소 정보 없음"
+            )
         }
 
         let source = ReviewSourceReceiptPresentation(candidate: candidate)
         if let handle = SaveSourceHandle.resolved(candidate.sourceHandle) {
-            return ("From \(handle)", "來自 \(handle)")
+            return language.localized(
+                english: "From \(handle)",
+                traditionalChinese: "來自 \(handle)",
+                simplifiedChinese: "来自 \(handle)",
+                japanese: "\(handle) より",
+                korean: "\(handle) 출처"
+            )
         }
         if let handle = SaveSourceHandle.resolved(source.handle) {
-            return ("From \(handle)", "來自 \(handle)")
+            return language.localized(
+                english: "From \(handle)",
+                traditionalChinese: "來自 \(handle)",
+                simplifiedChinese: "来自 \(handle)",
+                japanese: "\(handle) より",
+                korean: "\(handle) 출처"
+            )
         }
         if source.sourcePlatform != .other {
             let name = source.sourcePlatform.displayName
-            return ("From \(name)", "來自 \(name)")
+            return language.localized(
+                english: "From \(name)",
+                traditionalChinese: "來自 \(name)",
+                simplifiedChinese: "来自 \(name)",
+                japanese: "\(name) より",
+                korean: "\(name) 출처"
+            )
         }
         if let city = candidate.city?.trimmingCharacters(in: .whitespacesAndNewlines),
            !city.isEmpty {
-            return (city, city)
+            return city
         }
         let address = candidate.address.trimmingCharacters(in: .whitespacesAndNewlines)
         return address.isEmpty
-            ? ("Shared link", "分享連結")
-            : (address, address)
+            ? language.localized(
+                english: "Shared link",
+                traditionalChinese: "分享連結",
+                simplifiedChinese: "分享链接",
+                japanese: "共有リンク",
+                korean: "공유 링크"
+            )
+            : address
     }
 }
 
@@ -1041,10 +1284,19 @@ struct FoodPlaceAnalysisService {
         guard let insight = insightService.insight(for: place) else {
             let message = outputLanguage.localized(
                 english: "I do not have saved order evidence for \(place.name) yet, so I will not invent a dish. Add a saved note or source clue with the item you want Savvy to remember.",
-                traditionalChinese: "我目前沒有「\(place.name)」的已保存點餐證據，所以不會編造菜名。可以新增筆記或來源線索，讓 Savvy 記住推薦品項。"
+                traditionalChinese: "我目前沒有「\(place.name)」的已保存點餐證據，所以不會編造菜名。可以新增筆記或來源線索，讓 Savvy 記住推薦品項。",
+                simplifiedChinese: "我目前没有“\(place.name)”的已保存点餐证据，所以不会编造菜名。可以添加笔记或来源线索，让 Savvy 记住推荐菜品。",
+                japanese: "「\(place.name)」の保存済み注文メモがまだないため、料理名を作り出すことはしません。覚えておきたいメニューがあれば、メモや手がかりを追加してください。",
+                korean: "‘\(place.name)’에 저장된 주문 근거가 아직 없어 메뉴를 지어내지 않을게요. Savvy가 기억하길 원하는 메뉴를 메모나 출처 단서로 추가해 주세요."
             )
             return FoodPlaceOrderAnalysis(
-                title: outputLanguage.localized(english: "No saved order clue yet", traditionalChinese: "尚無已保存點餐線索"),
+                title: outputLanguage.localized(
+                    english: "No saved order clue yet",
+                    traditionalChinese: "尚無已保存點餐線索",
+                    simplifiedChinese: "暂无已保存点餐线索",
+                    japanese: "注文の手がかりがまだありません",
+                    korean: "저장된 주문 단서가 아직 없어요"
+                ),
                 message: message,
                 citedEvidence: [],
                 recommendedItems: [],
@@ -1066,10 +1318,19 @@ struct FoodPlaceAnalysisService {
             let source = sourceLine(from: insight, outputLanguage: outputLanguage)
             let message = outputLanguage.localized(
                 english: "Order \(items).\(context) This is based only on your saved Savvy evidence\(source).",
-                traditionalChinese: "可以點 \(items)。\(context) 這只根據你已保存的 Savvy 證據\(source)。"
+                traditionalChinese: "可以點 \(items)。\(context) 這只根據你已保存的 Savvy 證據\(source)。",
+                simplifiedChinese: "可以点 \(items)。\(context) 以上仅基于你已保存的 Savvy 证据\(source)。",
+                japanese: "おすすめは \(items) です。\(context) これは保存済みの Savvy の根拠のみに基づいています\(source)。",
+                korean: "\(items)을(를) 추천해요.\(context) 저장된 Savvy 근거만을 바탕으로 안내했어요\(source)."
             )
             return FoodPlaceOrderAnalysis(
-                title: outputLanguage.localized(english: "What to order at \(insight.title)", traditionalChinese: "在「\(insight.title)」點什麼"),
+                title: outputLanguage.localized(
+                    english: "What to order at \(insight.title)",
+                    traditionalChinese: "在「\(insight.title)」點什麼",
+                    simplifiedChinese: "在“\(insight.title)”点什么",
+                    japanese: "「\(insight.title)」で注文するもの",
+                    korean: "‘\(insight.title)’에서 추천 메뉴"
+                ),
                 message: message,
                 citedEvidence: citedEvidence,
                 recommendedItems: Array(insight.recommendedItems.prefix(3)),
@@ -1080,10 +1341,19 @@ struct FoodPlaceAnalysisService {
         let fallbackClue = firstNonDishClue(from: insight, outputLanguage: outputLanguage)
         let message = outputLanguage.localized(
             english: "I do not have a saved dish for \(insight.title) yet, so I will not invent a menu item.\(fallbackClue)",
-            traditionalChinese: "我目前沒有「\(insight.title)」的已保存菜名，所以不會編造菜單品項。\(fallbackClue)"
+            traditionalChinese: "我目前沒有「\(insight.title)」的已保存菜名，所以不會編造菜單品項。\(fallbackClue)",
+            simplifiedChinese: "我目前没有“\(insight.title)”的已保存菜名，所以不会编造菜单项。\(fallbackClue)",
+            japanese: "「\(insight.title)」の保存済み料理名がまだないため、メニューを作り出すことはしません。\(fallbackClue)",
+            korean: "‘\(insight.title)’에 저장된 메뉴 이름이 아직 없어 메뉴를 지어내지 않을게요.\(fallbackClue)"
         )
         return FoodPlaceOrderAnalysis(
-            title: outputLanguage.localized(english: "No saved dish yet", traditionalChinese: "尚無已保存菜名"),
+            title: outputLanguage.localized(
+                english: "No saved dish yet",
+                traditionalChinese: "尚無已保存菜名",
+                simplifiedChinese: "暂无已保存菜名",
+                japanese: "保存済みの料理名がまだありません",
+                korean: "저장된 메뉴가 아직 없어요"
+            ),
             message: message,
             citedEvidence: citedEvidence,
             recommendedItems: [],
@@ -1103,33 +1373,75 @@ struct FoodPlaceAnalysisService {
 
     private func supportingContext(from insight: FoodPlaceInsight, outputLanguage: AppLanguage) -> String {
         if let highlight = insight.highlights.first?.trimmingCharacters(in: .whitespacesAndNewlines), !highlight.isEmpty {
-            return outputLanguage.localized(english: " Saved note: \(highlight).", traditionalChinese: " 已保存筆記：\(highlight)。")
+            return outputLanguage.localized(
+                english: " Saved note: \(highlight).",
+                traditionalChinese: " 已保存筆記：\(highlight)。",
+                simplifiedChinese: " 已保存笔记：\(highlight)。",
+                japanese: " 保存済みメモ：\(highlight)。",
+                korean: " 저장된 메모: \(highlight)."
+            )
         }
         if let vibe = insight.vibeTags.first?.trimmingCharacters(in: .whitespacesAndNewlines), !vibe.isEmpty {
-            return outputLanguage.localized(english: " Saved vibe: \(vibe).", traditionalChinese: " 已保存氛圍：\(vibe)。")
+            return outputLanguage.localized(
+                english: " Saved vibe: \(vibe).",
+                traditionalChinese: " 已保存氛圍：\(vibe)。",
+                simplifiedChinese: " 已保存氛围：\(vibe)。",
+                japanese: " 保存済みの雰囲気：\(vibe)。",
+                korean: " 저장된 분위기: \(vibe)."
+            )
         }
         return ""
     }
 
     private func sourceLine(from insight: FoodPlaceInsight, outputLanguage: AppLanguage) -> String {
         if let handle = insight.sourceHandle?.trimmingCharacters(in: .whitespacesAndNewlines), !handle.isEmpty {
-            return outputLanguage.localized(english: " from @\(handle)", traditionalChinese: "，來源是 @\(handle)")
+            return outputLanguage.localized(
+                english: " from @\(handle)",
+                traditionalChinese: "，來源是 @\(handle)",
+                simplifiedChinese: "，来源是 @\(handle)",
+                japanese: "（出典：@\(handle)）",
+                korean: " (출처: @\(handle))"
+            )
         }
         if insight.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-            return outputLanguage.localized(english: " from the saved source", traditionalChinese: "，來源是已保存連結")
+            return outputLanguage.localized(
+                english: " from the saved source",
+                traditionalChinese: "，來源是已保存連結",
+                simplifiedChinese: "，来源是已保存链接",
+                japanese: "（保存済みリンクより）",
+                korean: " (저장된 출처 기준)"
+            )
         }
         return ""
     }
 
     private func firstNonDishClue(from insight: FoodPlaceInsight, outputLanguage: AppLanguage) -> String {
         if let highlight = insight.highlights.first?.trimmingCharacters(in: .whitespacesAndNewlines), !highlight.isEmpty {
-            return outputLanguage.localized(english: " Saved clue: \(highlight).", traditionalChinese: " 已保存線索：\(highlight)。")
+            return outputLanguage.localized(
+                english: " Saved clue: \(highlight).",
+                traditionalChinese: " 已保存線索：\(highlight)。",
+                simplifiedChinese: " 已保存线索：\(highlight)。",
+                japanese: " 保存済みの手がかり：\(highlight)。",
+                korean: " 저장된 단서: \(highlight)."
+            )
         }
         if let vibe = insight.vibeTags.first?.trimmingCharacters(in: .whitespacesAndNewlines), !vibe.isEmpty {
-            return outputLanguage.localized(english: " Saved vibe: \(vibe).", traditionalChinese: " 已保存氛圍：\(vibe)。")
+            return outputLanguage.localized(
+                english: " Saved vibe: \(vibe).",
+                traditionalChinese: " 已保存氛圍：\(vibe)。",
+                simplifiedChinese: " 已保存氛围：\(vibe)。",
+                japanese: " 保存済みの雰囲気：\(vibe)。",
+                korean: " 저장된 분위기: \(vibe)."
+            )
         }
         if let access = insight.accessNotes.first?.trimmingCharacters(in: .whitespacesAndNewlines), !access.isEmpty {
-            return outputLanguage.localized(english: " Saved access note: \(access).", traditionalChinese: " 已保存交通/到訪線索：\(access)。")
+            return outputLanguage.localized(
+                english: " Saved access note: \(access).",
+                traditionalChinese: " 已保存交通/到訪線索：\(access)。",
+                simplifiedChinese: " 已保存交通/到访线索：\(access)。",
+                japanese: " 保存済みのアクセス情報：\(access)。",
+                korean: " 저장된 방문/이동 메모: \(access)."
+            )
         }
         return ""
     }
@@ -1190,12 +1502,54 @@ enum SaveSearchUserState: String, Codable, CaseIterable, Hashable {
 
     func displayName(language: AppLanguage) -> String {
         switch self {
-        case .wantToGo: return language.localized(english: "Saved", traditionalChinese: "已保存")
-        case .waitingReview: return language.localized(english: "Needs review", traditionalChinese: "需要確認")
-        case .sourceOnly: return language.localized(english: "Needs one more clue", traditionalChinese: "還需要線索")
-        case .visited: return language.localized(english: "Visited", traditionalChinese: "去過")
-        case .reviewed: return language.localized(english: "Reviewed", traditionalChinese: "已評論")
-        case .unsaved: return language.localized(english: "Unsaved", traditionalChinese: "未保存")
+        case .wantToGo:
+            return language.localized(
+                english: "Saved",
+                traditionalChinese: "已保存",
+                simplifiedChinese: "已保存",
+                japanese: "保存済み",
+                korean: "저장됨"
+            )
+        case .waitingReview:
+            return language.localized(
+                english: "Needs review",
+                traditionalChinese: "需要確認",
+                simplifiedChinese: "需要确认",
+                japanese: "要確認",
+                korean: "확인 필요"
+            )
+        case .sourceOnly:
+            return language.localized(
+                english: "Needs one more clue",
+                traditionalChinese: "還需要線索",
+                simplifiedChinese: "还需要线索",
+                japanese: "手がかりが不足",
+                korean: "단서 추가 필요"
+            )
+        case .visited:
+            return language.localized(
+                english: "Visited",
+                traditionalChinese: "去過",
+                simplifiedChinese: "去过",
+                japanese: "訪問済み",
+                korean: "방문함"
+            )
+        case .reviewed:
+            return language.localized(
+                english: "Reviewed",
+                traditionalChinese: "已評論",
+                simplifiedChinese: "已评价",
+                japanese: "レビュー済み",
+                korean: "리뷰 완료"
+            )
+        case .unsaved:
+            return language.localized(
+                english: "Unsaved",
+                traditionalChinese: "未保存",
+                simplifiedChinese: "未保存",
+                japanese: "未保存",
+                korean: "미저장"
+            )
         }
     }
 }

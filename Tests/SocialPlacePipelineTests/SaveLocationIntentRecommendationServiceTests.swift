@@ -753,9 +753,9 @@ final class SaveLocationIntentRecommendationServiceTests: XCTestCase {
     }
 
     @MainActor
-    func testSharedGeminiFallbacksPrimary35FlashWith25FlashFallback() {
+    func testSharedGeminiFallbacksPreferHydrogenWithStableFallbacks() {
         XCTAssertEqual(SaveAIService.defaultModelFallbacks, SAVEProductionConfig.defaultGeminiModelFallbacks)
-        XCTAssertEqual(SaveAIService.defaultModelFallbacks, ["gemini-3.5-flash", "gemini-2.5-flash"])
+        XCTAssertEqual(SaveAIService.defaultModelFallbacks, ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-2.5-flash"])
     }
 
     @MainActor

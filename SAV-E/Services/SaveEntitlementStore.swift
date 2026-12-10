@@ -132,10 +132,16 @@ final class SaveEntitlementStore {
     /// Neutral copy when the monthly model allowance is used up. Not a paywall.
     nonisolated static func exhaustedAllowanceMessage(language: AppLanguage = .english) -> String {
         switch language {
-        case .traditionalChinese:
-            return SaveAIAssistUserCopy.exhaustedTraditionalChinese
         case .english:
             return SaveAIAssistUserCopy.exhaustedEnglish
+        case .traditionalChinese:
+            return SaveAIAssistUserCopy.exhaustedTraditionalChinese
+        case .simplifiedChinese:
+            return "本月的模型额度已用完。请下个周期再试。"
+        case .japanese:
+            return "今月のモデル利用枠を使い切りました。次の期間にもう一度お試しください。"
+        case .korean:
+            return "이번 달 모델 사용량을 모두 사용했어요. 다음 주기에 다시 시도해 주세요."
         }
     }
 

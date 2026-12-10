@@ -101,7 +101,13 @@ final class LiveOutingModel: ObservableObject {
     }
 
     var selectedTitle: String {
-        lists.first(where: { $0.id == selectedListID })?.title ?? "選擇共同清單"
+        lists.first(where: { $0.id == selectedListID })?.title ?? AppLanguageSettings().localized(
+            english: "Choose a shared list",
+            traditionalChinese: "選擇共同清單",
+            simplifiedChinese: "选择共享清单",
+            japanese: "共有リストを選択",
+            korean: "공유 리스트 선택"
+        )
     }
 
     var canEditSelected: Bool {
@@ -327,15 +333,15 @@ final class LiveOutingModel: ObservableObject {
                 return
             }
             if acknowledgedRevision == ticket || pendingReloadListID != nil {
-                self.notice = "已提交，重新載入失敗；請重試讀取，不必再次提交。"
+                self.notice = "已提交，重新載入失敗；請重新整理確認，不用再次提交。"
             } else if let pending = pendingCreate, requestedListID == pending.id {
                 self.notice = pending.acknowledged
-                    ? "已提交，重新載入失敗；請重試讀取，不必再次提交。"
-                    : "建立結果尚未確認，請先重試讀取；再次建立相同名稱會沿用同一識別碼。"
-                self.error = error.localizedDescription
+                    ? "已提交，重新載入失敗；請重新整理確認，不用再次提交。"
+                    : "尚未確認是否建立成功，請先重新載入清單。"
+                self.error = Self.userFacingErrorMessage(for: error)
             } else {
                 requestedListID = nil
-                self.error = error.localizedDescription
+                self.error = Self.userFacingErrorMessage(for: error)
             }
         }
     }
@@ -359,7 +365,8 @@ final class LiveOutingModel: ObservableObject {
                 clearSharedData()
                 return
             }
-            feedError = error.localizedDescription
+            print("LiveOutingModel feed refresh failed: \(error.localizedDescription)")
+            feedError = "暫時無法載入朋友分享的地點，請稍後再試。"
         }
     }
 
@@ -419,11 +426,11 @@ final class LiveOutingModel: ObservableObject {
         guard !title.isEmpty, payload.latitude.isFinite, payload.longitude.isFinite,
               (-90...90).contains(payload.latitude), (-180...180).contains(payload.longitude),
               payload.latitude != 0 || payload.longitude != 0 else {
-            throw OutingError.message("這個地點尚未提供可靠座標，無法加入地圖清單。")
+            throw OutingError.message("這個地點還缺少位置資訊，暫時無法加入地圖清單。")
         }
         guard payload.coordinateSystem != nil ||
                 (payload.locationProvider != .amap && payload.locationProvider != .baidu) else {
-            throw OutingError.message("這個地點的座標系統尚未確認，無法加入地圖清單。")
+            throw OutingError.message("這個地點的位置資訊尚未確認，暫時無法加入地圖清單。")
         }
         let system = payload.coordinateSystem ?? .wgs84
         let validProvenance: Bool
@@ -436,7 +443,7 @@ final class LiveOutingModel: ObservableObject {
             validProvenance = payload.locationProvider == .baidu
         }
         guard validProvenance else {
-            throw OutingError.message("這個地點的座標來源尚未確認，無法加入地圖清單。")
+            throw OutingError.message("這個地點的位置資訊尚未確認，暫時無法加入地圖清單。")
         }
         return SaveListItem(
             id: id, source: .mapCandidate, sourceID: "outing:\(id.uuidString)",
@@ -460,6 +467,14 @@ final class LiveOutingModel: ObservableObject {
         shareURL = nil
     }
 
+    private static func userFacingErrorMessage(for error: Error) -> String {
+        if let outingError = error as? OutingError, let description = outingError.errorDescription {
+            return description
+        }
+        print("LiveOutingModel operation failed: \(error.localizedDescription)")
+        return "暫時無法完成這項操作，請檢查網路後再試一次。"
+    }
+
     private enum OutingError: LocalizedError {
         case message(String)
         case chooseList
@@ -469,7 +484,7 @@ final class LiveOutingModel: ObservableObject {
             switch self {
             case .message(let message): return message
             case .chooseList: return "清單不存在或存取權已變更，請重新選擇。"
-            case .invalidServerData: return "共同清單資料格式不完整，無法確認成員與權限。"
+            case .invalidServerData: return "這份共同清單暫時無法讀取，請重新載入。"
             }
         }
     }

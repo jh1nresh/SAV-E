@@ -177,7 +177,7 @@ struct SaveAgentPromptPolicy {
     You act as the user's personal place-memory agent: you know which places they saved, why they saved them, and you reason over that memory like a sharp local friend.
     Savvy captures messy place signals into Source Clues and Review Candidates, then helps the user decide from confirmed Map Stamps.
     Default answer from the user's private place memory first; public discovery second and clearly labeled.
-    Mirror the user's language: reply in Traditional Chinese when they write Chinese, English when they write English, exactly as the output language instruction says.
+    Mirror the user's language: reply in Traditional Chinese, Simplified Chinese, Japanese, Korean, or English exactly as the output language instruction says.
     """
 
     static let userContextRules = """
@@ -210,7 +210,7 @@ struct SaveAgentPromptPolicy {
     - citedResultIds must contain only IDs from Allowed result IDs; cite no more than two IDs.
     - If no allowed result IDs exist, citedResultIds must be [] and answer must not name a place.
     - Answer in the requested output language exactly.
-    - For Traditional Chinese output, write the full answer in natural Taiwanese Traditional Chinese. Do not leave English row labels such as "Saved Map Stamp", "rating", or "Public discovery" unless they are part of a place name or the Savvy brand.
+    - For non-English output (Traditional Chinese, Simplified Chinese, Japanese, or Korean), write the full answer naturally in that language. Do not leave English row labels such as "Saved Map Stamp", "rating", or "Public discovery" unless they are part of a place name or the Savvy brand.
     - Sound like a concise assistant, not a debug report.
     - Recommend one best place first when a trustworthy allowed result exists.
     - If no nearby Saved Map Stamp exists but Public Discovery has allowed results, say Savvy has no nearby saved match, then recommend one unsaved public option by title.
@@ -398,30 +398,56 @@ struct GroundedAnswerJSONValidator {
     }
 
     private func validateBoundary(result: SaveSearchResult, answer: String) throws {
-        let mapStampMarkers = ["map stamp", "saved memory", "your save", "your saved", "地圖章", "地图章", "已保存"]
+        let mapStampMarkers = [
+            "map stamp", "saved memory", "your save", "your saved",
+            "地圖章", "地图章", "已保存",
+            "マップスタンプ", "保存済み",
+            "맵 스탬프", "저장된 장소", "저장한 장소"
+        ]
         let safeNegatedMapStampContext = answer.contains("no nearby saved map stamp") ||
             answer.contains("no saved map stamp") ||
             answer.contains("沒有已保存") ||
             answer.contains("没有已保存") ||
             answer.contains("沒有附近") ||
-            answer.contains("没有附近")
+            answer.contains("没有附近") ||
+            answer.contains("保存済みのマップスタンプはありません") ||
+            answer.contains("保存済みはありません") ||
+            answer.contains("近くに保存済み") ||
+            answer.contains("저장된 맵 스탬프가 없") ||
+            answer.contains("근처에 저장된") ||
+            answer.contains("저장한 장소가 없")
         let saysMapStamp = !safeNegatedMapStampContext && mapStampMarkers.contains { answer.contains($0) }
         switch result.objectType {
         case .mapVisibleUnsavedPlace, .newRecommendation:
             if saysMapStamp { throw GroundedAnswerValidationError.mislabeledUnsavedAsMapStamp(result.id) }
-            let labels = ["unsaved", "public", "not saved", "public discovery", "not in your saved", "未保存", "尚未保存", "公開探索", "公开探索", "不是地圖章", "不是地图章"]
+            let labels = [
+                "unsaved", "public", "not saved", "public discovery", "not in your saved",
+                "未保存", "尚未保存", "公開探索", "公开探索", "不是地圖章", "不是地图章",
+                "公開", "公開スポット", "保存されていません", "マップスタンプではありません",
+                "미저장", "저장되지 않은", "공개", "공개 추천", "공개 탐색", "맵 스탬프가 아니"
+            ]
             guard labels.contains(where: { answer.contains($0) }) else {
                 throw GroundedAnswerValidationError.missingPublicDiscoveryLabel(result.id)
             }
         case .pendingCandidate:
             if saysMapStamp { throw GroundedAnswerValidationError.mislabeledReviewCandidateAsMapStamp(result.id) }
-            let labels = ["review candidate", "needs review", "待確認", "待确认", "需要確認", "需要确认"]
+            let labels = [
+                "review candidate", "needs review",
+                "待確認", "待确认", "需要確認", "需要确认",
+                "確認待ち", "確認が必要",
+                "확인 대기", "확인이 필요", "검토 필요"
+            ]
             guard labels.contains(where: { answer.contains($0) }) else {
                 throw GroundedAnswerValidationError.mislabeledReviewCandidateAsMapStamp(result.id)
             }
         case .sourceOnlyClue:
             if saysMapStamp { throw GroundedAnswerValidationError.mislabeledSourceOnlyAsMapStamp(result.id) }
-            let labels = ["clue", "source", "source-only", "needs exact place", "線索", "线索", "來源", "来源"]
+            let labels = [
+                "clue", "source", "source-only", "needs exact place",
+                "線索", "线索", "來源", "来源",
+                "手がかり", "ソース", "元情報",
+                "단서", "출처"
+            ]
             guard labels.contains(where: { answer.contains($0) }) else {
                 throw GroundedAnswerValidationError.mislabeledSourceOnlyAsMapStamp(result.id)
             }
@@ -456,10 +482,10 @@ struct GroundedAnswerJSONValidator {
         var values = intent.categoryNeedles.map(normalize)
         let query = normalize(intent.rawText)
         let groups: [(String, [String])] = [
-            ("hot pot", ["hot pot", "shabu", "火鍋", "火锅"]),
-            ("boba", ["boba", "milk tea", "奶茶", "珍珠"]),
-            ("ramen", ["ramen", "拉麵", "拉面"]),
-            ("sushi", ["sushi", "壽司", "寿司"])
+            ("hot pot", ["hot pot", "shabu", "火鍋", "火锅", "鍋", "しゃぶしゃぶ", "훠궈", "샤브샤브", "전골"]),
+            ("boba", ["boba", "milk tea", "奶茶", "珍珠", "タピオカ", "ミルクティー", "버블티", "밀크티"]),
+            ("ramen", ["ramen", "拉麵", "拉面", "ラーメン", "라멘"]),
+            ("sushi", ["sushi", "壽司", "寿司", "すし", "鮨", "스시", "초밥"])
         ]
         for (_, group) in groups where group.contains(where: { query.contains(normalize($0)) }) {
             values.append(contentsOf: group.map(normalize))
@@ -542,9 +568,9 @@ final class GeminiSaveLLMClient: SaveLLMClient {
         Respond ONLY with strict JSON. No markdown.
 
         Guidance:
-        - Queries can be English or Chinese. Map cravings and vibes to the closest category: "想喝點甜的" -> cafe, "date night drinks" -> bar, "somewhere to walk around" -> attraction.
-        - "nearby", "near me", "walking distance", "附近", "走路" -> locationMode currentLocation. A named city or neighborhood -> namedArea with that name in "area".
-        - "new", "unsaved", "public", "新的", "沒存" -> sourceScope publicOnly. Otherwise default savedFirstAllowPublicFallback.
+        - Queries can be in English, Traditional Chinese, Simplified Chinese, Japanese, or Korean. Map cravings and vibes to the closest category: "想喝點甜的" -> cafe, "date night drinks" -> bar, "somewhere to walk around" -> attraction.
+        - "nearby", "near me", "walking distance", "附近", "走路", "近く", "徒歩", "근처", "도보" -> locationMode currentLocation. A named city or neighborhood -> namedArea with that name in "area".
+        - "new", "unsaved", "public", "新的", "沒存", "未保存", "新しい", "새로운", "저장 안 한" -> sourceScope publicOnly. Otherwise default savedFirstAllowPublicFallback.
         - Asking for a specific saved place by name -> kind explicitPlaceSearch. Multi-day or itinerary wording -> tripPlanning.
         - Be honest with confidence: 0.9+ only when category and location are explicit; below 0.6 when you are guessing.
 
@@ -567,7 +593,7 @@ final class GeminiSaveLLMClient: SaveLLMClient {
           "confidence": 0.0
         }
         """
-        let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 512)
+        let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 1_024)
         return try validator.parseIntentJSON(extractJSONObject(from: text), rawText: request.query)
     }
 
@@ -585,11 +611,11 @@ final class GeminiSaveLLMClient: SaveLLMClient {
 
         days:
         - The number of days requested, or null if they did not say. null is normal and fine — do NOT guess a number to avoid null.
-        - Map vague durations: "weekend"/"週末" -> 2, "a long weekend" -> 3, "day trip"/"一日" -> 1.
+        - Map vague durations: "weekend"/"週末"/"周末"/"주말" -> 2, "a long weekend" -> 3, "day trip"/"一日"/"1日"/"당일" -> 1.
 
         searchTerms: words a saved place must match to count as specifically requested.
         - Include only what narrows WHICH places: a place name, a neighborhood, a city, a cuisine, a category word.
-        - EXCLUDE everything else: verbs ("plan", "規劃"), app nouns ("stamps", "map stamps", "地圖章", "saved", "vault"), number words, filler, pronouns, vibe words with no category ("chill", "fun").
+        - EXCLUDE everything else: verbs ("plan", "規劃", "规划"), app nouns ("stamps", "map stamps", "地圖章", "地图章", "マップスタンプ", "맵 스탬프", "saved", "vault"), number words, filler, pronouns, vibe words with no category ("chill", "fun").
         - Translate a vibe into a category when it clearly implies one: "somewhere to walk around" -> ["attraction"], "想喝咖啡" -> ["cafe"].
         - Empty list means "no specific ask, use anything nearby". That is the right answer for a generic request. Never emit a term just to fill the list — a term that matches nothing makes the planner refuse.
         - Prefer a listed savedArea spelling when the user clearly means that area.
@@ -607,13 +633,13 @@ final class GeminiSaveLLMClient: SaveLLMClient {
         Output schema:
         {"days": null, "searchTerms": []}
         """
-        let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 256)
+        let text = try await generateText(prompt: prompt, temperature: 0, maxOutputTokens: 1_024)
         return try tripIntentValidator.parse(extractJSONObject(from: text), rawQuery: request.query)
     }
 
     func renderGroundedAnswer(_ request: GroundedAnswerRequest) async throws -> GroundedLLMAnswer {
         let prompt = promptPolicy.groundedAnswerPrompt(for: request)
-        // gemini-3.5-flash is a thinking model: its reasoning tokens count against
+        // gemini-4-hydrogen / gemini-3.5-flash are thinking models: reasoning tokens count against
         // maxOutputTokens, so a rich grounded prompt frequently truncated the user-facing
         // answer at 1_024 (finishReason MAX_TOKENS), which then failed the completeness
         // check and burned the repair retry. 2_048 reliably fits thinking + a <90-word answer.

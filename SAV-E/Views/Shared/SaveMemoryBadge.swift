@@ -166,7 +166,13 @@ struct SaveStampMomentView: View {
             }
 
             VStack(spacing: 2) {
-                Text(languageSettings.localized(english: "STAMPED TO YOUR MAP", traditionalChinese: "已蓋上地圖章"))
+                Text(languageSettings.localized(
+                    english: "STAMPED TO YOUR MAP",
+                    traditionalChinese: "已蓋上地圖章",
+                    simplifiedChinese: "已盖上地图章",
+                    japanese: "マップにスタンプ済み",
+                    korean: "지도에 스탬프 완료"
+                ))
                     .font(SaveTheme.Typography.stamp)
                     .foregroundColor(.saveCocoa)
 
@@ -185,10 +191,20 @@ struct SaveStampMomentView: View {
         .saveNotebookPage(cornerRadius: 20)
         .shadow(color: Color.saveCocoa.opacity(0.15), radius: 12, x: 0, y: 6)
         .onAppear(perform: playStampSequence)
+        .onChange(of: reduceMotion) { _, reduced in
+            guard reduced else { return }
+            stamped = true
+            settled = true
+            textRevealed = true
+            inkRipple = true
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(languageSettings.localized(
             english: "\(headline) saved as a Map Stamp",
-            traditionalChinese: "\(headline) 已存成地圖章"
+            traditionalChinese: "\(headline) 已存成地圖章",
+            simplifiedChinese: "\(headline) 已存为地图章",
+            japanese: "\(headline) をマップスタンプとして保存しました",
+            korean: "\(headline)이(가) 맵 스탬프로 저장되었습니다"
         ))
     }
 
@@ -218,6 +234,7 @@ struct SaveStampMomentView: View {
     }
 
     private var stampRotation: Double {
+        if reduceMotion { return 0 }
         if settled { return -2 }
         return stamped ? -5 : -16
     }
@@ -226,7 +243,10 @@ struct SaveStampMomentView: View {
         guard moment.extraCount > 0 else { return moment.title }
         return languageSettings.localized(
             english: "\(moment.title) +\(moment.extraCount) more",
-            traditionalChinese: "\(moment.title) 等 \(moment.extraCount + 1) 個地點"
+            traditionalChinese: "\(moment.title) 等 \(moment.extraCount + 1) 個地點",
+            simplifiedChinese: "\(moment.title) 等 \(moment.extraCount + 1) 个地点",
+            japanese: "\(moment.title) ほか \(moment.extraCount) 件",
+            korean: "\(moment.title) 외 \(moment.extraCount)곳"
         )
     }
 }

@@ -24,6 +24,7 @@ extension SavvyClipPolicyConfig {
 /// friction inside the ephemeral App Clip — guides cleanly to the full Savvy App via native
 /// `SKOverlay.AppClipConfiguration(position: .bottom)`.
 struct SavvyClipPaywallView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let place: SavvyClipSharedPlacePreview
     private let language: SavvyClipLanguage
     private let policy: SavvyClipPolicyConfig
@@ -82,7 +83,7 @@ struct SavvyClipPaywallView: View {
                         Circle()
                             .fill(SavvyClipBrandUI.coral)
                         Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .black))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                     }
                     .frame(width: 20, height: 20)
@@ -94,7 +95,7 @@ struct SavvyClipPaywallView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(SavvyClipHandoffCopy.savedPill(language: language))
                         .font(SavvyClipBrandType.caption)
-                        .foregroundStyle(SavvyClipBrandUI.coral)
+                        .foregroundStyle(SavvyClipBrandUI.coralText)
                         .lineLimit(1)
 
                     Text(place.name)
@@ -146,7 +147,7 @@ struct SavvyClipPaywallView: View {
                         .frame(maxWidth: .infinity, minHeight: SavvyClipBrandLayout.minTap)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SavvyClipPressButtonStyle(reduceMotion: reduceMotion))
                 .accessibilityIdentifier("clipHandoff.doneButton")
             }
             .padding(.top, 2)

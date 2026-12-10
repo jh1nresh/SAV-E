@@ -94,7 +94,13 @@ struct SaveSearchResultsComponent: View {
 
             if section.results.isEmpty {
                 VStack(alignment: .leading, spacing: 9) {
-                    Text(section.emptyMessage ?? languageSettings.localized(english: "No results yet.", traditionalChinese: "目前沒有結果。"))
+                    Text(section.emptyMessage ?? languageSettings.localized(
+                        english: "No results yet.",
+                        traditionalChinese: "目前沒有結果。",
+                        simplifiedChinese: "目前还没有结果。",
+                        japanese: "まだ結果がありません。",
+                        korean: "아직 결과가 없어요."
+                    ))
                         .font(.caption.weight(.semibold))
                         .foregroundColor(.saveCocoa)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -102,7 +108,13 @@ struct SaveSearchResultsComponent: View {
                     if section.showsNearbySearchAction {
                         Button(action: onSearchNearby) {
                             Label(
-                                languageSettings.localized(english: "Search nearby unsaved candidates", traditionalChinese: "搜尋附近未保存地點"),
+                                languageSettings.localized(
+                                    english: "Search nearby unsaved candidates",
+                                    traditionalChinese: "搜尋附近未保存地點",
+                                    simplifiedChinese: "搜索附近未保存地点",
+                                    japanese: "周辺の未保存スポットを検索",
+                                    korean: "주변 미저장 장소 검색"
+                                ),
                                 systemImage: "location.magnifyingglass"
                             )
                                 .saveSearchActionPill(isPrimary: true)
@@ -141,22 +153,58 @@ struct SaveSearchResultsComponent: View {
         if let label = section.label {
             switch label {
             case "FROM YOUR Savvy":
-                return languageSettings.localized(english: label, traditionalChinese: "來自你的 Savvy")
+                return languageSettings.localized(
+                    english: label,
+                    traditionalChinese: "來自你的 Savvy",
+                    simplifiedChinese: "来自你的 Savvy",
+                    japanese: "あなたの Savvy から",
+                    korean: "내 Savvy에서"
+                )
             case "PUBLIC DISCOVERY":
-                return languageSettings.localized(english: label, traditionalChinese: "公開探索")
+                return languageSettings.localized(
+                    english: label,
+                    traditionalChinese: "公開探索",
+                    simplifiedChinese: "公开探索",
+                    japanese: "公開スポット",
+                    korean: "공개 탐색"
+                )
             case "REVIEW CANDIDATES":
-                return languageSettings.localized(english: label, traditionalChinese: "待確認")
+                return languageSettings.localized(
+                    english: label,
+                    traditionalChinese: "待確認",
+                    simplifiedChinese: "待确认",
+                    japanese: "確認待ち",
+                    korean: "확인 대기"
+                )
             case "SAVED, FAR":
-                return languageSettings.localized(english: label, traditionalChinese: "已保存但較遠")
+                return languageSettings.localized(
+                    english: label,
+                    traditionalChinese: "已保存但較遠",
+                    simplifiedChinese: "已保存但较远",
+                    japanese: "保存済み・少し遠め",
+                    korean: "저장됨 · 멀리 있음"
+                )
             default:
                 return label
             }
         }
 
         if section.id.hasPrefix("from-your-save") {
-            return languageSettings.localized(english: "FROM YOUR Savvy", traditionalChinese: "來自你的 Savvy")
+            return languageSettings.localized(
+                english: "FROM YOUR Savvy",
+                traditionalChinese: "來自你的 Savvy",
+                simplifiedChinese: "来自你的 Savvy",
+                japanese: "あなたの Savvy から",
+                korean: "내 Savvy에서"
+            )
         }
-        return languageSettings.localized(english: "PUBLIC DISCOVERY", traditionalChinese: "公開探索")
+        return languageSettings.localized(
+            english: "PUBLIC DISCOVERY",
+            traditionalChinese: "公開探索",
+            simplifiedChinese: "公开探索",
+            japanese: "公開スポット",
+            korean: "공개 탐색"
+        )
     }
 }
 
@@ -176,7 +224,13 @@ struct SaveSearchFollowUpChoiceGrid: View {
             HStack(spacing: 7) {
                 Image(systemName: "square.grid.2x2")
                     .font(.caption.weight(.bold))
-                Text((title ?? languageSettings.localized(english: "Narrow with one tap", traditionalChinese: "點一下繼續縮小")).uppercased())
+                Text((title ?? languageSettings.localized(
+                    english: "Narrow with one tap",
+                    traditionalChinese: "點一下繼續縮小",
+                    simplifiedChinese: "点一下继续筛选",
+                    japanese: "タップで絞り込む",
+                    korean: "한 번에 좁히기"
+                )).uppercased())
                     .font(SaveAtlasType.display(11))
                     .tracking(1.0)
                 Spacer(minLength: 0)
@@ -241,7 +295,13 @@ private struct SaveSearchAssistantMessage: View {
                 .overlay(Circle().stroke(SaveAtlasPalette.line, lineWidth: 1.1))
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(languageSettings.localized(english: "Savvy answer", traditionalChinese: "Savvy 回答"))
+                Text(languageSettings.localized(
+                    english: "Savvy answer",
+                    traditionalChinese: "Savvy 回答",
+                    simplifiedChinese: "Savvy 回答",
+                    japanese: "Savvy の回答",
+                    korean: "Savvy 답변"
+                ))
                     .font(.caption2.weight(.bold))
                     .foregroundColor(.saveCocoa)
                     .textCase(.uppercase)
@@ -410,19 +470,40 @@ private struct SaveSearchResultNotebookRow: View {
             return placeMetadataSummary
         }
         if result.objectType == .pendingCandidate {
-            return languageSettings.localized(english: "Review before saving", traditionalChinese: "保存前請先確認")
+            return languageSettings.localized(
+                english: "Review before saving",
+                traditionalChinese: "保存前請先確認",
+                simplifiedChinese: "保存前请先确认",
+                japanese: "保存前に確認してください",
+                korean: "저장 전에 확인하세요"
+            )
         }
         if result.objectType == .sourceOnlyClue {
             if result.sourcePlatform == .xiaohongshu {
                 return languageSettings.localized(
                     english: "Needs caption, screenshot, or map link",
-                    traditionalChinese: "需要 caption、截圖或地圖連結"
+                    traditionalChinese: "需要 caption、截圖或地圖連結",
+                    simplifiedChinese: "需要文案、截图或地图链接",
+                    japanese: "キャプション・スクショ・地図リンクが必要です",
+                    korean: "캡션, 스크린샷 또는 지도 링크가 필요해요"
                 )
             }
-            return languageSettings.localized(english: "Needs exact place", traditionalChinese: "需要精確地點")
+            return languageSettings.localized(
+                english: "Needs exact place",
+                traditionalChinese: "需要精確地點",
+                simplifiedChinese: "需要精确地点",
+                japanese: "正確な場所が必要です",
+                korean: "정확한 장소가 필요해요"
+            )
         }
         if result.objectType == .mapVisibleUnsavedPlace {
-            return languageSettings.localized(english: "Public result, not saved yet", traditionalChinese: "公開結果，尚未保存")
+            return languageSettings.localized(
+                english: "Public result, not saved yet",
+                traditionalChinese: "公開結果，尚未保存",
+                simplifiedChinese: "公开结果，尚未保存",
+                japanese: "公開結果・未保存",
+                korean: "공개 결과 · 아직 저장되지 않음"
+            )
         }
         return nil
     }
@@ -442,7 +523,10 @@ private struct SaveSearchResultNotebookRow: View {
             : "\(reviewCount)"
         return languageSettings.localized(
             english: "\(compactCount) reviews",
-            traditionalChinese: "\(compactCount) 則評論"
+            traditionalChinese: "\(compactCount) 則評論",
+            simplifiedChinese: "\(compactCount) 条评论",
+            japanese: "\(compactCount) 件の口コミ",
+            korean: "리뷰 \(compactCount)개"
         )
     }
 

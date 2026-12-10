@@ -673,6 +673,20 @@ final class SavvyPaywallTests: XCTestCase {
         XCTAssertFalse(monthlyEN.contains("Free for"))
         XCTAssertTrue(monthlyEN.contains(monthly.displayPrice))
         XCTAssertTrue(monthlyEN.contains("month"))
+
+        for language in AppLanguage.allCases where language != .english {
+            let annualText = SavvyPaywallRenewalCopy.disclosure(for: annual, language: language)
+            XCTAssertTrue(annualText.contains(annual.displayPrice), "Annual disclosure missing price for \(language)")
+            XCTAssertNotEqual(annualText, annualEN, "Annual disclosure must be localized for \(language)")
+
+            let monthlyText = SavvyPaywallRenewalCopy.disclosure(for: monthly, language: language)
+            XCTAssertTrue(monthlyText.contains(monthly.displayPrice), "Monthly disclosure missing price for \(language)")
+            XCTAssertNotEqual(monthlyText, monthlyEN, "Monthly disclosure must be localized for \(language)")
+
+            let timeline = SavvyPaywallRenewalCopy.trialTimeline(for: 7, language: language)
+            XCTAssertNotNil(timeline)
+            XCTAssertNotEqual(timeline, SavvyPaywallRenewalCopy.trialTimeline(for: 7, language: .english))
+        }
     }
 
     @MainActor

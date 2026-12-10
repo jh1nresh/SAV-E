@@ -17,6 +17,8 @@ struct LiveMapLocationControl: View {
     @State private var requestTask: Task<Void, Never>?
     @State private var requestID = UUID()
     @State private var isLoading = false
+    @State private var isCenteredOnUser = false
+    @State private var lastCenteredCoordinate: CLLocationCoordinate2D?
     @State private var failure: LocationFailure?
     @State private var activityPhase: ScenePhase = .inactive
     @State private var pendingResult: PendingResult?
@@ -31,44 +33,90 @@ struct LiveMapLocationControl: View {
         Button(action: locate) {
             Group {
                 if isLoading {
-                    ProgressView().tint(Color(hex: "111111"))
+                    ProgressView().tint(isCenteredOnUser ? Color.white : EditsPalette.ink)
                 } else {
-                    Image(systemName: "location.fill")
-                        .font(.system(size: 16, weight: .semibold))
+                    Image(systemName: isCenteredOnUser ? "location.fill" : "location")
+                        .font(.system(size: 16, weight: isCenteredOnUser ? .bold : .semibold))
                 }
             }
-            .foregroundStyle(Color(hex: "111111"))
-            .frame(width: 40, height: 40)
-            .background(Color.white.opacity(0.94), in: Circle())
-            .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+            .foregroundStyle(isCenteredOnUser ? Color.white : EditsPalette.ink)
+            .frame(width: 44, height: 44)
+            .background(isCenteredOnUser ? EditsPalette.ink : Color.white.opacity(0.94), in: Circle())
+            .overlay(Circle().stroke(isCenteredOnUser ? Color.white.opacity(0.22) : Color.black.opacity(0.06), lineWidth: 0.75))
             .contentShape(Circle())
             .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
         }
-        .buttonStyle(.plain)
+        .savvyPressFeedback()
         .disabled(isLoading || scenePhase != .active || !sessionIsCurrent)
         .accessibilityLabel(isLoading
-            ? language.localized(english: "Finding your location", traditionalChinese: "正在定位")
-            : language.localized(english: "Show my location", traditionalChinese: "顯示我的位置"))
+            ? language.localized(
+                english: "Finding your location",
+                traditionalChinese: "正在定位",
+                simplifiedChinese: "正在定位",
+                japanese: "現在地を取得中",
+                korean: "현재 위치 찾는 중"
+            )
+            : language.localized(
+                english: "Show my location",
+                traditionalChinese: "顯示我的位置",
+                simplifiedChinese: "显示我的位置",
+                japanese: "現在地を表示",
+                korean: "내 위치 보기"
+            ))
         .accessibilityHint(language.localized(
             english: "Centers the map on you. For weather, MET Norway receives the approximate map area.",
-            traditionalChinese: "將地圖移到你的位置。天氣預報會使用目前地圖的大致區域，由 MET Norway 提供。"))
+            traditionalChinese: "將地圖移到你的位置。天氣預報會使用目前地圖的大致區域，由 MET Norway 提供。",
+            simplifiedChinese: "将地图移动到你的位置。天气预报会使用当前地图的大致区域，由 MET Norway 提供。",
+            japanese: "現在地を地図の中央に表示します。天気予報のため、おおよその地図エリアが MET Norway に送信されます。",
+            korean: "내 위치를 중심으로 지도를 이동합니다. 날씨 정보를 위해 대략적인 지도 영역이 MET Norway로 전달됩니다."
+        ))
         .accessibilityIdentifier("live.map.locate")
         .alert(failure?.title(language: language)
-            ?? language.localized(english: "Location", traditionalChinese: "定位"), isPresented: Binding(
+            ?? language.localized(
+                english: "Location",
+                traditionalChinese: "定位",
+                simplifiedChinese: "定位",
+                japanese: "位置情報",
+                korean: "위치"
+            ), isPresented: Binding(
             get: { failure != nil },
             set: { if !$0 { failure = nil } }
         ), presenting: failure) { failure in
             switch failure {
             case .permission:
-                Button(language.localized(english: "Open Settings", traditionalChinese: "開啟設定")) {
+                Button(language.localized(
+                    english: "Open Settings",
+                    traditionalChinese: "開啟設定",
+                    simplifiedChinese: "打开设置",
+                    japanese: "設定を開く",
+                    korean: "설정 열기"
+                )) {
                     guard sessionIsCurrent, scenePhase == .active,
                           let url = URL(string: UIApplication.openSettingsURLString) else { return }
                     openURL(url)
                 }
-                Button(language.localized(english: "Cancel", traditionalChinese: "取消"), role: .cancel) {}
+                Button(language.localized(
+                    english: "Cancel",
+                    traditionalChinese: "取消",
+                    simplifiedChinese: "取消",
+                    japanese: "キャンセル",
+                    korean: "취소"
+                ), role: .cancel) {}
             case .unavailable:
-                Button(language.localized(english: "Retry", traditionalChinese: "重試"), action: locate)
-                Button(language.localized(english: "Cancel", traditionalChinese: "取消"), role: .cancel) {}
+                Button(language.localized(
+                    english: "Retry",
+                    traditionalChinese: "重試",
+                    simplifiedChinese: "重试",
+                    japanese: "再試行",
+                    korean: "다시 시도"
+                ), action: locate)
+                Button(language.localized(
+                    english: "Cancel",
+                    traditionalChinese: "取消",
+                    simplifiedChinese: "取消",
+                    japanese: "キャンセル",
+                    korean: "취소"
+                ), role: .cancel) {}
             }
         } message: { failure in
             Text(failure.message(language: language))
@@ -98,6 +146,16 @@ struct LiveMapLocationControl: View {
         }
         .onChange(of: ownerSubject) { _, _ in cancelRequest() }
         .onChange(of: sessionGeneration) { _, _ in cancelRequest() }
+        .onChange(of: position) { _, next in
+            guard isCenteredOnUser else { return }
+            guard let centered = lastCenteredCoordinate,
+                  let region = next.region,
+                  abs(region.center.latitude - centered.latitude) < 0.0008,
+                  abs(region.center.longitude - centered.longitude) < 0.0008 else {
+                isCenteredOnUser = false
+                return
+            }
+        }
     }
 
     private var sessionIsCurrent: Bool {
@@ -108,9 +166,11 @@ struct LiveMapLocationControl: View {
 
     private func locate() {
         guard sessionIsCurrent, scenePhase == .active, !isLoading else { return }
+        SaveHaptics.tap()
         cancelRequest()
         let service = LocationService.shared
         guard !service.isAuthorizationDenied else {
+            SaveHaptics.warning()
             failure = .permission
             return
         }
@@ -159,16 +219,25 @@ struct LiveMapLocationControl: View {
         pendingResult = nil
         switch pending.result {
         case .failure(let result):
+            isCenteredOnUser = false
+            SaveHaptics.warning()
             failure = result
         case .location(let location, let requestedAt):
             guard !LocationService.shared.isAuthorizationDenied else {
+                isCenteredOnUser = false
+                SaveHaptics.warning()
                 failure = .permission
                 return
             }
             guard isUsable(location, requestedAt: requestedAt) else {
+                isCenteredOnUser = false
+                SaveHaptics.warning()
                 failure = .unavailable
                 return
             }
+            lastCenteredCoordinate = location.coordinate
+            isCenteredOnUser = true
+            SaveHaptics.select()
             position = .region(MKCoordinateRegion(
                 center: location.coordinate,
                 span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
@@ -194,6 +263,8 @@ struct LiveMapLocationControl: View {
         requestTask?.cancel()
         requestTask = nil
         isLoading = false
+        isCenteredOnUser = false
+        lastCenteredCoordinate = nil
         failure = nil
         pendingResult = nil
     }
@@ -216,9 +287,21 @@ struct LiveMapLocationControl: View {
         func title(language: AppLanguageSettings) -> String {
             switch self {
             case .permission:
-                return language.localized(english: "Location access is off", traditionalChinese: "定位權限未開啟")
+                return language.localized(
+                    english: "Location access is off",
+                    traditionalChinese: "定位權限未開啟",
+                    simplifiedChinese: "定位权限未开启",
+                    japanese: "位置情報がオフです",
+                    korean: "위치 권한이 꺼져 있어요"
+                )
             case .unavailable:
-                return language.localized(english: "Couldn't get your location", traditionalChinese: "無法取得目前位置")
+                return language.localized(
+                    english: "Couldn't get your location",
+                    traditionalChinese: "無法取得目前位置",
+                    simplifiedChinese: "无法获取当前位置",
+                    japanese: "現在地を取得できませんでした",
+                    korean: "현재 위치를 가져오지 못했어요"
+                )
             }
         }
 
@@ -227,11 +310,19 @@ struct LiveMapLocationControl: View {
             case .permission:
                 return language.localized(
                     english: "Allow Savvy to use your location in Settings. If access is restricted by device management, contact your administrator. You can still browse the map manually.",
-                    traditionalChinese: "請在設定中允許 Savvy 使用定位。若權限受裝置管理限制，請聯絡管理者；仍可手動瀏覽地圖。")
+                    traditionalChinese: "請在設定中允許 Savvy 使用定位。若權限受裝置管理限制，請聯絡管理者；仍可手動瀏覽地圖。",
+                    simplifiedChinese: "请在设置中允许 Savvy 使用定位。若权限受设备管理限制，请联系管理员；你仍可手动浏览地图。",
+                    japanese: "設定で Savvy の位置情報利用を許可してください。デバイス管理で制限されている場合は管理者にお問い合わせください。手動でのマップ閲覧は引き続き可能です。",
+                    korean: "설정에서 Savvy의 위치 접근을 허용해 주세요. 기기 관리로 제한된 경우 관리자에게 문의하세요. 지도는 수동으로 계속 둘러볼 수 있습니다."
+                )
             case .unavailable:
                 return language.localized(
                     english: "No valid, recent location was received. The map hasn't moved. Please try again shortly.",
-                    traditionalChinese: "尚未取得有效的新位置，地圖保持原位。請稍後重試。")
+                    traditionalChinese: "尚未取得有效的新位置，地圖保持原位。請稍後重試。",
+                    simplifiedChinese: "未获取到有效的新位置，地图保持原位。请稍后重试。",
+                    japanese: "有効な最新の位置情報を取得できなかったため、地図は移動していません。しばらくしてからもう一度お試しください。",
+                    korean: "유효한 최근 위치 정보를 받지 못해 지도가 이동하지 않았습니다. 잠시 후 다시 시도해 주세요."
+                )
             }
         }
     }

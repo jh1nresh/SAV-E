@@ -21,21 +21,57 @@ extension Place {
 
     func sourceConfirmationLabel(language: AppLanguage) -> String {
         if primarySourceURL?.host(percentEncoded: false)?.localizedCaseInsensitiveContains("maps.apple.com") == true {
-            return language.localized(english: "Found on Apple Maps", traditionalChinese: "來自 Apple Maps")
+            return language.localized(
+                english: "Found on Apple Maps",
+                traditionalChinese: "來自 Apple Maps",
+                simplifiedChinese: "来自 Apple Maps",
+                japanese: "Apple マップで見つかりました",
+                korean: "Apple 지도에서 찾음"
+            )
         }
         if primarySourceURL?.host(percentEncoded: false)?.localizedCaseInsensitiveContains("google") == true ||
             sourcePlatform == .googleMaps {
             return googlePlaceId == nil
-                ? language.localized(english: "Found on Google Maps", traditionalChinese: "來自 Google Maps")
-                : language.localized(english: "Google Places details", traditionalChinese: "Google Places 詳細資料")
+                ? language.localized(
+                    english: "Found on Google Maps",
+                    traditionalChinese: "來自 Google Maps",
+                    simplifiedChinese: "来自 Google Maps",
+                    japanese: "Google マップで見つかりました",
+                    korean: "Google 지도에서 찾음"
+                )
+                : language.localized(
+                    english: "Google Places details",
+                    traditionalChinese: "Google Places 詳細資料",
+                    simplifiedChinese: "Google Places 详细信息",
+                    japanese: "Google Places の詳細情報",
+                    korean: "Google Places 상세 정보"
+                )
         }
         if sourcePlatform != .other {
-            return language.localized(english: "Found on \(sourcePlatform.displayName)", traditionalChinese: "來自 \(sourcePlatform.displayName)")
+            return language.localized(
+                english: "Found on \(sourcePlatform.displayName)",
+                traditionalChinese: "來自 \(sourcePlatform.displayName)",
+                simplifiedChinese: "来自 \(sourcePlatform.displayName)",
+                japanese: "\(sourcePlatform.displayName) から",
+                korean: "\(sourcePlatform.displayName)에서 찾음"
+            )
         }
         if googlePlaceId != nil {
-            return language.localized(english: "Google Places details", traditionalChinese: "Google Places 詳細資料")
+            return language.localized(
+                english: "Google Places details",
+                traditionalChinese: "Google Places 詳細資料",
+                simplifiedChinese: "Google Places 详细信息",
+                japanese: "Google Places の詳細情報",
+                korean: "Google Places 상세 정보"
+            )
         }
-        return language.localized(english: "Source saved", traditionalChinese: "已保存來源")
+        return language.localized(
+            english: "Source saved",
+            traditionalChinese: "已保存來源",
+            simplifiedChinese: "已保存来源",
+            japanese: "出典を保存済み",
+            korean: "출처 저장됨"
+        )
     }
 
     var cleanMemoryNote: String? {
@@ -85,18 +121,39 @@ extension Place {
         if let dishes = extractedDishes, !dishes.isEmpty {
             return language.localized(
                 english: "Saved for \(dishes.prefix(3).joined(separator: ", ")).",
-                traditionalChinese: "為了 \(dishes.prefix(3).joined(separator: "、")) 存下。"
+                traditionalChinese: "為了 \(dishes.prefix(3).joined(separator: "、")) 存下。",
+                simplifiedChinese: "为了 \(dishes.prefix(3).joined(separator: "、")) 存下。",
+                japanese: "\(dishes.prefix(3).joined(separator: "・")) を目当てに保存。",
+                korean: "\(dishes.prefix(3).joined(separator: ", ")) 때문에 저장함."
             )
         }
         if let recommender = recommender?.trimmingCharacters(in: .whitespacesAndNewlines),
            !recommender.isEmpty {
-            return language.localized(english: "Recommended by \(recommender).", traditionalChinese: "\(recommender) 推薦。")
+            return language.localized(
+                english: "Recommended by \(recommender).",
+                traditionalChinese: "\(recommender) 推薦。",
+                simplifiedChinese: "\(recommender) 推荐。",
+                japanese: "\(recommender) のおすすめ。",
+                korean: "\(recommender) 추천."
+            )
         }
         switch status {
         case .visited:
-            return language.localized(english: "Marked visited in Savvy.", traditionalChinese: "已在 Savvy 標記為去過。")
+            return language.localized(
+                english: "Marked visited in Savvy.",
+                traditionalChinese: "已在 Savvy 標記為去過。",
+                simplifiedChinese: "已在 Savvy 标记为去过。",
+                japanese: "Savvy で訪問済みに記録。",
+                korean: "Savvy에서 방문함으로 표시됨."
+            )
         case .wantToGo:
-            return language.localized(english: "Saved as a place to try.", traditionalChinese: "已存成想找時間去的地點。")
+            return language.localized(
+                english: "Saved as a place to try.",
+                traditionalChinese: "已存成想找時間去的地點。",
+                simplifiedChinese: "已存为想找时间去的地点。",
+                japanese: "行ってみたい場所として保存。",
+                korean: "가보고 싶은 장소로 저장됨."
+            )
         }
     }
 }
@@ -272,15 +329,36 @@ struct PlaceBusinessPhotoCarousel: View {
         photoPages.count > 1
             ? languageSettings.localized(
                 english: "\(photoPages.count) business photos",
-                traditionalChinese: "\(photoPages.count) 張商家照片"
+                traditionalChinese: "\(photoPages.count) 張商家照片",
+                simplifiedChinese: "\(photoPages.count) 张商家照片",
+                japanese: "店舗写真 \(photoPages.count) 枚",
+                korean: "매장 사진 \(photoPages.count)장"
             )
-            : languageSettings.localized(english: "Business photo", traditionalChinese: "商家照片")
+            : languageSettings.localized(
+                english: "Business photo",
+                traditionalChinese: "商家照片",
+                simplifiedChinese: "商家照片",
+                japanese: "店舗写真",
+                korean: "매장 사진"
+            )
     }
 
     private var emptyPhotoLabel: String {
         isSearching
-            ? languageSettings.localized(english: "Finding business photo", traditionalChinese: "正在尋找商家照片")
-            : languageSettings.localized(english: "No business photo available", traditionalChinese: "尚無商家照片")
+            ? languageSettings.localized(
+                english: "Finding business photo",
+                traditionalChinese: "正在尋找商家照片",
+                simplifiedChinese: "正在查找商家照片",
+                japanese: "店舗写真を探しています",
+                korean: "매장 사진을 찾는 중"
+            )
+            : languageSettings.localized(
+                english: "No business photo available",
+                traditionalChinese: "尚無商家照片",
+                simplifiedChinese: "暂无商家照片",
+                japanese: "店舗写真はありません",
+                korean: "매장 사진이 없어요"
+            )
     }
 
     private var fallbackVisual: some View {
@@ -449,7 +527,10 @@ struct GooglePlacesPhotoAttributionBar: View {
                         attributionText(
                             languageSettings.localized(
                                 english: "View on Google Maps",
-                                traditionalChinese: "在 Google Maps 查看"
+                                traditionalChinese: "在 Google Maps 查看",
+                                simplifiedChinese: "在 Google Maps 查看",
+                                japanese: "Google マップで見る",
+                                korean: "Google 지도에서 보기"
                             ),
                             style: .footnote,
                             weight: .regular
@@ -492,7 +573,10 @@ struct GooglePlacesPhotoAttributionBar: View {
                 .accessibilityLabel(
                     languageSettings.localized(
                         english: "Photo by \(author.displayName)",
-                        traditionalChinese: "照片作者 \(author.displayName)"
+                        traditionalChinese: "照片作者 \(author.displayName)",
+                        simplifiedChinese: "照片作者 \(author.displayName)",
+                        japanese: "写真提供：\(author.displayName)",
+                        korean: "사진 제공: \(author.displayName)"
                     )
                 )
             }
@@ -503,12 +587,18 @@ struct GooglePlacesPhotoAttributionBar: View {
         guard let author = authors.first else {
             return languageSettings.localized(
                 english: "Open Google photo",
-                traditionalChinese: "開啟 Google 照片"
+                traditionalChinese: "開啟 Google 照片",
+                simplifiedChinese: "打开 Google 照片",
+                japanese: "Google の写真を開く",
+                korean: "Google 사진 열기"
             )
         }
         return languageSettings.localized(
             english: "Photo by \(author.displayName)",
-            traditionalChinese: "照片作者 \(author.displayName)"
+            traditionalChinese: "照片作者 \(author.displayName)",
+            simplifiedChinese: "照片作者 \(author.displayName)",
+            japanese: "写真提供：\(author.displayName)",
+            korean: "사진 제공: \(author.displayName)"
         )
     }
 
@@ -591,7 +681,13 @@ struct GooglePlacesPhotoViewer: View {
             }
             .padding(16)
             .accessibilityIdentifier("place.photo.viewer.close")
-            .accessibilityLabel(languageSettings.localized(english: "Close", traditionalChinese: "關閉"))
+            .accessibilityLabel(languageSettings.localized(
+                english: "Close",
+                traditionalChinese: "關閉",
+                simplifiedChinese: "关闭",
+                japanese: "閉じる",
+                korean: "닫기"
+            ))
         }
     }
 }

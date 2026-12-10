@@ -9,11 +9,29 @@ enum LivePlaceInformationError: Error, Equatable {
     @MainActor func message(language: AppLanguage) -> String {
         switch self {
         case .unavailable:
-            return language.localized(english: "Apple place information is unavailable. Try again.", traditionalChinese: "暫時無法取得 Apple 地點資訊，請再試一次。")
+            return language.localized(
+                english: "Apple place information is unavailable. Try again.",
+                traditionalChinese: "暫時無法取得 Apple 地點資訊，請再試一次。",
+                simplifiedChinese: "暂时无法获取 Apple 地点信息，请再试一次。",
+                japanese: "Apple の場所情報を取得できませんでした。もう一度お試しください。",
+                korean: "Apple 장소 정보를 불러올 수 없어요. 다시 시도해 주세요."
+            )
         case .notFound:
-            return language.localized(english: "No exact Apple place match was found.", traditionalChinese: "找不到確切符合的 Apple 地點。")
+            return language.localized(
+                english: "No exact Apple place match was found.",
+                traditionalChinese: "找不到確切符合的 Apple 地點。",
+                simplifiedChinese: "未找到精确匹配的 Apple 地点。",
+                japanese: "一致する Apple の場所が見つかりませんでした。",
+                korean: "정확히 일치하는 Apple 장소를 찾지 못했어요."
+            )
         case .ambiguous:
-            return language.localized(english: "More than one place matches. Select the place on the map.", traditionalChinese: "有多個符合的地點，請在地圖上選擇確切地點。")
+            return language.localized(
+                english: "More than one place matches. Select the place on the map.",
+                traditionalChinese: "有多個符合的地點，請在地圖上選擇確切地點。",
+                simplifiedChinese: "有多个匹配的地点，请在地图上选择确切地点。",
+                japanese: "複数の場所が一致しました。マップ上で正確な場所を選択してください。",
+                korean: "일치하는 장소가 여러 곳이에요. 지도에서 정확한 장소를 선택해 주세요."
+            )
         }
     }
 }

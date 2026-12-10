@@ -299,9 +299,15 @@ final class SavvyStarterBundleTests: XCTestCase {
         XCTAssertEqual(la.chineseName, "洛杉磯")
         XCTAssertEqual(la.label(language: .english), "Los Angeles")
         XCTAssertEqual(la.label(language: .traditionalChinese), "洛杉磯")
+        XCTAssertEqual(la.label(language: .simplifiedChinese), "洛杉矶")
+        XCTAssertEqual(la.label(language: .japanese), "ロサンゼルス")
+        XCTAssertEqual(la.label(language: .korean), "로스앤젤레스")
         XCTAssertEqual(la.placeCount, 2)
         XCTAssertEqual(la.placeCountLabel(language: .english), "2 spots")
         XCTAssertEqual(la.placeCountLabel(language: .traditionalChinese), "2 間")
+        XCTAssertEqual(la.placeCountLabel(language: .simplifiedChinese), "2 家")
+        XCTAssertEqual(la.placeCountLabel(language: .japanese), "2件")
+        XCTAssertEqual(la.placeCountLabel(language: .korean), "2곳")
         XCTAssertEqual(la.latitude, (34.0779 + 34.0176) * 0.5, accuracy: 0.0001)
         XCTAssertEqual(la.longitude, (-118.2543 + -118.2785) * 0.5, accuracy: 0.0001)
 
@@ -433,9 +439,17 @@ final class SavvyStarterBundleTests: XCTestCase {
         )
         XCTAssertEqual(unavailable, .locationUnavailable)
         XCTAssertTrue(unavailable.emphasizesCoveredCities)
-        XCTAssertNotNil(unavailable.guidanceTitle(language: .english))
-        XCTAssertNotNil(unavailable.guidanceTitle(language: .traditionalChinese))
-        XCTAssertNotEqual(unavailable.locateButtonTitle(language: .english), StarterBundleLocationMode.ready.locateButtonTitle(language: .english))
+        for lang in AppLanguage.allCases {
+            XCTAssertFalse(denied.guidanceTitle(language: lang)?.isEmpty ?? true)
+            XCTAssertTrue(denied.guidanceBody(coveredCityCount: 73, language: lang)?.contains("73") == true)
+            XCTAssertFalse(denied.locateButtonTitle(language: lang).isEmpty)
+            XCTAssertFalse(unavailable.guidanceTitle(language: lang)?.isEmpty ?? true)
+            XCTAssertTrue(unavailable.guidanceBody(coveredCityCount: 73, language: lang)?.contains("73") == true)
+            XCTAssertNotEqual(
+                unavailable.locateButtonTitle(language: lang),
+                StarterBundleLocationMode.ready.locateButtonTitle(language: lang)
+            )
+        }
 
         let ready = StarterBundleLocationMode.from(authorizationStatus: .authorizedWhenInUse, lastError: nil)
         XCTAssertEqual(ready, .ready)

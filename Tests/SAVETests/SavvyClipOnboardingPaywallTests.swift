@@ -24,6 +24,18 @@ final class SavvyClipOnboardingPaywallTests: XCTestCase {
             .traditionalChinese
         )
         XCTAssertEqual(
+            SavvyClipLanguage.resolved(arguments: ["--qa-lang=zh-Hans"], preferredLanguages: ["en-US"]),
+            .simplifiedChinese
+        )
+        XCTAssertEqual(
+            SavvyClipLanguage.resolved(arguments: ["--qa-lang=ja"], preferredLanguages: ["en-US"]),
+            .japanese
+        )
+        XCTAssertEqual(
+            SavvyClipLanguage.resolved(arguments: ["--qa-lang=ko"], preferredLanguages: ["en-US"]),
+            .korean
+        )
+        XCTAssertEqual(
             SavvyClipLanguage.resolved(arguments: ["--qa-lang", "en"], preferredLanguages: ["zh-Hant-TW"]),
             .english
         )
@@ -36,11 +48,31 @@ final class SavvyClipOnboardingPaywallTests: XCTestCase {
             .traditionalChinese
         )
         XCTAssertEqual(
+            SavvyClipLanguage.resolved(arguments: [], preferredLanguages: ["zh-Hans-CN"]),
+            .simplifiedChinese
+        )
+        XCTAssertEqual(
+            SavvyClipLanguage.resolved(arguments: [], preferredLanguages: ["zh-CN"]),
+            .simplifiedChinese
+        )
+        XCTAssertEqual(
+            SavvyClipLanguage.resolved(arguments: [], preferredLanguages: ["ja-JP"]),
+            .japanese
+        )
+        XCTAssertEqual(
+            SavvyClipLanguage.resolved(arguments: [], preferredLanguages: ["ko-KR"]),
+            .korean
+        )
+        XCTAssertEqual(
             SavvyClipLanguage.resolved(arguments: [], preferredLanguages: ["fr-FR"]),
             .english
         )
+        XCTAssertEqual(SavvyClipLanguage.allCases, [.english, .traditionalChinese, .simplifiedChinese, .japanese, .korean])
         XCTAssertEqual(SavvyClipLanguage.english.toggled, .traditionalChinese)
-        XCTAssertEqual(SavvyClipLanguage.traditionalChinese.toggled, .english)
+        XCTAssertEqual(SavvyClipLanguage.traditionalChinese.toggled, .simplifiedChinese)
+        XCTAssertEqual(SavvyClipLanguage.simplifiedChinese.toggled, .japanese)
+        XCTAssertEqual(SavvyClipLanguage.japanese.toggled, .korean)
+        XCTAssertEqual(SavvyClipLanguage.korean.toggled, .english)
     }
 
     // MARK: - 0-Step Instant Shared Place & Save -> Compact Half-Sheet State Machine

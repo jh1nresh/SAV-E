@@ -73,9 +73,18 @@ final class SavvyOnboardingTests: XCTestCase {
         )
 
         for step in OnboardingStep.allCases {
+            let enTitle = step.title(language: .english)
+            let enSubtitle = step.subtitle(language: .english)
+            let enPrimary = step.primaryTitle(language: .english)
             for language in AppLanguage.allCases {
                 XCTAssertFalse(step.title(language: language).isEmpty)
                 XCTAssertFalse(step.subtitle(language: language).isEmpty)
+                XCTAssertFalse(step.primaryTitle(language: language).isEmpty)
+                if language != .english {
+                    XCTAssertNotEqual(step.title(language: language), enTitle, "Step \(step) title not localized for \(language)")
+                    XCTAssertNotEqual(step.subtitle(language: language), enSubtitle, "Step \(step) subtitle not localized for \(language)")
+                    XCTAssertNotEqual(step.primaryTitle(language: language), enPrimary, "Step \(step) primaryTitle not localized for \(language)")
+                }
             }
         }
     }

@@ -248,51 +248,108 @@ struct SavePlanConversationConditions {
 
     func clarification(language: AppLanguage) -> String? {
         if let unsupportedDays {
-            return language.localized(english: "You asked for \(unsupportedDays) days. This draft supports 1–7 days. How many days should this draft cover?", traditionalChinese: "你說的是 \(unsupportedDays) 天；目前一份草稿支援 1–7 天。這份草稿想先安排幾天？")
+            return language.localized(
+                english: "You asked for \(unsupportedDays) days. This draft supports 1–7 days. How many days should this draft cover?",
+                traditionalChinese: "你說的是 \(unsupportedDays) 天；目前一份草稿支援 1–7 天。這份草稿想先安排幾天？",
+                simplifiedChinese: "你提到了 \(unsupportedDays) 天；目前一份草稿支持 1–7 天。这份草稿想先安排几天？",
+                japanese: "\(unsupportedDays)日間の指定でしたが、この下書きは 1〜7 日間に対応しています。何日分で組みましょうか？",
+                korean: "\(unsupportedDays)일을 요청하셨어요. 이 초안은 1~7일까지 지원합니다. 며칠 일정으로 만들까요?"
+            )
         }
         if let prefix = ambiguousDestinationPrefix {
             return language.localized(
                 english: "Does ‘\(prefix)’ name a different destination or describe a trip preference? I’ve kept your city and draft. Say ‘switch to …’ or ‘keep \(area ?? "this city")’. Other preferences are not applied automatically yet.",
-                traditionalChinese: "「\(prefix)」是新的目的地，還是旅行偏好？原本城市和草稿都保留著。請說「改去⋯」或「保留 \(area ?? "原本城市")」。其他偏好目前不會自動套用。"
+                traditionalChinese: "「\(prefix)」是新的目的地，還是旅行偏好？原本城市和草稿都保留著。請說「改去⋯」或「保留 \(area ?? "原本城市")」。其他偏好目前不會自動套用。",
+                simplifiedChinese: "“\(prefix)”是新的目的地，还是旅行偏好？原城市和草稿都保留着。请说“改去⋯”或“保留 \(area ?? "原城市")”。其他偏好目前不会自动应用。",
+                japanese: "「\(prefix)」は別の目的地ですか、それとも旅行の好みですか？現在の都市と下書きはそのまま保持しています。「〜に変更」または「\(area ?? "この都市")をそのまま」と伝えてください。その他の好みはまだ自動適用されません。",
+                korean: "‘\(prefix)’은(는) 다른 여행지인가요, 아니면 여행 취향인가요? 기존 도시와 초안은 그대로 두었어요. ‘…(으)로 변경’ 또는 ‘\(area ?? "이 도시") 유지’라고 말씀해 주세요. 다른 취향은 아직 자동으로 반영되지 않습니다."
             )
         }
         if needsFollowUpClarification {
             return language.localized(
                 english: "I’ve kept your conditions and draft. I can change the city, days, pace or clock limits, or remove a confirmed stop by its exact name. Which would you like? For a new city, say ‘switch to …’. Other preferences are not applied automatically yet.",
-                traditionalChinese: "條件和草稿都保留著。目前可以改城市、天數、步調或時間，或用完整名稱移除已確認的站點。想改哪一項？換城市可說「改去⋯」。其他偏好目前不會自動套用。"
+                traditionalChinese: "條件和草稿都保留著。目前可以改城市、天數、步調或時間，或用完整名稱移除已確認的站點。想改哪一項？換城市可說「改去⋯」。其他偏好目前不會自動套用。",
+                simplifiedChinese: "条件和草稿都保留着。目前可以修改城市、天数、节奏或时间，或按完整名称移除已确认的站点。想改哪一项？换城市可说“改去⋯”。其他偏好目前不会自动应用。",
+                japanese: "現在の条件と下書きはそのまま保持しています。都市・日数・ペース・時間制限の変更、または確認済みスポットの正確な名前での削除ができます。どれを変更しますか？別の都市にする場合は「〜に変更」と伝えてください。その他の好みはまだ自動適用されません。",
+                korean: "기존 조건과 초안은 그대로 유지했어요. 도시, 일수, 일정 템포, 시간 제한을 바꾸거나 정확한 이름으로 확인된 장소를 뺄 수 있어요. 어떤 걸 변경할까요? 새 도시는 ‘…(으)로 변경’이라고 말씀해 주세요. 다른 취향은 아직 자동으로 반영되지 않습니다."
             )
         }
         if area == nil {
             if let unmatchedDestination {
                 return language.localized(
                     english: "I can’t match \(unmatchedDestination) to an area with saved places yet. Save places there, or tell me another city or area. I’ve kept your other answers and draft.",
-                    traditionalChinese: "目前還找不到「\(unmatchedDestination)」對應的已存地點。可以先存那裡的地點，或告訴我另一個城市／區域；其他條件和草稿都還留著。"
+                    traditionalChinese: "目前還找不到「\(unmatchedDestination)」對應的已存地點。可以先存那裡的地點，或告訴我另一個城市／區域；其他條件和草稿都還留著。",
+                    simplifiedChinese: "目前还找不到“\(unmatchedDestination)”对应的已存地点。可以先保存那里的地点，或告诉我另一个城市／区域；其他条件和草稿都还留着。",
+                    japanese: "「\(unmatchedDestination)」に一致する保存済み場所のエリアがまだ見つかりません。そのエリアの場所を保存するか、別の都市・エリアを教えてください。その他の条件と下書きは保持しています。",
+                    korean: "아직 ‘\(unmatchedDestination)’에 해당하는 저장된 장소 지역을 찾을 수 없어요. 그 지역의 장소를 저장하거나 다른 도시/지역을 알려 주세요. 나머지 조건과 초안은 그대로 유지했어요."
                 )
             }
             return language.localized(
                 english: days.map { "Got it, \($0) days. Which city or area would you like to plan from your saved places?" }
                     ?? "Which city or area would you like to plan from your saved places?",
                 traditionalChinese: days.map { "記下 \($0) 天了。這次想安排哪個城市或區域？我會使用你在那裡已存的地點。" }
-                    ?? "這次想安排哪個城市或區域？我會使用你在那裡已存的地點。"
+                    ?? "這次想安排哪個城市或區域？我會使用你在那裡已存的地點。",
+                simplifiedChinese: days.map { "记下 \($0) 天了。这次想安排哪个城市或区域？我会使用你在那里已保存的地点。" }
+                    ?? "这次想安排哪个城市或区域？我会使用你在那里已保存的地点。",
+                japanese: days.map { "\($0)日間ですね。保存済みの場所からどの都市・エリアの行程を組みますか？" }
+                    ?? "保存済みの場所からどの都市・エリアの行程を組みますか？",
+                korean: days.map { "\($0)일 일정으로 기억했어요. 저장된 장소 중 어느 도시나 지역으로 일정을 짤까요?" }
+                    ?? "저장된 장소 중 어느 도시나 지역으로 일정을 짤까요?"
             )
         }
         if days == nil {
-            return language.localized(english: "How many days do you have?", traditionalChinese: "這次有幾天可以玩？")
+            return language.localized(
+                english: "How many days do you have?",
+                traditionalChinese: "這次有幾天可以玩？",
+                simplifiedChinese: "这次有几天可以安排？",
+                japanese: "何日間の予定ですか？",
+                korean: "며칠 일정으로 계획하시나요?"
+            )
         }
         if pace == nil {
-            return language.localized(english: "What pace would you like: relaxed, balanced, or packed?", traditionalChinese: "想輕鬆逛、步調適中，還是緊湊多排一些地點？")
+            return language.localized(
+                english: "What pace would you like: relaxed, balanced, or packed?",
+                traditionalChinese: "想輕鬆逛、步調適中，還是緊湊多排一些地點？",
+                simplifiedChinese: "想轻松逛、节奏适中，还是紧凑多排一些地点？",
+                japanese: "ペースはゆったり・バランス・詰め込みのどれにしますか？",
+                korean: "일정 템포는 여유롭게, 균형 있게, 알차게 중 어느 쪽이 좋을까요?"
+            )
         }
         if !arrivalAnswered || !departureAnswered {
             if arrivalAnswered {
-                return language.localized(english: "What time must the last day end? Use HH:mm, or say none if there’s no limit.", traditionalChinese: "最後一天需要幾點結束？請用 HH:mm；沒有限制可以說「不用」。")
+                return language.localized(
+                    english: "What time must the last day end? Use HH:mm, or say none if there’s no limit.",
+                    traditionalChinese: "最後一天需要幾點結束？請用 HH:mm；沒有限制可以說「不用」。",
+                    simplifiedChinese: "最后一天需要几点结束？请用 HH:mm；没有限制可以说“不用”。",
+                    japanese: "最終日は何時までに終える必要がありますか？HH:mm 形式で入力するか、制限がなければ「なし」と答えてください。",
+                    korean: "마지막 날은 몇 시까지 마쳐야 하나요? HH:mm 형식으로 입력하거나, 제한이 없으면 ‘없음’이라고 해 주세요."
+                )
             }
             if departureAnswered {
-                return language.localized(english: "What time can the first day start? Use HH:mm, or say none if there’s no limit.", traditionalChinese: "第一天幾點可以開始？請用 HH:mm；沒有限制可以說「不用」。")
+                return language.localized(
+                    english: "What time can the first day start? Use HH:mm, or say none if there’s no limit.",
+                    traditionalChinese: "第一天幾點可以開始？請用 HH:mm；沒有限制可以說「不用」。",
+                    simplifiedChinese: "第一天几点可以开始？请用 HH:mm；没有限制可以说“不用”。",
+                    japanese: "初日は何時から始められますか？HH:mm 形式で入力するか、制限がなければ「なし」と答えてください。",
+                    korean: "첫날은 몇 시부터 시작할 수 있나요? HH:mm 형식으로 입력하거나, 제한이 없으면 ‘없음’이라고 해 주세요."
+                )
             }
-            return language.localized(english: "Any first-day start or last-day end limits? For example, start 14:00, end by 19:00; or say none.", traditionalChinese: "第一天幾點可開始、最後一天幾點前要結束？例如「開始 14:00，結束 19:00」；沒有限制可以說「不用」。")
+            return language.localized(
+                english: "Any first-day start or last-day end limits? For example, start 14:00, end by 19:00; or say none.",
+                traditionalChinese: "第一天幾點可開始、最後一天幾點前要結束？例如「開始 14:00，結束 19:00」；沒有限制可以說「不用」。",
+                simplifiedChinese: "第一天几点可开始、最后一天几点前要结束？例如“开始 14:00，结束 19:00”；没有限制可以说“不用”。",
+                japanese: "初日の開始時刻や最終日の終了時刻に制限はありますか？例：「開始 14:00、終了 19:00」、制限がなければ「なし」と答えてください。",
+                korean: "첫날 시작 시간이나 마지막 날 종료 시간 제한이 있나요? 예: ‘시작 14:00, 종료 19:00’, 제한이 없으면 ‘없음’이라고 해 주세요."
+            )
         }
         if days == 1, let arrivalMinutes, let departureMinutes, departureMinutes <= arrivalMinutes {
-            return language.localized(english: "For one day, the end must be later than the start. What time should it end?", traditionalChinese: "一天的行程需要在開始之後才結束。想改成幾點結束？")
+            return language.localized(
+                english: "For one day, the end must be later than the start. What time should it end?",
+                traditionalChinese: "一天的行程需要在開始之後才結束。想改成幾點結束？",
+                simplifiedChinese: "一天的行程需要在开始之后才结束。想改成几点结束？",
+                japanese: "1日プランでは終了時刻は開始時刻より後にしてください。何時終了にしますか？",
+                korean: "하루 일정은 종료 시간이 시작 시간보다 늦어야 해요. 몇 시에 마치는 걸로 바꿀까요?"
+            )
         }
         return nil
     }

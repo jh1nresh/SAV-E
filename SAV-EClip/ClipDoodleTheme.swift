@@ -74,7 +74,7 @@ enum ClipDisplayType {
 
     static var placeName: Font {
         title(
-            ClipCopy.usesTraditionalChinese ? ClipJournalLayout.namePointCJK : ClipJournalLayout.namePointLatin,
+            ClipCopy.usesCJK ? ClipJournalLayout.namePointCJK : ClipJournalLayout.namePointLatin,
             relativeTo: .title
         )
     }
@@ -85,14 +85,26 @@ enum ClipDisplayType {
 }
 
 enum ClipCopy {
+    static let supportedLanguageCodes = ["en", "zh-Hant", "zh-Hans", "ja", "ko"]
+
+    static var resolvedLanguageCode: String {
+        Bundle.preferredLocalizations(
+            from: supportedLanguageCodes,
+            forPreferences: Locale.preferredLanguages
+        ).first ?? "en"
+    }
+
     static var usesTraditionalChinese: Bool {
-        let preferred = Locale.preferredLanguages.first ?? Locale.current.identifier
-        return preferred.hasPrefix("zh-Hant")
-            || preferred.hasPrefix("zh-TW")
-            || preferred.hasPrefix("zh-HK")
-            || preferred.hasPrefix("zh_Hant")
-            || preferred.hasPrefix("zh_TW")
-            || preferred.hasPrefix("zh_HK")
+        resolvedLanguageCode == "zh-Hant"
+    }
+
+    static var usesCJK: Bool {
+        switch resolvedLanguageCode {
+        case "zh-Hant", "zh-Hans", "ja", "ko":
+            return true
+        default:
+            return false
+        }
     }
 
     static func string(_ key: String.LocalizationValue) -> String {
@@ -304,11 +316,13 @@ struct ClipWashiNote: View {
 }
 
 private struct ClipEditsPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
             .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: configuration.isPressed)
     }
 }
 
@@ -423,9 +437,15 @@ struct ClipStateIllustration: View {
                         .fill(ClipEditsPalette.canvas)
                     Circle()
                         .stroke(ClipEditsPalette.hairline, lineWidth: 1)
-                    Text(badge)
-                        .font(ClipJournalType.system(14, weight: .bold, relativeTo: .headline))
-                        .foregroundStyle(ClipEditsPalette.roseAccent)
+                    if badge == "✕" {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(ClipEditsPalette.roseAccent)
+                    } else {
+                        Text(badge)
+                            .font(ClipJournalType.system(14, weight: .bold, relativeTo: .headline))
+                            .foregroundStyle(ClipEditsPalette.roseAccent)
+                    }
                 }
                 .frame(width: ClipJournalLayout.stateBadge, height: ClipJournalLayout.stateBadge)
                 .offset(x: 6, y: -4)
@@ -437,14 +457,25 @@ struct ClipStateIllustration: View {
 
 struct ClipLoadingDots: View {
     var reduceMotion: Bool
+    @State private var activeDot = 0
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(0..<3, id: \.self) { index in
+                let isActive = !reduceMotion && activeDot == index
                 Circle()
                     .fill(ClipEditsPalette.ink)
                     .frame(width: 7, height: 7)
-                    .opacity(reduceMotion ? 0.55 : 0.25 + Double((index + 1) % 3) * 0.3)
+                    .opacity(reduceMotion ? 0.55 : (isActive ? 0.92 : 0.24))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: activeDot)
+            }
+        }
+        .task(id: reduceMotion) {
+            guard !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(320))
+                guard !Task.isCancelled else { break }
+                activeDot = (activeDot + 1) % 3
             }
         }
         .accessibilityHidden(true)
@@ -479,14 +510,19 @@ struct ClipMapsTextLink: View {
 
 struct ClipOwnedPhoto: View {
     let url: URL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        AsyncImage(url: url) { phase in
+        AsyncImage(
+            url: url,
+            transaction: Transaction(animation: reduceMotion ? nil : .easeOut(duration: 0.2))
+        ) { phase in
             switch phase {
             case .success(let image):
                 image
                     .resizable()
                     .scaledToFill()
+                    .transition(.opacity)
             default:
                 ClipEditsPalette.card
             }
@@ -498,6 +534,7 @@ struct ClipOwnedPhoto: View {
 struct ClipPageIndicator: View {
     let count: Int
     let current: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 6) {
@@ -507,6 +544,7 @@ struct ClipPageIndicator: View {
                     .frame(width: 5, height: index == current ? 16 : 5)
             }
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: current)
         .padding(.vertical, 8)
         .padding(.horizontal, 5)
         .background(ClipEditsPalette.canvas.opacity(0.9), in: Capsule())

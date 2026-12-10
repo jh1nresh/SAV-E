@@ -27,11 +27,29 @@ enum SaveMapDrawerIntent: String, Hashable, CaseIterable, Identifiable {
     func chipLabel(language: AppLanguage) -> String {
         switch self {
         case .wantToGo:
-            return language.localized(english: "Want to try", traditionalChinese: "想去")
+            return language.localized(
+                english: "Want to try",
+                traditionalChinese: "想去",
+                simplifiedChinese: "想去",
+                japanese: "行ってみたい",
+                korean: "가고 싶음"
+            )
         case .visited:
-            return language.localized(english: "Visited", traditionalChinese: "去過")
+            return language.localized(
+                english: "Visited",
+                traditionalChinese: "去過",
+                simplifiedChinese: "去过",
+                japanese: "訪問済み",
+                korean: "방문함"
+            )
         case .nearby:
-            return language.localized(english: "Nearby", traditionalChinese: "附近")
+            return language.localized(
+                english: "Nearby",
+                traditionalChinese: "附近",
+                simplifiedChinese: "附近",
+                japanese: "近く",
+                korean: "주변"
+            )
         }
     }
 }

@@ -69,7 +69,7 @@ struct SavvyClipOnboardingView: View {
                     bottomActionDock
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
-                .blur(radius: saveState.showsHandoffSheet ? 2.5 : 0)
+                .blur(radius: (saveState.showsHandoffSheet && !reduceMotion) ? 2.5 : 0)
                 .animation(
                     reduceMotion ? nil : .easeInOut(duration: 0.24),
                     value: saveState.showsHandoffSheet
@@ -156,21 +156,40 @@ struct SavvyClipOnboardingView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                SavvyClipHaptics.select()
-                language = language.toggled
+            Menu {
+                ForEach(SavvyClipLanguage.allCases) { option in
+                    Button {
+                        SavvyClipHaptics.select()
+                        language = option
+                    } label: {
+                        if option == language {
+                            Label(option.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(option.displayName)
+                        }
+                    }
+                }
             } label: {
-                Text(language.toggleBadgeLabel)
-                    .font(SavvyClipBrandType.caption)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 13)
-                    .frame(minWidth: SavvyClipBrandLayout.minTap, minHeight: SavvyClipBrandLayout.minTap)
-                    .savvyClipGlassControl(in: Capsule())
-                    .contentShape(Capsule())
+                HStack(spacing: 5) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(language.shortBadgeLabel)
+                        .font(SavvyClipBrandType.caption)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 13)
+                .frame(minWidth: SavvyClipBrandLayout.minTap, minHeight: SavvyClipBrandLayout.minTap)
+                .savvyClipGlassControl(in: Capsule())
+                .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
             .accessibilityIdentifier("clipInstant.language")
-            .accessibilityLabel(language.toggleAccessibilityLabel)
+            .accessibilityLabel(language.localized(
+                english: "Language: \(language.displayName)",
+                traditionalChinese: "語言：\(language.displayName)",
+                simplifiedChinese: "语言：\(language.displayName)",
+                japanese: "言語：\(language.displayName)",
+                korean: "언어: \(language.displayName)"
+            ))
         }
         .padding(.horizontal, SavvyClipBrandLayout.screenMargin)
         .padding(.top, 8)
@@ -242,7 +261,7 @@ struct SavvyClipOnboardingView: View {
             // Crisp emerald Zero-Ad Consensus pill
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.caption2.weight(.bold))
                 Text(place.consensusBadgeText(language: language))
                     .font(SavvyClipBrandType.caption)
                     .lineLimit(1)
@@ -321,7 +340,7 @@ struct SavvyClipOnboardingView: View {
                     .frame(maxWidth: .infinity, minHeight: SavvyClipBrandLayout.minTap)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SavvyClipPressButtonStyle(reduceMotion: reduceMotion))
                 .accessibilityIdentifier("clipInstant.mapsButton")
             }
         }

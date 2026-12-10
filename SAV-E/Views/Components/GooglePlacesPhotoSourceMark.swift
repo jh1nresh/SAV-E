@@ -84,7 +84,13 @@ enum GooglePlacesPhotoSourceMarkMetrics {
     }
 
     static func voiceOverLabel(language: AppLanguage) -> String {
-        language.localized(english: "Photo: Google Maps", traditionalChinese: "照片來源：Google Maps")
+        language.localized(
+            english: "Photo: Google Maps",
+            traditionalChinese: "照片來源：Google Maps",
+            simplifiedChinese: "照片来源：Google Maps",
+            japanese: "写真提供：Google Maps",
+            korean: "사진 출처: Google Maps"
+        )
     }
 
     static func contrastRatio(on surface: SurfaceBackground, dark: Bool) -> Double {
