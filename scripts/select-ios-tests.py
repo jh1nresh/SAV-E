@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select PR UI coverage from the exact checkout diff; unknown inputs run full."""
+"""Select Build 253 CI job & iOS UI coverage from the exact diff; unknown inputs fail closed to full."""
 
 import argparse
 import json
@@ -8,121 +8,162 @@ import re
 import subprocess
 from pathlib import Path
 
-RAIL = "SAVEUITests/SAVEScreenshotRailTests/"
-# Founder 2026-11-01: the five-tab shell is gone. The suite opens the ink notebook.
-INK = [
-    RAIL + "testFreeCapE4Screenshots",
-    RAIL + "testInkNotebookReachesEveryScreenAndReturnsHome",
-    RAIL + "testInkNotebookEmptyFriendsReachesScreen14AndReturnsHome",
-    RAIL + "testF10HomeControlsSpeakChinese",
-    "SAVEUITests/SAVEScreenshotRailTests/testInkLanguageSwitchingPersistsAndReturnsToIOS",
-    "SAVEUITests/SAVEScreenshotRailTests/testInkEnglishWelcomeAllowsLanguageAndStartAtLargeType",
+LIVE_PLANNING_UI = "SAVEUITests/LivePlanningReviewUITests"
+ONBOARDING_UI = "SAVEUITests/SAVEOnboardingCarouselTests"
+
+# Build 253 shipping UI test suite (replaces retired InkNotebook / Atlas / Coral T3 rails).
+FULL = [
+    LIVE_PLANNING_UI,
+    ONBOARDING_UI,
 ]
-ONBOARDING = "SAVEUITests/SAVEOnboardingCarouselTests"
-PHOTO_ATTR = "SAVEUITests/SAVEGooglePhotoAttributionTests/testCaptureLightAndDarkEvidence"
-TRIP_SHEET = RAIL + "testTripStopEditorSurfaceIsReachable"
-BASELINE = [RAIL + name for name in (
-    "testCaptureAtlasProductionParity",
-    "testCaptureFiveTabLanding",
-    "testDoodlePaywallParity",
-    "testDoodleCaptureParity",
-    "testDoodleCapturePaywallDarkParity",
-    "testHomeAndPassportWarmDarkMode",
-    "testAtlasHomeAndSavesRenderPersistedPlaceData",
-    "testHomeSearchAndPendingCandidateOpenDirectly",
-    "testCaptureMultipleResultsExcludeOlderClues",
-    "testEmptyHomeStartsCaptureAndKeepsSourceOnlyUnconfirmed",
-    "testSavedPlaceEntryUsesSingleCanonicalDetail",
-    "testUnsavedAndSocialDetailsUsePostcardDetailFamily",
-    "testAnalyzedMapLinkPersistsAsTripStopAfterRelaunch",
-    "testTripMapMarkerDetailReturnsToScopedTabs",
-    "testCaptureAtlasTripsAndLiveMaps",
-    "testMapSearchDrawerResizesThroughThreeStages",
-    "testTripUsesPlanMapAndTopSharePostcardPocket",
-    "testRapidChromeTransitionsKeepAppAlive",
-    "testPassportAndPostalImportSurfacesAreReachable",
-    "testSocialPassportGridAndComposer",
-    "testPassportListsEntryOpensListsDirectly",
-    "testFriendsComingSoon",
-    "testSavedPlaceLimitPaywallStatesFreeCap",
-    "testSavedPlaceLimitPaywallRetryIsActionable",
-    "testUnplacedLabelFullScreenAtDeviceWidth",
-)] + [ONBOARDING, RAIL + "testPassportTutorialReplaysWithoutAddingPlaces"]
 
-# Exact-file allowlist: adding another view/service requires coverage review.
-SURFACES = {
-    "SAV-E/Legacy/Views/Map/SaveMapDrawerPanel.swift": "map",
-    "SAV-E/Views/Onboarding/OnboardingView.swift": "onboarding",
-    "SAV-E/Legacy/Views/Plan/SavePlanView.swift": "plan",
-}
-TESTS = {
-    "map": list(INK),
-    "onboarding": list(INK),
-    "plan": list(INK),
-}
-# Full/main retains every frozen selector plus the social passport flow. Plan extras belong on the
-# Plan route only. Folding them into FULL made this CI-scoping PR require
-# testPlanTabDraftsFromSavedMapStamps, which is not on current main and
-# failed 3/3 on run 34019378064 after compose never produced plan.draft.
-FULL = list(INK)
+NON_IOS_PREFIXES = (
+    "specs/",
+    "docs/",
+    "design-prompts/",
+    "design-assets/",
+    "backend/",
+    "save-rn/",
+    "services/",
+    "supabase/",
+    "Tests/ci/",
+)
 
-# Temporary #279 iteration profiles. Empty SAVE_UI_TEST_FOCUS keeps default
-# selection. Never applied on main. Delete FOCUS_PROFILES + requested_focus()
-# to revert. Tests are a subset of FULL; nothing is skipped or rewritten.
-FOCUS_PROFILES = {
-    "tile-town-home": {
-        "tests": list(INK),
-        "trip": False,
-        "units": False,
-    },
-}
+UNIT_TEST_PREFIXES = (
+    "Tests/SAVETests/",
+    "Tests/SocialPlacePipelineTests/",
+)
 
 
-def requested_focus():
-    """Return a named focus profile, or empty for default/full coverage.
-
-    Main pushes never focus, even if the env is set, so the merge gate stays
-    the full suite. Unknown names fail loudly instead of silently widening.
-    """
-    if os.environ.get("GITHUB_REF") == "refs/heads/main":
-        return ""
-    return os.environ.get("SAVE_UI_TEST_FOCUS", "").strip()
+def result(
+    profile,
+    tests,
+    *,
+    run=True,
+    units=None,
+    backend=False,
+    save_contracts=False,
+    evidence_rubric=False,
+):
+    if units is None:
+        units = run
+    return {
+        "profile": profile,
+        "run": run,
+        "ui": bool(tests),
+        "units": units,
+        "tests": list(tests),
+        "backend": backend,
+        "save_contracts": save_contracts,
+        "evidence_rubric": evidence_rubric,
+    }
 
 
 def select(paths, *, full=False):
     if full or not paths:
-        return result("ink", FULL, trip=False)
-    surfaces = set()
-    unit = False
+        return result(
+            "full",
+            FULL,
+            run=True,
+            units=True,
+            backend=True,
+            save_contracts=True,
+            evidence_rubric=True,
+        )
+
+    backend = False
+    save_contracts = False
+    evidence_rubric = False
+    ios_unit_only = False
+    onboarding_only = False
+    live_map_only = False
+    needs_full_ios = False
+
     for path in paths:
-        if path.endswith(".md") or path.startswith((
-            "specs/", "docs/", "design-prompts/", "backend/", "save-rn/",
-            "services/", "supabase/", "Prototypes/AtlasPostcard/decisions/",
-        )):
-            continue  # Same non-iOS exclusions as the previous workflow.
-        if path in SURFACES:
-            surfaces.add(SURFACES[path])
-        elif path.startswith("Tests/SocialPlacePipelineTests/") and path.endswith(".swift"):
-            unit = True
-        else:
-            return result("ink", FULL, trip=False)
-    if surfaces:
-        return result("+".join(sorted(surfaces)), list(INK), trip=False)
-    return result("unit" if unit else "non-ios", [], run=unit)
+        if path == ".github/workflows/ci.yml":
+            backend = True
+            save_contracts = True
+            evidence_rubric = True
+            needs_full_ios = True
+            continue
+        if path.startswith("backend/"):
+            backend = True
+            continue
+        if path.startswith("save-rn/"):
+            save_contracts = True
+            continue
+        if path.startswith("services/evidence-rubric/"):
+            evidence_rubric = True
+            continue
+        if path.endswith(".md") or path.startswith(NON_IOS_PREFIXES):
+            continue
+        if path.startswith(UNIT_TEST_PREFIXES) and path.endswith(".swift"):
+            ios_unit_only = True
+            continue
+        if path.startswith("SAV-E/Views/Onboarding/") or path == "Tests/SAVEUITests/SAVEOnboardingCarouselTests.swift":
+            onboarding_only = True
+            continue
+        if path.startswith("Prototypes/DatePlanDemo/Main/") or path == "Tests/SAVEUITests/LivePlanningReviewUITests.swift":
+            live_map_only = True
+            continue
+        needs_full_ios = True
 
+    if needs_full_ios:
+        return result(
+            "full",
+            FULL,
+            run=True,
+            units=True,
+            backend=backend,
+            save_contracts=save_contracts,
+            evidence_rubric=evidence_rubric,
+        )
 
-def result(profile, tests, *, trip=False, run=True, units=None):
-    if units is None:
-        units = run
-    return {"profile": profile, "run": run, "ui": bool(tests),
-            "trip": trip, "units": units, "tests": tests}
+    selected_ui = []
+    profiles = []
+    if live_map_only:
+        selected_ui.append(LIVE_PLANNING_UI)
+        profiles.append("live-map")
+    if onboarding_only:
+        selected_ui.append(ONBOARDING_UI)
+        profiles.append("onboarding")
+
+    if selected_ui:
+        return result(
+            "+".join(profiles),
+            selected_ui,
+            run=True,
+            units=True,
+            backend=backend,
+            save_contracts=save_contracts,
+            evidence_rubric=evidence_rubric,
+        )
+
+    if ios_unit_only:
+        return result(
+            "unit",
+            [],
+            run=True,
+            units=True,
+            backend=backend,
+            save_contracts=save_contracts,
+            evidence_rubric=evidence_rubric,
+        )
+
+    return result(
+        "non-ios",
+        [],
+        run=False,
+        units=False,
+        backend=backend,
+        save_contracts=save_contracts,
+        evidence_rubric=evidence_rubric,
+    )
 
 
 def changed_paths(base):
     if not re.fullmatch(r"[0-9a-f]{40}", base):
         raise ValueError("missing or invalid base SHA")
-    # checkout's PR merge commit has its base parent with fetch-depth: 2.
-    # --no-renames checks both sides of a move; NUL delimiters preserve filenames.
     raw = subprocess.check_output([
         "git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--",
     ])
@@ -133,60 +174,45 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args()
+
     paths = []
-    reason = "non-PR runs always use full integration coverage"
-    focus = requested_focus()
-    if focus:
-        if focus not in FOCUS_PROFILES:
-            known = ", ".join(sorted(FOCUS_PROFILES))
-            raise SystemExit(
-                f"unknown SAVE_UI_TEST_FOCUS={focus!r}; known profiles: {known}"
-            )
-        spec = FOCUS_PROFILES[focus]
-        plan = result(
-            f"focus:{focus}",
-            spec["tests"],
-            trip=spec["trip"],
-            run=True,
-            units=spec.get("units", False),
-        )
-        reason = (
-            f"SAVE_UI_TEST_FOCUS={focus}; iteration set only "
-            "(unset the env to restore default/full coverage)"
-        )
-        if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            try:
-                paths = changed_paths(os.environ.get("PR_BASE_SHA", ""))
-            except (ValueError, UnicodeError, subprocess.CalledProcessError):
-                paths = []
-    elif os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         try:
             paths = changed_paths(os.environ.get("PR_BASE_SHA", ""))
             plan = select(paths)
-            reason = "exact base-to-checkout diff; unknown paths select full"
+            reason = "exact base-to-checkout diff; unknown paths fail closed to full"
         except (ValueError, UnicodeError, subprocess.CalledProcessError) as error:
             plan = select([], full=True)
             reason = f"diff unavailable; full coverage: {type(error).__name__}"
     else:
         plan = select([], full=True)
+        reason = "non-PR runs always execute full coverage"
+
     plan.update(reason=reason, changed_paths=paths)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / "ios-test-selection.json").write_text(json.dumps(plan, indent=2) + "\n")
     (args.output_dir / "ios-ui-args.txt").write_text(
-        "".join(f"-only-testing:{test}\n" for test in plan["tests"]))
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        for key in ("profile", "run", "ui", "trip", "units"):
-            value = str(plan[key]).lower() if isinstance(plan[key], bool) else plan[key]
-            output.write(f"{key}={value}\n")
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write(f"### iOS coverage: {plan['profile']}\n\n{reason}.\n\n")
-        summary.write(
-            f"Build: {plan['run']}; units: {plan['units']}; "
-            f"UI selectors: {len(plan['tests'])}; "
-            f"isolated Trip sheet: {plan['trip']}.\n\n"
-        )
-        for test in plan["tests"] + ([TRIP_SHEET] if plan["trip"] else []):
-            summary.write(f"- `{test}`\n")
+        "".join(f"-only-testing:{test}\n" for test in plan["tests"])
+    )
+
+    github_output = os.environ.get("GITHUB_OUTPUT")
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as output:
+            for key in ("profile", "run", "ui", "units", "backend", "save_contracts", "evidence_rubric"):
+                value = str(plan[key]).lower() if isinstance(plan[key], bool) else plan[key]
+                output.write(f"{key}={value}\n")
+
+    github_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if github_summary:
+        with open(github_summary, "a", encoding="utf-8") as summary:
+            summary.write(f"### CI coverage: `{plan['profile']}`\n\n{reason}.\n\n")
+            summary.write(
+                f"- iOS build: `{plan['run']}` | units: `{plan['units']}` | UI selectors: `{len(plan['tests'])}`\n"
+                f"- Backend: `{plan['backend']}` | save-contracts: `{plan['save_contracts']}` | evidence-rubric: `{plan['evidence_rubric']}`\n\n"
+            )
+            for test in plan["tests"]:
+                summary.write(f"- `{test}`\n")
+
     print(json.dumps(plan, indent=2))
 
 

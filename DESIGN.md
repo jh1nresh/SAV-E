@@ -19,7 +19,7 @@ Savvy pairs two Light Mode surfaces (`.preferredColorScheme(.light)`):
 
 ## Commercial, Privacy & Platform Truth
 
-- **Free Limit**: **500** confirmed places (`SAVEProAccessPolicy.freeSavedPlaceLimit`). Savvy Pro uses localized StoreKit pricing (never hardcoded) with zero dark patterns.
+- **Free Limit**: Owned by `SAVEProAccessPolicy.freeSavedPlaceLimit` (code wins over Markdown; never hardcode a conflicting cap in docs or UI). Savvy Pro uses localized StoreKit pricing (never hardcoded) with zero dark patterns.
 - **Google G6 MapKit Compliance**: Native 2D Apple MapKit for the core map. Map pin thumbnails strictly use map-safe non-Google sources (bundled photos, verified direct/social covers, AMap in Mainland China, `source_og`, Wikimedia Commons, Apple Look Around); Google Places photos appear strictly inside Place Detail with attribution.
 - **Canonical Share Domain**: Outbound short links, Universal Links, and App Clips use `https://savvy.jeezlabs.io` (`/p/<code>`, `/trip/...`, `/list?c=<code>`, `/r/<code>`), retaining incoming support for `sav-e-app.vercel.app`.
 - **Honest Local Vault**: Offline Travel Vault reports only durable records verified from `SaveLocalVaultService`.
