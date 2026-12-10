@@ -119,7 +119,10 @@ enum LiveCityFilter: String, CaseIterable, Identifiable, Equatable {
                 return .taipei
             }
             if let resolved = SaveAddressLocality.resolve(trimmed) {
-                if resolved.metroKey == "taipei" || resolved.cityID.hasPrefix("taipei")
+                if resolved.metroKey == "taipei"
+                    || resolved.metroKey == "newTaipei"
+                    || resolved.metroKey == "keelung"
+                    || resolved.cityID.hasPrefix("taipei")
                     || resolved.cityID.hasPrefix("new taipei") {
                     return .taipei
                 }
@@ -2242,11 +2245,17 @@ struct LiveLibraryCollection {
                area.metroKey != nil || area.region != nil || area.country != nil
                 || area.label.last.map({ "市縣县都".contains($0) }) == true {
                 resolvedRegion = Region(id: area.cityID, name: area.label)
+                let remainder: Substring
                 if let city = address.range(of: area.label) {
-                    resolvedLocation = Self.locationLabel(area.label, remainder: address[city.upperBound...])
+                    remainder = address[city.upperBound...]
                 } else {
-                    resolvedLocation = area.label
+                    remainder = address[address.endIndex...]
                 }
+                resolvedLocation = Self.locationLabel(
+                    area.label,
+                    remainder: remainder,
+                    fullAddress: address
+                )
             } else {
                 resolvedRegion = nil
                 resolvedLocation = address
@@ -2262,6 +2271,7 @@ struct LiveLibraryCollection {
             pattern: #"^(?:台北市|新北市|基隆市|桃園市|新竹[市縣]|苗栗縣|台中市|彰化縣|南投縣|雲林縣|嘉義[市縣]|台南市|高雄市|屏東縣|宜蘭縣|花蓮縣|台東縣|澎湖縣|金門縣|連江縣)"#
         )
         private static let cjkDistrictRegex = try! NSRegularExpression(pattern: #"^\s*[\p{Han}]{1,5}?[區区鄉乡鎮镇市]"#)
+        private static let standaloneCJKDistrictRegex = try! NSRegularExpression(pattern: #"^[\p{Han}]{1,5}?[區区鄉乡鎮镇]$"#)
 
         private static func taiwanMunicipality(in address: String) -> Range<String.Index>? {
             let fullRange = NSRange(address.startIndex..<address.endIndex, in: address)
@@ -2277,14 +2287,50 @@ struct LiveLibraryCollection {
             return Range(match.range, in: address)
         }
 
-        private static func locationLabel(_ city: String, remainder: Substring) -> String {
+        private static func locationLabel(
+            _ city: String,
+            remainder: Substring,
+            fullAddress: String? = nil
+        ) -> String {
             let str = String(remainder)
             let range = NSRange(str.startIndex..<str.endIndex, in: str)
-            guard let match = cjkDistrictRegex.firstMatch(in: str, range: range),
-                  let swiftRange = Range(match.range, in: str) else {
-                return city
+            if let match = cjkDistrictRegex.firstMatch(in: str, range: range),
+               let swiftRange = Range(match.range, in: str) {
+                let rawDistrict = str[swiftRange].trimmingCharacters(in: .whitespacesAndNewlines)
+                let district = normalizedDistrict(rawDistrict, in: fullAddress ?? str)
+                return city + " · " + district
             }
-            return city + " · " + str[swiftRange].trimmingCharacters(in: .whitespacesAndNewlines)
+            // Reverse-ordered comma-separated addresses (e.g. Apple Maps Taiwan:
+            // "4號 安和路一段102巷, 敦安里, 大安區, TPE, 106064, 台灣") place the
+            // district before the city/admin segment.
+            if let fullAddress,
+               SavePlaceScriptNormalizer.containsHanIdeograph(city),
+               let district = commaSeparatedCJKDistrict(in: fullAddress, excluding: city) {
+                return city + " · " + district
+            }
+            return city
+        }
+
+        private static func commaSeparatedCJKDistrict(in address: String, excluding city: String) -> String? {
+            let segments = address
+                .split(whereSeparator: { $0 == "," || $0 == "，" })
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard segments.count >= 2 else { return nil }
+            for segment in segments.reversed() {
+                let range = NSRange(segment.startIndex..<segment.endIndex, in: segment)
+                guard standaloneCJKDistrictRegex.firstMatch(in: segment, range: range) != nil else { continue }
+                let normalized = normalizedDistrict(segment, in: address)
+                if normalized != city {
+                    return normalized
+                }
+            }
+            return nil
+        }
+
+        private static func normalizedDistrict(_ raw: String, in fullAddress: String) -> String {
+            guard !SavePlaceScriptNormalizer.looksJapanese(fullAddress) else { return raw }
+            return SaveAddressLocality.normalizedDisplayLabel(raw)
         }
     }
 
