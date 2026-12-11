@@ -813,13 +813,58 @@ function inferCategoryFromAmapTypes(types: string[]): CanonicalPlaceCategory {
   return "restaurant";
 }
 
+function extractAffirmativePaymentSupport(verifiedText: string): PaymentSupportValue[] {
+  const paymentSupport = new Set<PaymentSupportValue>();
+  const clauses = verifiedText
+    .split(/[，,。！!？?；;\n\r]+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  const negativeCue = /(?:不支持|不支援|不能用|不可用|不可刷|不能刷|无法使用|無法使用|不收|拒收|没法用|沒法用|\bno\b|\bnot\s+accept|\bdon'?t\s+accept|\bdoesn'?t\s+accept)/i;
+  const cashOnlyCue = /(?:只收|只能用?|仅收|僅收|仅限|僅限)[^，。]*?(?:现金|現金)|\bcash\s+only\b/i;
+  const affirmativeCue = /(?:支持|支援|可用|可以用|可刷|能刷|接受|收|付款|支付|结账|結帳|买单|買單|扫码点餐|掃碼點餐|\baccepts?\b|\bpay\s+with\b|\bworks?\s+with\b|\bsupported\b)/i;
+
+  for (const clause of clauses) {
+    const isCashOnly = cashOnlyCue.test(clause);
+    if (
+      /(?:现金|現金|\bcash\b)/i.test(clause) &&
+      !/(?:不收|不支持|不支援|不能用|无法使用|無法使用|无|無|\bno\b)\s*(?:现金|現金|\bcash\b)/i.test(clause) &&
+      (isCashOnly || affirmativeCue.test(clause))
+    ) {
+      paymentSupport.add("cash_cny");
+    }
+
+    if (isCashOnly || negativeCue.test(clause)) {
+      continue;
+    }
+
+    if (/(?:支付宝|支付寶|\balipay\b)/i.test(clause) && affirmativeCue.test(clause)) {
+      paymentSupport.add("alipay_foreign_card");
+    }
+
+    const isQueueOrSocialOnlyWechat =
+      /(?:微信取号|微信取號|微信排号|微信排號|微信预[约約]|微信[群號号]|加微信)/i.test(clause) &&
+      !/(?:微信支付|微信付款|微信结账|微信結帳|微信买单|微信買單|wechat\s*pay)/i.test(clause);
+    if (
+      !isQueueOrSocialOnlyWechat &&
+      /(?:微信支付|微信付款|微信结账|微信結帳|微信买单|微信買單|wechat\s*pay|(?:支持|支援|可用|可以用|接受|付款|支付|结账|結帳|买单|買單)[^，。]*?(?:微信|\bwechat\b))/i.test(clause)
+    ) {
+      paymentSupport.add("wechat_pay_foreign_card");
+    }
+
+    if (
+      /(?:\bvisa\b|\bmastercard\b|外卡|国际信用卡|國際信用卡|信用卡)/i.test(clause) &&
+      (affirmativeCue.test(clause) || /(?:\bvisa\b|\bmastercard\b|外卡)\s*(?:可用|可以|\bok\b)/i.test(clause))
+    ) {
+      paymentSupport.add("visa_mastercard");
+    }
+  }
+
+  return paymentSupport.size > 0 ? [...paymentSupport] : ["unknown"];
+}
+
 function buildInboundChinaKit(grounded: GroundedVenue, verifiedText: string): InboundChinaKit {
-  const paymentSupport: PaymentSupportValue[] = [];
-  if (/支付宝|支付寶|alipay/i.test(verifiedText)) paymentSupport.push("alipay_foreign_card");
-  if (/微信|wechat/i.test(verifiedText)) paymentSupport.push("wechat_pay_foreign_card");
-  if (/现金|現金|cash/i.test(verifiedText)) paymentSupport.push("cash_cny");
-  if (/visa|mastercard|外卡|信用卡/i.test(verifiedText)) paymentSupport.push("visa_mastercard");
-  if (paymentSupport.length === 0) paymentSupport.push("unknown");
+  const paymentSupport = extractAffirmativePaymentSupport(verifiedText);
 
   let orderingMode: OrderingMode = "unknown";
   if (/微信小程序|扫码点餐|掃碼點餐/i.test(verifiedText)) orderingMode = "wechat_mini_program";

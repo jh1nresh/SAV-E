@@ -430,3 +430,50 @@ test("createDefaultVenueGrounder rejects unrelated Google/Amap candidates instea
   });
   assert.equal(mismatched, undefined);
 });
+
+test("buildCityCanonicalPack requires affirmative payment evidence and rejects negated or queue-only mentions", async () => {
+  const makePost = (id: string, caption: string): MonidResolvedSocialPost => ({
+    platform: "xiaohongshu",
+    originalURL: `https://www.xiaohongshu.com/explore/${id}`,
+    resolvedURL: `https://www.xiaohongshu.com/explore/${id}`,
+    canonicalContentID: id,
+    title: "上海实测",
+    caption,
+    comments: [],
+    authorHandle: "tester",
+    authorDisplayName: "测试",
+    publishedAt: "2026-12-10T10:00:00.000Z",
+    engagement: { likes: 50, replies: 2, reposts: 1, views: 500, saves: 10 },
+    antiShillFlags: [],
+    costMicros: 1000,
+  });
+
+  const { pack } = await buildCityCanonicalPack({
+    citySlug: "shanghai",
+    cityName: "上海",
+    jurisdiction: "CN_MAINLAND",
+    now: new Date("2026-12-11T00:00:00.000Z"),
+    posts: [
+      makePost("pay-neg", "📍 老字号汤包\n不支持支付宝和Visa，只能现金"),
+      makePost("pay-queue", "📍 排队老面馆\n微信取号，现金结账"),
+    ],
+    groundVenue: async ({ name }) => ({
+      canonicalName: name,
+      address: "上海市静安区1号",
+      district: "静安区",
+      category: "restaurant",
+      amapTypeCode: "050100",
+      wgs84: { lat: 31.22, lng: 121.44 },
+      gcj02: { lat: 31.22, lng: 121.45 },
+      coordPrecision: "rooftop",
+      amapId: `B_${name}`,
+      googlePlaceId: null,
+      amapMapUrl: "https://uri.amap.com/marker?position=121.45,31.22",
+    }),
+  });
+
+  const cashOnlyPlace = pack.places.find((p) => p.canonical_name === "老字号汤包");
+  const queuePlace = pack.places.find((p) => p.canonical_name === "排队老面馆");
+  assert.deepEqual(cashOnlyPlace?.inbound_china_kit?.payment_support, ["cash_cny"]);
+  assert.deepEqual(queuePlace?.inbound_china_kit?.payment_support, ["cash_cny"]);
+});

@@ -523,10 +523,10 @@ class MonidClient:
                 self.spent_usd += actual
 
 
-def fetch_douyin_query(client: MonidClient, query: str, now_iso: str) -> list:
+def fetch_douyin_query(client: MonidClient, query: str, now_iso: str):
     out = client.run("tikhub", "/api/v1/douyin/search/fetch_general_search_v1", {"keyword": query, "cursor": 0}, 0.01)
     if not isinstance(out, dict):
-        return []
+        return None
     raw_items = out.get("data") or out.get("aweme_list") or out.get("items") or []
     if isinstance(raw_items, dict):
         raw_items = raw_items.get("data") or raw_items.get("aweme_list") or []
@@ -573,12 +573,12 @@ def fetch_douyin_query(client: MonidClient, query: str, now_iso: str) -> list:
     return posts
 
 
-def fetch_xhs_query(client: MonidClient, query: str, now_iso: str) -> list:
+def fetch_xhs_query(client: MonidClient, query: str, now_iso: str):
     out = client.run("anyapi", "/rednote.search", {"query": query}, 0.012)
     if not out:
         out = client.run("tikhub", "/api/v1/xiaohongshu/app_v2/search_notes", {"keyword": query, "page": 1}, 0.01)
     if not isinstance(out, dict):
-        return []
+        return None
     raw_items = out.get("items") or out.get("notes") or out.get("data") or []
     if isinstance(raw_items, dict):
         raw_items = raw_items.get("notes") or raw_items.get("items") or []
@@ -617,28 +617,49 @@ def fetch_xhs_query(client: MonidClient, query: str, now_iso: str) -> list:
 def fetch_city_posts(client: MonidClient, city: dict, now_iso: str) -> list:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file = CACHE_DIR / f"{city['slug']}.posts.json"
-    topup_marker = CACHE_DIR / f"{city['slug']}.topup_done"
+    completed_file = CACHE_DIR / f"{city['slug']}.completed_queries.json"
     existing_posts = []
     if cache_file.exists():
         existing_posts = json.loads(cache_file.read_text(encoding="utf-8")) or []
 
-    extra_queries = city.get("extra_queries") or []
-    if existing_posts and (not extra_queries or topup_marker.exists()):
-        print(f"[{city['slug']}] loaded {len(existing_posts)} cached posts", flush=True)
+    completed_keys = set()
+    if completed_file.exists():
+        try:
+            loaded_keys = json.loads(completed_file.read_text(encoding="utf-8"))
+            if isinstance(loaded_keys, list):
+                completed_keys = {str(k) for k in loaded_keys}
+        except Exception:
+            completed_keys = set()
+
+    all_queries = list(city["queries"]) + list(city.get("extra_queries") or [])
+    pending_tasks = [
+        (platform, q)
+        for q in all_queries
+        for platform in ("douyin", "xiaohongshu")
+        if f"{platform}::{q}" not in completed_keys
+    ]
+    if not pending_tasks:
+        print(f"[{city['slug']}] loaded {len(existing_posts)} cached posts (all {len(completed_keys)} queries completed)", flush=True)
         return existing_posts
 
-    queries_to_run = extra_queries if (existing_posts and extra_queries and not topup_marker.exists()) else city["queries"]
-    tasks = []
+    all_posts = list(existing_posts)
+    seen = {p["url"] for p in all_posts}
+    added = 0
+    newly_completed = 0
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for q in queries_to_run:
-            tasks.append(pool.submit(fetch_douyin_query, client, q, now_iso))
-            tasks.append(pool.submit(fetch_xhs_query, client, q, now_iso))
-        all_posts = list(existing_posts)
-        seen = {p["url"] for p in all_posts}
-        added = 0
-        for fut in as_completed(tasks):
+        fut_to_key = {
+            pool.submit(fetch_douyin_query if platform == "douyin" else fetch_xhs_query, client, q, now_iso): f"{platform}::{q}"
+            for platform, q in pending_tasks
+        }
+        for fut in as_completed(fut_to_key):
+            qkey = fut_to_key[fut]
             try:
-                for p in fut.result() or []:
+                res = fut.result()
+                if res is None:
+                    continue
+                completed_keys.add(qkey)
+                newly_completed += 1
+                for p in res:
                     if p["url"] not in seen:
                         seen.add(p["url"])
                         all_posts.append(p)
@@ -647,13 +668,16 @@ def fetch_city_posts(client: MonidClient, city: dict, now_iso: str) -> list:
                 pass
 
     cache_file.write_text(json.dumps(all_posts, ensure_ascii=False, indent=2), encoding="utf-8")
-    if extra_queries and existing_posts:
-        topup_marker.write_text("done\n", encoding="utf-8")
-        # Clear mentions cache for topped-up city so new posts get extracted too
+    completed_file.write_text(json.dumps(sorted(completed_keys), ensure_ascii=False, indent=2), encoding="utf-8")
+    if added > 0:
         mentions_cache = CACHE_DIR / f"{city['slug']}.mentions.json"
         if mentions_cache.exists():
             mentions_cache.unlink()
-    print(f"[{city['slug']}] fetched +{added} new (total {len(all_posts)}) live posts | spent=${client.spent_usd:.3f}", flush=True)
+    print(
+        f"[{city['slug']}] fetched +{added} new (total {len(all_posts)}) live posts | "
+        f"completed {len(completed_keys)}/{len(all_queries) * 2} queries (+{newly_completed}) | spent=${client.spent_usd:.3f}",
+        flush=True,
+    )
     return all_posts
 
 
@@ -882,18 +906,60 @@ def poi_matches_mention(mention_name: str, poi_name: str) -> bool:
     return min(len(a), len(b)) >= 2 and (a in b or b in a)
 
 
-def build_inbound_china_kit(grounded: dict, text: str) -> dict:
+def extract_affirmative_payment_support(text: str) -> list:
     payments = []
-    if re.search(r"支付宝|支付寶|alipay", text, re.I):
-        payments.append("alipay_foreign_card")
-    if re.search(r"微信|wechat", text, re.I):
-        payments.append("wechat_pay_foreign_card")
-    if re.search(r"现金|現金|cash", text, re.I):
-        payments.append("cash_cny")
-    if re.search(r"visa|mastercard|外卡|信用卡", text, re.I):
-        payments.append("visa_mastercard")
-    if not payments:
-        payments.append("unknown")
+    clauses = [c.strip() for c in re.split(r"[，,。！!？?；;\n\r]+", text or "") if c.strip()]
+    negative_cue = re.compile(
+        r"(?:不支持|不支援|不能用|不可用|不可刷|不能刷|无法使用|無法使用|不收|拒收|没法用|沒法用|\bno\b|\bnot\s+accept|\bdon'?t\s+accept|\bdoesn'?t\s+accept)",
+        re.I,
+    )
+    cash_only_cue = re.compile(r"(?:只收|只能用?|仅收|僅收|仅限|僅限)[^，。]*?(?:现金|現金)|\bcash\s+only\b", re.I)
+    affirmative_cue = re.compile(
+        r"(?:支持|支援|可用|可以用|可刷|能刷|接受|收|付款|支付|结账|結帳|买单|買單|扫码点餐|掃碼點餐|\baccepts?\b|\bpay\s+with\b|\bworks?\s+with\b|\bsupported\b)",
+        re.I,
+    )
+
+    for clause in clauses:
+        is_cash_only = bool(cash_only_cue.search(clause))
+        if (
+            re.search(r"(?:现金|現金|\bcash\b)", clause, re.I)
+            and not re.search(r"(?:不收|不支持|不支援|不能用|无法使用|無法使用|无|無|\bno\b)\s*(?:现金|現金|\bcash\b)", clause, re.I)
+            and (is_cash_only or affirmative_cue.search(clause))
+        ):
+            if "cash_cny" not in payments:
+                payments.append("cash_cny")
+
+        if is_cash_only or negative_cue.search(clause):
+            continue
+
+        if re.search(r"(?:支付宝|支付寶|\balipay\b)", clause, re.I) and affirmative_cue.search(clause):
+            if "alipay_foreign_card" not in payments:
+                payments.append("alipay_foreign_card")
+
+        is_queue_only_wechat = bool(
+            re.search(r"(?:微信取号|微信取號|微信排号|微信排號|微信预[约約]|微信[群號号]|加微信)", clause, re.I)
+            and not re.search(r"(?:微信支付|微信付款|微信结账|微信結帳|微信买单|微信買單|wechat\s*pay)", clause, re.I)
+        )
+        if not is_queue_only_wechat and re.search(
+            r"(?:微信支付|微信付款|微信结账|微信結帳|微信买单|微信買單|wechat\s*pay|(?:支持|支援|可用|可以用|接受|付款|支付|结账|結帳|买单|買單)[^，。]*?(?:微信|\bwechat\b))",
+            clause,
+            re.I,
+        ):
+            if "wechat_pay_foreign_card" not in payments:
+                payments.append("wechat_pay_foreign_card")
+
+        if re.search(r"(?:\bvisa\b|\bmastercard\b|外卡|国际信用卡|國際信用卡|信用卡)", clause, re.I) and (
+            affirmative_cue.search(clause)
+            or re.search(r"(?:\bvisa\b|\bmastercard\b|外卡)\s*(?:可用|可以|\bok\b)", clause, re.I)
+        ):
+            if "visa_mastercard" not in payments:
+                payments.append("visa_mastercard")
+
+    return payments or ["unknown"]
+
+
+def build_inbound_china_kit(grounded: dict, text: str) -> dict:
+    payments = extract_affirmative_payment_support(text)
 
     ordering = "unknown"
     if re.search(r"微信小程序|扫码点餐|掃碼點餐", text, re.I):
