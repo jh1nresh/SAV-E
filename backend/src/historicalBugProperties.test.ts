@@ -941,7 +941,7 @@ test("property: INV-04 (Google Mainland GCJ-02/WGS-84 photo parity), INV-05 (cro
       query: async (sql: string) => {
         const trimmed = sql.trim().toLowerCase();
         executedSql.push(trimmed.split(/\s+/)[0] ?? trimmed);
-        if (trimmed.startsWith("insert into canonical_places")) {
+        if (trimmed.startsWith("insert into editorial_canonical_places")) {
           return { rows: [{ id: "11111111-1111-4111-8111-111111111111" }] };
         }
         return { rows: [] };
@@ -994,10 +994,10 @@ test("property: INV-04 (Google Mainland GCJ-02/WGS-84 photo parity), INV-05 (cro
             query: async (sql: string) => {
               const first = sql.trim().toLowerCase().split(/\s+/)[0] ?? "";
               failSql.push(first);
-              if (sql.includes("insert into place_social_links")) {
+              if (sql.includes("insert into editorial_place_social_links")) {
                 throw new Error("simulated link failure");
               }
-              if (sql.includes("insert into canonical_places")) {
+              if (sql.includes("insert into editorial_canonical_places")) {
                 return { rows: [{ id: "11111111-1111-4111-8111-111111111111" }] };
               }
               return { rows: [] };

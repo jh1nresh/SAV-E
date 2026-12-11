@@ -559,7 +559,7 @@ test("listDatabasePublicDiscoveryPosts returns valid 200 empty response on empty
   const unmigratedPage = await listDatabasePublicDiscoveryPosts(
     {
       async query() {
-        const err = new Error('relation "place_social_links" does not exist') as Error & { code: string };
+        const err = new Error('relation "editorial_place_social_links" does not exist') as Error & { code: string };
         err.code = "42P01";
         throw err;
       },
@@ -644,7 +644,7 @@ test("listDatabasePublicDiscoveryPosts returns valid 200 empty response on empty
 const testDbUrl = process.env.SAVE_TEST_DATABASE_URL?.trim();
 
 test(
-  "PostgreSQL: canonical_places + place_social_links support idempotent many-to-many upsert across all 7 platforms and live /v0/discovery/posts",
+  "PostgreSQL: editorial_canonical_places + editorial_place_social_links support idempotent many-to-many upsert across all 7 platforms and live /v0/discovery/posts",
   { skip: !testDbUrl },
   async () => {
     const pool = new pg.Pool({ connectionString: testDbUrl, options: "-c search_path=public", max: 2 });
@@ -729,7 +729,7 @@ test(
 
       const totalLinks = (
         await pool.query(
-          "select count(*)::int as c from place_social_links where canonical_place_id in (select id from canonical_places where provider_place_id in ('B00155TESTSH1', 'ChIJ_taipei_test_tp1'))",
+          "select count(*)::int as c from editorial_place_social_links where canonical_place_id in (select id from editorial_canonical_places where provider_place_id in ('B00155TESTSH1', 'ChIJ_taipei_test_tp1'))",
         )
       ).rows[0]?.c;
       assert.equal(totalLinks, links.length, "re-running upsert must not create duplicate many-to-many rows");
@@ -774,7 +774,7 @@ test("upsertEditorialDiscoveryBatch batches 600 places and 1200 links into chunk
   const mockDb = {
     async query(sql: string, values: unknown[] = []) {
       queries.push({ sql, values });
-      if (sql.includes("insert into canonical_places")) {
+      if (sql.includes("insert into editorial_canonical_places")) {
         const providers = values[0] as string[];
         const providerPlaceIDs = values[1] as string[];
         // Invariant: zero duplicate (provider, provider_place_id) within a single unnest batch
@@ -787,7 +787,7 @@ test("upsertEditorialDiscoveryBatch batches 600 places and 1200 links into chunk
         });
         return { rows };
       }
-      if (sql.includes("insert into place_social_links")) {
+      if (sql.includes("insert into editorial_place_social_links")) {
         const placeIds = values[0] as string[];
         const platforms = values[1] as string[];
         const postIds = values[2] as string[];

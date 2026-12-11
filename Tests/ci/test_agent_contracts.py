@@ -398,6 +398,66 @@ class AgentContractLintTests(unittest.TestCase):
         self.assertNotIn('"Your walk"', mosey, "Confusing 'Your walk' header must stay replaced by 'Check-ins'")
         self.assertNotIn('"Start your walk"', mosey, "Confusing 'Start your walk' CTA must stay replaced")
 
+    def test_design_md_does_not_hardcode_drifted_free_limit(self):
+        design = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
+        self.assertIn("SAVEProAccessPolicy.freeSavedPlaceLimit", design)
+        self.assertNotIn(
+            "**500** confirmed places",
+            design,
+            "DESIGN.md must not hardcode a drifted free place limit; SAVEProAccessPolicy.freeSavedPlaceLimit is the single source of truth",
+        )
+
+    def test_no_retired_notebook_term_in_edits_surfaces(self):
+        edits_dir = ROOT / "Prototypes/DatePlanDemo/Main"
+        for swift_file in sorted(edits_dir.glob("*.swift")):
+            text = swift_file.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "手帳",
+                text,
+                f"Retired term '手帳' leaked into active Build 253 surface {swift_file.name}",
+            )
+
+    def test_ci_workflow_has_no_dead_branches_and_builds_ios_once(self):
+        workflows = sorted(p.name for p in (ROOT / ".github/workflows").glob("*.yml"))
+        self.assertEqual(workflows, ["ci.yml"], "CI must stay consolidated in a single ci.yml workflow")
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for dead_branch in (
+            "cursor/tile-town-product-lock-4894",
+            "cursor/doodle-v1-home-eef3",
+            "codex/share-analysis-recovery",
+            "codex/p0-provider-status",
+            "codex/p1-share-keep-working",
+            "codex/p1-analysis-cost-efficiency",
+        ):
+            self.assertNotIn(dead_branch, ci_text, f"Stale branch trigger {dead_branch} must stay removed")
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", ci_text)
+        self.assertEqual(ci_text.count("build-for-testing"), 1, "CI must compile iOS exactly once per run")
+        self.assertIn("test-without-building", ci_text)
+        self.assertIn("LivePlanningReviewUITests", (ROOT / "scripts/select-ios-tests.py").read_text(encoding="utf-8"))
+        self.assertIn("SAVEOnboardingCarouselTests", (ROOT / "scripts/select-ios-tests.py").read_text(encoding="utf-8"))
+        live_ui_first_line = (
+            ROOT / "Tests/SAVEUITests/LivePlanningReviewUITests.swift"
+        ).read_text(encoding="utf-8").splitlines()[0]
+        self.assertNotIn(
+            "SAVVY_MAIN_APP",
+            live_ui_first_line,
+            "SAVEUITests does not define SAVVY_MAIN_APP; guarding LivePlanningReviewUITests behind it compiles zero tests",
+        )
+        self.assertNotIn(
+            "SAVVY_DATE_PLAN_PHONE_PREVIEW",
+            live_ui_first_line,
+            "SAVEUITests does not define SAVVY_DATE_PLAN_PHONE_PREVIEW; guarding LivePlanningReviewUITests behind it compiles zero tests",
+        )
+
+    def test_look_around_scene_request_uses_sendable_cancel_wrapper(self):
+        photo = (ROOT / "Prototypes/DatePlanDemo/Main/LiveBusinessPhoto.swift").read_text(encoding="utf-8")
+        self.assertIn("CancellableSceneRequest", photo)
+        self.assertNotIn(
+            "let request = MKLookAroundSceneRequest(coordinate: coordinate)",
+            photo,
+            "Raw MKLookAroundSceneRequest captured in @Sendable onCancel fails Swift 6 compilation on Xcode 26.6",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
