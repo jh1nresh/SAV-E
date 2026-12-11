@@ -4692,19 +4692,23 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
     }
 
     var body: some View {
-        Group {
-            if #available(iOS 26.0, *), !reduceMotion, !reduceTransparency {
-                GlassEffectContainer(spacing: 6) {
-                    dockRowContent
-                }
-            } else {
-                dockRowContent
+        dockRowContent
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .animation(glassAnimation, value: mode)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(dockID)
+    }
+
+    @ViewBuilder
+    private func glassMorphContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26.0, *), !reduceMotion, !reduceTransparency {
+            GlassEffectContainer(spacing: 6) {
+                content()
             }
+        } else {
+            content()
         }
-        .frame(height: 52)
-        .animation(glassAnimation, value: mode)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(dockID)
     }
 
     private var dockRowContent: some View {
@@ -4724,81 +4728,93 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
             let secondaryWidth = hideSecondaryNow ? 0 : (isSecondary ? standardWideWidth : circleWidth)
             let hasStandaloneAvatar = (primaryAvatarMood != nil)
 
-            HStack(spacing: 0) {
-                // Segment 0: Persistent tab strip <-> collapsed active-tab circle (zero if/else remount)
-                ZStack(alignment: .leading) {
-                    collapsedTabs()
-                        .frame(width: standardWideWidth, height: 52)
-                        .modifier(DockMorphBlur(isVisible: !isExpanded, reduceMotion: reduceMotion))
+            let tabsSegment = ZStack(alignment: .leading) {
+                collapsedTabs()
+                    .frame(width: standardWideWidth, height: 52)
+                    .modifier(DockMorphBlur(isVisible: !isExpanded, reduceMotion: reduceMotion))
 
-                    Button {
-                        SaveHaptics.tap()
-                        onBeforeCollapse()
-                        withAnimation(glassAnimation) {
-                            mode.dismiss()
-                        }
-                    } label: {
-                        Image(systemName: collapsedTabIcon)
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(EditsPalette.ink)
-                            .frame(width: circleWidth, height: 52)
-                            .contentShape(Circle())
+                Button {
+                    SaveHaptics.tap()
+                    onBeforeCollapse()
+                    withAnimation(glassAnimation) {
+                        mode.dismiss()
                     }
-                    .savvyPressFeedback()
-                    .accessibilityLabel(copy("Show navigation tabs", "返回主導覽列", "返回主导航栏", "ナビゲーションタブを表示", "내비게이션 탭 보기"))
-                    .accessibilityIdentifier("\(dockID).collapse")
-                    .modifier(DockMorphBlur(isVisible: isExpanded, reduceMotion: reduceMotion))
+                } label: {
+                    Image(systemName: collapsedTabIcon)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(EditsPalette.ink)
+                        .frame(width: circleWidth, height: 52)
+                        .contentShape(Circle())
                 }
-                .frame(width: leftWidth, height: 52, alignment: .leading)
-                .clipShape(Capsule())
-                .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
-                .modifier(DockMorphID(id: "dock.tabs", namespace: dockMorphNS))
+                .savvyPressFeedback()
+                .accessibilityLabel(copy("Show navigation tabs", "返回主導覽列", "返回主导航栏", "ナビゲーションタブを表示", "내비ゲーション 탭 보기"))
+                .accessibilityIdentifier("\(dockID).collapse")
+                .modifier(DockMorphBlur(isVisible: isExpanded, reduceMotion: reduceMotion))
+            }
+            .frame(width: leftWidth, height: 52, alignment: .leading)
+            .clipShape(Capsule())
+            .modifier(MoseyLiquidGlassSurface(shape: Capsule()))
+            .modifier(DockMorphID(id: "dock.tabs", namespace: dockMorphNS))
 
+            Group {
                 if hasStandaloneAvatar {
                     // Build 248: Far-right thumb-zone layout `[ Tabs ]  [ Filter ]  [ 52pt Matte AI Avatar ]`
-                    Spacer().frame(width: hideSecondaryNow ? 0 : gap)
+                    // Keep the standalone non-glass AI avatar outside GlassEffectContainer so iOS 26+
+                    // does not clamp the dock's accessibility frame to the glass pills only.
+                    HStack(spacing: 0) {
+                        glassMorphContainer {
+                            HStack(spacing: 0) {
+                                tabsSegment
+                                Spacer().frame(width: hideSecondaryNow ? 0 : gap)
+                                dockSecondarySegment(
+                                    circleWidth: circleWidth,
+                                    standardWideWidth: standardWideWidth,
+                                    secondaryWidth: secondaryWidth,
+                                    isSecondary: isSecondary,
+                                    hideSecondaryNow: hideSecondaryNow
+                                )
+                            }
+                        }
 
-                    dockSecondarySegment(
-                        circleWidth: circleWidth,
-                        standardWideWidth: standardWideWidth,
-                        secondaryWidth: secondaryWidth,
-                        isSecondary: isSecondary,
-                        hideSecondaryNow: hideSecondaryNow
-                    )
+                        Spacer().frame(width: gap)
 
-                    Spacer().frame(width: gap)
-
-                    dockPrimarySegment(
-                        circleWidth: circleWidth,
-                        standardWideWidth: standardWideWidth,
-                        fullWideWidth: fullWideWidth,
-                        primaryWidth: primaryWidth,
-                        isPrimary: isPrimary,
-                        hideSecondaryNow: hideSecondaryNow,
-                        hasStandaloneAvatar: hasStandaloneAvatar
-                    )
+                        dockPrimarySegment(
+                            circleWidth: circleWidth,
+                            standardWideWidth: standardWideWidth,
+                            fullWideWidth: fullWideWidth,
+                            primaryWidth: primaryWidth,
+                            isPrimary: isPrimary,
+                            hideSecondaryNow: hideSecondaryNow,
+                            hasStandaloneAvatar: hasStandaloneAvatar
+                        )
+                    }
                 } else {
-                    Spacer().frame(width: gap)
+                    glassMorphContainer {
+                        HStack(spacing: 0) {
+                            tabsSegment
+                            Spacer().frame(width: gap)
 
-                    dockPrimarySegment(
-                        circleWidth: circleWidth,
-                        standardWideWidth: standardWideWidth,
-                        fullWideWidth: fullWideWidth,
-                        primaryWidth: primaryWidth,
-                        isPrimary: isPrimary,
-                        hideSecondaryNow: hideSecondaryNow,
-                        hasStandaloneAvatar: hasStandaloneAvatar
-                    )
+                            dockPrimarySegment(
+                                circleWidth: circleWidth,
+                                standardWideWidth: standardWideWidth,
+                                fullWideWidth: fullWideWidth,
+                                primaryWidth: primaryWidth,
+                                isPrimary: isPrimary,
+                                hideSecondaryNow: hideSecondaryNow,
+                                hasStandaloneAvatar: hasStandaloneAvatar
+                            )
 
-                    Spacer().frame(width: hideSecondaryNow ? 0 : gap)
+                            Spacer().frame(width: hideSecondaryNow ? 0 : gap)
 
-                    dockSecondarySegment(
-                        circleWidth: circleWidth,
-                        standardWideWidth: standardWideWidth,
-                        secondaryWidth: secondaryWidth,
-                        isSecondary: isSecondary,
-                        hideSecondaryNow: hideSecondaryNow
-                    )
+                            dockSecondarySegment(
+                                circleWidth: circleWidth,
+                                standardWideWidth: standardWideWidth,
+                                secondaryWidth: secondaryWidth,
+                                isSecondary: isSecondary,
+                                hideSecondaryNow: hideSecondaryNow
+                            )
+                        }
+                    }
                 }
             }
             .frame(width: totalWidth, height: 52, alignment: .leading)
@@ -4855,6 +4871,7 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
                             size: circleWidth,
                             mood: primaryAvatarMood
                         )
+                        .accessibilityHidden(true)
                         .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                         .frame(width: circleWidth, height: 52)
                     } else {
@@ -4883,45 +4900,47 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
             .accessibilityIdentifier(primaryID)
             .modifier(DockMorphBlur(isVisible: !isPrimary, reduceMotion: reduceMotion))
 
-            Group {
-                if let customPrimaryExpanded {
-                    customPrimaryExpanded(hideSecondaryNow ? fullWideWidth : standardWideWidth)
-                        .frame(width: hideSecondaryNow ? fullWideWidth : standardWideWidth, height: 52)
-                        .disabled(!isPrimary)
-                        .allowsHitTesting(isPrimary)
-                } else {
-                    Button {
-                        SaveHaptics.tap()
-                        withAnimation(glassAnimation) {
-                            mode.dismiss()
-                        }
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: primaryIcon)
-                                .font(.system(size: 16, weight: .semibold))
-                            Text(primaryExpandedTitle)
-                                .font(.subheadline.weight(.bold))
-                                .lineLimit(1)
-                            if let subtitle = primaryExpandedSubtitle, !subtitle.isEmpty {
-                                Text(subtitle)
-                                    .font(.caption.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.white.opacity(0.82))
-                                    .lineLimit(1)
+            if onPrimaryTap == nil || isPrimary {
+                Group {
+                    if let customPrimaryExpanded {
+                        customPrimaryExpanded(hideSecondaryNow ? fullWideWidth : standardWideWidth)
+                            .frame(width: hideSecondaryNow ? fullWideWidth : standardWideWidth, height: 52)
+                            .disabled(!isPrimary)
+                            .allowsHitTesting(isPrimary)
+                    } else {
+                        Button {
+                            SaveHaptics.tap()
+                            withAnimation(glassAnimation) {
+                                mode.dismiss()
                             }
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: primaryIcon)
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text(primaryExpandedTitle)
+                                    .font(.subheadline.weight(.bold))
+                                    .lineLimit(1)
+                                if let subtitle = primaryExpandedSubtitle, !subtitle.isEmpty {
+                                    Text(subtitle)
+                                        .font(.caption.weight(.semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Color.white.opacity(0.82))
+                                        .lineLimit(1)
+                                }
+                            }
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 14)
+                            .frame(width: standardWideWidth, height: 52)
+                            .contentShape(Capsule())
                         }
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 14)
-                        .frame(width: standardWideWidth, height: 52)
-                        .contentShape(Capsule())
+                        .savvyPressFeedback(prominent: true)
+                        .accessibilityIdentifier(primaryExpandedID)
                     }
-                    .savvyPressFeedback(prominent: true)
-                    .accessibilityIdentifier(primaryExpandedID)
                 }
+                .frame(width: primaryWidth, height: 52)
+                .clipShape(Capsule())
+                .modifier(DockMorphBlur(isVisible: isPrimary, reduceMotion: reduceMotion))
             }
-            .frame(width: primaryWidth, height: 52)
-            .clipShape(Capsule())
-            .modifier(DockMorphBlur(isVisible: isPrimary, reduceMotion: reduceMotion))
         }
         .frame(width: primaryWidth, height: 52)
         .modifier(ConditionalCapsuleClip(enabled: !hasStandaloneAvatar))
@@ -4970,28 +4989,30 @@ struct LiveExpandableBottomDock<CollapsedTabs: View, PrimaryExpanded: View>: Vie
             .accessibilityIdentifier(secondaryID)
             .modifier(DockMorphBlur(isVisible: !isSecondary && !hideSecondaryNow, reduceMotion: reduceMotion))
 
-            Button {
-                SaveHaptics.tap()
-                onBeforeCollapse()
-                withAnimation(glassAnimation) {
-                    mode.dismiss()
+            if isSecondary {
+                Button {
+                    SaveHaptics.tap()
+                    onBeforeCollapse()
+                    withAnimation(glassAnimation) {
+                        mode.dismiss()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: secondaryIcon)
+                            .font(.system(size: 16, weight: .bold))
+                        Text(secondaryExpandedTitle)
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 14)
+                    .frame(width: standardWideWidth, height: 52)
+                    .contentShape(Capsule())
                 }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: secondaryIcon)
-                        .font(.system(size: 16, weight: .bold))
-                    Text(secondaryExpandedTitle)
-                        .font(.subheadline.weight(.bold))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 14)
-                .frame(width: standardWideWidth, height: 52)
-                .contentShape(Capsule())
+                .savvyPressFeedback(prominent: true)
+                .accessibilityIdentifier(secondaryExpandedID)
+                .modifier(DockMorphBlur(isVisible: isSecondary, reduceMotion: reduceMotion))
             }
-            .savvyPressFeedback(prominent: true)
-            .accessibilityIdentifier(secondaryExpandedID)
-            .modifier(DockMorphBlur(isVisible: isSecondary, reduceMotion: reduceMotion))
         }
         .frame(width: secondaryWidth, height: 52)
         .opacity(hideSecondaryNow ? 0 : 1)

@@ -428,6 +428,12 @@ struct ContentView: View {
             }
             .onChange(of: fullScreenRoute?.id) { _, routeID in
                 if routeID != nil {
+#if SAVVY_MAIN_APP
+                    if liveExactSearchReturnRequest != nil,
+                       case .placeDetail(.unsavedCandidate) = fullScreenRoute {
+                        return
+                    }
+#endif
                     invalidateExactSearchRequest()
                 }
             }

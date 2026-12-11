@@ -443,19 +443,39 @@ final class SAVEClipScreenshotTests: XCTestCase {
         XCTAssertGreaterThan(maxX, minX, "\(name): empty chip frame")
         XCTAssertGreaterThan(maxY, minY, "\(name): empty chip frame")
 
+        let cropWidth = maxX - minX + 1
+        let cropHeight = maxY - minY + 1
+        guard let crop = image.cropping(to: CGRect(x: minX, y: minY, width: cropWidth, height: cropHeight)) else {
+            XCTFail("\(name): failed to crop chip band")
+            return
+        }
+        var buffer = [UInt8](repeating: 0, count: cropWidth * cropHeight * 4)
+        let drew = buffer.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(
+                data: bytes.baseAddress,
+                width: cropWidth,
+                height: cropHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: cropWidth * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: cropWidth, height: cropHeight))
+            return true
+        }
+        XCTAssertTrue(drew, "\(name): failed to draw chip band")
+
         var samples = ClipScreenshotContrast.Samples()
-        let stepX = max((maxX - minX) / 12, 1)
-        let stepY = max((maxY - minY) / 6, 1)
-        var y = minY
-        while y <= maxY {
-            var x = minX
-            while x <= maxX {
-                if let rgb = samplePixel(image, x: x, y: y) {
-                    samples.include(rgb)
-                }
-                x += stepX
+        let stride = max(Int(scaleX.rounded()), 2)
+        var y = 0
+        while y < cropHeight {
+            var x = 0
+            while x < cropWidth {
+                let offset = (y * cropWidth + x) * 4
+                samples.include((Int(buffer[offset]), Int(buffer[offset + 1]), Int(buffer[offset + 2])))
+                x += stride
             }
-            y += stepY
+            y += stride
         }
         let note = XCTAttachment(string: "\(name) chip light=\(samples.light) dark=\(samples.dark) darkest=\(samples.darkest) lightest=\(samples.lightest)")
         note.name = "\(name)-chip-contrast"
