@@ -142,18 +142,14 @@ Slots: `01-stop-losing-places` · `02-paste-a-link` ·
 Check each contact sheet before upload. App icon:
 `SAV-E/Resources/Assets.xcassets/AppIcon.appiconset/SaveAppIcon.png`.
 
-### Subscription terms (paste only if IAP is attached to this version)
+### Subscription terms (Day-1 IAP attached — updated 2026-12-11)
 
-Founder lock: monthly **$6.99** (`savvy.pro.monthly`), annual
-**$39.99** with a 3-day free trial (`savvy.pro.annual`).
-`SAVEPro.storekit` is local sandbox config and does **not** update App Store
-Connect. If this version does not attach IAP, leave the public listing as a
-free download and do not imply Pro is on sale.
+Day-1 monetization posture (PR `jh1nresh/SAV-E#652`; see `ios/docs/asc-pricing-and-paywall-checklist.md` for PPP regional overrides such as Taiwan `NT$490/yr` / `NT$90/mo`, Japan `¥3,800/yr`, Korea `₩39,000/yr`, and SEA/IN/LatAm tiers): US base pricing is monthly **$6.99** (`savvy.pro.monthly`) and annual **$39.99** with a **7-day free trial (`P7D`)** (`savvy.pro.annual`). `SAVEPro.storekit` is local sandbox config and does **not** update App Store Connect — create and attach both subscriptions in ASC before submitting.
 
 ```
-Savvy Pro is an optional auto-renewing subscription for unlimited saved places. Free includes 50 saved places.
+Savvy Pro is an optional auto-renewing subscription for unlimited saved places and Savvy AI. Free includes 15 saved places and 10 daily Savvy AI requests.
 
 • Monthly: $6.99
-• Annual: $39.99 (3-day free trial)
-Payment is charged to your Apple Account. Subscriptions renew automatically unless cancelled at least 24 hours before the period ends. Manage or cancel in Settings. Privacy: https://sav-e-app.vercel.app/privacy  Terms: https://sav-e-app.vercel.app/terms
+• Annual: $39.99 (7-day free trial)
+Payment is charged to your Apple Account. Subscriptions renew automatically unless cancelled at least 24 hours before the period ends. Manage or cancel anytime in Settings. Privacy: https://savvy.jeezlabs.io/privacy  Terms: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 ```

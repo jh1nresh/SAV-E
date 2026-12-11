@@ -311,7 +311,7 @@ class AgentContractLintTests(unittest.TestCase):
 
     def test_agents_docs_have_no_personal_paths_or_broken_file_links(self):
         personal_path_re = re.compile(r"(?:~/|/Users/)")
-        file_ref_re = re.compile(r"`((?:SAV-E|SAV-EClip|SAV-EShareExtension|Prototypes|backend|scripts|Tests|DESIGN|src)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
+        file_ref_re = re.compile(r"`((?:SAV-E|SAV-EClip|SAV-EShareExtension|SAV-EShared|Prototypes|backend|scripts|Tests|DESIGN|docs|src)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
         violations = []
         for path in sorted(ROOT.rglob("AGENTS.md")):
             if any(x in path.parts for x in (".git", "node_modules", ".build")):
