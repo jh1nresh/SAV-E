@@ -2158,13 +2158,17 @@ private struct LiveLoupeMapRepresentable: UIViewRepresentable {
             self.lastFeatureDeselectSerial = parent.featureDeselectSerial
         }
 
+        private func regionSignature(_ r: MKCoordinateRegion) -> String? {
+            guard r.center.latitude.isFinite, r.center.longitude.isFinite,
+                  r.span.latitudeDelta.isFinite, r.span.longitudeDelta.isFinite,
+                  r.span.latitudeDelta > 0, r.span.longitudeDelta > 0 else { return nil }
+            return String(format: "r:%.6f,%.6f,%.6f,%.6f",
+                          r.center.latitude, r.center.longitude, r.span.latitudeDelta, r.span.longitudeDelta)
+        }
+
         private func cameraSignature(for pos: MapCameraPosition) -> String? {
             if let r = pos.region {
-                guard r.center.latitude.isFinite, r.center.longitude.isFinite,
-                      r.span.latitudeDelta.isFinite, r.span.longitudeDelta.isFinite,
-                      r.span.latitudeDelta > 0, r.span.longitudeDelta > 0 else { return nil }
-                return String(format: "r:%.6f,%.6f,%.6f,%.6f",
-                              r.center.latitude, r.center.longitude, r.span.latitudeDelta, r.span.longitudeDelta)
+                return regionSignature(r)
             }
             if let c = pos.camera {
                 guard c.centerCoordinate.latitude.isFinite, c.centerCoordinate.longitude.isFinite,
@@ -2540,6 +2544,7 @@ private struct LiveLoupeMapRepresentable: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            let wasUserInteracting = isUserInteracting
             isUserInteracting = false
             if hasPendingAnnotationSync {
                 syncAnnotationsNow(on: mapView)
@@ -2547,6 +2552,16 @@ private struct LiveLoupeMapRepresentable: UIViewRepresentable {
                 updateLoupeTransforms(on: mapView)
             }
             let region = mapView.region
+            if let settledSig = regionSignature(region) {
+                let hadExplicitPosition = cameraSignature(for: parent.position) != nil
+                if wasUserInteracting {
+                    lastCameraSignature = settledSig
+                    parent.position = .region(region)
+                } else if hadExplicitPosition, lastCameraSignature != settledSig {
+                    lastCameraSignature = settledSig
+                    parent.position = .region(region)
+                }
+            }
             let distance = max(1, mapView.camera.centerCoordinateDistance)
             let swiftUICamera = MapCamera(centerCoordinate: region.center, distance: distance)
             parent.onCameraSettled(swiftUICamera, region)
