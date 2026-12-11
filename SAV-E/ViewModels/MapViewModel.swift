@@ -4286,28 +4286,29 @@ final class MapViewModel: ObservableObject {
     /// Resolves an inline Review candidate match that already exists in `places`:
     /// merges the clue evidence onto the existing place, retires the Review clue,
     /// focuses the existing place, and returns it without throwing a duplicate error.
+    /// Returns `nil` (preserving restored correction state and `correctionDrawerError`)
+    /// when retiring the active Review clue fails or is blocked by an active operation.
     @discardableResult
     func openExistingPlace(
         _ existing: Place,
         retiringReviewCandidate reviewCandidate: PlaceReviewCandidate?
-    ) async -> Place {
+    ) async -> Place? {
         guard let reviewCandidate,
-              !isResolvingExactSearchClue,
-              exactSearchRollbackLockPlaceID == nil || exactSearchResolution?.clue.id == reviewCandidate.id,
               reviewCandidates.contains(where: { $0.id == reviewCandidate.id }) else {
             focusSavedPlace(existing, showStampMoment: false)
             return places.first(where: { $0.id == existing.id }) ?? existing
+        }
+        guard !isResolvingExactSearchClue,
+              exactSearchRollbackLockPlaceID == nil || exactSearchResolution?.clue.id == reviewCandidate.id else {
+            return nil
         }
         beginExactSearchResolution(for: reviewCandidate)
         if let resolved = await chooseSavedStampFromExactSearch(existing) {
             return resolved
         }
-        if exactSearchRollbackLockPlaceID == nil {
-            clearExactSearchResolution(matching: reviewCandidate.id)
-            correctionDrawerError = nil
-        }
-        focusSavedPlace(existing, showStampMoment: false)
-        return places.first(where: { $0.id == existing.id }) ?? existing
+        // Preserve restored correction state and `correctionDrawerError` so callers
+        // do not navigate as if clue retirement succeeded.
+        return nil
     }
 
     private func mapCandidateMatchesStamp(_ candidate: SaveMapCandidate, _ stamp: Place) -> Bool {

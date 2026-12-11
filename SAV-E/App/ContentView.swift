@@ -1176,8 +1176,9 @@ struct ContentView: View {
             savedPlaceLookupIndex: mapVM.savedPlaceLookupIndex,
             onOpenSavedPlace: { place, reviewCandidate in
                 Task {
-                    let resolved = await mapVM.openExistingPlace(place, retiringReviewCandidate: reviewCandidate)
-                    mapDetailDrawerItem = .savedPlace(resolved)
+                    if let resolved = await mapVM.openExistingPlace(place, retiringReviewCandidate: reviewCandidate) {
+                        mapDetailDrawerItem = .savedPlace(resolved)
+                    }
                 }
             },
             isRefreshingNearbyFilter: mapVM.isRefreshingNearbyFilter,
@@ -1711,7 +1712,17 @@ struct ContentView: View {
                     fullScreenCandidateActionID = nil
                 }
             }
-            let resolved = await mapVM.openExistingPlace(place, retiringReviewCandidate: reviewCandidate)
+            guard let resolved = await mapVM.openExistingPlace(place, retiringReviewCandidate: reviewCandidate) else {
+                guard fullScreenActionSession == actionSession,
+                      actionRouteID == fullScreenRoute?.id else { return }
+                if let message = mapVM.correctionDrawerError, !message.isEmpty {
+                    fullScreenSourceAlreadyReviewed = false
+                    fullScreenAlreadySavedName = nil
+                    fullScreenAlreadySavedPlace = nil
+                    fullScreenActionError = message
+                }
+                return
+            }
             guard fullScreenActionSession == actionSession,
                   actionRouteID == fullScreenRoute?.id else { return }
             fullScreenRoute = .placeDetail(.savedPlace(resolved))

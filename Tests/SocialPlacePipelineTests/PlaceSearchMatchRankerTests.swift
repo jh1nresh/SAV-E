@@ -295,6 +295,32 @@ final class PlaceSearchMatchRankerTests: XCTestCase {
         XCTAssertEqual(matches.map(\.id), ["bahe-dunbei", "bahe-anhe"])
     }
 
+    func testPartialBrandMatchRanksBelowCompleteMultiTokenQueryMatchEvenWhenCloser() {
+        let nearbyWrongCity = makeMatch(
+            provider: .googlePlaces,
+            id: "sbux-taipei",
+            name: "Starbucks Coffee",
+            address: "台北市大安區忠孝東路四段",
+            latitude: 25.0418,
+            longitude: 121.5490
+        )
+        let requestedBranch = makeMatch(
+            provider: .googlePlaces,
+            id: "sbux-shibuya",
+            name: "Starbucks Shibuya Tsutaya",
+            address: "21-6 Udagawacho, Shibuya City, Tokyo",
+            latitude: 35.6595,
+            longitude: 139.7004
+        )
+        let taipeiUser = CLLocationCoordinate2D(latitude: 25.0419, longitude: 121.5491)
+        let ranked = PlaceSearchMatchRanker.rank(
+            [nearbyWrongCity, requestedBranch],
+            for: "Starbucks Shibuya",
+            near: taipeiUser
+        )
+        XCTAssertEqual(ranked.map(\.id), ["sbux-shibuya", "sbux-taipei"])
+    }
+
     private func makeMatch(
         provider: PlaceMatchProvider,
         id: String,

@@ -2080,6 +2080,14 @@ function isHTMLTagBoundary(code: number | undefined): boolean {
   return code === 0x3e /* > */ || code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x2f /* / */;
 }
 
+/**
+ * Lowercases ASCII A-Z only so UTF-16 code-unit indices stay 1:1 with `input`
+ * (unlike `String.prototype.toLowerCase()`, which expands characters such as `İ` U+0130).
+ */
+function asciiLowerCase(input: string): string {
+  return input.replace(/[A-Z]+/g, (chunk) => chunk.toLowerCase());
+}
+
 function socialCaptionFromHTML(html: string, sourceURL: URL | undefined): string | undefined {
   if (!sourceURL || !isPlacePlatformURL(sourceURL)) return undefined;
   const contentID = canonicalContentIDFromURL(sourceURL);
@@ -2089,7 +2097,7 @@ function socialCaptionFromHTML(html: string, sourceURL: URL | undefined): string
   let visited = 0;
   // Strictly O(N) script scanner: avoids quadratic ReDoS backtracking on
   // unclosed `<script>` tags across 2 MB social HTML documents.
-  const lowered = html.toLowerCase();
+  const lowered = asciiLowerCase(html);
   const len = html.length;
   let cursor = 0;
   while (cursor < len) {
@@ -2350,7 +2358,7 @@ function attrValue(tag: string, name: string): string | undefined {
 
 function extractMetaTagMap(html: string): Map<string, string> {
   const map = new Map<string, string>();
-  const lowered = html.toLowerCase();
+  const lowered = asciiLowerCase(html);
   const headEnd = lowered.indexOf("</head>");
   const scanLen = headEnd >= 0 ? Math.min(headEnd + 7, 250_000) : Math.min(html.length, 200_000);
   const propertyRe = ATTR_RE_CACHE.get("property")!;

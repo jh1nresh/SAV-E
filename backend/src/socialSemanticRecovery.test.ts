@@ -418,3 +418,20 @@ test("URL-less OCR/rawText captures route through semantic extraction instead of
   assert.equal(output.candidates[0]?.name, "Circum-");
   assert.ok(!output.candidates[0]?.evidence.some(line => line.startsWith("Source URL:")), "URL-less capture must not emit empty Source URL line");
 });
+
+test("HTML script and meta scanners preserve UTF-16 offsets across length-expanding Unicode like Turkish İ", () => {
+  const threadsURL = "https://www.threads.com/@food/post/DTestUnicodeOffset1";
+  const caption = "İstanbul Karaköy Güllüoğlu baklava stop";
+  const html = [
+    "<html><head>",
+    "<title>İstanbul &amp; İzmir Café Guide</title>",
+    `<meta property="og:title" content="İstanbul Guide">`,
+    `<meta property="og:description" content="Fallback meta summary">`,
+    "</head><body>",
+    `<SCRIPT type="application/json">{"post":{"code":"DTestUnicodeOffset1","caption":{"text":${JSON.stringify(caption)}}}}</SCRIPT>`,
+    "</body></html>",
+  ].join("");
+  const meta = sourceMetadataFromHTML(html, threadsURL);
+  assert.equal(meta.title, "İstanbul Guide");
+  assert.equal(meta.description, caption);
+});

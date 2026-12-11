@@ -940,10 +940,48 @@ final class PlaceDeduplicationTests: XCTestCase {
         map.reviewCandidates = [clue]
 
         let resolved = await map.openExistingPlace(saved, retiringReviewCandidate: clue)
-        XCTAssertEqual(resolved.id, saved.id)
+        XCTAssertEqual(resolved?.id, saved.id)
         XCTAssertNil(map.correctionDrawerError)
         XCTAssertFalse(map.reviewCandidates.contains(where: { $0.id == clue.id }))
         XCTAssertEqual(map.places.count, 1)
+    }
+
+    @MainActor
+    func testOpenExistingPlacePreservesFailureStateWhenClueRetirementFails() async {
+        // Remote persistence with no signed-in owner forces `chooseSavedStampFromExactSearch`
+        // to fail without a rollback lock (pre-commit failure path).
+        let map = MapViewModel(usesRemotePersistence: true)
+        let saved = makePlace(
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.0441,
+            longitude: 121.5317,
+            googlePlaceId: "ChIJhuashan123",
+            sourceUrl: nil
+        )
+        let clue = PlaceReviewCandidate(
+            id: UUID(),
+            captureId: UUID(),
+            name: "山上走走",
+            address: "",
+            city: nil,
+            latitude: nil,
+            longitude: nil,
+            evidence: ["Source text: 山上走走"],
+            confidence: nil,
+            missingInfo: [],
+            status: "review",
+            createdAt: Date()
+        )
+        map.places = [saved]
+        map.reviewCandidates = [clue]
+
+        let resolved = await map.openExistingPlace(saved, retiringReviewCandidate: clue)
+        XCTAssertNil(resolved, "Failed clue retirement must return nil instead of opening as if it succeeded")
+        XCTAssertNotNil(map.correctionDrawerError, "Failure message must be preserved for the user")
+        XCTAssertEqual(map.activeExactSearchClueID, clue.id, "Restored correction session must be preserved")
+        XCTAssertTrue(map.reviewCandidates.contains(where: { $0.id == clue.id }), "Unretired clue must remain in reviewCandidates")
+        XCTAssertNil(map.selectedPlace, "Failed openExistingPlace must not focus the saved place")
     }
 
     @MainActor

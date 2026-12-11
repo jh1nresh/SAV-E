@@ -760,6 +760,9 @@ nonisolated enum PlaceSearchMatchRanker {
             return (3, 0.88 + 0.08 * nameRatio)
         }
 
+        // Tier 2 (strong sibling branch): multi-token query where one token covers >= 50%
+        // of the venue name (e.g. `Starbucks Coffee` for `Starbucks Shibuya`). Kept below
+        // Tier 3 complete matches so nearby wrong-city branches never outrank the requested branch.
         if queryTokens.count >= 2,
            !nameCompact.isEmpty,
            nameCompact.count >= 2,
@@ -767,7 +770,7 @@ nonisolated enum PlaceSearchMatchRanker {
                token == nameCompact || (token.count >= 2 && nameCompact.contains(token) && Double(token.count) / Double(nameCompact.count) >= 0.5)
            }),
            Double(tokensInCombined) / Double(queryTokens.count) >= 0.5 {
-            return (3, 0.84)
+            return (2, 0.84)
         }
 
         // Tier 2: partial brand match — for CJK single-chunk queries require the
