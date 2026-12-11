@@ -119,6 +119,9 @@ struct AIDrawerView: View {
     var selectedIntentFilters: Set<SaveMapDrawerIntent> = []
     var onToggleIntentFilter: (SaveMapDrawerIntent) -> Void = { _ in }
     var filteredPlaces: [Place] = []
+    var savedPlaces: [Place] = []
+    var savedPlaceLookupIndex: SavedPlaceLookupIndex? = nil
+    var onOpenSavedPlace: ((Place, PlaceReviewCandidate?) -> Void)? = nil
     var isRefreshingNearbyFilter = false
     var nearbyFilterNeedsLocation = false
     var onOpenPassport: () -> Void = {}
@@ -160,16 +163,26 @@ struct AIDrawerView: View {
     }
 
     private func mapDetailDrawer(for item: MapDetailDrawerItem) -> some View {
-        MapDetailDrawerView(
+        let effectiveSavedPlaces = savedPlaces.isEmpty ? filteredPlaces : savedPlaces
+        return MapDetailDrawerView(
             item: item,
             detent: $drawerDetent,
             captureTripName: captureTripName,
             editableLists: collaborativeLists.filter(\.canEdit),
+            savedPlaces: effectiveSavedPlaces,
+            savedPlaceLookupIndex: savedPlaceLookupIndex,
             isWorkingReviewCandidateID: candidateActionInFlight,
             isWorkingMapCandidateID: mapCandidateActionInFlight,
             onClose: {
                 closeMapDetail()
                 onDismissMapDetailSheet()
+            },
+            onOpenSavedPlace: { place, reviewCandidate in
+                if let onOpenSavedPlace {
+                    onOpenSavedPlace(place, reviewCandidate)
+                } else {
+                    mapDetailDrawerItem = .savedPlace(place)
+                }
             },
             onDeletePlace: { place in
                 try await onDeletePlace(place)
@@ -309,16 +322,15 @@ struct AIDrawerView: View {
                 addSpotStatus = successMessage
             } catch ReviewCandidateError.sourceAlreadyReviewed {
                 openReviewInbox()
-                addSpotStatus = languageSettings.localized(
-                    english: "This source was already saved or reviewed. No new review was added.",
-                    traditionalChinese: "這個來源已收藏或處理過，沒有新增待確認項目。",
-                    simplifiedChinese: "这个来源已收藏或处理过，未新增待确认项目。",
-                    japanese: "この元情報はすでに保存または確認済みです。新しい確認待ちは追加されませんでした。",
-                    korean: "이 출처는 이미 저장했거나 확인한 항목이에요. 새로운 확인 대기 항목을 추가하지 않았어요."
+                addSpotStatus = ReviewCandidateError.sourceAlreadyReviewed.localizedMessage(
+                    language: languageSettings.language
                 )
             } catch {
                 print("AIDrawer review candidate action failed: \(error.localizedDescription)")
-                addSpotStatus = friendlyActionErrorMessage()
+                addSpotStatus = ReviewCandidateError.localizedMessage(
+                    for: error,
+                    language: languageSettings.language
+                ) ?? friendlyActionErrorMessage()
             }
             candidateActionInFlight = nil
         }
@@ -349,7 +361,10 @@ struct AIDrawerView: View {
                 )
             } catch {
                 print("AIDrawer map candidate action failed: \(error.localizedDescription)")
-                addSpotStatus = friendlyActionErrorMessage()
+                addSpotStatus = ReviewCandidateError.localizedMessage(
+                    for: error,
+                    language: languageSettings.language
+                ) ?? friendlyActionErrorMessage()
             }
             mapCandidateActionInFlight = nil
         }
@@ -546,9 +561,12 @@ struct MapDetailDrawerView: View {
     @Binding var detent: PresentationDetent
     let captureTripName: String?
     let editableLists: [SaveCollaborativeList]
+    var savedPlaces: [Place] = []
+    var savedPlaceLookupIndex: SavedPlaceLookupIndex? = nil
     let isWorkingReviewCandidateID: UUID?
     let isWorkingMapCandidateID: String?
     let onClose: () -> Void
+    var onOpenSavedPlace: ((Place, PlaceReviewCandidate?) -> Void)? = nil
     let onOpenInbox: (() -> Void)? = nil
     let onDeletePlace: (Place) async throws -> Void
     let onRecommendOrder: (Place) -> Void
@@ -824,12 +842,15 @@ struct MapDetailDrawerView: View {
                     ReviewCandidateDetailCard(
                         candidate: candidate,
                         captureTripName: captureTripName,
+                        savedPlaces: savedPlaces,
+                        savedPlaceLookupIndex: savedPlaceLookupIndex,
                         isWorking: isWorkingReviewCandidateID != nil,
                         onFindExactPlace: { onFindExactPlaceCandidate(candidate) },
                         onFocusOnMap: { onFocusReviewCandidateOnMap(candidate) },
                         onAddClue: onAddReviewClue.map { action in { action(candidate) } },
                         onSave: { nameOverride in onSaveCandidate(candidate, nameOverride) },
                         onSaveMapCandidate: { resolved in onSaveMapCandidate(resolved) },
+                        onOpenSavedPlace: onOpenSavedPlace.map { open in { place in open(place, candidate) } },
                         onReject: { onRejectCandidate(candidate) },
                         onSaveSourceOnly: { onSaveCandidateAsSourceOnly(candidate) },
                         onInvestigateMore: { onInvestigateCandidateMore(candidate) }
@@ -839,8 +860,11 @@ struct MapDetailDrawerView: View {
                 case .unsavedCandidate(let candidate):
                     UnsavedMapCandidateCard(
                         candidate: candidate,
+                        existingSavedPlace: savedPlaceLookupIndex?.firstMatch(for: candidate.asMatchingPlace())
+                            ?? candidate.existingSavedPlace(in: savedPlaces),
                         isWorking: isWorkingMapCandidateID != nil,
-                        onSave: { onSaveMapCandidate($0) }
+                        onSave: { onSaveMapCandidate($0) },
+                        onOpenSavedPlace: onOpenSavedPlace.map { open in { place in open(place, nil) } }
                     )
                 case .socialPlace(let place):
                     SocialPlaceDetailCard(
@@ -1302,41 +1326,51 @@ private struct ReviewCandidateDetailCard: View {
     @Environment(\.useSaveBrandDetailStyle) private var useBrandDetailStyle
     var candidate: PlaceReviewCandidate
     var captureTripName: String?
+    var savedPlaces: [Place] = []
+    var savedPlaceLookupIndex: SavedPlaceLookupIndex? = nil
     var isWorking: Bool
     var onFindExactPlace: () -> Void
     var onFocusOnMap: (() -> Void)? = nil
     var onAddClue: (() -> Void)? = nil
     var onSave: (String?) -> Void
     var onSaveMapCandidate: ((SaveMapCandidate) -> Void)? = nil
+    var onOpenSavedPlace: ((Place) -> Void)? = nil
     var onReject: () -> Void
     var onSaveSourceOnly: () -> Void
     var onInvestigateMore: () -> Void
     @State private var displayNameDraft: String
     @State private var inlineMatches: [PlaceProviderMatch] = []
+    @State private var inlineSearchOrigin: CLLocationCoordinate2D?
     @State private var isResolvingInline = false
     @State private var didAttemptInlineResolve = false
 
     init(
         candidate: PlaceReviewCandidate,
         captureTripName: String?,
+        savedPlaces: [Place] = [],
+        savedPlaceLookupIndex: SavedPlaceLookupIndex? = nil,
         isWorking: Bool,
         onFindExactPlace: @escaping () -> Void,
         onFocusOnMap: (() -> Void)? = nil,
         onAddClue: (() -> Void)? = nil,
         onSave: @escaping (String?) -> Void,
         onSaveMapCandidate: ((SaveMapCandidate) -> Void)? = nil,
+        onOpenSavedPlace: ((Place) -> Void)? = nil,
         onReject: @escaping () -> Void,
         onSaveSourceOnly: @escaping () -> Void,
         onInvestigateMore: @escaping () -> Void
     ) {
         self.candidate = candidate
         self.captureTripName = captureTripName
+        self.savedPlaces = savedPlaces
+        self.savedPlaceLookupIndex = savedPlaceLookupIndex
         self.isWorking = isWorking
         self.onFindExactPlace = onFindExactPlace
         self.onFocusOnMap = onFocusOnMap
         self.onAddClue = onAddClue
         self.onSave = onSave
         self.onSaveMapCandidate = onSaveMapCandidate
+        self.onOpenSavedPlace = onOpenSavedPlace
         self.onReject = onReject
         self.onSaveSourceOnly = onSaveSourceOnly
         self.onInvestigateMore = onInvestigateMore
@@ -1405,39 +1439,73 @@ private struct ReviewCandidateDetailCard: View {
                         ))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color(hex: "66666B"))
-                        ForEach(inlineMatches.prefix(3), id: \.id) { match in
+                        let savedIndex = savedPlaceLookupIndex ?? SavedPlaceLookupIndex(places: savedPlaces)
+                        ForEach(inlineMatches.prefix(6), id: \.id) { match in
+                            let existingPlace = savedIndex.firstMatch(for: match.asMatchingPlace())
+                            let detailSubtitle = inlineDetailSubtitle(for: match)
                             HStack(alignment: .center, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(match.name)
                                         .font(.headline)
                                         .foregroundStyle(Color(hex: "111111"))
                                         .lineLimit(2)
-                                    if !match.address.isEmpty {
-                                        Text(match.address)
+                                    if !detailSubtitle.isEmpty {
+                                        Text(detailSubtitle)
                                             .font(.caption)
                                             .foregroundStyle(Color(hex: "66666B"))
                                             .lineLimit(2)
                                     }
                                 }
                                 Spacer(minLength: 8)
-                                Button {
-                                    onSaveMapCandidate(mapCandidate(from: match))
-                                } label: {
-                                    Text(languageSettings.localized(
-                                        english: "Save",
-                                        traditionalChinese: "收藏",
-                                        simplifiedChinese: "收藏",
-                                        japanese: "保存",
-                                        korean: "저장"
-                                    ))
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Color.white)
-                                        .padding(.horizontal, 16)
+                                if let existingPlace {
+                                    Button {
+                                        if let onOpenSavedPlace {
+                                            onOpenSavedPlace(existingPlace)
+                                        } else {
+                                            onSaveMapCandidate(mapCandidate(from: match))
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.caption.weight(.semibold))
+                                            Text(languageSettings.localized(
+                                                english: "Saved",
+                                                traditionalChinese: "已收藏",
+                                                simplifiedChinese: "已收藏",
+                                                japanese: "保存済み",
+                                                korean: "저장됨"
+                                            ))
+                                                .font(.subheadline.weight(.semibold))
+                                        }
+                                        .foregroundStyle(Color(hex: "111111"))
+                                        .padding(.horizontal, 14)
                                         .frame(minHeight: 38)
-                                        .background(Color(hex: "111111"), in: Capsule())
+                                        .background(Color(hex: "E5E5EA"), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(isWorking)
+                                    .accessibilityIdentifier("capture.inlineMatch.saved.\(match.id)")
+                                } else {
+                                    Button {
+                                        onSaveMapCandidate(mapCandidate(from: match))
+                                    } label: {
+                                        Text(languageSettings.localized(
+                                            english: "Save",
+                                            traditionalChinese: "收藏",
+                                            simplifiedChinese: "收藏",
+                                            japanese: "保存",
+                                            korean: "저장"
+                                        ))
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(Color.white)
+                                            .padding(.horizontal, 16)
+                                            .frame(minHeight: 38)
+                                            .background(Color(hex: "111111"), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(isWorking)
+                                    .accessibilityIdentifier("capture.inlineMatch.save.\(match.id)")
                                 }
-                                .buttonStyle(.plain)
-                                .disabled(isWorking)
                             }
                             .padding(14)
                             .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1575,29 +1643,82 @@ private struct ReviewCandidateDetailCard: View {
         didAttemptInlineResolve = true
         isResolvingInline = true
         defer { isResolvingInline = false }
-        if let matches = try? await PlaceResolverService.shared.searchPlace(query: query, near: nil) {
-            inlineMatches = Array(matches.prefix(3))
+
+        let nearCoordinate = await authorizedUserCoordinateWithoutPrompt()
+        inlineSearchOrigin = nearCoordinate
+        if let matches = try? await PlaceResolverService.shared.searchPlace(query: query, near: nearCoordinate) {
+            inlineMatches = Array(matches.prefix(6))
         }
     }
 
+    /// Reads the user's current coordinate ONLY when location permission is
+    /// already granted, avoiding any unsolicited system permission prompt.
+    private func authorizedUserCoordinateWithoutPrompt() async -> CLLocationCoordinate2D? {
+        let locationService = LocationService.shared
+        let status = locationService.authorizationStatus
+        guard status == .authorizedWhenInUse || status == .authorizedAlways else {
+            return nil
+        }
+        if let cached = locationService.currentLocation,
+           !SaveLocationFreshness.shouldRefresh(cached: cached) {
+            return cached.coordinate
+        }
+        if let refreshed = await locationService.requestCurrentLocation() {
+            return refreshed.coordinate
+        }
+        return locationService.currentLocation?.coordinate
+    }
+
+    private func inlineDetailSubtitle(for match: PlaceProviderMatch) -> String {
+        let trimmedAddress = match.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let origin = inlineSearchOrigin,
+              ChinaCoordinateTransform.isValid(latitude: match.latitude, longitude: match.longitude) else {
+            return trimmedAddress
+        }
+        let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: match.latitude,
+            longitude: match.longitude,
+            coordinateSystem: match.coordinateSystem.rawValue
+        )
+        let meters = CLLocation(latitude: origin.latitude, longitude: origin.longitude)
+            .distance(from: CLLocation(latitude: wgs84.latitude, longitude: wgs84.longitude))
+        let distanceText: String
+        if meters >= 1_000 {
+            distanceText = String(format: "%.1f km", meters / 1_000)
+        } else {
+            distanceText = "\(max(1, Int(meters.rounded()))) m"
+        }
+        return trimmedAddress.isEmpty ? distanceText : "\(distanceText) · \(trimmedAddress)"
+    }
+
     private func mapCandidate(from match: PlaceProviderMatch) -> SaveMapCandidate {
+        let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: match.latitude,
+            longitude: match.longitude,
+            coordinateSystem: match.coordinateSystem.rawValue
+        )
         let providerPlatform: SourcePlatform = switch match.provider {
         case .amap: .amap
         case .appleMaps: .appleMaps
         case .googlePlaces: .googleMaps
         case .baidu: .baidu
         }
+        let providerID = PlaceProviderMatch.canonicalProviderPlaceId(for: match.provider, rawID: match.id)
+        let originSourceURL = ReviewSourceReceiptPresentation(candidate: candidate).sourceURL?.absoluteString
         return SaveMapCandidate(
             id: "\(match.provider.rawValue):\(match.id)",
             title: match.name,
             subtitle: match.address,
-            latitude: match.latitude,
-            longitude: match.longitude,
+            latitude: wgs84.latitude,
+            longitude: wgs84.longitude,
             category: PlaceCategory.from(googleTypes: match.types) ?? candidate.category,
             rating: match.rating,
             reviewCount: match.reviewCount,
-            sourceURL: ReviewSourceReceiptPresentation(candidate: candidate).sourceURL?.absoluteString,
+            sourceURL: originSourceURL ?? match.mapURL,
             sourcePlatform: providerPlatform,
+            locationProvider: match.provider,
+            providerPlaceId: providerID,
+            googlePlaceId: match.provider == .googlePlaces ? providerID : nil,
             evidence: candidate.evidence + ["Resolved via \(match.provider.rawValue)"]
         )
     }
@@ -1762,8 +1883,10 @@ private struct UnsavedMapCandidateCard: View {
     @Environment(\.appLanguageSettings) private var languageSettings
     @Environment(\.useSaveBrandDetailStyle) private var useBrandDetailStyle
     var candidate: SaveMapCandidate
+    var existingSavedPlace: Place? = nil
     var isWorking: Bool
     var onSave: (SaveMapCandidate) -> Void
+    var onOpenSavedPlace: ((Place) -> Void)? = nil
     @State private var enrichedCandidate: SaveMapCandidate?
     @State private var isEnrichingPhoto = false
 
@@ -1845,23 +1968,43 @@ private struct UnsavedMapCandidateCard: View {
             }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(hex: "F2F2F5"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            Button { onSave(displayCandidate) } label: {
-                HStack {
-                    if isWorking { ProgressView().tint(.white) }
-                    Text(isWorking ? languageSettings.localized(
-                        english: "Saving…",
-                        traditionalChinese: "收藏中…",
-                        simplifiedChinese: "收藏中…",
-                        japanese: "保存中…",
-                        korean: "저장 중…"
-                    )
-                        : SaveSearchPrimaryAction.savePlace.displayName(language: languageSettings.language))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.headline).foregroundStyle(Color.white)
-                .padding(16).frame(maxWidth: .infinity, minHeight: 54)
-                .background(Color(hex: "111111"), in: Capsule()).contentShape(Capsule())
-            }.savvyPressFeedback(prominent: true).disabled(isWorking).accessibilityIdentifier("drawer.unsaved.primaryAction")
+            if let existingSavedPlace, let onOpenSavedPlace {
+                Button { onOpenSavedPlace(existingSavedPlace) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.headline)
+                        Text(languageSettings.localized(
+                            english: "Saved · View place",
+                            traditionalChinese: "已收藏 · 查看地點",
+                            simplifiedChinese: "已收藏 · 查看地点",
+                            japanese: "保存済み · 場所を見る",
+                            korean: "저장됨 · 장소 보기"
+                        ))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.headline).foregroundStyle(Color(hex: "111111"))
+                    .padding(16).frame(maxWidth: .infinity, minHeight: 54)
+                    .background(Color(hex: "E5E5EA"), in: Capsule()).contentShape(Capsule())
+                }.savvyPressFeedback().disabled(isWorking).accessibilityIdentifier("drawer.unsaved.alreadySavedAction")
+            } else {
+                Button { onSave(displayCandidate) } label: {
+                    HStack {
+                        if isWorking { ProgressView().tint(.white) }
+                        Text(isWorking ? languageSettings.localized(
+                            english: "Saving…",
+                            traditionalChinese: "收藏中…",
+                            simplifiedChinese: "收藏中…",
+                            japanese: "保存中…",
+                            korean: "저장 중…"
+                        )
+                            : SaveSearchPrimaryAction.savePlace.displayName(language: languageSettings.language))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.headline).foregroundStyle(Color.white)
+                    .padding(16).frame(maxWidth: .infinity, minHeight: 54)
+                    .background(Color(hex: "111111"), in: Capsule()).contentShape(Capsule())
+                }.savvyPressFeedback(prominent: true).disabled(isWorking).accessibilityIdentifier("drawer.unsaved.primaryAction")
+            }
             if let sourceURL = candidate.sourceURL, let url = URL(string: sourceURL) {
                 Link(destination: url) {
                     Label(languageSettings.localized(

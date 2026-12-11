@@ -1427,10 +1427,10 @@ final class SupabaseService: SupabaseServiceProtocol, RelatedPlaceSourcesProvidi
         if isSocialRequest || isAssistantRequest || isGoogleMapsListImport { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.httpMethod = method
         if isAssistantRequest || isGoogleMapsListImport { request.timeoutInterval = 25 }
-        if path.hasPrefix("/v0/analysis") { request.timeoutInterval = path.hasSuffix("/extract-place-clues") ? 90 : 8 }
-        // Public video recovery includes a bounded download and frame analysis.
+        if path.hasPrefix("/v0/analysis") { request.timeoutInterval = path.hasSuffix("/extract-place-clues") ? 35 : 8 }
+        // Keep social recovery bounded so capture stays responsive under slow networks.
         if path.hasPrefix("/memory/captures/"), path.hasSuffix("/search-recovery") {
-            request.timeoutInterval = 180
+            request.timeoutInterval = 45
         }
         request.setValue(SAVEAnalysisScope.current?.id.uuidString, forHTTPHeaderField: "x-save-analysis-id")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

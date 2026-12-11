@@ -554,8 +554,7 @@ struct LivePlanningMapRoot: View {
                                 settingsEarExpanded = false
                             }
                         }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityLabel(copy("Close settings", "關閉設定", "关闭设置", "設定を閉じる", "설정 닫기"))
+                        .accessibilityHidden(true)
                         .accessibilityIdentifier("live.settingsEar.backdrop")
                 }
 

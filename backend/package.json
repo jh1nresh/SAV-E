@@ -18,7 +18,8 @@
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "import:canonical-pack": "tsx scripts/importCanonicalPack.ts",
-    "test:link-analysis": "npm run build && node --test dist/analysisReadiness.test.js dist/socialSemanticRecovery.test.js dist/socialSemanticExtraction.test.js dist/sourceSearchWorker.test.js dist/videoVenueAnalysis.test.js dist/sourceRecoveryConfig.test.js"
+    "ingest:city-monid": "tsx scripts/ingestCityFromMonid.ts",
+    "test:link-analysis": "npm run build && node --test dist/analysisReadiness.test.js dist/socialSemanticRecovery.test.js dist/socialSemanticExtraction.test.js dist/sourceSearchWorker.test.js dist/videoVenueAnalysis.test.js dist/sourceRecoveryConfig.test.js dist/monidSocialSource.test.js dist/monidCityIngestion.test.js"
   },
   "dependencies": {
     "jose": "^5.9.6",

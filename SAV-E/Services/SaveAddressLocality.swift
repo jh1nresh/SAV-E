@@ -122,15 +122,34 @@ struct SaveAddressLocality: Equatable {
             )
         }
 
+        if let taiwan = taiwanSubdivisionMatch(in: parts, rawAddress: trimmed, country: country) {
+            return Parsed(
+                address: taiwan.normalizedAddress,
+                label: taiwan.municipality,
+                stableLocality: normalizeIdentifier(taiwan.municipality),
+                region: nil,
+                country: country ?? "taiwan",
+                isCJK: true
+            )
+        }
+
+        while let last = parts.last, isStandalonePostcodeToken(last) {
+            parts.removeLast()
+        }
+
         var region: String?
         if let last = parts.last, isTrailingAdmin(last, country: country) {
             region = qualifyingRegion(in: last, country: country)
             parts.removeLast()
         }
 
+        while let last = parts.last, isStandalonePostcodeToken(last) {
+            parts.removeLast()
+        }
+
         guard let rawCity = parts.last, !rawCity.isEmpty else { return nil }
         let label = strippingPostalCode(from: rawCity)
-        guard !label.isEmpty else { return nil }
+        guard !label.isEmpty, !isStandalonePostcodeToken(label) else { return nil }
         return Parsed(
             address: trimmed,
             label: label,
@@ -167,7 +186,7 @@ struct SaveAddressLocality: Equatable {
     private static let nonAlphaNumericRegex = try! NSRegularExpression(pattern: #"[^\p{L}\p{N}]+"#)
     private static let leadingPostalRegex = try! NSRegularExpression(pattern: #"^\d{4,6}\s+"#)
     private static let trailingPostalRegex = try! NSRegularExpression(
-        pattern: #"\s+(?:\d{4,6}|[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}|[A-Za-z]\d[A-Za-z]\s*\d[A-Za-z]\d)$"#
+        pattern: #"\s+(?:\d{3,6}|[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}|[A-Za-z]\d[A-Za-z]\s*\d[A-Za-z]\d)$"#
     )
 
     static func normalizeToken(_ value: String) -> String {
@@ -199,6 +218,18 @@ struct SaveAddressLocality: Equatable {
     static func signalsUnitedStates(_ parsed: Parsed) -> Bool {
         parsed.country == "united states" || (parsed.region != nil && usStateCodes.contains(parsed.region ?? ""))
     }
+
+    /// Maps all 22 ISO 3166-2:TW 3-letter subdivision codes (returned by Apple
+    /// MapKit `MKPlacemark.administrativeArea`, e.g. `TPE`, `NWT`) to canonical
+    /// Traditional Chinese municipality / county names.
+    static func taiwanMunicipality(forSubdivisionCode raw: String) -> String? {
+        let code = normalizeIdentifier(raw)
+        return taiwanSubdivisionCodes[code]
+    }
+
+    static func isStandalonePostcodeToken(_ value: String) -> Bool {
+        isStandalonePostcode(value) || isBareNumericToken(value)
+    }
 }
 
 private extension SaveAddressLocality {
@@ -219,10 +250,13 @@ private extension SaveAddressLocality {
     private static let twoLetterPrefixRegex = try! NSRegularExpression(pattern: #"^[A-Za-z]{2}(?=\s)"#)
     private static let australianPostcodeRegex = try! NSRegularExpression(pattern: #"^(nsw|vic|qld|tas|act|sa|wa|nt)\s+\d{4}$"#)
     private static let standalonePostcodeRegexes: [NSRegularExpression] = [
+        try! NSRegularExpression(pattern: #"^\d{3}(?:-\d{2,3})?$"#),
+        try! NSRegularExpression(pattern: #"^〒?\d{3}-?\d{4}$"#),
+        try! NSRegularExpression(pattern: #"^\d{4}$"#),
         try! NSRegularExpression(pattern: #"^\d{5}(?:-\d{4})?$"#),
+        try! NSRegularExpression(pattern: #"^\d{6}$"#),
         try! NSRegularExpression(pattern: #"^[A-Za-z]\d[A-Za-z]\s*\d[A-Za-z]\d$"#),
         try! NSRegularExpression(pattern: #"^[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}$"#),
-        try! NSRegularExpression(pattern: #"^\d{4}$"#),
     ]
 
     static func qualifyingRegion(in value: String, country: String?) -> String? {
@@ -287,6 +321,78 @@ private extension SaveAddressLocality {
         let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
         return standalonePostcodeRegexes.contains { $0.firstMatch(in: trimmed, range: range) != nil }
     }
+
+    static func isBareNumericToken(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        var hasDigit = false
+        for scalar in trimmed.unicodeScalars {
+            if CharacterSet.decimalDigits.contains(scalar) {
+                hasDigit = true
+            } else if scalar == "-" || CharacterSet.whitespaces.contains(scalar) {
+                continue
+            } else {
+                return false
+            }
+        }
+        return hasDigit
+    }
+
+    static func taiwanSubdivisionMatch(
+        in parts: [String],
+        rawAddress: String,
+        country: String?
+    ) -> (municipality: String, normalizedAddress: String)? {
+        let allowsTaiwanCode: Bool
+        if country == "taiwan" {
+            allowsTaiwanCode = true
+        } else if country == nil {
+            // Handle country-omitted MapKit Taiwan subtitles such as
+            // "4號 安和路一段102巷, 大安區, TPE" without colliding with non-Taiwan abbreviations.
+            let hasTaiwanCJKCue = rawAddress.contains(where: { "區鄉鎮里路街巷段號".contains($0) })
+            let hasOtherCJKRegion = ["日本", "東京都", "省", "中国", "中國"].contains { rawAddress.contains($0) }
+            allowsTaiwanCode = hasTaiwanCJKCue && !hasOtherCJKRegion
+        } else {
+            allowsTaiwanCode = false
+        }
+        guard allowsTaiwanCode else { return nil }
+
+        for (index, part) in parts.enumerated().reversed() {
+            let candidate = strippingPostalCode(from: part)
+            guard let municipality = taiwanSubdivisionCodes[normalizeIdentifier(candidate)] else { continue }
+            var replacedParts = commaParts(rawAddress)
+            if index < replacedParts.count {
+                replacedParts[index] = municipality
+            }
+            return (municipality, replacedParts.joined(separator: ", "))
+        }
+        return nil
+    }
+
+    static let taiwanSubdivisionCodes: [String: String] = [
+        "tpe": "台北市",
+        "nwt": "新北市",
+        "kee": "基隆市",
+        "tao": "桃園市",
+        "hsz": "新竹市",
+        "hsq": "新竹縣",
+        "mia": "苗栗縣",
+        "txg": "台中市",
+        "cha": "彰化縣",
+        "nan": "南投縣",
+        "yun": "雲林縣",
+        "cyi": "嘉義市",
+        "cyq": "嘉義縣",
+        "tnn": "台南市",
+        "khh": "高雄市",
+        "pif": "屏東縣",
+        "ila": "宜蘭縣",
+        "hua": "花蓮縣",
+        "ttt": "台東縣",
+        "pen": "澎湖縣",
+        "kin": "金門縣",
+        "lie": "連江縣",
+    ]
 
     static func isKnownNonQualifyingAdmin(_ value: String, country: String?) -> Bool {
         let regions: [String: Set<String>] = [

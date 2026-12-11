@@ -5073,6 +5073,206 @@ final class SocialPlacePipelineTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testLargeThreadsHTMLPast300KBAnd20kUnrelatedJSONNodesExtractsCaption() async throws {
+        XCTAssertGreaterThanOrEqual(SocialLinkReviewCandidateService.socialHTMLPrefixByteLimit, 1_600_000)
+
+        let threadsCaption = """
+        《圓山站｜大龍峒在地吃這 6 家》
+        01 重慶豆漿程｜重慶北路三段335巷32號
+        02 大龍峒肉羹｜重慶北路三段297號
+        """
+        let noiseObjects = (0..<22_000).map { ["k": $0] }
+        let noiseJSON = String(decoding: try JSONSerialization.data(withJSONObject: ["relay": noiseObjects]), as: UTF8.self)
+        let postJSON = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "code": "DgxAOFEj1e1",
+            "caption": ["text": threadsCaption]
+        ]), as: UTF8.self)
+        let padding = String(repeating: "p", count: 320_000)
+        let html = """
+        <html><head><meta property="og:title" content="Threads 上的 Savvy（@savvysave_）"></head>
+        <body><script type="application/json">\(noiseJSON)</script><!--\(padding)--><script type="application/json">\(postJSON)</script></body></html>
+        """
+        XCTAssertGreaterThan(html.utf8.count, 420_000, "Fixture must exceed legacy 300 KB client cap")
+
+        let postURL = try XCTUnwrap(URL(string: "https://www.threads.com/@savvysave_/post/DgxAOFEj1e1?xmt=abc&slof=1"))
+        let analyzer = SemanticAnalyzerStub { caption, _ in
+            guard caption.contains("重慶豆漿程") else {
+                return SocialSemanticResult(status: "no_place_evidence", venues: [])
+            }
+            return SocialSemanticResult(
+                status: "ready",
+                venues: [
+                    SocialSemanticVenue(
+                        name: SocialSemanticField(value: "重慶豆漿程", quote: "01 重慶豆漿程｜重慶北路三段335巷32號", source: "caption"),
+                        branch: nil,
+                        address: SocialSemanticField(value: "重慶北路三段335巷32號", quote: "01 重慶豆漿程｜重慶北路三段335巷32號", source: "caption"),
+                        transport: nil,
+                        mapStatus: "unverified",
+                        matches: []
+                    )
+                ]
+            )
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubThreadsMetadataURLProtocol.self]
+        StubThreadsMetadataURLProtocol.htmlBody = html
+        StubThreadsMetadataURLProtocol.finalURL = postURL
+        defer {
+            StubThreadsMetadataURLProtocol.htmlBody = ""
+            StubThreadsMetadataURLProtocol.finalURL = nil
+        }
+
+        let service = SocialLinkReviewCandidateService(
+            googlePlacesService: EmptyGooglePlacesService(),
+            publicSourceSearchService: CountingAnalysisSearch(),
+            captionVenueExtractor: nil,
+            socialSemanticAnalyzer: analyzer,
+            metadataSession: URLSession(configuration: config)
+        )
+
+        XCTAssertEqual(service.embeddedSocialCaption(in: html, sourceURL: postURL), threadsCaption)
+
+        let candidates = await service.reviewCandidates(fromSharedText: "https://www.threads.com/share/BAUo3A1Uko")
+        XCTAssertEqual(analyzer.calls.count, 1)
+        XCTAssertTrue(analyzer.calls.first?.0.contains("重慶豆漿程") == true)
+        XCTAssertEqual(candidates.first?.candidateName, "重慶豆漿程")
+    }
+
+    private struct OffMainExtractionResult: Sendable {
+        let ranOffMain: Bool
+        let extracted: String?
+        let ocrLines: [String]
+    }
+
+    private nonisolated static func checkOffMainExtraction(html: String, postURL: URL) -> OffMainExtractionResult {
+        let offMain = !Thread.isMainThread
+        let caption = SocialLinkReviewCandidateService.extractEmbeddedSocialCaption(
+            in: html,
+            sourceURL: postURL,
+            includesSocialCaption: true
+        )
+        let ocr = SocialLinkReviewCandidateService.recognizeThumbnailTextLinesOffMain(from: Data())
+        return OffMainExtractionResult(ranOffMain: offMain, extracted: caption, ocrLines: ocr)
+    }
+
+    func testThreadsCaptionAndThumbnailOCRHelpersRunOffMainActor() async throws {
+        let postURL = try XCTUnwrap(URL(string: "https://www.threads.com/@savvysave_/post/DgxAOFEj1e1"))
+        let html = #"<script type="application/json">{"code":"DgxAOFEj1e1","caption":{"text":"重慶豆漿程"}}</script>"#
+
+        let result = await Task.detached(priority: .userInitiated) { () -> OffMainExtractionResult in
+            SocialPlacePipelineTests.checkOffMainExtraction(html: html, postURL: postURL)
+        }.value
+
+        XCTAssertTrue(result.ranOffMain, "HTML/JSON caption parsing and thumbnail OCR must execute off MainActor")
+        XCTAssertEqual(result.extracted, "重慶豆漿程")
+        XCTAssertEqual(result.ocrLines, [])
+    }
+
+    func testSaveCaptureFlowViewExposesCancelAndTimeoutWithoutTrappingUser() throws {
+        let rootDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let captureSource = try String(
+            contentsOf: rootDir.appendingPathComponent("SAV-E/Views/Capture/SaveCaptureFlowView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(captureSource.contains(".interactiveDismissDisabled(isConfirmingSinglePlace)"))
+        XCTAssertFalse(captureSource.contains(".interactiveDismissDisabled(isAnalyzing || isConfirmingSinglePlace)"))
+        XCTAssertTrue(captureSource.contains("\"capture.cancelAnalyze\""))
+        XCTAssertTrue(captureSource.contains("analyzeTimeoutNanoseconds"))
+        XCTAssertTrue(captureSource.contains("analyzeTask?.cancel()"))
+        XCTAssertTrue(captureSource.contains("activeAnalyzeToken"))
+    }
+
+    func testExtractMetaTagMapOffMainResistsReDoSAndHandlesAttributeMatrix() {
+        // Adversarial ReDoS payload: missing og:description followed by 300 KB of quote-dense script JSON.
+        let quoteDenseBody = String(repeating: #"{"a":"b","c":"d"},"#, count: 16_000)
+        let adversarialHTML = """
+        <html><head>
+        <meta name="bingbot" content="noarchive" />
+        <meta content='Reversed &amp; Quoted' property='og:title' />
+        <meta property="og:image" content="https://cdn.example.com/cover.png" />
+        <meta property="og:title" content="Duplicate Ignored" />
+        </head><body><script>\(quoteDenseBody)</script></body></html>
+        """
+        let started = ProcessInfo.processInfo.systemUptime
+        let map = SocialLinkReviewCandidateService.extractMetaTagMapOffMain(in: adversarialHTML)
+        let elapsedMs = (ProcessInfo.processInfo.systemUptime - started) * 1000
+        XCTAssertLessThan(elapsedMs, 500, "Single-pass head meta scan must never catastrophically backtrack")
+        XCTAssertEqual(map["og:title"], "Reversed & Quoted")
+        XCTAssertEqual(map["og:image"], "https://cdn.example.com/cover.png")
+        XCTAssertNil(map["og:description"])
+
+        // Fragment without </head> still parses cleanly across mixed casing/quotes.
+        let fragment = #"<META NAME="Description" CONTENT="台北大安區餐廳">"#
+        XCTAssertEqual(
+            SocialLinkReviewCandidateService.extractMetaTagMapOffMain(in: fragment)["description"],
+            "台北大安區餐廳"
+        )
+
+        // Malformed unclosed `<meta ` tags (20,000 repeats = 120 KB) must finish in linear time (<50 ms).
+        let unclosedMetas = String(repeating: "<meta ", count: 20_000)
+        let unclosedStart = ProcessInfo.processInfo.systemUptime
+        let unclosedResult = SocialLinkReviewCandidateService.extractMetaTagMapOffMain(in: unclosedMetas)
+        let unclosedMs = (ProcessInfo.processInfo.systemUptime - unclosedStart) * 1000
+        XCTAssertTrue(unclosedResult.isEmpty)
+        XCTAssertLessThan(unclosedMs, 200, "Unclosed <meta> tags must never trigger quadratic ReDoS")
+    }
+
+}
+
+private final class StubThreadsMetadataURLProtocol: URLProtocol {
+    private final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storedHTML = ""
+        private var storedFinalURL: URL?
+
+        var htmlBody: String {
+            get { lock.withLock { storedHTML } }
+            set { lock.withLock { storedHTML = newValue } }
+        }
+
+        var finalURL: URL? {
+            get { lock.withLock { storedFinalURL } }
+            set { lock.withLock { storedFinalURL = newValue } }
+        }
+    }
+
+    private static let state = State()
+
+    static var htmlBody: String {
+        get { state.htmlBody }
+        set { state.htmlBody = newValue }
+    }
+
+    static var finalURL: URL? {
+        get { state.finalURL }
+        set { state.finalURL = newValue }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let targetURL = Self.state.finalURL ?? request.url ?? URL(string: "https://www.threads.com")!
+        guard let response = HTTPURLResponse(
+            url: targetURL,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "text/html; charset=utf-8"]
+        ) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(Self.state.htmlBody.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 private final class StubGeminiURLProtocol: URLProtocol {

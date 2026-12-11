@@ -761,10 +761,13 @@ struct Place: Identifiable, Codable, Hashable {
     }
 
     var shareAreaLabel: String {
+        if let resolved = SaveAddressLocality.resolve(address)?.label, !resolved.isEmpty {
+            return resolved
+        }
         let parts = address
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !SaveAddressLocality.isStandalonePostcodeToken($0) }
         if parts.count >= 2 { return parts[parts.count - 2] }
         return parts.first ?? ""
     }

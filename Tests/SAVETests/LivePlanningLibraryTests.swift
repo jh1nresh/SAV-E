@@ -1389,6 +1389,317 @@ final class LivePlanningLibraryTests: XCTestCase {
         XCTAssertEqual(rejectedIDs, [first.id, second.id])
     }
 
+    // MARK: - Taiwan Apple Maps Locality, Postal Code & Subtitle Regression Tests
+
+    func testTaiwanAppleMapsAddressResolvesToCityAndDistrictInsteadOfPostalCode() {
+        let bahe = savedPlace(
+            name: "八和和牛燒肉專門店",
+            address: "4號 安和路一段102巷, 敦安里, 大安區, TPE, 106064, 台灣",
+            lat: 25.0332,
+            lon: 121.5528,
+            category: .food,
+            status: .wantToGo
+        )
+        let entry = LiveLibraryCollection.Entry(place: bahe)
+        XCTAssertEqual(entry.region?.name, "台北市")
+        XCTAssertEqual(entry.region?.id, "taipei")
+        XCTAssertEqual(entry.location, "台北市 · 大安區")
+        XCTAssertEqual(bahe.shareAreaLabel, "台北市")
+        XCTAssertEqual(LiveCityFilter.detect(address: bahe.address, coordinate: nil), .taipei)
+
+        let banqiao = savedPlace(
+            name: "和牛涮",
+            address: "280號 文化路一段, 介壽里, 板橋區, NWT, 220002, 台灣",
+            lat: 25.0150,
+            lon: 121.4660,
+            category: .food,
+            status: .wantToGo
+        )
+        let banqiaoEntry = LiveLibraryCollection.Entry(place: banqiao)
+        XCTAssertEqual(banqiaoEntry.region?.name, "新北市")
+        XCTAssertEqual(banqiaoEntry.location, "新北市 · 板橋區")
+        XCTAssertEqual(banqiao.shareAreaLabel, "新北市")
+        XCTAssertEqual(LiveCityFilter.detect(address: banqiao.address, coordinate: nil), .taipei)
+
+        // Reverse-ordered comma-separated address with explicit 台北市 also keeps district.
+        let huashan = savedPlace(
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "15號 八德路一段, 中正區, 台北市, 100, 台灣",
+            lat: 25.0441,
+            lon: 121.5293,
+            category: .food,
+            status: .wantToGo
+        )
+        let huashanEntry = LiveLibraryCollection.Entry(place: huashan)
+        XCTAssertEqual(huashanEntry.region?.name, "台北市")
+        XCTAssertEqual(huashanEntry.location, "台北市 · 中正區")
+
+        // Country-omitted Apple Maps subtitle (street, district, TPE).
+        let noCountry = savedPlace(
+            name: "八和和牛燒肉專門店",
+            address: "4號 安和路一段102巷, 大安區, TPE",
+            lat: 25.0332,
+            lon: 121.5528,
+            category: .food,
+            status: .wantToGo
+        )
+        let noCountryEntry = LiveLibraryCollection.Entry(place: noCountry)
+        XCTAssertEqual(noCountryEntry.region?.name, "台北市")
+        XCTAssertEqual(noCountryEntry.location, "台北市 · 大安區")
+    }
+
+    func testSaveAddressLocalityMapsAll22TaiwanISOCodesAndNeverEmitsBarePostcodes() {
+        let codes: [(String, String)] = [
+            ("TPE", "台北市"), ("NWT", "新北市"), ("KEE", "基隆市"), ("TAO", "桃園市"),
+            ("HSZ", "新竹市"), ("HSQ", "新竹縣"), ("MIA", "苗栗縣"), ("TXG", "台中市"),
+            ("CHA", "彰化縣"), ("NAN", "南投縣"), ("YUN", "雲林縣"), ("CYI", "嘉義市"),
+            ("CYQ", "嘉義縣"), ("TNN", "台南市"), ("KHH", "高雄市"), ("PIF", "屏東縣"),
+            ("ILA", "宜蘭縣"), ("HUA", "花蓮縣"), ("TTT", "台東縣"), ("PEN", "澎湖縣"),
+            ("KIN", "金門縣"), ("LIE", "連江縣"),
+        ]
+        for (code, expectedCity) in codes {
+            let addr = "10號 中山路, \(code), 106064, 台灣"
+            let resolved = SaveAddressLocality.resolve(addr)
+            XCTAssertEqual(resolved?.label, expectedCity, "Failed for ISO code \(code)")
+            let formatted = AppleMapsPlaceSearchService.formattedAddress(
+                subThoroughfare: "10號",
+                thoroughfare: "中山路",
+                subLocality: nil,
+                locality: "中區",
+                administrativeArea: code,
+                postalCode: "106064",
+                country: "台灣",
+                isoCountryCode: "TW"
+            )
+            XCTAssertTrue(formatted.contains(expectedCity), "AppleMaps formattedAddress missed \(expectedCity) for \(code): \(formatted)")
+            XCTAssertFalse(formatted.contains(", \(code),"), "AppleMaps formattedAddress leaked raw code \(code): \(formatted)")
+        }
+
+        // Non-Taiwan admin code must stay untouched.
+        let usFormatted = AppleMapsPlaceSearchService.formattedAddress(
+            subThoroughfare: "100",
+            thoroughfare: "Main St",
+            subLocality: nil,
+            locality: "Austin",
+            administrativeArea: "TX",
+            postalCode: "78701",
+            country: "United States",
+            isoCountryCode: "US"
+        )
+        XCTAssertTrue(usFormatted.contains("TX"))
+
+        // Bare 3..6 digit postcodes must never become a city label or shareAreaLabel.
+        for raw in ["106064", "106064, 台灣", "106, 台灣", "200001, China", "100-001, 台灣"] {
+            XCTAssertNil(SaveAddressLocality.resolve(raw), "Bare postcode should not resolve to city: \(raw)")
+            let place = savedPlace(name: "Test", address: raw, lat: 25.03, lon: 121.55, category: .food, status: .wantToGo)
+            XCTAssertFalse(
+                SaveAddressLocality.isStandalonePostcodeToken(place.shareAreaLabel),
+                "shareAreaLabel leaked postcode for \(raw): \(place.shareAreaLabel)"
+            )
+        }
+
+        // Multi-trailing postcode + state (Austin, TX, 78701, USA) still resolves to Austin.
+        let austin = SaveAddressLocality.resolve("100 Main St, Austin, TX, 78701, USA")
+        XCTAssertEqual(austin?.label, "Austin")
+        XCTAssertEqual(austin?.region, "tx")
+
+        // Spaced/hyphenated Taiwan & Japanese postcodes and county town (羅東鎮, ILA).
+        let luodong = savedPlace(
+            name: "羅東夜市",
+            address: "10號 民生路, 羅東鎮, ILA, 265 001, 台灣",
+            lat: 24.6770,
+            lon: 121.7710,
+            category: .food,
+            status: .wantToGo
+        )
+        let luodongEntry = LiveLibraryCollection.Entry(place: luodong)
+        XCTAssertEqual(luodongEntry.region?.name, "宜蘭縣")
+        XCTAssertEqual(luodongEntry.location, "宜蘭縣 · 羅東鎮")
+
+        // Non-Taiwan addresses containing "TPE" substring or numeric street names ("880 Broadway") must never be mangled.
+        XCTAssertEqual(SaveAddressLocality.strippingPostalCode(from: "880 Broadway"), "880 Broadway")
+        XCTAssertEqual(SaveAddressLocality.resolve("880 Broadway, New York, NY 10003, USA")?.label, "New York")
+        XCTAssertEqual(SaveAddressLocality.resolve("120 TPE Plaza, Austin, TX, USA")?.label, "Austin")
+        XCTAssertEqual(SaveAddressLocality.resolve("100 Main St, TPE, Canada")?.label, "TPE")
+
+        // Property invariant: no 3..6 digit numeric/spaced/hyphenated postcode ever becomes a city label.
+        for code in stride(from: 100, through: 999, by: 37) {
+            let variants = ["\(code)", "\(code)064", "\(code)-064", "\(code) 064", "〒\(code)-0001"]
+            for variant in variants {
+                XCTAssertNil(SaveAddressLocality.resolve(variant), "Postcode leaked as locality: \(variant)")
+                XCTAssertNil(SaveAddressLocality.resolve("\(variant), 台灣"), "Taiwan postcode leaked as locality: \(variant)")
+            }
+        }
+    }
+
+    // MARK: - Multi-Branch Relevance Filtering & Location Ranking Tests
+
+    func testPlaceSearchMatchRankerDropsUnrelatedNoiseAndRanksBranchesByLocation() {
+        let anhe = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "bahe-anhe",
+            name: "八和和牛燒肉專門店",
+            address: "4號 安和路一段102巷, 敦安里, 大安區, 台北市, 106064, 台灣",
+            latitude: 25.0332,
+            longitude: 121.5528,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let laoshandong = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "laoshandong",
+            name: "老山東牛肉麵",
+            address: "70號 西寧南路, 萬華區, 台北市, 108001, 台灣",
+            latitude: 25.0445,
+            longitude: 121.5063,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let wagyushabu = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "wagyushabu",
+            name: "和牛涮",
+            address: "280號 文化路一段, 板橋區, 新北市, 220002, 台灣",
+            latitude: 25.0150,
+            longitude: 121.4660,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let dunbei = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "bahe-dunbei",
+            name: "八和和牛燒肉專門店 敦北店",
+            address: "100號 敦化北路, 松山區, 台北市, 105, 台灣",
+            latitude: 25.0548,
+            longitude: 121.5491,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+
+        let raw = [anhe, laoshandong, wagyushabu, dunbei]
+
+        // Near 敦北 -> drops 老山東 & 和牛涮, puts 敦北店 first, 安和店 second.
+        let nearDunbei = CLLocationCoordinate2D(latitude: 25.0540, longitude: 121.5490)
+        let rankedNearDunbei = PlaceSearchMatchRanker.rank(raw, for: "八和和牛", near: nearDunbei)
+        XCTAssertEqual(rankedNearDunbei.map(\.id), ["bahe-dunbei", "bahe-anhe"])
+
+        // Near 大安 -> puts 安和店 first, 敦北店 second.
+        let nearAnhe = CLLocationCoordinate2D(latitude: 25.0330, longitude: 121.5530)
+        let rankedNearAnhe = PlaceSearchMatchRanker.rank(raw, for: "八和和牛", near: nearAnhe)
+        XCTAssertEqual(rankedNearAnhe.map(\.id), ["bahe-anhe", "bahe-dunbei"])
+
+        // Query specifying branch/area ("八和和牛 安和") ranks 安和店 above 敦北店 even without `near`.
+        let rankedWithArea = PlaceSearchMatchRanker.rank([dunbei, laoshandong, anhe, wagyushabu], for: "八和和牛 安和", near: nil)
+        XCTAssertEqual(rankedWithArea.map(\.id), ["bahe-anhe", "bahe-dunbei"])
+    }
+
+    func testPlaceSearchMatchRankerDeduplicatesSameVenueAcrossProvidersWhilePreservingFiveBranches() {
+        let anheGoogle = PlaceProviderMatch(
+            provider: .googlePlaces,
+            id: "g-anhe",
+            name: "八和和牛燒肉專門店",
+            address: "106台灣台北市大安區安和路一段102巷4號",
+            latitude: 25.03320,
+            longitude: 121.55280,
+            rating: 4.8, reviewCount: 1200, priceLevel: 4, types: ["restaurant"], coordinateSystem: .wgs84
+        )
+        let anheAppleDuplicate = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "a-anhe",
+            name: "八和和牛燒肉專門店",
+            address: "4號 安和路一段102巷, 大安區, 台北市, 106064, 台灣",
+            latitude: 25.03335, // ~17m away -> same venue
+            longitude: 121.55285,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let branches: [PlaceProviderMatch] = (0..<4).map { idx in
+            PlaceProviderMatch(
+                provider: .googlePlaces,
+                id: "g-branch-\(idx)",
+                name: "八和和牛燒肉專門店",
+                address: "台北市分店 \(idx)",
+                latitude: 25.040 + Double(idx) * 0.01, // >1km apart
+                longitude: 121.550,
+                rating: 4.7, reviewCount: 500, priceLevel: 4, types: ["restaurant"], coordinateSystem: .wgs84
+            )
+        }
+        let ranked = PlaceSearchMatchRanker.rank([anheGoogle, anheAppleDuplicate] + branches, for: "八和和牛", near: nil)
+        XCTAssertEqual(ranked.count, 5, "Should deduplicate the 17m cross-provider duplicate while preserving all 5 distinct branches")
+        XCTAssertEqual(ranked.first?.id, "g-anhe")
+
+        // Counterexample invariant: single-token query `和牛涮` must drop shared-prefix lookalikes (`和牛燒肉`, `和牛本舖`).
+        let wagyuBranch1 = PlaceProviderMatch(
+            provider: .appleMaps, id: "ws-1", name: "和牛涮 日式鍋物放題 台北林森北店",
+            address: "台北市中山區林森北路", latitude: 25.052, longitude: 121.525,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let wagyuBranch2 = PlaceProviderMatch(
+            provider: .appleMaps, id: "ws-2", name: "和牛涮 日式鍋物放題 板橋文化店",
+            address: "新北市板橋區文化路一段280號", latitude: 25.015, longitude: 121.466,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let lookalike1 = PlaceProviderMatch(
+            provider: .appleMaps, id: "other-1", name: "和牛燒肉",
+            address: "台北市大安區", latitude: 25.033, longitude: 121.553,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let lookalike2 = PlaceProviderMatch(
+            provider: .appleMaps, id: "other-2", name: "和牛本舖",
+            address: "台北市信義區", latitude: 25.034, longitude: 121.564,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let wagyuRanked = PlaceSearchMatchRanker.rank(
+            [lookalike1, wagyuBranch1, lookalike2, wagyuBranch2],
+            for: "和牛涮",
+            near: CLLocationCoordinate2D(latitude: 25.016, longitude: 121.467)
+        )
+        XCTAssertEqual(wagyuRanked.map(\.id), ["ws-2", "ws-1"])
+
+        // Invalid/NaN/(0,0) `near` coordinates never crash or corrupt ordering.
+        let zeroNear = PlaceSearchMatchRanker.rank(
+            [wagyuBranch1, wagyuBranch2],
+            for: "和牛涮",
+            near: CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        )
+        XCTAssertEqual(zeroNear.map(\.id), ["ws-1", "ws-2"])
+        let nanNear = PlaceSearchMatchRanker.rank(
+            [wagyuBranch1, wagyuBranch2],
+            for: "和牛涮",
+            near: CLLocationCoordinate2D(latitude: .nan, longitude: .nan)
+        )
+        XCTAssertEqual(nanNear.map(\.id), ["ws-1", "ws-2"])
+
+        // Address-only CJK query ("安和路一段102巷4號") matches reverse-ordered Apple Maps address ("4號 安和路一段102巷...").
+        let addrRanked = PlaceSearchMatchRanker.rank(
+            [lookalike1, anheGoogle],
+            for: "安和路一段102巷4號",
+            near: nil
+        )
+        XCTAssertEqual(addrRanked.map(\.id), ["g-anhe"])
+        let appleStyleAnhe = PlaceProviderMatch(
+            provider: .appleMaps, id: "a-anhe-rev", name: "八和和牛燒肉專門店",
+            address: "4號 安和路一段102巷, 大安區, 台北市, 106064, 台灣",
+            latitude: 25.0332, longitude: 121.5528,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let revAddrRanked = PlaceSearchMatchRanker.rank(
+            [lookalike1, appleStyleAnhe],
+            for: "安和路一段102巷4號",
+            near: nil
+        )
+        XCTAssertEqual(revAddrRanked.map(\.id), ["a-anhe-rev"])
+
+        // Mixed EN+CJK query ("COFFEE XOVER 咖啡") & 1-char query ("牛") never crash and rank relevant matches first.
+        let xover = PlaceProviderMatch(
+            provider: .googlePlaces, id: "xover", name: "COFFEE XOVER 咖啡手搖概念店",
+            address: "台北市中山區錦西街31號", latitude: 25.058, longitude: 121.522,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        let sbux = PlaceProviderMatch(
+            provider: .googlePlaces, id: "sbux", name: "Starbucks Coffee",
+            address: "台北市中山區", latitude: 25.058, longitude: 121.523,
+            rating: nil, reviewCount: nil, priceLevel: nil, types: [], coordinateSystem: .wgs84
+        )
+        XCTAssertEqual(PlaceSearchMatchRanker.rank([sbux, xover], for: "COFFEE XOVER 咖啡", near: nil).map(\.id), ["xover"])
+        XCTAssertEqual(PlaceSearchMatchRanker.rank([sbux, wagyuBranch1], for: "牛", near: nil).map(\.id), ["ws-1"])
+    }
+
     private func savedPlace(name: String, address: String, lat: Double, lon: Double,
                             category: PlaceCategory, status: PlaceStatus) -> Place {
         Place(id: UUID(), name: name, address: address, latitude: lat, longitude: lon,

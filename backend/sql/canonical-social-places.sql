@@ -147,7 +147,7 @@ create table if not exists place_social_links (
   canonical_url text not null
     check (canonical_url ~ '^https?://'),
   platform text not null
-    check (platform in ('threads', 'instagram', 'youtube', 'xiaohongshu', 'reddit', 'blog', 'other')),
+    check (platform in ('threads', 'instagram', 'youtube', 'xiaohongshu', 'douyin', 'tiktok', 'reddit', 'blog', 'other')),
   creator_id text not null
     check (creator_id ~ '^[a-z0-9._-]+$'),
   creator_handle text not null

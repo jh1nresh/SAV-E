@@ -620,6 +620,15 @@ nonisolated struct PlaceSocialSource: Codable, Equatable, Identifiable, Sendable
                 japanese: "小紅書",
                 korean: "샤오홍슈"
             )
+        case "douyin":
+            return language.localized(
+                english: "Douyin",
+                traditionalChinese: "抖音",
+                simplifiedChinese: "抖音",
+                japanese: "Douyin",
+                korean: "도우인"
+            )
+        case "tiktok": return "TikTok"
         case "ptt": return "PTT"
         case "reddit": return "Reddit"
         case "blog":
@@ -640,6 +649,8 @@ nonisolated struct PlaceSocialSource: Codable, Equatable, Identifiable, Sendable
         case "instagram": return "camera"
         case "youtube": return "play.rectangle.fill"
         case "xiaohongshu": return "book.pages"
+        case "douyin": return "music.note"
+        case "tiktok": return "music.note"
         case "ptt": return "text.bubble"
         case "reddit": return "bubble.left.and.bubble.right"
         default: return "link"
