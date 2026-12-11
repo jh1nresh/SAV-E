@@ -435,6 +435,19 @@ class AgentContractLintTests(unittest.TestCase):
         self.assertIn("test-without-building", ci_text)
         self.assertIn("LivePlanningReviewUITests", (ROOT / "scripts/select-ios-tests.py").read_text(encoding="utf-8"))
         self.assertIn("SAVEOnboardingCarouselTests", (ROOT / "scripts/select-ios-tests.py").read_text(encoding="utf-8"))
+        live_ui_first_line = (
+            ROOT / "Tests/SAVEUITests/LivePlanningReviewUITests.swift"
+        ).read_text(encoding="utf-8").splitlines()[0]
+        self.assertNotIn(
+            "SAVVY_MAIN_APP",
+            live_ui_first_line,
+            "SAVEUITests does not define SAVVY_MAIN_APP; guarding LivePlanningReviewUITests behind it compiles zero tests",
+        )
+        self.assertNotIn(
+            "SAVVY_DATE_PLAN_PHONE_PREVIEW",
+            live_ui_first_line,
+            "SAVEUITests does not define SAVVY_DATE_PLAN_PHONE_PREVIEW; guarding LivePlanningReviewUITests behind it compiles zero tests",
+        )
 
     def test_look_around_scene_request_uses_sendable_cancel_wrapper(self):
         photo = (ROOT / "Prototypes/DatePlanDemo/Main/LiveBusinessPhoto.swift").read_text(encoding="utf-8")

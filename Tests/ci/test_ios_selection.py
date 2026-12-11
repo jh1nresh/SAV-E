@@ -24,12 +24,29 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(plan["evidence_rubric"])
 
     def test_backend_only_skips_macos_and_runs_backend(self):
-        plan = selection.select(["backend/src/server.ts"])
-        self.assertEqual(plan["profile"], "non-ios")
-        self.assertFalse(plan["run"])
-        self.assertTrue(plan["backend"])
-        self.assertFalse(plan["save_contracts"])
-        self.assertFalse(plan["evidence_rubric"])
+        for path in ("backend/src/server.ts", "supabase/schema.sql", "supabase/migrations/20260815010000_places_provider_coordinates.sql"):
+            plan = selection.select([path])
+            self.assertEqual(plan["profile"], "non-ios", path)
+            self.assertFalse(plan["run"], path)
+            self.assertTrue(plan["backend"], path)
+            self.assertFalse(plan["save_contracts"], path)
+            self.assertFalse(plan["evidence_rubric"], path)
+
+    def test_shared_contract_inputs_route_to_save_contracts(self):
+        fixture_plan = selection.select(["fixtures/save-actions/example.json"])
+        self.assertEqual(fixture_plan["profile"], "non-ios")
+        self.assertFalse(fixture_plan["run"])
+        self.assertTrue(fixture_plan["save_contracts"])
+
+        vercel_plan = selection.select(["vercel.json"])
+        self.assertEqual(vercel_plan["profile"], "non-ios")
+        self.assertFalse(vercel_plan["run"])
+        self.assertTrue(vercel_plan["save_contracts"])
+
+        project_plan = selection.select(["project.yml"])
+        self.assertEqual(project_plan["profile"], "full")
+        self.assertTrue(project_plan["run"])
+        self.assertTrue(project_plan["save_contracts"])
 
     def test_unit_test_only_runs_ios_units_without_ui(self):
         plan = selection.select(["Tests/SAVETests/LivePlanningSurfaceTests.swift"])

@@ -1,4 +1,4 @@
-#if DEBUG && SAVVY_MAIN_APP && SAVVY_DATE_PLAN_PHONE_PREVIEW && targetEnvironment(simulator)
+#if DEBUG && targetEnvironment(simulator)
 import XCTest
 import UIKit
 

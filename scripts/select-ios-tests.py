@@ -26,7 +26,27 @@ NON_IOS_PREFIXES = (
     "save-rn/",
     "services/",
     "supabase/",
+    "fixtures/",
+    "web/",
+    ".well-known/",
     "Tests/ci/",
+)
+
+BACKEND_SHARED_PATHS = (
+    "backend/",
+    "supabase/",
+    "docs/2026-08-04-backend-rebuild-runbook.md",
+)
+
+SAVE_CONTRACT_SHARED_PATHS = (
+    "save-rn/",
+    "fixtures/",
+    "project.yml",
+    "vercel.json",
+    "web/",
+    ".well-known/",
+    "SAV-EClip/",
+    "SAV-E.xcodeproj/xcshareddata/xcschemes/",
 )
 
 UNIT_TEST_PREFIXES = (
@@ -86,16 +106,14 @@ def select(paths, *, full=False):
             evidence_rubric = True
             needs_full_ios = True
             continue
-        if path.startswith("backend/"):
+        if path.startswith(BACKEND_SHARED_PATHS):
             backend = True
-            continue
-        if path.startswith("save-rn/"):
+        if path.startswith(SAVE_CONTRACT_SHARED_PATHS):
             save_contracts = True
-            continue
         if path.startswith("services/evidence-rubric/"):
             evidence_rubric = True
             continue
-        if path.endswith(".md") or path.startswith(NON_IOS_PREFIXES):
+        if path == "vercel.json" or path.endswith(".md") or path.startswith(NON_IOS_PREFIXES):
             continue
         if path.startswith(UNIT_TEST_PREFIXES) and path.endswith(".swift"):
             ios_unit_only = True
