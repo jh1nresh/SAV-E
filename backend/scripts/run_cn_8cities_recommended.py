@@ -889,11 +889,25 @@ def ground_amap_venue(city: dict, name: str, address: str, gemini_cat: str, amap
                     "gcj02": gcj,
                     "coord_precision": "street",
                     "amap_id": None,
+                    "douyin_poi_id": poi_hint.get("douyin_poi_id"),
                     "amap_map_url": f"https://uri.amap.com/marker?position={gcj['lng']},{gcj['lat']}&name={urllib.parse.quote(pname)}",
                 }
         except Exception:
             pass
     return None
+
+
+def place_bucket_key(city_slug: str, grounded: dict) -> str:
+    if grounded.get("amap_id"):
+        return f"amap:{grounded['amap_id']}"
+    if grounded.get("douyin_poi_id"):
+        return f"douyin:{grounded['douyin_poi_id']}"
+    norm_name = re.sub(r"\s+", "", str(grounded.get("canonical_name") or "").lower())
+    wgs = grounded.get("wgs84") or {}
+    if wgs.get("lat") is not None and wgs.get("lng") is not None:
+        return f"{city_slug}:{norm_name}:{float(wgs['lat']):.3f},{float(wgs['lng']):.3f}"
+    norm_addr = re.sub(r"\s+", "", str(grounded.get("address") or "").lower())
+    return f"{city_slug}:{norm_name}:{norm_addr}"
 
 
 def poi_matches_mention(mention_name: str, poi_name: str) -> bool:
@@ -1141,14 +1155,15 @@ def main():
                 qkey = fut_map[fut]
                 grounded_map[qkey] = fut.result()
 
-        # Bucket by Amap POI ID (merges multi-post / cross-platform Douyin + XHS mentions of the exact same shop!)
+        # Bucket by verified POI identity (merges multi-post / cross-platform mentions of the exact same branch
+        # without collapsing distinct branches whose structured-POI fallback has amap_id=None).
         buckets = {}
         for m in kept_mentions:
             qkey = grounding_query_key(m)
             grounded = grounded_map.get(qkey)
             if not grounded:
                 continue
-            pkey = f"amap:{grounded['amap_id']}" if grounded.get("amap_id") else f"{city['slug']}:{grounded['canonical_name'].lower()}"
+            pkey = place_bucket_key(city["slug"], grounded)
             if pkey not in buckets:
                 safe_city = re.sub(r"[^a-z0-9]+", "", city["slug"].lower())
                 pid = f"svp_{safe_city}_{hashlib.sha256(pkey.encode('utf-8')).hexdigest()[:14]}"

@@ -1107,16 +1107,22 @@ export async function searchMonidCitySocialPosts(
     ? options.cityQueryTerms
     : defaultCitySearchQueries(options.cityName, options.jurisdiction);
 
+  const effectiveQueries = queries
+    .map((q) => q.trim())
+    .filter((q) => q.length > 0);
+  const queriesToRun = effectiveQueries.length > 0 ? [...new Set(effectiveQueries)] : [options.cityName];
+
   const results: MonidResolvedSocialPost[] = [];
   const seenUrls = new Set<string>();
 
   for (const platform of platforms) {
-    const query = queries[0] ?? options.cityName;
-    const posts = await searchSinglePlatform(platform, query, limit, options.client);
-    for (const post of posts) {
-      if (seenUrls.has(post.resolvedURL)) continue;
-      seenUrls.add(post.resolvedURL);
-      results.push(post);
+    for (const query of queriesToRun) {
+      const posts = await searchSinglePlatform(platform, query, limit, options.client);
+      for (const post of posts) {
+        if (seenUrls.has(post.resolvedURL)) continue;
+        seenUrls.add(post.resolvedURL);
+        results.push(post);
+      }
     }
   }
 

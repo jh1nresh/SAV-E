@@ -9,6 +9,7 @@ import {
   MonidClient,
   regionalSocialRouting,
   resolveMonidSocialPost,
+  searchMonidCitySocialPosts,
 } from "./monidSocialSource.js";
 import { runSourceSearchRecovery } from "./sourceSearchWorker.js";
 import { AnalysisControlError } from "./analysisUsage.js";
@@ -411,4 +412,50 @@ test("analysis_usage_events schema and standalone migration allow monid_social a
       `${relPath} must idempotently upgrade legacy analysis_usage_events operation constraints`,
     );
   }
+});
+
+test("searchMonidCitySocialPosts executes every supplied query per platform and deduplicates URLs", async () => {
+  const seenQueries: string[] = [];
+  const client = new MonidClient({
+    apiKey: "monid_test",
+    fetchImpl: async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { input?: { query?: string } };
+      const q = payload.input?.query ?? "";
+      seenQueries.push(q);
+      return jsonResponse({
+        status: "COMPLETED",
+        cost: { value: 0.001 },
+        output: {
+          posts: [
+            {
+              id: q.includes("cafe") ? "post_cafe" : "post_food",
+              permalink: q.includes("cafe") ? "/r/taipei/comments/post_cafe/x/" : "/r/taipei/comments/post_food/x/",
+              title: `Result for ${q}`,
+              selftext: `Venue from ${q}`,
+              score: 20,
+            },
+            {
+              id: "post_shared",
+              permalink: "/r/taipei/comments/post_shared/x/",
+              title: "Shared overlap",
+              selftext: "Overlap venue",
+              score: 10,
+            },
+          ],
+        },
+      });
+    },
+    sleep: async () => {},
+  });
+
+  const posts = await searchMonidCitySocialPosts({
+    cityName: "Taipei",
+    jurisdiction: "TW",
+    platforms: ["reddit"],
+    cityQueryTerms: ["Taipei best food", "Taipei specialty cafe"],
+    client,
+  });
+
+  assert.deepEqual(seenQueries, ["Taipei best food", "Taipei specialty cafe"]);
+  assert.equal(posts.length, 3);
 });
