@@ -178,3 +178,32 @@ test("normalizeFunnelEventPayload accepts session_identified with opaque install
     assert.equal(result.value.properties.install_id, "inst_abcdef1234567890");
   }
 });
+
+test("normalizeFunnelEventPayload strictly allowlists properties and rejects raw user IDs", () => {
+  const rawUserDistinctId = normalizeFunnelEventPayload({
+    event: "app_first_open",
+    distinct_id: "did:privy:raw-user-123",
+  });
+  assert.equal(rawUserDistinctId.ok, false);
+
+  const piiPayload = normalizeFunnelEventPayload({
+    event: "paywall_viewed",
+    distinct_id: "acct_0123456789abcdef01234567",
+    properties: {
+      trigger: "onboarding_offer",
+      platform: "ios",
+      install_id: "raw_not_inst_prefix",
+      phone_number: "+14155550199",
+      first_name: "Alice",
+      user_id: "did:privy:raw-user-123",
+      custom_pii: "should-drop",
+    },
+  });
+  assert.equal(piiPayload.ok, true);
+  if (piiPayload.ok) {
+    assert.deepEqual(piiPayload.value.properties, {
+      trigger: "onboarding_offer",
+      platform: "ios",
+    });
+  }
+});

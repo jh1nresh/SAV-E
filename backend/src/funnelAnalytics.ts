@@ -19,27 +19,6 @@ export const ALLOWED_FUNNEL_EVENTS = new Set<string>([
   "testflight_cta_click",
 ]);
 
-const FORBIDDEN_PROPERTY_KEYS = new Set<string>([
-  "api_key",
-  "apikey",
-  "authorization",
-  "token",
-  "access_token",
-  "password",
-  "secret",
-  "email",
-  "phone",
-  "name",
-  "full_name",
-  "address",
-  "place_name",
-  "lat",
-  "lng",
-  "latitude",
-  "longitude",
-  "ip",
-]);
-
 export type FunnelPrimitive = string | number | boolean;
 
 export type NormalizedFunnelEvent = {
@@ -53,8 +32,68 @@ export type NormalizeFunnelEventResult =
   | { ok: true; value: NormalizedFunnelEvent }
   | { ok: false; error: string };
 
-const DISTINCT_ID_PATTERN = /^[a-zA-Z0-9_.:-]{4,80}$/;
-const PROPERTY_KEY_PATTERN = /^[a-zA-Z0-9_.$]{1,48}$/;
+/**
+ * Only opaque anonymous install IDs (`inst_...`), hashed account IDs (`acct_<hex>`),
+ * or opaque web visitor IDs (`web_...`) are permitted. Raw user IDs, emails, and
+ * arbitrary identifiers are rejected to enforce Savvy's zero-PII telemetry boundary.
+ */
+const DISTINCT_ID_PATTERN = /^(?:acct_[a-f0-9]{12,64}|inst_[a-zA-Z0-9_-]{8,64}|web_[a-zA-Z0-9_-]{8,64})$/;
+
+type PropertyValidator = (value: unknown) => FunnelPrimitive | undefined;
+
+const boundedString = (pattern: RegExp, maxLen = MAX_STRING_VALUE_LEN): PropertyValidator => (value) => {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.replace(/[\r\n]+/g, " ").trim();
+  if (cleaned.length === 0 || cleaned.length > maxLen || cleaned.includes("@")) return undefined;
+  return pattern.test(cleaned) ? cleaned : undefined;
+};
+
+const nonNegativeInt: PropertyValidator = (value) => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 1_000_000) {
+    return undefined;
+  }
+  return value;
+};
+
+const strictBoolean: PropertyValidator = (value) => (typeof value === "boolean" ? value : undefined);
+
+/**
+ * Strict allowlist matching Savvy's documented iOS + Web funnel schema
+ * (`docs/funnel-attribution-setup.md`). Any unknown property (including PII keys
+ * such as `phone_number`, `first_name`, `user_id`, `email`, or secrets) is dropped.
+ */
+const ALLOWED_PROPERTY_VALIDATORS: Record<string, PropertyValidator> = {
+  // Base metadata
+  platform: boundedString(/^(?:ios|web|android)$/, 16),
+  app_version: boundedString(/^[0-9A-Za-z._-]{1,32}$/, 32),
+  build_number: boundedString(/^[0-9A-Za-z._-]{1,32}$/, 32),
+  locale: boundedString(/^[A-Za-z0-9_-]{2,24}$/, 24),
+  install_id: boundedString(/^inst_[a-zA-Z0-9_-]{8,64}$/, 72),
+
+  // iOS funnel properties
+  source: boundedString(/^[a-z0-9_]{1,40}$/, 40),
+  trigger: boundedString(/^[a-z0-9_]{1,40}$/, 40),
+  saved_place_count: nonNegativeInt,
+  free_limit: nonNegativeInt,
+  product_id: boundedString(/^[a-zA-Z0-9._-]{1,64}$/, 64),
+  has_free_trial: strictBoolean,
+  is_restore: strictBoolean,
+  reason: boundedString(/^[a-z0-9_]{1,48}$/, 48),
+  success: strictBoolean,
+
+  // Web CTA attribution properties
+  destination: boundedString(/^[a-z0-9_:-]{1,48}$/, 48),
+  surface: boundedString(/^[a-zA-Z0-9_.:/-]{1,64}$/, 64),
+  page: boundedString(/^[a-zA-Z0-9_./-]{1,120}$/, 120),
+  utm_source: boundedString(/^[a-zA-Z0-9_.:-]{1,80}$/, 80),
+  utm_medium: boundedString(/^[a-zA-Z0-9_.:-]{1,80}$/, 80),
+  utm_campaign: boundedString(/^[a-zA-Z0-9_.:-]{1,80}$/, 80),
+  utm_content: boundedString(/^[a-zA-Z0-9_.:-]{1,80}$/, 80),
+  utm_term: boundedString(/^[a-zA-Z0-9_.:-]{1,80}$/, 80),
+  referrer_host: boundedString(/^[a-zA-Z0-9.-]{1,80}$/, 80),
+  apple_ct: boundedString(/^[a-zA-Z0-9_.-]{1,64}$/, 64),
+  apple_pt: boundedString(/^[a-zA-Z0-9_.-]{1,64}$/, 64),
+};
 
 export function normalizeFunnelEventPayload(
   raw: unknown,
@@ -71,7 +110,7 @@ export function normalizeFunnelEventPayload(
   }
 
   const distinctId = typeof obj.distinct_id === "string" ? obj.distinct_id.trim() : "";
-  if (!DISTINCT_ID_PATTERN.test(distinctId) || distinctId.includes("@")) {
+  if (!DISTINCT_ID_PATTERN.test(distinctId)) {
     return { ok: false, error: "Invalid distinct_id" };
   }
 
@@ -92,20 +131,13 @@ export function normalizeFunnelEventPayload(
     let count = 0;
     for (const [key, value] of Object.entries(rawProps)) {
       if (count >= MAX_PROPERTIES) break;
-      if (!PROPERTY_KEY_PATTERN.test(key)) continue;
-      if (FORBIDDEN_PROPERTY_KEYS.has(key.toLowerCase())) continue;
-
-      if (typeof value === "string") {
-        const cleaned = value.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_STRING_VALUE_LEN);
-        if (cleaned.length > 0 && !cleaned.includes("@")) {
-          properties[key] = cleaned;
-          count += 1;
-        }
-      } else if (typeof value === "number" && Number.isFinite(value)) {
-        properties[key] = value;
-        count += 1;
-      } else if (typeof value === "boolean") {
-        properties[key] = value;
+      const validator = Object.prototype.hasOwnProperty.call(ALLOWED_PROPERTY_VALIDATORS, key)
+        ? ALLOWED_PROPERTY_VALIDATORS[key]
+        : undefined;
+      if (!validator) continue;
+      const validated = validator(value);
+      if (validated !== undefined) {
+        properties[key] = validated;
         count += 1;
       }
     }

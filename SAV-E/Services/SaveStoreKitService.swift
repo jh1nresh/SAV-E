@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import StoreKit
@@ -32,13 +33,25 @@ nonisolated struct SaveStoreTransaction: Sendable {
     let signedRepresentation: String
     let expirationDate: Date?
     let revocationDate: Date?
+    let transactionID: UInt64?
+    let originalTransactionID: UInt64?
     let finish: @Sendable () async -> Void
 
-    init(productID: String, signedRepresentation: String, expirationDate: Date?, revocationDate: Date?, finish: @escaping @Sendable () async -> Void) {
+    init(
+        productID: String,
+        signedRepresentation: String,
+        expirationDate: Date?,
+        revocationDate: Date?,
+        transactionID: UInt64? = nil,
+        originalTransactionID: UInt64? = nil,
+        finish: @escaping @Sendable () async -> Void
+    ) {
         self.productID = productID
         self.signedRepresentation = signedRepresentation
         self.expirationDate = expirationDate
         self.revocationDate = revocationDate
+        self.transactionID = transactionID
+        self.originalTransactionID = originalTransactionID
         self.finish = finish
     }
 
@@ -48,6 +61,8 @@ nonisolated struct SaveStoreTransaction: Sendable {
         signedRepresentation = verification.jwsRepresentation
         expirationDate = transaction.expirationDate
         revocationDate = transaction.revocationDate
+        transactionID = transaction.id
+        originalTransactionID = transaction.originalID
         finish = { await transaction.finish() }
     }
 }
@@ -87,8 +102,13 @@ final class SaveStoreKitService {
     private let purchasingAvailable: () -> Bool
     private let now: () -> Date
     private let loadAccountToken: () async throws -> UUID
+    private let userDefaults: UserDefaults
+    private let onPurchaseCompletedAnalytics: ((String, Bool, String?) -> Void)?
     private var stateSession: SaveEntitlementSession?
     private var updatesTask: Task<Void, Never>?
+
+    private static let pendingProductsDefaultsPrefix = "savvy.storekit.pending_purchase_products.v1."
+    private static let trackedTransactionIDsDefaultsKey = "savvy.storekit.tracked_purchase_tx_ids.v1"
 
     /// Injected so tests can observe registration without a network call.
     private let registerTransaction: (String) async throws -> SaveEntitlementResponse
@@ -119,7 +139,9 @@ final class SaveStoreKitService {
         now: @escaping () -> Date = Date.init,
         loadAccountToken: @escaping () async throws -> UUID = {
             try await SupabaseService.shared.fetchPurchaseAccountToken()
-        }
+        },
+        userDefaults: UserDefaults = .standard,
+        onPurchaseCompletedAnalytics: ((String, Bool, String?) -> Void)? = nil
     ) {
         self.registerTransaction = registerTransaction
         self.currentSession = currentSession
@@ -128,6 +150,8 @@ final class SaveStoreKitService {
         self.purchasingAvailable = purchasingAvailable
         self.loadAccountToken = loadAccountToken
         self.now = now
+        self.userDefaults = userDefaults
+        self.onPurchaseCompletedAnalytics = onPurchaseCompletedAnalytics
         // Transaction updates must be observed for the whole app lifetime,
         // including renewals and purchases made on another device. This is a
         // singleton that outlives every screen, so the task is never cancelled;
@@ -220,6 +244,9 @@ final class SaveStoreKitService {
             case .userCancelled:
                 return .userCancelled
             case .pending:
+                if let owner = session.owner {
+                    markPurchasePending(productID: product.id, owner: owner)
+                }
                 return .pending
             @unknown default:
                 Self.recordFunnelPurchaseFailed(productID: product.id, reason: "unknown_result", accountID: session.owner)
@@ -375,9 +402,85 @@ final class SaveStoreKitService {
 
     private func handle(verificationResult: VerificationResult<Transaction>) async {
         guard let transaction = SaveStoreTransaction(verificationResult) else { return }
+        await handleUpdatedTransaction(transaction)
+    }
+
+    /// Processes an asynchronous StoreKit `Transaction.updates` delivery.
+    /// Emits `purchase_completed` only when resolving a previously `.pending`
+    /// purchase for the active owner (deduplicated per transaction ID so
+    /// renewals and repeated updates are never double-counted).
+    func handleUpdatedTransaction(_ transaction: SaveStoreTransaction) async {
         let session = prepareSession()
-        guard session.owner != nil else { return }
-        _ = await activate(transaction, for: session, isRestore: false, reportAnalytics: false)
+        guard let owner = session.owner else { return }
+        let resolvesPending = transaction.revocationDate == nil
+            && hasPendingPurchase(productID: transaction.productID, owner: owner)
+            && !hasTrackedPurchaseCompletion(for: transaction)
+        let outcome = await activate(
+            transaction,
+            for: session,
+            isRestore: false,
+            reportAnalytics: resolvesPending
+        )
+        if outcome == .success && resolvesPending {
+            clearPendingPurchase(productID: transaction.productID, owner: owner)
+        }
+    }
+
+    func markPurchasePending(productID: String, owner: String) {
+        let key = Self.pendingProductsKey(for: owner)
+        var pending = Set(userDefaults.stringArray(forKey: key) ?? [])
+        pending.insert(productID)
+        userDefaults.set(Array(pending), forKey: key)
+    }
+
+    private func hasPendingPurchase(productID: String, owner: String) -> Bool {
+        let key = Self.pendingProductsKey(for: owner)
+        let pending = userDefaults.stringArray(forKey: key) ?? []
+        return pending.contains(productID)
+    }
+
+    private func clearPendingPurchase(productID: String, owner: String) {
+        let key = Self.pendingProductsKey(for: owner)
+        var pending = Set(userDefaults.stringArray(forKey: key) ?? [])
+        pending.remove(productID)
+        if pending.isEmpty {
+            userDefaults.removeObject(forKey: key)
+        } else {
+            userDefaults.set(Array(pending), forKey: key)
+        }
+    }
+
+    private func hasTrackedPurchaseCompletion(for transaction: SaveStoreTransaction) -> Bool {
+        guard let txID = Self.dedupKey(for: transaction) else { return false }
+        let tracked = userDefaults.stringArray(forKey: Self.trackedTransactionIDsDefaultsKey) ?? []
+        return tracked.contains(txID)
+    }
+
+    private func markPurchaseCompletionTracked(for transaction: SaveStoreTransaction) {
+        guard let txID = Self.dedupKey(for: transaction) else { return }
+        var tracked = userDefaults.stringArray(forKey: Self.trackedTransactionIDsDefaultsKey) ?? []
+        guard !tracked.contains(txID) else { return }
+        tracked.append(txID)
+        if tracked.count > 64 {
+            tracked.removeFirst(tracked.count - 64)
+        }
+        userDefaults.set(tracked, forKey: Self.trackedTransactionIDsDefaultsKey)
+    }
+
+    private static func dedupKey(for transaction: SaveStoreTransaction) -> String? {
+        if let txID = transaction.transactionID {
+            return "tx:\(txID)"
+        }
+        if let origID = transaction.originalTransactionID {
+            return "orig:\(origID)"
+        }
+        return nil
+    }
+
+    private static func pendingProductsKey(for owner: String) -> String {
+        let digest = SHA256.hash(data: Data("savvy:pending-purchase:\(owner)".utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return pendingProductsDefaultsPrefix + String(hex.prefix(24))
     }
 
     /// Internal seam also exercised with synthetic transactions by host checks.
@@ -434,8 +537,14 @@ final class SaveStoreKitService {
                 return sessionChangedOutcome
             }
             if response.resolvedTier == .pro {
-                if reportAnalytics {
-                    Self.recordFunnelPurchaseCompleted(
+                if let owner = session.owner, !isRestore {
+                    clearPendingPurchase(productID: transaction.productID, owner: owner)
+                }
+                if reportAnalytics && (isRestore || !hasTrackedPurchaseCompletion(for: transaction)) {
+                    if !isRestore {
+                        markPurchaseCompletionTracked(for: transaction)
+                    }
+                    recordPurchaseCompletedAnalytics(
                         productID: transaction.productID,
                         isRestore: isRestore,
                         accountID: session.owner
@@ -478,6 +587,14 @@ final class SaveStoreKitService {
     }
 
     // MARK: - Funnel Telemetry Helpers
+
+    private func recordPurchaseCompletedAnalytics(productID: String, isRestore: Bool, accountID: String?) {
+        if let onPurchaseCompletedAnalytics {
+            onPurchaseCompletedAnalytics(productID, isRestore, accountID)
+            return
+        }
+        Self.recordFunnelPurchaseCompleted(productID: productID, isRestore: isRestore, accountID: accountID)
+    }
 
     private static func recordFunnelPurchaseCompleted(productID: String, isRestore: Bool, accountID: String?) {
         #if !SAVE_ENTITLEMENT_HOST_CHECK
