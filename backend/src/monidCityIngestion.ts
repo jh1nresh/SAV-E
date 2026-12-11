@@ -28,6 +28,7 @@ import {
 } from "./publicDiscovery.js";
 import {
   analyzeSocialCaption,
+  detectSearchLanguageCode,
   type SemanticMapPlace,
 } from "./socialSemanticExtraction.js";
 import {
@@ -250,6 +251,9 @@ export async function ingestCityFromMonid(options: {
   packVersion?: string;
   client: MonidClient;
   amapConfig?: ChinaPlaceResolverConfig;
+  googleSearch?: (query: string) => Promise<SemanticMapPlace[]>;
+  googlePlacesApiKey?: string;
+  fetchImpl?: typeof fetch;
   extractVenues?: VenueExtractor;
   groundVenue?: VenueGrounder;
   now?: Date;
@@ -267,6 +271,9 @@ export async function ingestCityFromMonid(options: {
     options.groundVenue ??
     createDefaultVenueGrounder({
       amapConfig: options.amapConfig,
+      googleSearch: options.googleSearch,
+      googlePlacesApiKey: options.googlePlacesApiKey,
+      fetchImpl: options.fetchImpl,
     });
 
   return buildCityCanonicalPack({
@@ -595,10 +602,75 @@ export async function defaultVenueExtractor(
   return mentions.slice(0, 5);
 }
 
+export function createDefaultGooglePlacesSearch(options: {
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+} = {}): ((query: string) => Promise<SemanticMapPlace[]>) | undefined {
+  const key = (options.apiKey ?? process.env.GOOGLE_PLACES_API_KEY)?.trim();
+  if (!key) return undefined;
+  const fetchFn = options.fetchImpl ?? fetch;
+  return async (query: string): Promise<SemanticMapPlace[]> => {
+    const languageCode = detectSearchLanguageCode(query);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetchFn("https://places.googleapis.com/v1/places:searchText", {
+        method: "POST",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Goog-Api-Key": key,
+          "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.types",
+        },
+        body: JSON.stringify({
+          textQuery: query,
+          pageSize: 5,
+          ...(languageCode ? { languageCode } : {}),
+        }),
+      });
+      if (!response.ok) return [];
+      const body = (await response.json()) as { places?: unknown };
+      if (!body || !Array.isArray(body.places)) return [];
+      const matches: SemanticMapPlace[] = [];
+      for (const item of body.places as Array<Record<string, any>>) {
+        const id = typeof item?.id === "string" ? item.id.trim() : "";
+        const name = typeof item?.displayName?.text === "string" ? item.displayName.text.trim() : "";
+        const address = typeof item?.formattedAddress === "string" ? item.formattedAddress.trim() : "";
+        const latitude = typeof item?.location?.latitude === "number" ? item.location.latitude : NaN;
+        const longitude = typeof item?.location?.longitude === "number" ? item.location.longitude : NaN;
+        if (!id || !name || !Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+        matches.push({
+          id,
+          name,
+          address,
+          latitude,
+          longitude,
+          types: Array.isArray(item?.types) ? item.types.filter((t: unknown): t is string => typeof t === "string") : [],
+        });
+      }
+      return matches;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+}
+
 export function createDefaultVenueGrounder(options: {
   amapConfig?: ChinaPlaceResolverConfig;
   googleSearch?: (query: string) => Promise<SemanticMapPlace[]>;
+  googlePlacesApiKey?: string;
+  fetchImpl?: typeof fetch;
 } = {}): VenueGrounder {
+  const resolvedGoogleSearch =
+    options.googleSearch ??
+    createDefaultGooglePlacesSearch({
+      apiKey: options.googlePlacesApiKey,
+      fetchImpl: options.fetchImpl,
+    });
   return async ({ name, address, cityName, jurisdiction, poi }) => {
     const query = [cityName, name, address].filter(Boolean).join(" ").slice(0, 80);
 
@@ -647,15 +719,15 @@ export function createDefaultVenueGrounder(options: {
       return undefined;
     }
 
-    if (options.googleSearch) {
-      const results = await options.googleSearch(query);
+    if (resolvedGoogleSearch) {
+      const results = await resolvedGoogleSearch(query);
       const best = results[0];
       if (!best) return undefined;
       return {
         canonicalName: best.name,
         address: best.address,
         district: null,
-        category: "restaurant",
+        category: inferCategoryFromAmapTypes(best.types ?? []),
         amapTypeCode: null,
         wgs84: { lat: best.latitude, lng: best.longitude },
         gcj02: null,

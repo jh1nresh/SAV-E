@@ -10,10 +10,11 @@ import {
 import {
   buildCityCanonicalPack,
   gcj02ToWgs84,
+  ingestCityFromMonid,
   resolveCityPreset,
   wgs84ToGcj02,
 } from "./monidCityIngestion.js";
-import type { MonidResolvedSocialPost } from "./monidSocialSource.js";
+import { MonidClient, type MonidResolvedSocialPost } from "./monidSocialSource.js";
 
 test("CN_MAINLAND city ingestion enforces Xiaohongshu+Douyin only, quarantines shills, and builds Amap+InboundChinaKit pack", async () => {
   const posts: MonidResolvedSocialPost[] = [
@@ -242,4 +243,81 @@ test("resolveCityPreset and WGS-84 <-> GCJ-02 round-trip preserve accuracy acros
   // Outside Mainland China (Tokyo) stays unchanged.
   const tokyo = { lat: 35.6895, lng: 139.6917 };
   assert.deepEqual(wgs84ToGcj02(tokyo), tokyo);
+});
+
+test("ingestCityFromMonid wires default Google Places grounder for non-mainland presets (Taipei) without an injected groundVenue", async () => {
+  const googleQueries: string[] = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/v1/run")) {
+      return new Response(
+        JSON.stringify({
+          runId: "run_tw_1",
+          status: "COMPLETED",
+          providerResponse: { httpStatus: 200 },
+          cost: { value: 0, currency: "USD" },
+          output: {
+            posts: [
+              {
+                id: "1abcde",
+                url: "https://www.reddit.com/r/taipei/comments/1abcde/fuhang/",
+                title: "Best breakfast in Taipei",
+                selftext: "📍 阜杭豆漿 (台北市中正區忠孝東路一段108號)\nMust try: 厚燒餅油條",
+                author: "taipei_eater",
+                score: 520,
+                num_comments: 42,
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url === "https://places.googleapis.com/v1/places:searchText") {
+      const payload = JSON.parse(String(init?.body)) as { textQuery: string; languageCode?: string };
+      googleQueries.push(payload.textQuery);
+      assert.equal(payload.languageCode, "zh-TW");
+      return new Response(
+        JSON.stringify({
+          places: [
+            {
+              id: "ChIJ_Fuhang_Taipei",
+              displayName: { text: "阜杭豆漿" },
+              formattedAddress: "100台灣台北市中正區忠孝東路一段108號2樓",
+              location: { latitude: 25.044167, longitude: 121.524722 },
+              types: ["restaurant", "breakfast_restaurant"],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const client = new MonidClient({
+    apiKey: "monid_test_key",
+    fetchImpl: mockFetch,
+    sleep: async () => {},
+  });
+
+  const { pack, summary } = await ingestCityFromMonid({
+    citySlug: "taipei",
+    cityName: "台北",
+    jurisdiction: "TW",
+    platforms: ["reddit"],
+    limitPerPlatform: 5,
+    client,
+    googlePlacesApiKey: "test-google-key",
+    fetchImpl: mockFetch,
+    now: new Date("2026-12-11T00:00:00.000Z"),
+  });
+
+  assert.equal(googleQueries.length, 1);
+  assert.match(googleQueries[0]!, /阜杭豆漿/);
+  assert.equal(summary.placesBuilt, 1);
+  assert.equal(pack.places[0]?.canonical_name, "阜杭豆漿");
+  assert.equal(pack.places[0]?.external_refs.google_place_id, "ChIJ_Fuhang_Taipei");
+  assert.equal(pack.places[0]?.display_gcj02, null);
+  assert.equal(pack.places[0]?.inbound_china_kit, null);
 });

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   classifyMonidSourceURL,
   detectAntiShillFlags,
@@ -393,4 +394,20 @@ test("runSourceSearchRecovery resolves Douyin and Reddit shares via monidSocialR
       ),
     AnalysisControlError,
   );
+});
+
+test("analysis_usage_events schema and standalone migration allow monid_social and idempotently upgrade legacy constraints", async () => {
+  for (const relPath of ["../sql/analysis-usage.sql", "../sql/schema.sql"]) {
+    const sql = await readFile(new URL(relPath, import.meta.url), "utf8");
+    assert.match(
+      sql,
+      /create table if not exists analysis_usage_events\s*\([\s\S]*?'monid_social'[\s\S]*?\);/i,
+      `${relPath} must include 'monid_social' in analysis_usage_events.operation CHECK`,
+    );
+    assert.match(
+      sql,
+      /pg_constraint[\s\S]*?analysis_usage_events[\s\S]*?not like '%monid_social%'[\s\S]*?add constraint analysis_usage_events_operation_check/i,
+      `${relPath} must idempotently upgrade legacy analysis_usage_events operation constraints`,
+    );
+  }
 });

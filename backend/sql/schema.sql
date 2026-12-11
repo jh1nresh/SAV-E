@@ -1998,7 +1998,7 @@ alter table analysis_sessions add column if not exists client_events_received bo
 create index if not exists analysis_sessions_owner_day on analysis_sessions(user_id,started_at);
 create table if not exists analysis_usage_events (
  id uuid primary key, analysis_id uuid not null, user_id text not null,
- operation text not null check(operation in ('google_places','gemini','metadata','public_search','media_download','rubric','local_ocr','local_asr','apple_maps','china_places')),
+ operation text not null check(operation in ('google_places','gemini','metadata','public_search','media_download','rubric','local_ocr','local_asr','apple_maps','china_places','monid_social')),
  model text, origin text not null check(origin in ('server','client')),
  outcome text not null check(outcome in ('pending','success','failure','cancelled')),
  reserved_micros bigint check(reserved_micros>=0), estimated_micros bigint check(estimated_micros>=0),
@@ -2007,6 +2007,31 @@ create table if not exists analysis_usage_events (
  price_version text, created_at timestamptz not null default now(),
  foreign key(analysis_id,user_id) references analysis_sessions(id,user_id) on delete cascade
 );
+do $$
+declare
+ existing_constraint text;
+begin
+ for existing_constraint in
+  select conname from pg_constraint
+  where conrelid = 'analysis_usage_events'::regclass
+    and contype = 'c'
+    and pg_get_constraintdef(oid) like '%operation%'
+    and pg_get_constraintdef(oid) not like '%monid_social%'
+ loop
+  execute format('alter table analysis_usage_events drop constraint %I', existing_constraint);
+ end loop;
+ if not exists (
+  select 1 from pg_constraint
+  where conrelid = 'analysis_usage_events'::regclass
+    and contype = 'c'
+    and pg_get_constraintdef(oid) like '%operation%'
+    and pg_get_constraintdef(oid) like '%monid_social%'
+ ) then
+  alter table analysis_usage_events
+   add constraint analysis_usage_events_operation_check
+   check (operation in ('google_places','gemini','metadata','public_search','media_download','rubric','local_ocr','local_asr','apple_maps','china_places','monid_social'));
+ end if;
+end $$;
 create index if not exists analysis_events_day on analysis_usage_events(created_at) where origin='server';
 create index if not exists analysis_events_owner on analysis_usage_events(user_id,analysis_id);
 create table if not exists analysis_captures (
