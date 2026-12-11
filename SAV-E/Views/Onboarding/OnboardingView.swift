@@ -388,9 +388,13 @@ struct OnboardingView: View {
     @State private var isDraggingWall = false
     @State private var recentlyStamped = false
     @State private var companionPulse = 0
+    @AppStorage("savvy.hasSeenOnboardingPaywall") private var hasSeenOnboardingPaywall = false
     @State private var showsLanguage = false
     @State private var showsInput = false
     @State private var showsRejection = false
+    @State private var showsPostOnboardingPaywall = false
+    @State private var shouldPresentPaywallAfterInputDismiss = false
+    @State private var pendingCompletionClue: String?
     @State private var showsOneLineIntro: Bool
     @State private var clueText = ""
 
@@ -598,8 +602,16 @@ struct OnboardingView: View {
             }
         }
         .sheet(isPresented: $showsLanguage) { languageSheet }
-        .sheet(isPresented: $showsInput) { inputSheet }
+        .sheet(isPresented: $showsInput, onDismiss: presentDeferredPostOnboardingPaywallIfNeeded) { inputSheet }
         .sheet(isPresented: $showsRejection) { rejectionSheet }
+        .fullScreenCover(isPresented: $showsPostOnboardingPaywall) {
+            SavvyPaywallView(
+                trigger: .onboardingOffer,
+                onDismiss: completeAfterPostOnboardingPaywall,
+                onPurchaseSuccess: completeAfterPostOnboardingPaywall
+            )
+            .environment(\.appLanguageSettings, languageSettings)
+        }
     }
 
     // MARK: - Top Bar
@@ -1586,7 +1598,36 @@ struct OnboardingView: View {
     private func finishOnboarding(with clue: String?) {
         if !isReplay {
             SavvyOnboardingStarterStore.save(spotIDs: selectedStarterIDs)
+            SaveFunnelAnalytics.shared.track(.onboardingCompleted)
         }
+        if Self.shouldPresentPostOnboardingPaywall(
+            isReplay: isReplay,
+            hasSeenOnboardingPaywall: hasSeenOnboardingPaywall,
+            hasExternalPaywallHandoff: onRequestPaywall != nil
+        ) {
+            pendingCompletionClue = clue
+            hasSeenOnboardingPaywall = true
+            if showsInput {
+                shouldPresentPaywallAfterInputDismiss = true
+                showsInput = false
+            } else {
+                showsPostOnboardingPaywall = true
+            }
+            return
+        }
+        onComplete(clue)
+    }
+
+    private func presentDeferredPostOnboardingPaywallIfNeeded() {
+        guard shouldPresentPaywallAfterInputDismiss else { return }
+        shouldPresentPaywallAfterInputDismiss = false
+        showsPostOnboardingPaywall = true
+    }
+
+    private func completeAfterPostOnboardingPaywall() {
+        let clue = pendingCompletionClue
+        pendingCompletionClue = nil
+        showsPostOnboardingPaywall = false
         onComplete(clue)
     }
 
@@ -1695,6 +1736,14 @@ struct OnboardingView: View {
         hasPaywallHandler: Bool
     ) -> Bool {
         step == .mapStamp && showsProPreviewOption && !isReplay && hasPaywallHandler
+    }
+
+    static func shouldPresentPostOnboardingPaywall(
+        isReplay: Bool,
+        hasSeenOnboardingPaywall: Bool,
+        hasExternalPaywallHandoff: Bool = false
+    ) -> Bool {
+        !isReplay && !hasSeenOnboardingPaywall && !hasExternalPaywallHandoff
     }
 
     // Keep old sample literals excluded from the real-input handoff in either language.

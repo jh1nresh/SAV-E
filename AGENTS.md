@@ -7,6 +7,12 @@
 - Unified Search + Multi-Turn Savvy AI (`LiveGroundedAssistantClient` + `backend/src/assistantQuery.ts`) builds itineraries from saved Map Stamps (with optional Google Maps grounding) and never silently confirms suggestions.
 - `Search:` retrieval lines are context only, never proof a venue serves an item. Never fabricate places or IDs.
 
+## Monetization & Telemetry Boundaries
+
+- Never grant Pro client-side (server-authoritative StoreKit 2 JWS owns entitlements); over-cap free saves park in Review / Unplaced inbox (never dropped); never auto-show a cold-launch paywall.
+- Funnel telemetry (`SaveFunnelAnalytics` + `POST /v0/analytics/events`) must emit zero PII, locally SHA-256 hash account IDs, and fail-open offline or without `POSTHOG_API_KEY`.
+- Policy flags, 15-place / 10-AI cross-repo parity, `P7D` StoreKit JSON, once-only onboarding offer guard, and telemetry wiring are enforced in `Tests/ci/test_monetization_contracts.py` (launch runbooks: `docs/asc-pricing-and-paywall-checklist.md`, `docs/funnel-attribution-setup.md`).
+
 ## Design Authority
 
 - Tokens (code wins over Markdown): `EditsPalette` (`Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift`), `AuthEditsPalette` (`SAV-E/App/SaveApp.swift`), `ClipEditsPalette` (`SAV-EClip/ClipDoodleTheme.swift`).

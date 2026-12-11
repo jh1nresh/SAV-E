@@ -420,7 +420,10 @@ final class SavvyPaywallViewModel {
 
     let trigger: SavvyPaywallTrigger
     private let client: any SavvyPaywallStoreClient
+    private let analytics: SaveFunnelAnalytics
     private let hasPresetPreviewState: Bool
+    private var hasTrackedViewed = false
+    private var hasTrackedDismissed = false
 
     private(set) var state: State
     private(set) var statusBanner: StatusBanner?
@@ -429,10 +432,12 @@ final class SavvyPaywallViewModel {
     init(
         trigger: SavvyPaywallTrigger,
         client: (any SavvyPaywallStoreClient)? = nil,
+        analytics: SaveFunnelAnalytics = .shared,
         previewState: State? = nil
     ) {
         self.trigger = trigger
         self.client = client ?? LiveSavvyPaywallStoreClient()
+        self.analytics = analytics
         if let previewState {
             self.state = previewState
             self.hasPresetPreviewState = true
@@ -497,11 +502,11 @@ final class SavvyPaywallViewModel {
         switch trigger {
         case .onboardingOffer:
             return language.localized(
-                english: "Start free with \(SAVEProAccessPolicy.freeSavedPlaceLimit) saved places & \(SAVEProAccessPolicy.freeDailyAILimit) AI/day, or unlock unlimited Pro.",
-                traditionalChinese: "免費版享 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點與每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI；升級 Pro 全面無限使用。",
-                simplifiedChinese: "免费版享 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点与每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 Savvy AI；升级 Pro 全面无限使用。",
-                japanese: "無料版では \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件の保存と1日 \(SAVEProAccessPolicy.freeDailyAILimit) 回の AI が利用可能。Pro ならすべて無制限です。",
-                korean: "무료로 장소 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳과 하루 AI \(SAVEProAccessPolicy.freeDailyAILimit)회를 이용하거나, Pro로 무제한 잠금 해제하세요."
+                english: "Save unlimited places beyond \(SAVEProAccessPolicy.freeSavedPlaceLimit), import multi-spot social lists, and unlock unlimited Savvy AI (Free: \(SAVEProAccessPolicy.freeSavedPlaceLimit) places · \(SAVEProAccessPolicy.freeDailyAILimit) AI/day).",
+                traditionalChinese: "突破 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 家收藏上限，一鍵匯入多店社群清單並無限使用 Savvy AI（免費版 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點・每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 AI）。",
+                simplifiedChinese: "突破 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 家收藏上限，一键导入多店社媒清单并无限使用 Savvy AI（免费版 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点·每日 \(SAVEProAccessPolicy.freeDailyAILimit) 次 AI）。",
+                japanese: "\(SAVEProAccessPolicy.freeSavedPlaceLimit) 件の上限を超えて無制限に保存し、SNS の複数スポットも一括取り込み（無料版は \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件・1日 \(SAVEProAccessPolicy.freeDailyAILimit) 回の AI）。",
+                korean: "\(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 제한 없이 무제한 저장하고 SNS 다중 장소 리스트와 Savvy AI를 자유롭게 이용해 보세요 (무료: \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 · 하루 AI \(SAVEProAccessPolicy.freeDailyAILimit)회)."
             )
         case .passport:
             return language.localized(
@@ -577,6 +582,22 @@ final class SavvyPaywallViewModel {
     }
 
     // MARK: - Actions
+
+    func trackViewedIfNeeded() {
+        guard !hasPresetPreviewState, !hasTrackedViewed else { return }
+        hasTrackedViewed = true
+        analytics.trackPaywallViewed(
+            trigger: trigger,
+            savedPlaceCount: trigger.analyticsSavedPlaceCount,
+            freeLimit: SAVEProAccessPolicy.freeSavedPlaceLimit
+        )
+    }
+
+    func trackDismissedIfNeeded() {
+        guard !hasPresetPreviewState, !hasTrackedDismissed, state != .purchased else { return }
+        hasTrackedDismissed = true
+        analytics.trackPaywallDismissed(trigger: trigger)
+    }
 
     func loadIfNeeded() async {
         guard !hasPresetPreviewState else { return }
@@ -655,6 +676,13 @@ final class SavvyPaywallViewModel {
 
         statusBanner = nil
         state = .purchasing(plans: plans, selectedPlanID: selectedPlanID)
+
+        let hasFreeTrial = (plans.first(where: { $0.id == selectedPlanID })?.freeTrialDays ?? 0) > 0
+        analytics.trackTrialOrPurchaseStarted(
+            productID: selectedPlanID,
+            trigger: trigger,
+            hasFreeTrial: hasFreeTrial
+        )
 
         let outcome = await client.purchase(productID: selectedPlanID)
         switch outcome {

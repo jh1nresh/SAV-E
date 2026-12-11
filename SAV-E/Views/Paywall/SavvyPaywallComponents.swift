@@ -279,7 +279,7 @@ struct SavvyPaywallFloatingCloseButton: View {
 
 // MARK: - Borderless Editorial Value List
 
-/// Three clean, borderless single-line value statements directly on the canvas.
+/// Clean, borderless value statements directly on the canvas.
 struct SavvyPaywallEditorialBenefits: View {
     @Environment(\.appLanguageSettings) private var languageSettings
 
@@ -293,6 +293,16 @@ struct SavvyPaywallEditorialBenefits: View {
                     simplifiedChinese: "无限地点收藏（免费版 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个）",
                     japanese: "場所を無制限に保存（無料版は \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件）",
                     korean: "무제한 장소 저장 (무료: \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳)"
+                )
+            )
+            benefitRow(
+                symbol: "square.stack.3d.up.fill",
+                text: languageSettings.localized(
+                    english: "Import multi-spot social & map lists past \(SAVEProAccessPolicy.freeSavedPlaceLimit) places",
+                    traditionalChinese: "匯入多店社群與地圖清單，不受 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 家上限限制",
+                    simplifiedChinese: "导入多店社媒与地图清单，不受 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 家上限限制",
+                    japanese: "SNS・マップの複数スポットを一括保存（\(SAVEProAccessPolicy.freeSavedPlaceLimit) 件上限なし）",
+                    korean: "SNS·지도 다중 장소 리스트를 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 제한 없이 저장"
                 )
             )
             benefitRow(
@@ -581,6 +591,16 @@ enum SavvyPaywallRenewalCopy {
             simplifiedChinese: "今天：立即解锁 · 第 \(reminderDay) 天：提醒 · 第 \(trialDays) 天：续订",
             japanese: "今日：全機能を利用 · \(reminderDay)日目：リマインダー · \(trialDays)日目：更新",
             korean: "오늘: 전체 이용 · \(reminderDay)일차: 알림 · \(trialDays)일차: 갱신"
+        )
+    }
+
+    static func trialCancelReassurance(language: AppLanguage) -> String {
+        language.localized(
+            english: "Cancel anytime · We'll remind you before your trial ends",
+            traditionalChinese: "隨時可取消 · 試用結束前會提醒你",
+            simplifiedChinese: "随时可取消 · 试用结束前会提醒你",
+            japanese: "いつでもキャンセル可能 · 終了前にお知らせします",
+            korean: "언제든 취소 가능 · 체험 종료 전에 알려드릴게요"
         )
     }
 

@@ -135,9 +135,9 @@ final class SaveEntitlementWiringTests: XCTestCase {
         )
         XCTAssertTrue(store.shouldPresentPaywallFromPassport(hasConfirmedMapStamp: true))
 
-        // Launch posture: purchasing is off, so even a stamped account sees no Pro row.
+        // Day-1 monetization: Passport offers Pro only after the user has a confirmed Map Stamp.
         XCTAssertFalse(SAVEProAccessPolicy.shouldOfferProFromPassport(hasConfirmedMapStamp: false))
-        XCTAssertFalse(SAVEProAccessPolicy.shouldOfferProFromPassport(hasConfirmedMapStamp: true))
+        XCTAssertTrue(SAVEProAccessPolicy.shouldOfferProFromPassport(hasConfirmedMapStamp: true))
     }
 
     /// Only a refusal opens the reactive paywall. Warnings and allowances must not.
@@ -547,6 +547,47 @@ enum SaveEntitlementRegressionChecks {
         state.now = state.now.addingTimeInterval(31)
         try check(expiring.serverVerifiedTier == nil && expiringStore.tier == .free,
             "server expiry must bound offline Pro in the service and its consumer")
+        cases += 1
+
+        // Pending purchase (Ask to Buy) approved later via Transaction.updates must
+        // emit purchase_completed once, deduplicated per transaction ID, and ignore renewals.
+        let pendingSuite = UserDefaults(suiteName: "savvy.pending-tx-test.\(UUID().uuidString)")!
+        var trackedCompletions: [(String, Bool, String?)] = []
+        let pendingService = SaveStoreKitService(
+            registerTransaction: { _ in pro },
+            currentSession: { state.session },
+            readEntitlements: { [] },
+            observeUpdates: false,
+            now: { state.now },
+            userDefaults: pendingSuite,
+            onPurchaseCompletedAnalytics: { productID, isRestore, accountID in
+                trackedCompletions.append((productID, isRestore, accountID))
+            }
+        )
+        let approvedPendingTx = SaveStoreTransaction(
+            productID: SAVEProAccessPolicy.ProductID.annual,
+            signedRepresentation: "signed-pending-approved-tx",
+            expirationDate: state.now.addingTimeInterval(3600),
+            revocationDate: nil,
+            transactionID: 900_001,
+            originalTransactionID: 900_001,
+            finish: {}
+        )
+        // Normal renewal with no pending purchase must not emit purchase_completed.
+        await pendingService.handleUpdatedTransaction(approvedPendingTx)
+        try check(trackedCompletions.isEmpty, "non-pending Transaction.updates renewal must not emit purchase_completed")
+
+        // Pending purchase resolved via Transaction.updates emits purchase_completed once.
+        pendingService.markPurchasePending(productID: SAVEProAccessPolicy.ProductID.annual, owner: state.session.owner!)
+        await pendingService.handleUpdatedTransaction(approvedPendingTx)
+        try check(trackedCompletions.count == 1 && trackedCompletions[0].0 == SAVEProAccessPolicy.ProductID.annual && trackedCompletions[0].1 == false,
+            "approved pending purchase via Transaction.updates must emit purchase_completed")
+
+        // Repeated update for the same transaction ID or subsequent renewal must not double-count.
+        await pendingService.handleUpdatedTransaction(approvedPendingTx)
+        pendingService.markPurchasePending(productID: SAVEProAccessPolicy.ProductID.annual, owner: state.session.owner!)
+        await pendingService.handleUpdatedTransaction(approvedPendingTx)
+        try check(trackedCompletions.count == 1, "duplicate transaction ID updates must be deduplicated")
         cases += 1
         return cases
     }
