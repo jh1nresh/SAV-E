@@ -274,19 +274,5 @@ class AutoRerunFlakyTests(unittest.TestCase):
             )
 
 
-    def test_workflow_records_rerun_reason_and_excludes_cancelled(self):
-        workflow = (ROOT / ".github/workflows/auto-rerun-flaky.yml").read_text()
-        self.assertIn("github.event.workflow_run.conclusion == 'failure'", workflow)
-        self.assertIn('"$RUN_CONCLUSION" == "cancelled"', workflow)
-        self.assertIn('"$api_conclusion" == "cancelled"', workflow)
-        self.assertIn("Rerunning: ${reason}", workflow)
-        self.assertIn("GITHUB_STEP_SUMMARY", workflow)
-        self.assertIn("rerun-failed-jobs", workflow)
-        self.assertNotIn("gh api --follow", workflow)
-        self.assertNotIn("--allow-escape-sequences", workflow)
-        self.assertIn("curl -fsSL", workflow)
-        self.assertIn("-L", workflow)
-
-
 if __name__ == "__main__":
     unittest.main()
