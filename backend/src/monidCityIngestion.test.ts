@@ -9,6 +9,7 @@ import {
 } from "./canonicalSocialPlaces.js";
 import {
   buildCityCanonicalPack,
+  createDefaultVenueGrounder,
   gcj02ToWgs84,
   ingestCityFromMonid,
   resolveCityPreset,
@@ -405,4 +406,27 @@ test("buildCityCanonicalPack scopes signature items and caveats per venue in mul
   assert.ok(cafeLink.extracted_facts.caveat_notes.some((c) => c.includes("排队")));
   assert.ok(!noodlesLink.extracted_facts.caveat_notes.some((c) => c.includes("排队")));
   assert.ok(noodlesLink.extracted_facts.caveat_notes.some((c) => c.includes("太咸")));
+});
+
+test("createDefaultVenueGrounder rejects unrelated Google/Amap candidates instead of blindly taking matches[0]", async () => {
+  const grounder = createDefaultVenueGrounder({
+    googleSearch: async () => [
+      {
+        id: "ChIJ_UNRELATED",
+        name: "好宴世家非遗技艺上海菜(世博店)",
+        address: "上南路3041号",
+        latitude: 31.18,
+        longitude: 121.49,
+        types: ["restaurant"],
+      },
+    ],
+  });
+  const mismatched = await grounder({
+    name: "馥春记精致家常菜",
+    address: "静安寺",
+    citySlug: "taipei",
+    cityName: "台北",
+    jurisdiction: "TW",
+  });
+  assert.equal(mismatched, undefined);
 });

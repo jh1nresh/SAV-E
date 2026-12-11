@@ -503,6 +503,10 @@ class MonidClient:
                         break
                     if body.get("status") in ("COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
                         break
+            if isinstance(body, dict):
+                cost_obj = body.get("cost") if isinstance(body.get("cost"), dict) else {}
+                if cost_obj.get("value") is not None:
+                    actual = max(0.0, float(cost_obj.get("value") or 0.0))
             if not isinstance(body, dict) or st >= 400:
                 return None
             if body.get("status") in ("FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
@@ -510,8 +514,8 @@ class MonidClient:
             p_http = (body.get("providerResponse") or {}).get("httpStatus")
             if isinstance(p_http, int) and p_http >= 400:
                 return None
-            cost_obj = body.get("cost") if isinstance(body.get("cost"), dict) else {}
-            actual = float(cost_obj.get("value", est_usd) or 0.0)
+            if actual == 0.0 and not (isinstance(body.get("cost"), dict) and body["cost"].get("value") is not None):
+                actual = est_usd
             return body.get("output")
         finally:
             with self._lock:
@@ -803,6 +807,8 @@ def ground_amap_venue(city: dict, name: str, address: str, gemini_cat: str, amap
                     if not pname or not loc or "," not in loc:
                         continue
                     if NOISE_POI_RE.search(pname):
+                        continue
+                    if not poi_matches_mention(name, pname):
                         continue
                     cityname = str(p.get("cityname") or "")
                     if cityname and city["adname_match"] not in cityname:

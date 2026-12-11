@@ -707,13 +707,17 @@ export function createDefaultVenueGrounder(options: {
             { query, provider: "china", ...(near ? { near } : {}) },
             amapConfig,
           );
-          const match = result.matches[0];
+          const match = result.matches.find((candidate) => groundedNameMatchesMention(name, candidate.name));
           if (match) return groundedFromAmapMatch(match);
         } catch {
           // Fall back to verified structured Douyin/XHS POI coordinates if present.
         }
       }
-      if (poi?.latitude !== undefined && poi?.longitude !== undefined) {
+      if (
+        poi?.latitude !== undefined &&
+        poi?.longitude !== undefined &&
+        groundedNameMatchesMention(name, poi.name)
+      ) {
         const gcj02: Coordinate = { lat: poi.latitude, lng: poi.longitude };
         return {
           canonicalName: poi.name,
@@ -735,7 +739,7 @@ export function createDefaultVenueGrounder(options: {
 
     if (resolvedGoogleSearch) {
       const results = await resolvedGoogleSearch(query);
-      const best = results[0];
+      const best = results.find((candidate) => groundedNameMatchesMention(name, candidate.name));
       if (!best) return undefined;
       return {
         canonicalName: best.name,
@@ -754,6 +758,23 @@ export function createDefaultVenueGrounder(options: {
 
     return undefined;
   };
+}
+
+function groundedNameMatchesMention(mentionName: string, candidateName: string): boolean {
+  const normalize = (value: string) =>
+    value
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[\s·•\-()（）【】[\]「」『』.,，。:：]+/g, "");
+  const stripBranch = (value: string) => value.replace(/[（(][^）)]{1,24}[）)]/g, "");
+  const a = normalize(mentionName);
+  const b = normalize(candidateName);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) >= 2 && (a.includes(b) || b.includes(a))) return true;
+  const baseA = normalize(stripBranch(mentionName));
+  const baseB = normalize(stripBranch(candidateName));
+  return Math.min(baseA.length, baseB.length) >= 2 && (baseA.includes(baseB) || baseB.includes(baseA));
 }
 
 function groundedFromAmapMatch(match: ChinaPlaceMatch): GroundedVenue {
