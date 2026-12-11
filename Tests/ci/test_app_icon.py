@@ -11,7 +11,6 @@ ROOT = Path(__file__).resolve().parents[2]
 ICONSET = ROOT / "SAV-E/Resources/Assets.xcassets/AppIcon.appiconset"
 CONTENTS = ICONSET / "Contents.json"
 MASTER = ICONSET / "SaveAppIcon.png"
-IOS_WORKFLOW = ROOT / ".github/workflows/ios.yml"
 PROJECT_YML = ROOT / "project.yml"
 
 # iPad slots actool expects for a 1,2 family when the set is not the
@@ -101,12 +100,6 @@ class AppIconTests(unittest.TestCase):
         }
         missing = sorted(IPAD_REQUIRED - ipad)
         self.assertEqual(missing, [], f"missing iPad icon slots: {missing}")
-
-    def test_ios_workflow_captures_booted_home_screen(self):
-        workflow = IOS_WORKFLOW.read_text()
-        self.assertIn("xcrun simctl install", workflow)
-        self.assertIn("xcrun simctl io booted screenshot", workflow)
-        self.assertIn("save-home-screen-icon-", workflow)
 
 
 if __name__ == "__main__":

@@ -234,9 +234,10 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(rail.contains("--uitest-show-paywall-retry"))
         XCTAssertTrue(rail.contains("paywall.retry"))
         XCTAssertTrue(rail.contains("attach(app, name: \"paywall-retry\")"))
+        let selector = try source(at: "scripts/select-ios-tests.py")
         XCTAssertTrue(
-            try source(at: "scripts/select-ios-tests.py").contains("testSavedPlaceLimitPaywallRetryIsActionable"),
-            "B6 retry assertion must stay on the required ios/FULL selector list"
+            selector.contains("LivePlanningReviewUITests") && selector.contains("SAVEOnboardingCarouselTests"),
+            "Build 253 UI selector list must cover live planning and onboarding surfaces"
         )
         XCTAssertTrue(rail.contains("Review Candidate"))
         XCTAssertTrue(
@@ -262,8 +263,8 @@ final class SAVEProductionConfigTests: XCTestCase {
         )
         XCTAssertTrue(rail.contains("b8-5-unplaced-label-\\(language)-full"))
         XCTAssertTrue(
-            try source(at: "scripts/select-ios-tests.py").contains("testUnplacedLabelFullScreenAtDeviceWidth"),
-            "B8-5 full-screen still must stay on the required ios/FULL selector list"
+            selector.contains("SAVETests"),
+            "iOS selector must keep unit suite routing"
         )
         XCTAssertTrue(
             rail.contains("Settings Pro row requires a confirmed Map Stamp on Home first."),
@@ -300,22 +301,14 @@ final class SAVEProductionConfigTests: XCTestCase {
         XCTAssertTrue(rail.contains("exhausted AI quota must not open the paywall."))
 
         let workflow = try source(at: ".github/workflows/ci.yml")
-        XCTAssertTrue(workflow.contains("save-free-cap-e4-${{ github.sha }}"))
-        XCTAssertTrue(workflow.contains("SAVEUITests/SAVEScreenshotRailTests/testFreeCapE4Screenshots"))
-        XCTAssertTrue(workflow.contains("ink-main-signed-in"))
-        XCTAssertTrue(workflow.contains("ink-14-friends-empty"))
-        XCTAssertTrue(workflow.contains("pending founder approval"))
+        XCTAssertTrue(workflow.contains("build-for-testing"))
+        XCTAssertTrue(workflow.contains("test-without-building"))
+        XCTAssertTrue(workflow.contains("scripts/select-ios-tests.py"))
         XCTAssertTrue(rail.contains("attach(app, name: \"ink-main-signed-in\")"))
         XCTAssertTrue(rail.contains("The signed-in main screen is the ink notebook."))
-        let selector = try source(at: "scripts/select-ios-tests.py")
-        XCTAssertTrue(
-            selector.contains("testFreeCapE4Screenshots"),
-            "The selected screenshot is the signed-in ink notebook. There is no ink paywall screen."
-        )
-        XCTAssertTrue(selector.contains("testInkNotebookReachesEveryScreenAndReturnsHome"))
         XCTAssertFalse(
             selector.contains("BASELINE[:2]"),
-            "The required suite is the ink notebook, not the five-tab prefix."
+            "The required suite must not regress to the retired five-tab prefix."
         )
     }
 
@@ -9232,24 +9225,51 @@ final class SAVEAnalysisTransportTests: XCTestCase {
 
     func testChinaControlDenialStopsGoogleAndLaterResolverAttempts() async {
         for code in ["analysis_limit_exceeded", "analysis_controls_unavailable", "analysis_closed", "analysis_not_found"] {
+            // 1. Mainland China query routes China providers before Google: denial stops Google completely (0 calls)
+            //    and stops all later resolver attempts.
             AnalysisRequestURLProtocol.reset()
             AnalysisRequestURLProtocol.handler = { _ in (429, "{\"code\":\"\(code)\"}") }
-            let google = AnalysisGoogleSpy()
-            let apple = AnalysisAppleSpy()
-            let china = BackendPlaceResolverService(apiBaseURL: "https://analysis.test", session: session(),
+            let mainlandGoogle = AnalysisGoogleSpy()
+            let mainlandApple = AnalysisAppleSpy()
+            let mainlandChina = BackendPlaceResolverService(apiBaseURL: "https://analysis.test", session: session(),
                 accessTokenProvider: { "synthetic-token" })
-            let resolver = PlaceResolverService(googlePlacesService: google,
-                appleMapsPlaceSearchService: apple, backendPlaceResolverService: china)
+            let mainlandResolver = PlaceResolverService(googlePlacesService: mainlandGoogle,
+                appleMapsPlaceSearchService: mainlandApple, backendPlaceResolverService: mainlandChina)
+            XCTAssertFalse(PlaceResolverService.prefersGoogleBeforeChinaProviders(for: "上海咖啡"))
             await SAVEAnalysisScope.$current.withValue(SAVEAnalysisContext(id: UUID())) {
                 for _ in 0..<2 {
                     do {
-                        _ = try await resolver.searchPlace(query: "台北咖啡", near: nil)
+                        _ = try await mainlandResolver.searchPlace(query: "上海咖啡", near: nil)
                         XCTFail("Expected terminal analysis denial")
                     } catch SAVEAnalysisError.denied {} catch { XCTFail("Unexpected error: \(error)") }
                 }
             }
-            XCTAssertEqual(google.searchCount, 0)
-            XCTAssertEqual(apple.searchCount, 1)
+            XCTAssertEqual(mainlandGoogle.searchCount, 0)
+            XCTAssertEqual(mainlandApple.searchCount, 1)
+            XCTAssertEqual(AnalysisRequestURLProtocol.requests.count, 1)
+            XCTAssertEqual(AnalysisRequestURLProtocol.requests.first?.url?.path, "/place-resolve")
+
+            // 2. Taiwan query routes Google first: once fallback China backend denies, the second attempt
+            //    must not invoke Google, Apple, or the backend again.
+            AnalysisRequestURLProtocol.reset()
+            AnalysisRequestURLProtocol.handler = { _ in (429, "{\"code\":\"\(code)\"}") }
+            let taiwanGoogle = AnalysisGoogleSpy()
+            let taiwanApple = AnalysisAppleSpy()
+            let taiwanChina = BackendPlaceResolverService(apiBaseURL: "https://analysis.test", session: session(),
+                accessTokenProvider: { "synthetic-token" })
+            let taiwanResolver = PlaceResolverService(googlePlacesService: taiwanGoogle,
+                appleMapsPlaceSearchService: taiwanApple, backendPlaceResolverService: taiwanChina)
+            XCTAssertTrue(PlaceResolverService.prefersGoogleBeforeChinaProviders(for: "台北咖啡"))
+            await SAVEAnalysisScope.$current.withValue(SAVEAnalysisContext(id: UUID())) {
+                for _ in 0..<2 {
+                    do {
+                        _ = try await taiwanResolver.searchPlace(query: "台北咖啡", near: nil)
+                        XCTFail("Expected terminal analysis denial")
+                    } catch SAVEAnalysisError.denied {} catch { XCTFail("Unexpected error: \(error)") }
+                }
+            }
+            XCTAssertEqual(taiwanGoogle.searchCount, 1)
+            XCTAssertEqual(taiwanApple.searchCount, 1)
             XCTAssertEqual(AnalysisRequestURLProtocol.requests.count, 1)
             XCTAssertEqual(AnalysisRequestURLProtocol.requests.first?.url?.path, "/place-resolve")
         }

@@ -327,6 +327,137 @@ struct LivePlanningMapRoot: View {
     }
 
     var body: some View {
+        rootLifecycleView
+            .sheet(isPresented: $searchPresented, onDismiss: finishSearchSelection) {
+                LiveMapSearch(model: mapSearch, region: searchRegion, detent: $searchDetent) { pin in
+                    guard sessionIsCurrent else { return }
+                    destination = .map
+                    searchPin = pin.existingSavedProjection(in: mapVM.places) == nil ? pin : nil
+                    let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.012, longitudeDelta: 0.012))
+                    camera = .region(region)
+                    searchRegion = region
+                    pendingSearchSelection = pin
+                }
+                .presentationDetents([.medium, .large], selection: $searchDetent)
+                .presentationDragIndicator(.visible)
+                .modifier(LivePlaceSheetMaterial())
+            }
+            .sheet(item: $selected, onDismiss: finishPlaceDismissal) { pin in
+                placeCard(pin)
+                    .presentationDetents([.fraction(0.58), .large])
+                    .presentationDragIndicator(.visible)
+                    .modifier(LivePlaceSheetMaterial())
+            }
+            .onChange(of: selected?.id) { _, _ in saveError = nil }
+            .sheet(isPresented: $teamPresented, onDismiss: finishSiblingSheetDismissal) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
+            .sheet(isPresented: $starterBundlePresented, onDismiss: finishSiblingSheetDismissal) {
+                LiveStarterBundleSheet(
+                    isImporting: isImportingStarterPack,
+                    onImport: { candidates in
+                        importStarterCandidates(candidates)
+                    },
+                    onClose: {
+                        starterBundlePresented = false
+                    }
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .fullScreenCover(isPresented: $showProPaywall) {
+                SavvyPaywallView(trigger: paywallTrigger)
+                    .environment(\.appLanguageSettings, language)
+            }
+            .sheet(isPresented: $reviewInboxPresented, onDismiss: finishReviewInboxDismissal) {
+                reviewInboxSheet
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    .modifier(LivePlaceSheetMaterial())
+            }
+            .sheet(isPresented: $isUnifiedAISheetPresented, onDismiss: finishUnifiedAISheetDismissal) {
+                LiveUnifiedFullScreenAISheetContainer(
+                    query: $unifiedSearchQuery,
+                    turns: unifiedChatTurns,
+                    places: mapVM.places,
+                    aiState: unifiedAIState,
+                    activeCity: unifiedChatCityContext,
+                    prefersTripPrompts: destination == .trips || destination == .mosey,
+                    isChatExpanded: $isUnifiedAIChatExpanded,
+                    onSendFollowUp: { followUp in
+                        triggerUnifiedSavvyAI(for: followUp)
+                    },
+                    onStopAI: {
+                        cancelUnifiedAI()
+                    },
+                    onNewChat: {
+                        resetUnifiedAIConversation()
+                    },
+                    onClearQuery: {
+                        unifiedSearchQuery = ""
+                        cancelUnifiedAI()
+                        if unifiedChatTurns.isEmpty {
+                            unifiedAIState = .idle
+                        }
+                    },
+                    onUpgradeToPro: { limit in
+                        pendingUnifiedPaywallLimit = limit
+                        isUnifiedAISheetPresented = false
+                    },
+                    onOpenPlace: { place in
+                        pendingUnifiedPlace = place
+                        isUnifiedAISheetPresented = false
+                    },
+                    onOpenCityPlanner: { city in
+                        pendingUnifiedCityPlanner = city
+                        isUnifiedAISheetPresented = false
+                    },
+                    onCaptureURL: { url in
+                        pendingUnifiedCaptureURL = url
+                        isUnifiedAISheetPresented = false
+                    },
+                    onDismiss: {
+                        dismissUnifiedSearchAndKeyboard()
+                    },
+                    savedThreads: savedChatThreads,
+                    activeThreadID: activeUnifiedChatThreadID,
+                    isShowingHistory: $isShowingChatHistoryList,
+                    onSelectHistoryThread: { thread in
+                        selectSavedChatThread(thread)
+                    },
+                    onDeleteHistoryThread: { thread in
+                        deleteSavedChatThread(thread)
+                    }
+                )
+                .preferredColorScheme(.light)
+                .environment(\.colorScheme, .light)
+                .environment(\.appLanguageSettings, language)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(32)
+                .presentationBackground(EditsPalette.canvas)
+            }
+            .sheet(isPresented: $assistantPresented, onDismiss: finishAssistantDismissal) {
+                LiveGroundedAssistantSheet(
+                    places: mapVM.places,
+                    activeCity: cityFilter,
+                    onOpenPlace: { place in
+                        pendingAssistantPlaceID = place.id
+                        assistantPresented = false
+                    },
+                    onCapture: { link in
+                        pendingOpenCaptureFromAssistant = true
+                        pendingCaptureLinkFromAssistant = link
+                        assistantPresented = false
+                    },
+                    onClose: { assistantPresented = false }
+                )
+                .preferredColorScheme(.light)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .modifier(LivePlaceSheetMaterial())
+            }
+    }
+
+    private var rootCanvasView: some View {
         GeometryReader { geometry in
             ZStack {
                 EditsPalette.canvas.ignoresSafeArea()
@@ -496,7 +627,11 @@ struct LivePlanningMapRoot: View {
                 }
             }
         }
-        .onChange(of: bottomDockMode) { _, mode in
+    }
+
+    private var rootLifecycleView: some View {
+        rootCanvasView
+            .onChange(of: bottomDockMode) { _, mode in
             if mode == .primary {
                 if LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat(
                     existingTurnCount: unifiedChatTurns.count,
@@ -603,20 +738,7 @@ struct LivePlanningMapRoot: View {
         }
         .task(id: weatherArea) { await followWeather(in: weatherArea) }
         .task(id: discoveryQuery) {
-            guard discoveryQuery != "inactive", let viewport = discoveryViewport, sessionIsCurrent else {
-                discovery.clear(); return
-            }
-            async let publicTask: Void = discovery.refreshMap(viewport)
-            async let canonicalTask: Void = {
-                guard usesCanonicalConsensusDiscovery else { return }
-                await consensusStore.refreshViewport(
-                    minLat: viewport.south,
-                    minLng: viewport.west,
-                    maxLat: viewport.north,
-                    maxLng: viewport.east
-                )
-            }()
-            _ = await (publicTask, canonicalTask)
+            await refreshDiscoveryViewportIfNeeded()
         }
         .onChange(of: discovery.page?.indexRevision) { _, _ in
             if selected?.origin == .publicPost, selected?.id.hasPrefix("canonical:") == false {
@@ -624,147 +746,10 @@ struct LivePlanningMapRoot: View {
             }
         }
         .task(id: shouldRefreshOuting) {
-            guard shouldRefreshOuting, !Task.isCancelled, sessionIsCurrent else { return }
-            outing.resumeAfterNavigation()
-            let previousSnapshot = outing.snapshotRevision
-            if let listID = guideListToOpen {
-                guideListToOpen = nil
-                await outing.selectList(listID)
-            } else {
-                await outing.refresh()
-            }
-            guard !Task.isCancelled, shouldRefreshOuting, sessionIsCurrent else { return }
-            if outing.snapshotRevision == previousSnapshot { plan.cancel(); selectedStops = [] }
+            await refreshOutingIfNeeded()
         }
         .preferredColorScheme(.light)
         .tint(EditsPalette.ink)
-        .sheet(isPresented: $searchPresented, onDismiss: finishSearchSelection) {
-            LiveMapSearch(model: mapSearch, region: searchRegion, detent: $searchDetent) { pin in
-                guard sessionIsCurrent else { return }
-                destination = .map
-                searchPin = pin.existingSavedProjection(in: mapVM.places) == nil ? pin : nil
-                let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.012, longitudeDelta: 0.012))
-                camera = .region(region)
-                searchRegion = region
-                pendingSearchSelection = pin
-            }
-            .presentationDetents([.medium, .large], selection: $searchDetent)
-            .presentationDragIndicator(.visible)
-            .modifier(LivePlaceSheetMaterial())
-        }
-        .sheet(item: $selected, onDismiss: finishPlaceDismissal) { pin in
-            placeCard(pin)
-                .presentationDetents([.fraction(0.58), .large])
-                .presentationDragIndicator(.visible)
-                .modifier(LivePlaceSheetMaterial())
-        }
-        .onChange(of: selected?.id) { _, _ in saveError = nil }
-        .sheet(isPresented: $teamPresented, onDismiss: finishSiblingSheetDismissal) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
-        .sheet(isPresented: $starterBundlePresented, onDismiss: finishSiblingSheetDismissal) {
-            LiveStarterBundleSheet(
-                isImporting: isImportingStarterPack,
-                onImport: { candidates in
-                    importStarterCandidates(candidates)
-                },
-                onClose: {
-                    starterBundlePresented = false
-                }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
-        .fullScreenCover(isPresented: $showProPaywall) {
-            SavvyPaywallView(trigger: paywallTrigger)
-                .environment(\.appLanguageSettings, language)
-        }
-        .sheet(isPresented: $reviewInboxPresented, onDismiss: finishReviewInboxDismissal) {
-            reviewInboxSheet
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .modifier(LivePlaceSheetMaterial())
-        }
-        .sheet(isPresented: $isUnifiedAISheetPresented, onDismiss: finishUnifiedAISheetDismissal) {
-            LiveUnifiedFullScreenAISheetContainer(
-                query: $unifiedSearchQuery,
-                turns: unifiedChatTurns,
-                places: mapVM.places,
-                aiState: unifiedAIState,
-                activeCity: unifiedChatCityContext,
-                prefersTripPrompts: destination == .trips || destination == .mosey,
-                isChatExpanded: $isUnifiedAIChatExpanded,
-                onSendFollowUp: { followUp in
-                    triggerUnifiedSavvyAI(for: followUp)
-                },
-                onStopAI: {
-                    cancelUnifiedAI()
-                },
-                onNewChat: {
-                    resetUnifiedAIConversation()
-                },
-                onClearQuery: {
-                    unifiedSearchQuery = ""
-                    cancelUnifiedAI()
-                    if unifiedChatTurns.isEmpty {
-                        unifiedAIState = .idle
-                    }
-                },
-                onUpgradeToPro: { limit in
-                    pendingUnifiedPaywallLimit = limit
-                    isUnifiedAISheetPresented = false
-                },
-                onOpenPlace: { place in
-                    pendingUnifiedPlace = place
-                    isUnifiedAISheetPresented = false
-                },
-                onOpenCityPlanner: { city in
-                    pendingUnifiedCityPlanner = city
-                    isUnifiedAISheetPresented = false
-                },
-                onCaptureURL: { url in
-                    pendingUnifiedCaptureURL = url
-                    isUnifiedAISheetPresented = false
-                },
-                onDismiss: {
-                    dismissUnifiedSearchAndKeyboard()
-                },
-                savedThreads: savedChatThreads,
-                activeThreadID: activeUnifiedChatThreadID,
-                isShowingHistory: $isShowingChatHistoryList,
-                onSelectHistoryThread: { thread in
-                    selectSavedChatThread(thread)
-                },
-                onDeleteHistoryThread: { thread in
-                    deleteSavedChatThread(thread)
-                }
-            )
-            .preferredColorScheme(.light)
-            .environment(\.colorScheme, .light)
-            .environment(\.appLanguageSettings, language)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-            .presentationCornerRadius(32)
-            .presentationBackground(EditsPalette.canvas)
-        }
-        .sheet(isPresented: $assistantPresented, onDismiss: finishAssistantDismissal) {
-            LiveGroundedAssistantSheet(
-                places: mapVM.places,
-                activeCity: cityFilter,
-                onOpenPlace: { place in
-                    pendingAssistantPlaceID = place.id
-                    assistantPresented = false
-                },
-                onCapture: { link in
-                    pendingOpenCaptureFromAssistant = true
-                    pendingCaptureLinkFromAssistant = link
-                    assistantPresented = false
-                },
-                onClose: { assistantPresented = false }
-            )
-            .preferredColorScheme(.light)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            .modifier(LivePlaceSheetMaterial())
-        }
     }
 
     private func clearFilters() {
@@ -2790,95 +2775,214 @@ struct LivePlanningMapRoot: View {
         )
     }
 
+    private func refreshDiscoveryViewportIfNeeded() async {
+        guard discoveryQuery != "inactive", let viewport = discoveryViewport, sessionIsCurrent else {
+            discovery.clear()
+            return
+        }
+        async let publicTask: Void = discovery.refreshMap(viewport)
+        async let canonicalTask: Void = refreshCanonicalConsensusViewport(viewport)
+        _ = await (publicTask, canonicalTask)
+    }
+
+    private func refreshCanonicalConsensusViewport(_ viewport: LivePublicDiscoveryViewport) async {
+        guard usesCanonicalConsensusDiscovery else { return }
+        await consensusStore.refreshViewport(
+            minLat: viewport.south,
+            minLng: viewport.west,
+            maxLat: viewport.north,
+            maxLng: viewport.east
+        )
+    }
+
+    private func refreshOutingIfNeeded() async {
+        guard shouldRefreshOuting, !Task.isCancelled, sessionIsCurrent else { return }
+        outing.resumeAfterNavigation()
+        let previousSnapshot = outing.snapshotRevision
+        if let listID = guideListToOpen {
+            guideListToOpen = nil
+            await outing.selectList(listID)
+        } else {
+            await outing.refresh()
+        }
+        guard !Task.isCancelled, shouldRefreshOuting, sessionIsCurrent else { return }
+        if outing.snapshotRevision == previousSnapshot {
+            plan.cancel()
+            selectedStops = []
+        }
+    }
+
     @ViewBuilder private func placeCard(_ pin: LiveMapPlace) -> some View {
         let isCanonicalDiscovery = pin.origin == .publicPost && pin.id.hasPrefix("canonical:")
         let key = LivePublicDiscoveryVenueKey(savedPlace: pin.place)
-        let owned = (pin.origin == .saved || isCanonicalDiscovery)
-            ? (mapVM.places.first(where: { $0.id == pin.place.id }) ?? key.flatMap { key in
-                mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
-            })
-            : key.flatMap { key in
-                mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
-            }
+        let owned = ownedSavedPlace(for: pin, key: key, isCanonicalDiscovery: isCanonicalDiscovery)
+        let detailPin = resolvedDetailPin(for: pin, owned: owned, isCanonicalDiscovery: isCanonicalDiscovery)
+        if pin.origin == .publicPost,
+           let venue = discovery.page?.venues.first(where: { "public:\($0.id)" == pin.id }) {
+            publicDiscoveryDetailCard(pin: pin, venue: venue, owned: owned)
+        } else if pin.origin != .publicPost || isCanonicalDiscovery {
+            savedOrCandidateDetailCard(pin: pin, resolvedDetailPin: detailPin, key: key, owned: owned)
+        }
+    }
+
+    private func ownedSavedPlace(
+        for pin: LiveMapPlace,
+        key: LivePublicDiscoveryVenueKey?,
+        isCanonicalDiscovery: Bool
+    ) -> Place? {
+        if pin.origin == .saved || isCanonicalDiscovery,
+           let direct = mapVM.places.first(where: { $0.id == pin.place.id }) {
+            return direct
+        }
+        guard let key else { return nil }
+        return mapVM.places.first { LivePublicDiscoveryVenueKey(savedPlace: $0) == key }
+    }
+
+    private func resolvedDetailPin(
+        for pin: LiveMapPlace,
+        owned: Place?,
+        isCanonicalDiscovery: Bool
+    ) -> LiveMapPlace {
         let detailPin: LiveMapPlace = {
             guard pin.origin != .publicPost, let owned else { return pin }
             var current = LiveMapPlace.savedDetail(owned)
             current.nativeMapItem = pin.nativeMapItem
             return current
         }()
-        let resolvedDetailPin: LiveMapPlace = {
-            guard isCanonicalDiscovery, let owned else { return detailPin }
-            return LiveMapPlace.savedDetail(owned)
-        }()
-        if pin.origin == .publicPost,
-           let venue = discovery.page?.venues.first(where: { "public:\($0.id)" == pin.id }) {
-            LivePublicDiscoveryDetail(venue: venue, ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
-                alreadySaved: owned != nil,
-                isSaving: savingPinID != nil, saveError: saveError,
-                onSave: { save(pin) }, onDirections: {
-                    let item = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
-                    item.name = pin.place.name
-                    item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
-                }, onClose: { selected = nil }, discoveryExpiresAt: discovery.page?.expiresAt,
-                onGuideDestination: { target in
-                    guard sessionIsCurrent, scenePhase == .active else { return }
-                    pendingGuideDestination = target
-                    selected = nil
-                }, canReadPost: { post in
-                    guard sessionIsCurrent, scenePhase == .active,
-                          selected?.id == pin.id, let page = discovery.page,
-                          Date() < page.expiresAt else { return false }
-                    return page.venues.first(where: { $0.id == venue.id })?.posts.contains(post) == true
-                }, initialPlatformFilter: exploreState.sourceFilter.socialPlatformKey)
-        } else if pin.origin != .publicPost || isCanonicalDiscovery {
-          let matchedPublicVenue: LivePublicDiscoveryVenue? = key.flatMap { venueKey in
-              discovery.page?.venues.first {
-                  LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey
-              }
-          }
-          LivePlaceDetail(
-            pin: resolvedDetailPin, isSaving: savingPinID != nil, saveError: saveError,
-            ownerSubject: ownerSubject, sessionGeneration: sessionGeneration,
-            publicVenue: matchedPublicVenue,
-            onSave: owned != nil || pin.confirmationCandidate == nil ? nil : { save(pin) },
-            onShowOnMap: destination == .map ? nil : {
-                guard sessionIsCurrent else { return }
-                selected = nil
-                if pin.origin == .search { searchPin = pin }
-                destination = .map
-                let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.008, longitudeDelta: 0.010))
-                camera = .region(region)
-                searchRegion = region
-            },
+        guard isCanonicalDiscovery, let owned else { return detailPin }
+        return LiveMapPlace.savedDetail(owned)
+    }
+
+    private func publicDiscoveryDetailCard(
+        pin: LiveMapPlace,
+        venue: LivePublicDiscoveryVenue,
+        owned: Place?
+    ) -> some View {
+        LivePublicDiscoveryDetail(
+            venue: venue,
+            ownerSubject: ownerSubject,
+            sessionGeneration: sessionGeneration,
+            alreadySaved: owned != nil,
+            isSaving: savingPinID != nil,
+            saveError: saveError,
+            onSave: { save(pin) },
             onDirections: {
                 let item = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
                 item.name = pin.place.name
                 item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
             },
+            onClose: { selected = nil },
+            discoveryExpiresAt: discovery.page?.expiresAt,
+            onGuideDestination: { target in
+                guard sessionIsCurrent, scenePhase == .active else { return }
+                pendingGuideDestination = target
+                selected = nil
+            },
+            canReadPost: { post in
+                guard sessionIsCurrent, scenePhase == .active,
+                      selected?.id == pin.id, let page = discovery.page,
+                      Date() < page.expiresAt else { return false }
+                return page.venues.first(where: { $0.id == venue.id })?.posts.contains(post) == true
+            },
+            initialPlatformFilter: exploreState.sourceFilter.socialPlatformKey
+        )
+    }
+
+    private func savedOrCandidateDetailCard(
+        pin: LiveMapPlace,
+        resolvedDetailPin: LiveMapPlace,
+        key: LivePublicDiscoveryVenueKey?,
+        owned: Place?
+    ) -> some View {
+        let matchedPublicVenue: LivePublicDiscoveryVenue? = key.flatMap { venueKey in
+            discovery.page?.venues.first {
+                LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey
+            }
+        }
+        let onSaveAction: (() -> Void)?
+        if owned != nil || pin.confirmationCandidate == nil {
+            onSaveAction = nil
+        } else {
+            onSaveAction = { save(pin) }
+        }
+        let onShowOnMapAction: (() -> Void)?
+        if destination == .map {
+            onShowOnMapAction = nil
+        } else {
+            onShowOnMapAction = { showPlaceOnMap(pin) }
+        }
+        let onDirectionsAction: () -> Void = { openWalkingDirections(for: pin) }
+        let onChangeVisitStatusAction: ((PlaceStatus) -> Void)?
+        let onSaveNoteAction: ((String?) async throws -> Void)?
+        let onUpdatePlaceAction: ((Place) async throws -> Void)?
+        let onDeletePlaceAction: (() async throws -> Void)?
+        let onCreateListAction: ((String) -> SaveCollaborativeList)?
+        let onAddPlaceToListAction: ((UUID) throws -> Void)?
+        if let place = owned {
+            onChangeVisitStatusAction = { status in
+                updateVisitStatus(status, placeID: place.id)
+            }
+            onSaveNoteAction = { note in
+                try await updatePlaceNote(note, placeID: place.id)
+            }
+            onUpdatePlaceAction = { updated in
+                try await updateSavedPlace(updated)
+            }
+            onDeletePlaceAction = {
+                try await deleteSavedPlace(place)
+            }
+            onCreateListAction = { title in
+                mapVM.createCollaborativeList(title: title, note: nil)
+            }
+            onAddPlaceToListAction = { listID in
+                try mapVM.addPlace(place, toListID: listID)
+            }
+        } else {
+            onChangeVisitStatusAction = nil
+            onSaveNoteAction = nil
+            onUpdatePlaceAction = nil
+            onDeletePlaceAction = nil
+            onCreateListAction = nil
+            onAddPlaceToListAction = nil
+        }
+        let editableLists: [SaveCollaborativeList] = mapVM.collaborativeLists.filter(\.canEdit)
+        return LivePlaceDetail(
+            pin: resolvedDetailPin,
+            isSaving: savingPinID != nil,
+            saveError: saveError,
+            ownerSubject: ownerSubject,
+            sessionGeneration: sessionGeneration,
+            publicVenue: matchedPublicVenue,
+            onSave: onSaveAction,
+            onShowOnMap: onShowOnMapAction,
+            onDirections: onDirectionsAction,
             onAddToOuting: nil,
             canAddToOuting: false,
             onClose: { selected = nil },
-            onChangeVisitStatus: owned.map { place in
-                { status in updateVisitStatus(status, placeID: place.id) }
-            },
-            onSaveNote: owned.map { place in
-                { note in try await updatePlaceNote(note, placeID: place.id) }
-            },
-            onUpdatePlace: owned != nil ? { updated in
-                try await updateSavedPlace(updated)
-            } : nil,
-            onDeletePlace: owned.map { savedPlace in
-                { try await deleteSavedPlace(savedPlace) }
-            },
-            editableLists: mapVM.collaborativeLists.filter(\.canEdit),
-            onCreateList: owned != nil ? { title in
-                mapVM.createCollaborativeList(title: title, note: nil)
-            } : nil,
-            onAddPlaceToList: owned.map { savedPlace in
-                { listID in try mapVM.addPlace(savedPlace, toListID: listID) }
-            }
+            onChangeVisitStatus: onChangeVisitStatusAction,
+            onSaveNote: onSaveNoteAction,
+            onUpdatePlace: onUpdatePlaceAction,
+            onDeletePlace: onDeletePlaceAction,
+            editableLists: editableLists,
+            onCreateList: onCreateListAction,
+            onAddPlaceToList: onAddPlaceToListAction
         )
-        }
+    }
+
+    private func showPlaceOnMap(_ pin: LiveMapPlace) {
+        guard sessionIsCurrent else { return }
+        selected = nil
+        if pin.origin == .search { searchPin = pin }
+        destination = .map
+        let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.008, longitudeDelta: 0.010))
+        camera = .region(region)
+        searchRegion = region
+    }
+
+    private func openWalkingDirections(for pin: LiveMapPlace) {
+        let item = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
+        item.name = pin.place.name
+        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
     }
 
     private func updateSavedPlace(_ updated: Place) async throws {

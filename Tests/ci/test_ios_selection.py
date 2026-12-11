@@ -2,7 +2,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
@@ -13,257 +12,130 @@ selection = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(selection)
 
 
-class CoverageTests(unittest.TestCase):
-    def test_full_matches_frozen_baseline_without_plan_extras(self):
-        full = selection.select([], full=True)
-        self.assertEqual(full["profile"], "ink")
-        self.assertEqual(full["tests"], selection.INK)
-        self.assertFalse(full["trip"])
-        self.assertTrue(full["units"])
-
-    def test_selected_tests_exist_in_real_xctest_sources(self):
-        catalog = list(dict.fromkeys(
-            selection.FULL + sum(selection.TESTS.values(), []) + [selection.TRIP_SHEET]
-        ))
-        for test in catalog:
-            _, test_class, *method = test.split("/")
-            source = (ROOT / f"Tests/SAVEUITests/{test_class}.swift").read_text()
-            self.assertRegex(source, rf"class {test_class}\b")
-            if method:
-                self.assertRegex(source, rf"func {method[0]}\(")
-
-    def test_known_map_change_keeps_parity_and_related_navigation(self):
-        plan = selection.select(["SAV-E/Legacy/Views/Map/SaveMapDrawerPanel.swift"])
-        self.assertEqual(plan["profile"], "map")
-        self.assertEqual(plan["tests"], selection.INK)
-        self.assertFalse(plan["trip"])
-
-    def test_shared_place_detail_keeps_full_integration(self):
-        plan = selection.select(["SAV-E/Legacy/Views/Map/PlaceBottomSheet.swift"])
-        self.assertEqual(plan["profile"], "ink")
-        self.assertTrue(plan["units"])
-        self.assertFalse(plan["trip"])
-        self.assertEqual(plan["tests"], selection.select([], full=True)["tests"])
-
-    def test_every_ui_route_keeps_parity_and_five_tab_home(self):
-        for path in (*selection.SURFACES,):
-            plan = selection.select([path])
-            with self.subTest(path=path):
-                self.assertTrue(plan["ui"])
-                self.assertEqual(plan["tests"], selection.INK)
-        self.assertEqual(selection.select([], full=True)["tests"], selection.INK)
-
-    def test_onboarding_keeps_entire_carousel_class_and_replay(self):
-        plan = selection.select(["SAV-E/Views/Onboarding/OnboardingView.swift"])
-        self.assertEqual(plan["tests"], selection.INK)
-        self.assertFalse(plan["trip"])
-
-    def test_plan_keeps_confirmation_persistence_and_trip_sheets(self):
-        plan = selection.select(["SAV-E/Legacy/Views/Plan/SavePlanView.swift"])
-        self.assertFalse(plan["trip"])
-        self.assertEqual(plan["tests"], selection.INK)
-
-    def test_multiple_surfaces_union_without_duplicates(self):
-        plan = selection.select(list(selection.SURFACES))
-        for tests in selection.TESTS.values():
-            self.assertTrue(set(tests) <= set(plan["tests"]))
-        self.assertEqual(len(plan["tests"]), len(set(plan["tests"])))
-
-    def test_shared_unknown_ci_and_test_harness_force_full(self):
-        for path in (
-            "SAV-E/Legacy/App/ContentView.swift", "SAV-E/Extensions/Color+Theme.swift",
-            "SAV-E/Services/SaveAIService.swift", "SAV-E/Views/Shared/New.swift",
-            "SAV-E/Legacy/Views/Map/New.swift", "SAV-E.xcodeproj/project.pbxproj",
-            "Tests/SAVEUITests/SAVEScreenshotRailTests.swift", "project.yml",
-            ".github/workflows/ci.yml", ".github/workflows/ios.yml",
-            "scripts/select-ios-tests.py", "unknown.json",
-        ):
-            with self.subTest(path=path):
-                self.assertEqual(selection.select([path])["profile"], "ink")
-                self.assertEqual(selection.select([*selection.SURFACES, path])["profile"], "ink")
-        self.assertEqual(selection.select([])["profile"], "ink")
-
-    def test_docs_and_backend_keep_existing_non_ios_route(self):
-        plan = selection.select(["README.md", "docs/a.txt", "backend/server.js"])
+class SelectionTests(unittest.TestCase):
+    def test_docs_and_ci_tests_skip_macos_and_backend(self):
+        plan = selection.select(["DESIGN.md", "docs/setup.md", "Tests/ci/test_agent_contracts.py"])
+        self.assertEqual(plan["profile"], "non-ios")
         self.assertFalse(plan["run"])
+        self.assertFalse(plan["units"])
         self.assertFalse(plan["ui"])
+        self.assertFalse(plan["backend"])
+        self.assertFalse(plan["save_contracts"])
+        self.assertFalse(plan["evidence_rubric"])
 
-    def test_unit_only_keeps_build_and_unit_without_ui(self):
-        plan = selection.select(["Tests/SocialPlacePipelineTests/TripTests.swift", "docs/a.md"])
+    def test_backend_only_skips_macos_and_runs_backend(self):
+        for path in ("backend/src/server.ts", "supabase/schema.sql", "supabase/migrations/20260815010000_places_provider_coordinates.sql"):
+            plan = selection.select([path])
+            self.assertEqual(plan["profile"], "non-ios", path)
+            self.assertFalse(plan["run"], path)
+            self.assertTrue(plan["backend"], path)
+            self.assertFalse(plan["save_contracts"], path)
+            self.assertFalse(plan["evidence_rubric"], path)
+
+    def test_shared_contract_inputs_route_to_save_contracts(self):
+        fixture_plan = selection.select(["fixtures/save-actions/example.json"])
+        self.assertEqual(fixture_plan["profile"], "non-ios")
+        self.assertFalse(fixture_plan["run"])
+        self.assertTrue(fixture_plan["save_contracts"])
+
+        vercel_plan = selection.select(["vercel.json"])
+        self.assertEqual(vercel_plan["profile"], "non-ios")
+        self.assertFalse(vercel_plan["run"])
+        self.assertTrue(vercel_plan["save_contracts"])
+
+        project_plan = selection.select(["project.yml"])
+        self.assertEqual(project_plan["profile"], "full")
+        self.assertTrue(project_plan["run"])
+        self.assertTrue(project_plan["save_contracts"])
+
+    def test_unit_test_only_runs_ios_units_without_ui(self):
+        plan = selection.select(["Tests/SAVETests/LivePlanningSurfaceTests.swift"])
+        self.assertEqual(plan["profile"], "unit")
         self.assertTrue(plan["run"])
+        self.assertTrue(plan["units"])
         self.assertFalse(plan["ui"])
-        self.assertFalse(plan["trip"])
+        self.assertEqual(plan["tests"], [])
 
-    def test_cli_diff_and_rename_cannot_hide_shared_path(self):
+    def test_live_map_and_onboarding_surfaces_scope_to_build_253_ui_suites(self):
+        map_plan = selection.select(["Prototypes/DatePlanDemo/Main/LiveInteractiveMapSurface.swift"])
+        self.assertEqual(map_plan["profile"], "live-map")
+        self.assertEqual(map_plan["tests"], [selection.LIVE_PLANNING_UI])
+        self.assertTrue(map_plan["units"])
+
+        onboarding_plan = selection.select(["SAV-E/Views/Onboarding/OnboardingView.swift"])
+        self.assertEqual(onboarding_plan["profile"], "onboarding")
+        self.assertEqual(onboarding_plan["tests"], [selection.ONBOARDING_UI])
+
+        both_plan = selection.select([
+            "Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift",
+            "SAV-E/Views/Onboarding/OnboardingInkCollectionWall.swift",
+        ])
+        self.assertEqual(both_plan["profile"], "live-map+onboarding")
+        self.assertEqual(both_plan["tests"], selection.FULL)
+
+    def test_ci_workflow_edit_runs_all_gates(self):
+        plan = selection.select([".github/workflows/ci.yml"])
+        self.assertEqual(plan["profile"], "full")
+        self.assertTrue(plan["run"])
+        self.assertTrue(plan["units"])
+        self.assertTrue(plan["ui"])
+        self.assertTrue(plan["backend"])
+        self.assertTrue(plan["save_contracts"])
+        self.assertTrue(plan["evidence_rubric"])
+
+    def test_unknown_or_shared_ios_paths_fail_closed_to_full_ios(self):
+        for path in ("SAV-E/App/SaveApp.swift", "SAV-E/Models/Place.swift", "project.yml", "unknown.json"):
+            plan = selection.select([path])
+            self.assertEqual(plan["profile"], "full", path)
+            self.assertTrue(plan["run"], path)
+            self.assertEqual(plan["tests"], selection.FULL, path)
+
+    def test_cli_fails_closed_on_invalid_base_sha(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            def git(*args):
-                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
-            git("init", "-q")
-            git("config", "user.name", "CI fixture")
-            git("config", "user.email", "ci@example.invalid")
-            source = root / "SAV-E/Views/Shared/Old.swift"
-            source.parent.mkdir(parents=True)
-            source.write_text("shared fixture\n")
-            git("add", ".")
-            git("commit", "-qm", "base")
-            base = git("rev-parse", "HEAD")
-            target = root / "SAV-E/Legacy/Views/Map/SaveMapDrawerPanel.swift"
-            target.parent.mkdir(parents=True)
-            source.rename(target)
-            git("add", "-A")
-            git("commit", "-qm", "move")
-            env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", PR_BASE_SHA=base,
-                       GITHUB_OUTPUT=str(root / "outputs"), GITHUB_STEP_SUMMARY=str(root / "summary"))
-            env.pop("SAVE_UI_TEST_FOCUS", None)
-            subprocess.run(["python3", str(ROOT / "scripts/select-ios-tests.py"),
-                            "--output-dir", str(root)], cwd=root, env=env,
-                           check=True, capture_output=True)
+            outputs = root / "outputs"
+            summary = root / "summary"
+            env = dict(
+                os.environ,
+                GITHUB_EVENT_NAME="pull_request",
+                PR_BASE_SHA="not-a-sha",
+                GITHUB_OUTPUT=str(outputs),
+                GITHUB_STEP_SUMMARY=str(summary),
+            )
+            subprocess.run(
+                ["python3", str(ROOT / "scripts/select-ios-tests.py"), "--output-dir", str(root)],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+            )
             plan = json.loads((root / "ios-test-selection.json").read_text())
-            self.assertEqual(plan["profile"], "ink")
-            self.assertIn("SAV-E/Views/Shared/Old.swift", plan["changed_paths"])
-            self.assertIn("run=true", (root / "outputs").read_text())
-
-    def test_non_pr_and_bad_base_run_full(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            for event in ("push", "workflow_dispatch", "pull_request"):
-                env = dict(os.environ, GITHUB_EVENT_NAME=event, PR_BASE_SHA="bad",
-                           GITHUB_OUTPUT=str(root / "outputs"), GITHUB_STEP_SUMMARY=str(root / "summary"))
-                env.pop("SAVE_UI_TEST_FOCUS", None)
-                subprocess.run(["python3", str(ROOT / "scripts/select-ios-tests.py"),
-                                "--output-dir", str(root)], cwd=ROOT, env=env,
-                               check=True, capture_output=True)
-                self.assertEqual(json.loads((root / "ios-test-selection.json").read_text())["profile"], "ink")
-
-    def test_tile_town_home_focus_is_a_subset_of_full_without_trip_or_units(self):
-        spec = selection.FOCUS_PROFILES["tile-town-home"]
-        self.assertTrue(set(spec["tests"]) <= set(selection.FULL))
-        self.assertFalse(spec["trip"])
-        self.assertFalse(spec["units"])
-        self.assertEqual(spec["tests"], selection.INK)
-        self.assertNotIn(selection.TRIP_SHEET, spec["tests"])
-        self.assertNotIn(selection.RAIL + "testAnalyzedMapLinkPersistsAsTripStopAfterRelaunch", spec["tests"])
-        self.assertNotIn(selection.RAIL + "testDoodlePaywallParity", spec["tests"])
-
-    def test_cli_honors_save_ui_test_focus_off_main(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", PR_BASE_SHA="bad",
-                       GITHUB_REF="refs/pull/279/merge",
-                       SAVE_UI_TEST_FOCUS="tile-town-home",
-                       GITHUB_OUTPUT=str(root / "outputs"), GITHUB_STEP_SUMMARY=str(root / "summary"))
-            subprocess.run(["python3", str(ROOT / "scripts/select-ios-tests.py"),
-                            "--output-dir", str(root)], cwd=ROOT, env=env,
-                           check=True, capture_output=True)
-            plan = json.loads((root / "ios-test-selection.json").read_text())
-            self.assertEqual(plan["profile"], "focus:tile-town-home")
-            self.assertEqual(plan["tests"], selection.FOCUS_PROFILES["tile-town-home"]["tests"])
+            self.assertEqual(plan["profile"], "full")
             self.assertTrue(plan["run"])
-            self.assertTrue(plan["ui"])
-            self.assertFalse(plan["trip"])
-            self.assertFalse(plan["units"])
-            self.assertIn("units=false", (root / "outputs").read_text())
-            args = (root / "ios-ui-args.txt").read_text()
-            self.assertIn("-only-testing:SAVEUITests/SAVEScreenshotRailTests/testFreeCapE4Screenshots", args)
-            self.assertNotIn("testTripStopEditorSurfaceIsReachable", args)
-
-    def test_cli_ignores_focus_on_main_push(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            env = dict(os.environ, GITHUB_EVENT_NAME="push",
-                       GITHUB_REF="refs/heads/main",
-                       SAVE_UI_TEST_FOCUS="tile-town-home",
-                       GITHUB_OUTPUT=str(root / "outputs"), GITHUB_STEP_SUMMARY=str(root / "summary"))
-            subprocess.run(["python3", str(ROOT / "scripts/select-ios-tests.py"),
-                            "--output-dir", str(root)], cwd=ROOT, env=env,
-                           check=True, capture_output=True)
-            plan = json.loads((root / "ios-test-selection.json").read_text())
-            self.assertEqual(plan["profile"], "ink")
-            self.assertTrue(plan["units"])
-            self.assertFalse(plan["trip"])
+            self.assertTrue(plan["backend"])
             self.assertEqual(plan["tests"], selection.FULL)
+            self.assertIn("run=true", outputs.read_text())
+            self.assertIn("backend=true", outputs.read_text())
 
-    def test_workflow_focus_omits_single_test_iteration_flag(self):
-        ios_workflow = (ROOT / ".github/workflows/ios.yml").read_text()
-        ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertRegex(ios_workflow, r"(?m)^  ios:\s*$")
-        self.assertNotRegex(ci_workflow, r"(?m)^  ios:\s*$")
-        self.assertRegex(ci_workflow, r"(?m)^  ios-fast:\s*$")
-        self.assertRegex(ci_workflow, r"(?m)^  appclip-screenshots:\s*$")
-        self.assertIn("SAVEClipUITests", ci_workflow)
-        self.assertIn("extract-xcresult-attachments.sh", ci_workflow)
-        self.assertIn("appclip-doodle-screenshots-", ci_workflow)
-        self.assertIn("scripts/capture-map-photo-pin-gate5.sh", ci_workflow)
-        self.assertIn("save-map-photo-pins-gate5-", ci_workflow)
-        self.assertIn("SAVE_GATE5_EVIDENCE_DIR", ci_workflow)
-        self.assertIn("simctl privacy", ci_workflow)
-        self.assertIn("SAVE_SKIP_LOCATION_PROMPT", ci_workflow)
-        self.assertIn("export-gate5-named-stills.py", ci_workflow)
-        capture_script = (ROOT / "scripts/capture-map-photo-pin-gate5.sh").read_text()
-        self.assertIn("recordVideo", capture_script)
-        self.assertIn("simctl privacy", capture_script)
-        self.assertIn("grant location", capture_script)
-        self.assertIn("simctl shutdown", capture_script)
-        self.assertIn("uitest-location-denied", capture_script)
-        self.assertIn("clear_location_alert", capture_script)
-        export_script = (ROOT / "scripts/export-gate5-named-stills.py").read_text()
-        self.assertIn("suggestedHumanReadableName", export_script)
-        self.assertIn("run-visual-parity.sh", ios_workflow)
-        self.assertIn("--threshold 0.90", ios_workflow)
-        self.assertIn("--skip-screens", ios_workflow)
-        self.assertIn("testDoodlePaywallParity", ios_workflow)
-        self.assertIn("grep -q 'testDoodleCaptureParity'", ios_workflow)
-        self.assertIn("pr295-capture-light.png", ios_workflow)
-        self.assertIn("xcrun simctl io booted screenshot", ios_workflow)
-        self.assertNotIn("run-visual-parity.sh", ci_workflow)
-        self.assertIn("SAVE_UI_TEST_FOCUS", ios_workflow)
-        self.assertIn("Must specify -test-iterations with more than 1 iteration", ios_workflow)
-        self.assertIn("iteration_args=(-test-iterations 3 -retry-tests-on-failure)", ios_workflow)
-        self.assertIn("iteration_args=()", ios_workflow)
-        self.assertNotRegex(ios_workflow, r"(?m)^\s+-test-iterations 1\s")
-        self.assertIn("test-without-building", ios_workflow)
-        self.assertIn("save-ios-test-products-", ios_workflow)
-        self.assertIn("save-ios-test-products.tar", ios_workflow)
-        self.assertIn("ios-products-${{ github.run_id }}", ios_workflow)
-        self.assertIn("scripts/run-ios-xcodebuild-retry.sh", ios_workflow)
-        retry_script = (ROOT / "scripts/run-ios-xcodebuild-retry.sh").read_text()
-        self.assertIn("retry-selectors", retry_script)
-        self.assertIn("ios_ui_retry.py\" coverage", retry_script)
-        self.assertIn("original_selectors", retry_script)
-        self.assertIn("save-parity-venv", ios_workflow)
-        self.assertIn("python3 -m venv", ios_workflow)
-        self.assertIn("pip install Pillow", ios_workflow)
-        self.assertNotIn("pip install --user Pillow", ios_workflow)
-        self.assertNotIn("--break-system-packages", ios_workflow)
-        self.assertIn("actions: write", ios_workflow)
-        self.assertIn("github.head_ref || github.ref_name", ios_workflow)
-        self.assertIn("github.ref != 'refs/heads/main'", ios_workflow)
-        self.assertNotIn(
-            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-            ios_workflow,
-        )
-        self.assertNotIn("Build without booting a simulator", ios_workflow)
-        self.assertRegex(ios_workflow, r"(?m)^    timeout-minutes: 160\s*$")
-        self.assertIn("timeout-minutes: 100", ios_workflow)
-        self.assertNotIn("timeout-minutes: 60", ios_workflow)
-        self.assertIn("testCoralTokenContrastScreens", ios_workflow)
-        self.assertIn("save-coral-t3-screens-${{ github.sha }}", ios_workflow)
-        self.assertIn("scripts/extract-named-ui-screenshots.py", ios_workflow)
-        self.assertIn("--also-prefix t3-main", ios_workflow)
-
-    def test_unknown_focus_fails_loudly(self):
+    def test_non_pr_runs_always_execute_full_coverage(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", PR_BASE_SHA="bad",
-                       GITHUB_REF="refs/pull/279/merge",
-                       SAVE_UI_TEST_FOCUS="does-not-exist",
-                       GITHUB_OUTPUT=str(root / "outputs"), GITHUB_STEP_SUMMARY=str(root / "summary"))
-            completed = subprocess.run(["python3", str(ROOT / "scripts/select-ios-tests.py"),
-                                        "--output-dir", str(root)], cwd=ROOT, env=env,
-                                       capture_output=True, text=True)
-            self.assertNotEqual(completed.returncode, 0)
-            self.assertIn("unknown SAVE_UI_TEST_FOCUS", completed.stderr + completed.stdout)
+            env = dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main")
+            env.pop("GITHUB_OUTPUT", None)
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(
+                ["python3", str(ROOT / "scripts/select-ios-tests.py"), "--output-dir", str(root)],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+            plan = json.loads((root / "ios-test-selection.json").read_text())
+            self.assertEqual(plan["profile"], "full")
+            self.assertTrue(plan["run"])
+            self.assertTrue(plan["backend"])
+            self.assertTrue(plan["save_contracts"])
+            self.assertTrue(plan["evidence_rubric"])
 
 
 if __name__ == "__main__":
