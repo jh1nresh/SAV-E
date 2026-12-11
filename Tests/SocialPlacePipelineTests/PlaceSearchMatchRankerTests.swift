@@ -321,13 +321,58 @@ final class PlaceSearchMatchRankerTests: XCTestCase {
         XCTAssertEqual(ranked.map(\.id), ["sbux-shibuya", "sbux-taipei"])
     }
 
+    func testGenericCategoryQueryPreservesValidVenuesWithoutLiteralCategoryName() {
+        let louisa = makeMatch(
+            provider: .googlePlaces,
+            id: "louisa",
+            name: "路易莎",
+            address: "台北市大安區仁愛路四段",
+            latitude: 25.0378,
+            longitude: 121.5490,
+            types: ["cafe"]
+        )
+        let literalCafe = makeMatch(
+            provider: .googlePlaces,
+            id: "literal-cafe",
+            name: "某某咖啡",
+            address: "台北市大安區忠孝東路四段",
+            latitude: 25.0418,
+            longitude: 121.5510,
+            types: ["cafe"]
+        )
+        let noTypesCafe = makeMatch(
+            provider: .appleMaps,
+            id: "simple-kaffa",
+            name: "Simple Kaffa",
+            address: "台北市中正區忠孝東路二段27號",
+            latitude: 25.0435,
+            longitude: 121.5270,
+            types: []
+        )
+
+        let pureCategory = PlaceSearchMatchRanker.rank(
+            [louisa, literalCafe, noTypesCafe],
+            for: "咖啡",
+            near: CLLocationCoordinate2D(latitude: 25.0380, longitude: 121.5490)
+        )
+        XCTAssertEqual(Set(pureCategory.map(\.id)), Set(["literal-cafe", "louisa", "simple-kaffa"]))
+
+        let cityCategory = PlaceSearchMatchRanker.rank(
+            [louisa, literalCafe],
+            for: "台北 咖啡",
+            near: CLLocationCoordinate2D(latitude: 25.0380, longitude: 121.5490)
+        )
+        XCTAssertEqual(Set(cityCategory.map(\.id)), Set(["literal-cafe", "louisa"]))
+    }
+
     private func makeMatch(
         provider: PlaceMatchProvider,
         id: String,
         name: String,
         address: String,
         latitude: Double,
-        longitude: Double
+        longitude: Double,
+        types: [String] = []
     ) -> PlaceProviderMatch {
         PlaceProviderMatch(
             provider: provider,
@@ -339,7 +384,7 @@ final class PlaceSearchMatchRankerTests: XCTestCase {
             rating: nil,
             reviewCount: nil,
             priceLevel: nil,
-            types: [],
+            types: types,
             coordinateSystem: .wgs84
         )
     }

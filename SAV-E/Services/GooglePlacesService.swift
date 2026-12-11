@@ -624,8 +624,25 @@ nonisolated enum PlaceSearchMatchRanker {
         "coffee", "cafe", "bar", "restaurant", "tea", "hotel", "shop", "store",
         "bakery", "bistro", "grill", "kitchen", "house", "club", "lounge", "studio",
         "ramen", "sushi", "pizza", "burger", "bbq", "noodle", "noodles", "food",
-        "咖啡", "咖啡廳", "咖啡館", "燒肉", "火鍋", "鍋物", "拉麵", "牛肉麵",
-        "餐廳", "餐酒館", "居酒屋", "甜點", "麵包", "飯店", "酒店", "公園", "市場"
+        "brunch", "dessert", "park", "museum",
+        "咖啡", "咖啡廳", "咖啡館", "咖啡店", "燒肉", "火鍋", "鍋物", "拉麵", "牛肉麵",
+        "餐廳", "餐酒館", "居酒屋", "甜點", "麵包", "早餐", "早午餐", "茶", "奶茶",
+        "飲料", "小吃", "宵夜", "酒吧", "飯店", "酒店", "公園", "市場", "景點", "博物館"
+    ]
+
+    private static let categoryTypeMap: [(tokens: Set<String>, providerTypes: Set<String>)] = [
+        (["coffee", "cafe", "咖啡", "咖啡廳", "咖啡館", "咖啡店"], ["cafe", "coffee_shop", "coffee"]),
+        (["bar", "lounge", "club", "酒吧", "餐酒館", "居酒屋"], ["bar", "night_club", "pub", "wine_bar"]),
+        (["bakery", "dessert", "甜點", "麵包"], ["bakery", "dessert_shop", "pastry_shop", "cafe"]),
+        (["tea", "茶", "奶茶", "飲料"], ["tea_house", "cafe", "coffee_shop", "beverage"]),
+        (["hotel", "飯店", "酒店"], ["lodging", "hotel", "resort_hotel"]),
+        (["park", "公園"], ["park"]),
+        (["museum", "景點", "博物館"], ["museum", "tourist_attraction", "art_gallery"]),
+        ([
+            "restaurant", "bistro", "grill", "kitchen", "ramen", "sushi", "pizza",
+            "burger", "bbq", "noodle", "noodles", "food", "brunch",
+            "燒肉", "火鍋", "鍋物", "拉麵", "牛肉麵", "餐廳", "早餐", "早午餐", "小吃", "宵夜"
+        ], ["restaurant", "food", "meal_takeaway", "meal_delivery", "ramen_restaurant", "japanese_restaurant", "chinese_restaurant", "cafe"]),
     ]
 
     private struct ScoredMatch {
@@ -650,6 +667,10 @@ nonisolated enum PlaceSearchMatchRanker {
 
         let queryTokens = tokens(from: normalizedQuery)
         let queryIsAddress = looksLikeAddressQuery(normalizedQuery, compact: compactQuery)
+        let queryIsGenericCategory = !queryTokens.isEmpty && (
+            genericCategoryTokens.contains(compactQuery)
+                || queryTokens.allSatisfy { genericCategoryTokens.contains($0) }
+        )
         let nearLocation: CLLocation? = near.flatMap { coord in
             isValidCoordinate(coord) ? CLLocation(latitude: coord.latitude, longitude: coord.longitude) : nil
         }
@@ -659,7 +680,7 @@ nonisolated enum PlaceSearchMatchRanker {
             let compName = normName.replacingOccurrences(of: " ", with: "")
             let normAddress = normalize(match.address)
             let compAddress = normAddress.replacingOccurrences(of: " ", with: "")
-            let rel = relevance(
+            var rel = relevance(
                 queryNormalized: normalizedQuery,
                 queryCompact: compactQuery,
                 queryTokens: queryTokens,
@@ -669,6 +690,17 @@ nonisolated enum PlaceSearchMatchRanker {
                 addressNormalized: normAddress,
                 addressCompact: compAddress
             )
+            if rel.tier < 2,
+               matchesProviderCategory(
+                   match.types,
+                   queryTokens: queryTokens,
+                   compactQuery: compactQuery,
+                   combinedNormalized: "\(normName) \(normAddress)",
+                   combinedCompact: compName + compAddress,
+                   isPureCategoryQuery: queryIsGenericCategory
+               ) {
+                rel = (2, 0.80)
+            }
             let wgs = wgs84Coordinate(for: match)
             let location: CLLocation? = isValidCoordinate(wgs)
                 ? CLLocation(latitude: wgs.latitude, longitude: wgs.longitude)
@@ -690,7 +722,12 @@ nonisolated enum PlaceSearchMatchRanker {
 
         let maxTier = scored.map(\.tier).max() ?? 0
         let filtered: [ScoredMatch]
-        if maxTier >= 3 {
+        if queryIsGenericCategory {
+            // For pure category queries (e.g. `咖啡`, `拉麵`, `coffee`), preserve all
+            // provider-returned venues even when their names omit the category literal
+            // (e.g. `路易莎` for `咖啡`).
+            filtered = scored
+        } else if maxTier >= 3 {
             // For single-token brand queries (e.g. `和牛涮` or `八和和牛`), once full
             // brand matches exist, drop partial-prefix lookalikes (`和牛燒肉`).
             // For multi-token queries (e.g. `八和和牛 安和`), retain Tier 2 sibling branches.
@@ -883,6 +920,38 @@ nonisolated enum PlaceSearchMatchRanker {
         guard !queryBigrams.isEmpty else { return 0 }
         let hits = queryBigrams.filter { target.contains($0) }.count
         return Double(hits) / Double(queryBigrams.count)
+    }
+
+    private static func matchesProviderCategory(
+        _ rawTypes: [String],
+        queryTokens: [String],
+        compactQuery: String,
+        combinedNormalized: String,
+        combinedCompact: String,
+        isPureCategoryQuery: Bool
+    ) -> Bool {
+        guard !rawTypes.isEmpty else { return false }
+        let normalizedTypes = Set(rawTypes.map { $0.lowercased() })
+        let matchedCategoryTokens = queryTokens.filter { token in
+            categoryTypeMap.contains { entry in
+                entry.tokens.contains(token) && !entry.providerTypes.isDisjoint(with: normalizedTypes)
+            }
+        }
+        let compactMatched = categoryTypeMap.contains { entry in
+            entry.tokens.contains(compactQuery) && !entry.providerTypes.isDisjoint(with: normalizedTypes)
+        }
+        guard !matchedCategoryTokens.isEmpty || compactMatched else { return false }
+        if isPureCategoryQuery {
+            return true
+        }
+        // For location + category queries (e.g. `台北 咖啡`), require every remaining
+        // non-category token to appear in the venue's name or address so brand queries
+        // like `Blue Bottle Coffee` never admit unrelated cafes.
+        let nonCategoryTokens = queryTokens.filter { !genericCategoryTokens.contains($0) }
+        guard !nonCategoryTokens.isEmpty else { return true }
+        return nonCategoryTokens.allSatisfy {
+            tokenMatches($0, inNormalized: combinedNormalized, compact: combinedCompact)
+        }
     }
 
     private static func looksLikeAddressQuery(_ normalized: String, compact: String) -> Bool {
