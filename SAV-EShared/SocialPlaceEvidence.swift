@@ -146,15 +146,103 @@ enum SocialPlaceEvidenceScorer {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static func compile(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression {
+        // Static patterns are verified by unit tests; compile once instead of per line.
+        try! NSRegularExpression(pattern: pattern, options: options)
+    }
+
+    private static func matches(_ regex: NSRegularExpression, in value: String) -> Bool {
+        let range = NSRange(location: 0, length: value.utf16.count)
+        return regex.firstMatch(in: value, options: [], range: range) != nil
+    }
+
+    private static func matchesAny(_ regexes: [NSRegularExpression], in value: String) -> Bool {
+        let range = NSRange(location: 0, length: value.utf16.count)
+        return regexes.contains { $0.firstMatch(in: value, options: [], range: range) != nil }
+    }
+
+    private static let letterRegex = compile(#"\p{L}"#)
+    private static let captionScriptRegex = compile(#"[A-Za-z\u4e00-\u9fff]"#)
+    private static let leadingProsePrepositionRegex = compile(#"^(to|and|or|with|from|for)\s+\w+"#)
+    private static let creatorWorkTitleRegex = compile(#"的(?:图文作品|圖文作品|作品|视频|視頻|影片|直播|主页|主頁)\s*$"#)
+    private static let shareBoilerplateRegexes: [NSRegularExpression] = [
+        compile(#"https?://\S+"#, options: .caseInsensitive),
+        compile(#"复制打开|複製打開|复制本条信息|複製本條訊息|复制这段内容|App查看精彩内容|快来看吧|快來看吧|长按复制|長按複製"#)
+    ]
+    private static let headlineArrowRegex = compile(#"➡|➜|→"#)
+    private static let headlineLongRegexes: [NSRegularExpression] = [
+        compile(#"必吃|必喝|必訪|必去|韓其林|米其林|弘大|新村|明洞"#),
+        compile(#"(?:西門|士林|東區|東区|台北|臺北).*(?:美食|餐廳|餐厅|必吃|必喝)"#)
+    ]
+    private static let addressLineRegexes: [NSRegularExpression] = [
+        compile(#"\b(?:No\.?|#)\s*\d+[A-Za-z]?\b"#, options: .caseInsensitive),
+        compile(#"\b\d{1,6}\s+Via\s+[A-Za-z0-9 .'-]{2,80}(?:,\s*[A-Za-z .'-]{2,40})?(?:,\s*[A-Z]{2})?(?:\s+\d{5})?\b"#, options: .caseInsensitive),
+        compile(#"\b\d{1,6}\s+[A-Za-z0-9 .'-]{2,80}\b(?:Street|St\.?|Road|Rd\.?|Avenue|Ave\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Alley|Soi|Drive|Dr\.?|Way|Highway|Hwy\.?|Coast Hwy|Via|Place|Pl\.?|Court|Ct\.?|Old Street|District|County|City)\b(?:,\s*[A-Za-z .'-]{2,40})?(?:,\s*[A-Z]{2})?(?:\s+\d{5})?"#, options: .caseInsensitive),
+        compile(#"\b[A-Z][A-Za-z .'-]{2,40},\s*(?:CA|NY|TX|FL|WA|IL|NV|AZ|OR|MA|HI|UT|CO|Bali|Indonesia|Chongqing|China)\b"#, options: .caseInsensitive),
+        compile(#"[\u4e00-\u9fff]{2,}(?:市|区|區|路|街|道)[\u4e00-\u9fffA-Za-z0-9\-－\s]{0,40}\d{1,6}\s*(?:号|號)?"#, options: .caseInsensitive),
+        compile(#"\d{1,6}\s*(?:号|號)"#, options: .caseInsensitive),
+        compile(#"\b[A-Z][A-Za-z .'-]{2,40}\s+\d{5}\b"#, options: .caseInsensitive),
+        compile(#"\b(?:Alley|Soi|Khlong|Watthana|Bangkok|Thanon)\b"#, options: .caseInsensitive)
+    ]
+    private static let transitAccessRegexes: [NSRegularExpression] = [
+        compile(#"(?:捷運|地鐵|地铁|地下鉄|mrt|metro|subway)[^\n\r]{0,32}(?:站|station|出口|exit|\d+\s*(?:號|号))"#, options: .caseInsensitive),
+        compile(#"(?:站|station)[\s\(（]*\d+\s*(?:號|号)?\s*(?:出口|exit)"#, options: .caseInsensitive),
+        compile(#"(?:出口|exit)\s*\d+"#, options: .caseInsensitive)
+    ]
+    private static let operatingHoursRegex = compile(
+        #"(營業|营业|hours?|open|closed|週[一二三四五六日天]|周[一二三四五六日天]|星期|[一二三四五六日天]\s*[～~\-–—至]\s*[一二三四五六日天]|\b\d{1,2}:\d{2}\s*[-–—~～至]\s*\d{1,2}:\d{2})"#,
+        options: .caseInsensitive
+    )
+    private static let contactLabelRegex = compile(
+        #"(?:電話|电话|聯絡|联系|預約|预约|訂位|订位|客服|phone|tel\.?|telephone|contact|reservation|booking|call)\s*[:：]?"#,
+        options: .caseInsensitive
+    )
+    private static let phoneNumberRegex = compile(#"(?:\+?\d[\d\s().\-－]{6,}\d)"#)
+    private static let contactDirectRegexes: [NSRegularExpression] = [
+        compile(#"(?:https?://|www\.)\S+"#, options: .caseInsensitive),
+        compile(#"\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b"#, options: .caseInsensitive),
+        compile(#"^\s*\+?[\d\s().\-－]{7,}\s*$"#)
+    ]
+    private static let reviewMetricRegexes: [NSRegularExpression] = [
+        compile(#"(美味程度|環境衛生|环境卫生|服务态度|服務態度|再訪意願|再访意愿|評分|评分|rating|review)\s*[：:]"#, options: .caseInsensitive),
+        compile(#"(?:餐點|餐点|環境|环境|服務|服务|整體|整体|美味|氣氛|气氛|交通|位置|價格|价格|CP值|性價比|性价比)\s*[：:]\s*[0-9０-９]+(?:\.[0-9０-９]+)?(?:\s*[/／]\s*[0-9０-９]+(?:\.[0-9０-９]+)?)?"#, options: .caseInsensitive),
+        compile(#"^\s*(?:[⭐★☆🌕🌖🌗🌘🌑]+\s*[0-9０-９]+(?:\.[0-9０-９]+)?(?:\s*[/／]\s*(?:5|10|100)(?:\.0+)?)?\s*分?|[0-9０-９]+(?:\.[0-9０-９]+)?\s*(?:(?:[/／]\s*(?:5|10|100)(?:\.0+)?\s*分?)|[⭐★☆🌕🌖🌗🌘🌑]+|分))\s*$"#),
+        compile(#"^[^\n]{0,20}[：:].*[🌕🌖🌗🌘🌑⭐★]"#),
+        compile(#"^(整體|整体|總評|总评|補充|补充)\s*$"#)
+    ]
+    private static let menuOrPriceRegexes: [NSRegularExpression] = [
+        compile(#"(以下餐點及價位|以下餐点及价位|餐點及價位|餐点及价位|用餐餐點|用餐餐点|午間套餐|午间套餐|晚間套餐|晚间套餐|雙人套餐|双人套餐|單人套餐|单人套餐|商業午餐|商业午餐|商午|套餐|低消|服務費|服务费|set\s+menu|tasting\s+menu|prix\s+fixe|course\s+menu|(?<![A-Za-z])(?:menu|price)(?![A-Za-z]))"#, options: .caseInsensitive),
+        compile(#"(?:[$＄€£¥￥]|(?<![A-Za-z])(?:NT[$＄]?|NTD|TWD|USD|HKD|JPY|KRW|EUR|GBP))\s*[0-9０-９][0-9０-９,，]*(?:\.[0-9０-９]+)?|[0-9０-９][0-9０-９,，]*(?:\.[0-9０-９]+)?\s*(?:元|円|日圓|日圆|韓元|韩元|塊|块)"#, options: .caseInsensitive),
+        compile(#"[/／]\s*(?:套|人|份|位|顆|颗|杯|碗|盤|盘|客|組|组|隻|只|片|支|瓶|壺|壶|person|pax|set|each)(?:\s|$|[，,。！!？?])"#, options: .caseInsensitive),
+        compile(#"^[📌•\-*\s]*(?:[\u4e00-\u9fffA-Za-z]{1,16})\s*[｜|]\s*(?:[\u4e00-\u9fffA-Za-z]{1,24})(?:\s*[｜|]\s*[\u4e00-\u9fffA-Za-z]{1,24})*$"#)
+    ]
+    private static let marketingLineRegexes: [NSRegularExpression] = [
+        compile(#"最難訂|更難搶|不是米其林|不是餐廳|文化盛宴|文化大秀|門票|時段|位置交給|短短\d+分鐘|從.+到.+"#),
+        compile(#"排隊熱潮|現烤出爐|撕開沾醬|迅速爆紅|曾到店朝聖|品牌必點招牌|排隊打卡美食|門市空間|麵包香氣|面包香气"#),
+        compile(#"台南爆漿巴斯克|巴斯克控不能錯過|不要說你吃過巴斯克蛋糕|一入口直接幸福感爆棚"#),
+        compile(#"^(?:💡\s*)?(補充|补充)\s*(?:💡)?|既視感|点就对了|點就對了"#),
+        compile(#"follow|save this|likes|comments|instagram|must try|don't miss|viral|things to know|weekend idea"#, options: .caseInsensitive),
+        compile(#"\b(?:wildlife|animal\s+encounter|sanctuary|tour|experience)\b[^\n\r]{0,80}\b(?:near|in)\s+(?:San Diego|Bonsall|LA|Los Angeles|OC|Orange County)\b"#, options: .caseInsensitive),
+        compile(#"\b(?:most\s+iconic|iconic\s+(?:restaurant|dinner|spot)|dinner\s+spot\s+by\s+the\s+beach)\b"#, options: .caseInsensitive),
+        compile(#"\b(?:unique\s+coffee\s+experiences|best\s+for\s+coffee\s+quality|atmosphere\s*&\s*aesthetic|desserts?\s+worth\s+it)\b"#, options: .caseInsensitive),
+        compile(#"^(?:my\s+favorite|my\s+favourite|favorite|favourite|which\s+one\s+would\s+you\s+go\s+to\s+first)\b"#, options: .caseInsensitive),
+        compile(#"(?:日本人老闆|日本老闆|開業\s*\d+\s*年|開業\s*[一二三四五六七八九十]+\s*年)[^\n\r]{0,40}(?:壽喜燒|寿喜烧|漢堡排|日本料理|日式料理|餐廳|餐厅|美食)"#)
+    ]
+    private static let genericProductOrCityRegexes: [NSRegularExpression] = [
+        compile(#"^(basque|cake|dessert|hot pot|sukiyaki|ramen|coffee|tea|food|breakfast|lunch|dinner|mediterranean|greek|italian|french|japanese|korean|thai|mexican)$"#, options: .caseInsensitive),
+        compile(#"^(台南|台北|臺北|台中|臺中|東京|大阪|北京|上海|首爾|서울)\s*(美食|甜點|甜点|咖啡|蛋糕|火鍋|烧肉|燒肉|壽喜燒)?$"#),
+        compile(#"^(台南|台北|臺北|台中|臺中|東京|大阪|北京|上海|首爾|서울)\s*[·・‧]\s*(餐廳|餐厅|美食|咖啡|甜點|甜点|酒吧|住宿|飯店|酒店)$"#)
+    ]
+
     static func isUsableCandidateName(_ value: String) -> Bool {
         let lowered = value.lowercased()
         guard value.count >= 2,
               value.count <= 80,
+              matches(letterRegex, in: value),
               !lowered.contains("instagram"),
               !lowered.contains("reel"),
               !lowered.contains("comment"),
-              !lowered.contains("like"),
-              !looksLikeContactLine(value) else {
+              !lowered.contains("like") else {
             return false
         }
         return !isRejectedTitle(value)
@@ -163,31 +251,18 @@ enum SocialPlaceEvidenceScorer {
     static func isLikelyCaptionPlaceName(_ value: String) -> Bool {
         guard isUsableCandidateName(value) else { return false }
         let lowered = value.lowercased()
-        guard !looksLikeAddressLine(value),
-              !looksLikeTransitAccessLine(value),
-              !looksLikeOperatingHoursLine(value),
-              !looksLikeContactLine(value),
-              !looksLikeReviewMetricLine(value),
-              !looksLikeMenuOrPriceLine(value),
-              !looksLikeMarketingLine(value),
-              !looksLikeHashtagsOnlyLine(value),
-              !looksLikeGenericProductOrCityLine(value),
-              !looksLikeCaptionHeadlineTitle(value),
-              !lowered.contains(" on instagram"),
+        guard !lowered.contains(" on instagram"),
               !lowered.contains("casual"),
               !lowered.contains("dream"),
               !lowered.contains("follow"),
               !lowered.contains("save this"),
-              !lowered.contains("located") else {
+              !lowered.contains("located"),
+              !lowered.contains("slow down"),
+              !lowered.contains("enjoy the vibe"),
+              !matches(leadingProsePrepositionRegex, in: lowered) else {
             return false
         }
-        if lowered.range(of: #"^(to|and|or|with|from|for)\s+\w+"#, options: .regularExpression) != nil {
-            return false
-        }
-        if lowered.contains("slow down") || lowered.contains("enjoy the vibe") {
-            return false
-        }
-        return value.range(of: #"[A-Za-z\u4e00-\u9fff]"#, options: .regularExpression) != nil
+        return matches(captionScriptRegex, in: value)
     }
 
     static func isRejectedTitle(_ value: String) -> Bool {
@@ -208,157 +283,73 @@ enum SocialPlaceEvidenceScorer {
     /// Mainland share boilerplate wraps the creator name as 【创作者的作品】;
     /// that bracketed title must never be promoted to a venue name.
     static func looksLikeCreatorWorkTitle(_ value: String) -> Bool {
-        value.range(
-            of: #"的(?:图文作品|圖文作品|作品|视频|視頻|影片|直播|主页|主頁)\s*$"#,
-            options: .regularExpression
-        ) != nil
+        matches(creatorWorkTitleRegex, in: value)
     }
 
     /// App-open share boilerplate ("9.41 复制打开抖音…") can look like a
     /// numbered caption line; names containing it or a raw URL are never venues.
     static func looksLikeShareBoilerplateText(_ value: String) -> Bool {
-        value.range(of: #"(?i)https?://\S+"#, options: .regularExpression) != nil ||
-            value.range(
-                of: #"复制打开|複製打開|复制本条信息|複製本條訊息|复制这段内容|App查看精彩内容|快来看吧|快來看吧|长按复制|長按複製"#,
-                options: .regularExpression
-            ) != nil
+        matchesAny(shareBoilerplateRegexes, in: value)
     }
 
     static func looksLikeCaptionHeadlineTitle(_ value: String) -> Bool {
         if value.contains("#") || value.contains("「") || value.contains("『") {
             return true
         }
-        if value.range(of: #"➡|➜|→"#, options: .regularExpression) != nil {
+        if matches(headlineArrowRegex, in: value) {
             return true
         }
         guard value.count > 18 else { return false }
-        return value.range(of: #"必吃|必喝|必訪|必去|韓其林|米其林|弘大|新村|明洞"#, options: .regularExpression) != nil ||
-            value.range(of: #"(?:西門|士林|東區|東区|台北|臺北).*(?:美食|餐廳|餐厅|必吃|必喝)"#, options: .regularExpression) != nil
+        return matchesAny(headlineLongRegexes, in: value)
     }
 
     static func looksLikeAddressLine(_ line: String) -> Bool {
         guard !looksLikeTransitAccessLine(line) else { return false }
-        let patterns = [
-            #"\b(?:No\.?|#)\s*\d+[A-Za-z]?\b"#,
-            #"\b\d{1,6}\s+Via\s+[A-Za-z0-9 .'-]{2,80}(?:,\s*[A-Za-z .'-]{2,40})?(?:,\s*[A-Z]{2})?(?:\s+\d{5})?\b"#,
-            #"\b\d{1,6}\s+[A-Za-z0-9 .'-]{2,80}\b(?:Street|St\.?|Road|Rd\.?|Avenue|Ave\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Alley|Soi|Drive|Dr\.?|Way|Highway|Hwy\.?|Coast Hwy|Via|Place|Pl\.?|Court|Ct\.?|Old Street|District|County|City)\b(?:,\s*[A-Za-z .'-]{2,40})?(?:,\s*[A-Z]{2})?(?:\s+\d{5})?"#,
-            #"\b[A-Z][A-Za-z .'-]{2,40},\s*(?:CA|NY|TX|FL|WA|IL|NV|AZ|OR|MA|HI|UT|CO|Bali|Indonesia|Chongqing|China)\b"#,
-            #"[\u4e00-\u9fff]{2,}(?:市|区|區|路|街|道)[\u4e00-\u9fffA-Za-z0-9\-－\s]{0,40}\d{1,6}\s*(?:号|號)?"#,
-            #"\d{1,6}\s*(?:号|號)"#,
-            // South-East-Asia / international postal lines: "…, Bangkok 10110",
-            // "…, Watthana, Bangkok 10110泰國". A capitalized locality token
-            // followed by a 5-digit postal code anchors the address even when
-            // the street type is Thai-script or "Alley/Soi".
-            #"\b[A-Z][A-Za-z .'-]{2,40}\s+\d{5}\b"#,
-            // A pin-marked Thai/Latin line carrying a recognizable SEA street /
-            // district / city token ("Alley", "Soi", "Khlong", "Watthana",
-            // "Bangkok", "Thanon") even without a leading house number.
-            #"(?i)\b(?:Alley|Soi|Khlong|Watthana|Bangkok|Thanon)\b"#
-        ]
-
-        return patterns.contains { pattern in
-            line.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
-        }
+        return matchesAny(addressLineRegexes, in: line)
     }
 
     static func looksLikeTransitAccessLine(_ value: String) -> Bool {
         let cleaned = cleanText(value)
-        let patterns = [
-            #"(?i)(?:捷運|地鐵|地铁|地下鉄|mrt|metro|subway)[^\n\r]{0,32}(?:站|station|出口|exit|\d+\s*(?:號|号))"#,
-            #"(?i)(?:站|station)[\s\(（]*\d+\s*(?:號|号)?\s*(?:出口|exit)"#,
-            #"(?i)(?:出口|exit)\s*\d+"#
-        ]
-        return patterns.contains { pattern in
-            cleaned.range(of: pattern, options: [.regularExpression]) != nil
-        }
+        return matchesAny(transitAccessRegexes, in: cleaned)
     }
 
     static func looksLikeOperatingHoursLine(_ value: String) -> Bool {
-        value.range(
-            of: #"(?i)(營業|营业|hours?|open|closed|週[一二三四五六日天]|周[一二三四五六日天]|星期|[一二三四五六日天]\s*[～~\-–—至]\s*[一二三四五六日天]|\b\d{1,2}:\d{2}\s*[-–—~～至]\s*\d{1,2}:\d{2})"#,
-            options: [.regularExpression]
-        ) != nil
+        matches(operatingHoursRegex, in: value)
     }
 
     static func looksLikeContactLine(_ value: String) -> Bool {
         let cleaned = cleanText(value)
-        let contactLabelPattern = #"(?i)(?:電話|电话|聯絡|联系|預約|预约|訂位|订位|客服|phone|tel\.?|telephone|contact|reservation|booking|call)\s*[:：]?"#
-        let phoneNumberPattern = #"(?:\+?\d[\d\s().\-－]{6,}\d)"#
-
-        if cleaned.range(of: contactLabelPattern, options: [.regularExpression]) != nil,
-           cleaned.range(of: phoneNumberPattern, options: [.regularExpression]) != nil {
+        if matches(contactLabelRegex, in: cleaned),
+           matches(phoneNumberRegex, in: cleaned) {
             return true
         }
-        if cleaned.range(of: #"(?i)(?:https?://|www\.)\S+"#, options: .regularExpression) != nil {
-            return true
-        }
-        if cleaned.range(of: #"(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b"#, options: .regularExpression) != nil {
-            return true
-        }
-        return cleaned.range(of: #"^\s*\+?[\d\s().\-－]{7,}\s*$"#, options: .regularExpression) != nil
+        return matchesAny(contactDirectRegexes, in: cleaned)
     }
 
     static func looksLikeReviewMetricLine(_ value: String) -> Bool {
-        value.range(
-            of: #"(美味程度|環境衛生|环境卫生|服务态度|服務態度|再訪意願|再访意愿|評分|评分|rating|review)\s*[：:]"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil ||
-        value.range(of: #"^[^\n]{0,20}[：:].*[🌕🌖🌗🌘🌑⭐★]"#, options: [.regularExpression]) != nil ||
-        value.range(of: #"^(整體|整体|總評|总评|補充|补充)\s*$"#, options: [.regularExpression]) != nil
+        matchesAny(reviewMetricRegexes, in: value)
     }
 
     static func looksLikeMenuOrPriceLine(_ value: String) -> Bool {
-        value.range(
-            of: #"(?i)(以下餐點及價位|以下餐点及价位|餐點及價位|餐点及价位|用餐餐點|用餐餐点|menu|price)"#,
-            options: [.regularExpression]
-        ) != nil ||
-        value.range(of: #"(?:[$＄]|NT\$?|TWD|¥|￥)\s*\d{2,6}|\d{2,6}\s*(?:元|円|日圓|日圆)"#, options: [.regularExpression, .caseInsensitive]) != nil ||
-        value.range(of: #"^[📌•\-*\s]*(?:[\u4e00-\u9fffA-Za-z]{1,16})\s*[｜|]\s*(?:[\u4e00-\u9fffA-Za-z]{1,24})(?:\s*[｜|]\s*[\u4e00-\u9fffA-Za-z]{1,24})*$"#, options: [.regularExpression]) != nil
+        matchesAny(menuOrPriceRegexes, in: value)
     }
 
     static func looksLikeMarketingLine(_ value: String) -> Bool {
-        let patterns = [
-            #"最難訂|更難搶|不是米其林|不是餐廳|文化盛宴|文化大秀|門票|時段|位置交給|短短\d+分鐘|從.+到.+"#,
-            #"排隊熱潮|現烤出爐|撕開沾醬|迅速爆紅|曾到店朝聖|品牌必點招牌|排隊打卡美食|門市空間|麵包香氣|面包香气"#,
-            #"台南爆漿巴斯克|巴斯克控不能錯過|不要說你吃過巴斯克蛋糕|一入口直接幸福感爆棚"#,
-            #"^(?:💡\s*)?(補充|补充)\s*(?:💡)?|既視感|点就对了|點就對了"#,
-            #"(?i)follow|save this|likes|comments|instagram|must try|don't miss|viral|things to know|weekend idea"#,
-            #"(?i)\b(?:wildlife|animal\s+encounter|sanctuary|tour|experience)\b[^\n\r]{0,80}\b(?:near|in)\s+(?:San Diego|Bonsall|LA|Los Angeles|OC|Orange County)\b"#,
-            #"(?i)\b(?:most\s+iconic|iconic\s+(?:restaurant|dinner|spot)|dinner\s+spot\s+by\s+the\s+beach)\b"#,
-            #"(?i)\b(?:unique\s+coffee\s+experiences|best\s+for\s+coffee\s+quality|atmosphere\s*&\s*aesthetic|desserts?\s+worth\s+it)\b"#,
-            #"(?i)^(?:my\s+favorite|my\s+favourite|favorite|favourite|which\s+one\s+would\s+you\s+go\s+to\s+first)\b"#,
-            #"(?:日本人老闆|日本老闆|開業\s*\d+\s*年|開業\s*[一二三四五六七八九十]+\s*年)[^\n\r]{0,40}(?:壽喜燒|寿喜烧|漢堡排|日本料理|日式料理|餐廳|餐厅|美食)"#
-        ]
-        return patterns.contains { pattern in
-            value.range(of: pattern, options: [.regularExpression]) != nil
-        }
+        matchesAny(marketingLineRegexes, in: value)
     }
 
     static func looksLikeHashtagsOnlyLine(_ value: String) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        let withoutTags = trimmed
-            .replacingOccurrences(of: #"#[^\s#]+"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return withoutTags.isEmpty
+        // Fast token scan avoids regex recompilation per line.
+        return trimmed.split(whereSeparator: \.isWhitespace).allSatisfy { token in
+            token.hasPrefix("#") && token.count > 1
+        }
     }
 
     static func looksLikeGenericProductOrCityLine(_ value: String) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowercased = trimmed.lowercased()
-        let productOnly = lowercased.range(
-            of: #"(?i)^(basque|cake|dessert|hot pot|sukiyaki|ramen|coffee|tea|food|breakfast|lunch|dinner|mediterranean|greek|italian|french|japanese|korean|thai|mexican)$"#,
-            options: .regularExpression
-        ) != nil
-        let cityProductOnly = trimmed.range(
-            of: #"^(台南|台北|臺北|台中|臺中|東京|大阪|北京|上海|首爾|서울)\s*(美食|甜點|甜点|咖啡|蛋糕|火鍋|烧肉|燒肉|壽喜燒)?$"#,
-            options: .regularExpression
-        ) != nil
-        let cityCategoryOnly = trimmed.range(
-            of: #"^(台南|台北|臺北|台中|臺中|東京|大阪|北京|上海|首爾|서울)\s*[·・‧]\s*(餐廳|餐厅|美食|咖啡|甜點|甜点|酒吧|住宿|飯店|酒店)$"#,
-            options: .regularExpression
-        ) != nil
-        return productOnly || cityProductOnly || cityCategoryOnly
+        return matchesAny(genericProductOrCityRegexes, in: trimmed)
     }
 
     static func resolvedDisplayName(fromSocialHandle handle: String, evidenceText: String = "") -> (name: String, evidence: String?, confidenceBoost: Double) {

@@ -252,6 +252,8 @@ struct ContentView: View {
     @State private var fullScreenMapCandidateActionID: String?
     @State private var fullScreenActionError: String?
     @State private var fullScreenSourceAlreadyReviewed = false
+    @State private var fullScreenAlreadySavedPlace: Place?
+    @State private var fullScreenAlreadySavedName: String?
     @State private var isMapPanelExpanded = false
     @State private var suppressPendingOnboardingCaptureResume = false
     @State private var exactSearchRequestID: UUID?
@@ -547,9 +549,6 @@ struct ContentView: View {
         }
         .sheet(item: capturePresentation, onDismiss: handleFullScreenDismiss) { route in
             fullScreenContent(for: route)
-                .presentationDetents([.height(430), .large])
-                .presentationDragIndicator(.visible)
-                .presentationBackground(.regularMaterial)
         }
         .fullScreenCover(item: detailPresentation, onDismiss: handleFullScreenDismiss) { route in
             fullScreenContent(for: route)
@@ -750,11 +749,18 @@ struct ContentView: View {
 
 
     private var mapDrawerPresentedActionError: String? {
-        fullScreenActionError ?? mapVM.correctionDrawerError
+        if let fullScreenActionError {
+            return fullScreenActionError
+        }
+        guard let raw = mapVM.correctionDrawerError else { return nil }
+        return ReviewCandidateError.localizedCorrectionMessage(
+            from: raw,
+            language: languageSettings.language
+        ) ?? raw
     }
 
     private func clearMapDrawerActionError() {
-        fullScreenActionError = nil
+        clearFullScreenActionAlert()
         mapVM.correctionDrawerError = nil
     }
 
@@ -957,6 +963,8 @@ struct ContentView: View {
                 detent: .constant(.large),
                 captureTripName: captureTripName,
                 editableLists: mapVM.collaborativeLists.filter(\.canEdit),
+                savedPlaces: mapVM.places,
+                savedPlaceLookupIndex: mapVM.savedPlaceLookupIndex,
                 isWorkingReviewCandidateID: fullScreenCandidateActionID,
                 isWorkingMapCandidateID: fullScreenMapCandidateActionID,
                 onClose: {
@@ -964,6 +972,9 @@ struct ContentView: View {
                     if case .reviewCandidate = item { liveCaptureSession = nil }
 #endif
                     fullScreenRoute = nil
+                },
+                onOpenSavedPlace: { place, reviewCandidate in
+                    openExistingSavedPlaceFromFullScreen(place, retiringReviewCandidate: reviewCandidate)
                 },
                 onDeletePlace: { place in
                     try await mapVM.deletePlace(place)
@@ -1020,31 +1031,29 @@ struct ContentView: View {
                 }
             }
             .alert(
-                fullScreenSourceAlreadyReviewed
-                    ? languageSettings.localized(
-                        english: "Source already reviewed",
-                        traditionalChinese: "來源已處理",
-                        simplifiedChinese: "来源已处理",
-                        japanese: "この出典は確認済みです",
-                        korean: "이미 확인한 출처예요"
-                    )
-                    : languageSettings.localized(
-                        english: "Couldn’t finish that action",
-                        traditionalChinese: "無法完成這個動作",
-                        simplifiedChinese: "无法完成这个操作",
-                        japanese: "操作を完了できませんでした",
-                        korean: "작업을 완료하지 못했어요"
-                    ),
+                fullScreenActionAlertTitle,
                 isPresented: Binding(
                     get: { fullScreenActionError != nil },
-                    set: { if !$0 { fullScreenActionError = nil } }
+                    set: { if !$0 { clearFullScreenActionAlert() } }
                 )
             ) {
+                if let savedPlace = fullScreenAlreadySavedPlace {
+                    Button(languageSettings.localized(
+                        english: "View place",
+                        traditionalChinese: "查看地點",
+                        simplifiedChinese: "查看地点",
+                        japanese: "場所を見る",
+                        korean: "장소 보기"
+                    )) {
+                        clearFullScreenActionAlert()
+                        openExistingSavedPlaceFromFullScreen(savedPlace, retiringReviewCandidate: nil)
+                    }
+                }
                 Button(languageSettings.text(.ok)) {
-                    fullScreenActionError = nil
-                    if fullScreenSourceAlreadyReviewed {
+                    let wasAlreadyReviewed = fullScreenSourceAlreadyReviewed
+                    clearFullScreenActionAlert()
+                    if wasAlreadyReviewed {
                         fullScreenRoute = nil
-                        fullScreenSourceAlreadyReviewed = false
                     }
                 }
             } message: {
@@ -1169,6 +1178,15 @@ struct ContentView: View {
                 mapVM.toggleIntentFilter(intent)
             },
             filteredPlaces: mapVM.filteredPlaces,
+            savedPlaces: mapVM.places,
+            savedPlaceLookupIndex: mapVM.savedPlaceLookupIndex,
+            onOpenSavedPlace: { place, reviewCandidate in
+                Task {
+                    if let resolved = await mapVM.openExistingPlace(place, retiringReviewCandidate: reviewCandidate) {
+                        mapDetailDrawerItem = .savedPlace(resolved)
+                    }
+                }
+            },
             isRefreshingNearbyFilter: mapVM.isRefreshingNearbyFilter,
             nearbyFilterNeedsLocation: mapVM.selectedIntentFilters.contains(.nearby)
                 && mapVM.nearbyFilterAnchor == nil
@@ -1523,7 +1541,7 @@ struct ContentView: View {
                 if let actionCapture, !actionCapture.allowsCompletion(current: liveCaptureSession,
                     startedRouteID: actionRouteID, currentRouteID: fullScreenRoute?.id) { return }
 #endif
-                fullScreenActionError = friendlyFullScreenActionError(error)
+                presentFullScreenActionError(error)
             }
         }
     }
@@ -1567,16 +1585,14 @@ struct ContentView: View {
             do {
                 try await action()
             } catch ReviewCandidateError.sourceAlreadyReviewed {
+                fullScreenAlreadySavedName = nil
+                fullScreenAlreadySavedPlace = nil
                 fullScreenSourceAlreadyReviewed = true
-                fullScreenActionError = languageSettings.localized(
-                    english: "This source was already saved or reviewed. No new review was added.",
-                    traditionalChinese: "這個來源已收藏或處理過，沒有新增待確認項目。",
-                    simplifiedChinese: "这个来源已收藏或处理过，未新增待确认项目。",
-                    japanese: "この出典はすでに保存または確認済みです。新しい確認待ちの場所は追加されませんでした。",
-                    korean: "이 출처는 이미 저장되었거나 확인 완료되었어요. 새로운 확인 대기 장소가 추가되지 않았습니다."
+                fullScreenActionError = ReviewCandidateError.sourceAlreadyReviewed.localizedMessage(
+                    language: languageSettings.language
                 )
             } catch {
-                fullScreenActionError = friendlyFullScreenActionError(error)
+                presentFullScreenActionError(error)
             }
         }
     }
@@ -1627,8 +1643,95 @@ struct ContentView: View {
                 if let actionCapture, !actionCapture.allowsCompletion(current: liveCaptureSession,
                     startedRouteID: actionRouteID, currentRouteID: fullScreenRoute?.id) { return }
 #endif
-                fullScreenActionError = friendlyFullScreenActionError(error)
+                presentFullScreenActionError(error, matchingCandidate: candidate)
             }
+        }
+    }
+
+    private func presentFullScreenActionError(
+        _ error: Error,
+        matchingCandidate candidate: SaveMapCandidate? = nil
+    ) {
+        if case ReviewCandidateError.alreadySavedMapStamp(let name) = error {
+            fullScreenSourceAlreadyReviewed = false
+            fullScreenAlreadySavedName = name
+            fullScreenAlreadySavedPlace = candidate.flatMap { mapVM.existingSavedPlace(matching: $0) }
+                ?? mapVM.places.first(where: { $0.name == name })
+            fullScreenActionError = ReviewCandidateError.alreadySavedMapStamp(name)
+                .localizedMessage(language: languageSettings.language)
+            return
+        }
+        fullScreenSourceAlreadyReviewed = false
+        fullScreenAlreadySavedName = nil
+        fullScreenAlreadySavedPlace = nil
+        fullScreenActionError = friendlyFullScreenActionError(error)
+    }
+
+    private var fullScreenActionAlertTitle: String {
+        if fullScreenSourceAlreadyReviewed {
+            return languageSettings.localized(
+                english: "Source already reviewed",
+                traditionalChinese: "來源已處理",
+                simplifiedChinese: "来源已处理",
+                japanese: "この出典は確認済みです",
+                korean: "이미 확인한 출처예요"
+            )
+        }
+        if fullScreenAlreadySavedName != nil {
+            return languageSettings.localized(
+                english: "Already saved",
+                traditionalChinese: "已在收藏中",
+                simplifiedChinese: "已在收藏中",
+                japanese: "保存済みです",
+                korean: "이미 저장됨"
+            )
+        }
+        return languageSettings.localized(
+            english: "Couldn’t finish that action",
+            traditionalChinese: "無法完成這個動作",
+            simplifiedChinese: "无法完成这个操作",
+            japanese: "操作を完了できませんでした",
+            korean: "작업을 완료하지 못했어요"
+        )
+    }
+
+    private func clearFullScreenActionAlert() {
+        fullScreenActionError = nil
+        fullScreenSourceAlreadyReviewed = false
+        fullScreenAlreadySavedPlace = nil
+        fullScreenAlreadySavedName = nil
+    }
+
+    private func openExistingSavedPlaceFromFullScreen(
+        _ place: Place,
+        retiringReviewCandidate reviewCandidate: PlaceReviewCandidate?
+    ) {
+        guard fullScreenCandidateActionID == nil else { return }
+        let actionID = reviewCandidate?.id ?? place.id
+        fullScreenCandidateActionID = actionID
+        let actionSession = fullScreenActionSession
+        let actionRouteID = fullScreenRoute?.id
+        Task {
+            defer {
+                if fullScreenActionSession == actionSession,
+                   fullScreenCandidateActionID == actionID {
+                    fullScreenCandidateActionID = nil
+                }
+            }
+            guard let resolved = await mapVM.openExistingPlace(place, retiringReviewCandidate: reviewCandidate) else {
+                guard fullScreenActionSession == actionSession,
+                      actionRouteID == fullScreenRoute?.id else { return }
+                if let message = mapVM.correctionDrawerError, !message.isEmpty {
+                    fullScreenSourceAlreadyReviewed = false
+                    fullScreenAlreadySavedName = nil
+                    fullScreenAlreadySavedPlace = nil
+                    fullScreenActionError = message
+                }
+                return
+            }
+            guard fullScreenActionSession == actionSession,
+                  actionRouteID == fullScreenRoute?.id else { return }
+            fullScreenRoute = .placeDetail(.savedPlace(resolved))
         }
     }
 
@@ -1638,39 +1741,18 @@ struct ContentView: View {
                 _ = try await mapVM.saveSocialPlaceToMySave(place)
                 fullScreenRoute = nil
             } catch {
-                fullScreenActionError = friendlyFullScreenActionError(error)
+                presentFullScreenActionError(error)
             }
         }
     }
 
     private func friendlyFullScreenActionError(_ error: Error) -> String {
         print("Savvy full-screen action failed: \(error.localizedDescription)")
-        if case ReviewCandidateError.alreadySavedMapStamp(let name) = error {
-            return languageSettings.localized(
-                english: "“\(name)” is already in your Saved places.",
-                traditionalChinese: "「\(name)」已在你的收藏中。",
-                simplifiedChinese: "“\(name)”已在你的收藏中。",
-                japanese: "「\(name)」はすでに保存済みです。",
-                korean: "‘\(name)’은(는) 이미 저장한 장소에 있어요."
-            )
-        }
-        if case SavePlaceLimitError.parkedInUnplacedInbox = error {
-            return languageSettings.localized(
-                english: "You’ve reached the free \(SAVEProAccessPolicy.freeSavedPlaceLimit)-place limit. Kept in To review so nothing is lost.",
-                traditionalChinese: "已達免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點上限，已先保留在待確認清單。",
-                simplifiedChinese: "已达免费 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点上限，已先保留在待确认列表。",
-                japanese: "無料枠の \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件に達しました。失われないよう確認待ちに残しています。",
-                korean: "무료 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 한도에 도달해 확인 대기에 보관해 두었어요."
-            )
-        }
-        if case ReviewCandidateError.signInRequired = error {
-            return languageSettings.localized(
-                english: "Sign in again to finish this action.",
-                traditionalChinese: "請重新登入後再試一次。",
-                simplifiedChinese: "请重新登录后再试一次。",
-                japanese: "この操作を完了するには再度サインインしてください。",
-                korean: "이 작업을 완료하려면 다시 로그인해 주세요."
-            )
+        if let localized = ReviewCandidateError.localizedMessage(
+            for: error,
+            language: languageSettings.language
+        ) {
+            return localized
         }
         return languageSettings.localized(
             english: "Couldn’t finish that right now. Check your connection and try again.",

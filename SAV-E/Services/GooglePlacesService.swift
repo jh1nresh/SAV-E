@@ -419,7 +419,7 @@ final class PlaceResolverService: PlaceResolverServiceProtocol {
 
         try await SAVEAnalysisScope.current?.checkAllowed()
         guard !results.isEmpty else { throw GooglePlacesError.noResults }
-        return results
+        return PlaceSearchMatchRanker.rank(results, for: query, near: near)
     }
 
     static func chinaProviderConfigurationStatus() -> ChinaPlaceResolverConfigurationStatus {
@@ -552,17 +552,49 @@ final class AppleMapsPlaceSearchService: AppleMapsPlaceSearchServiceProtocol {
     }
 
     private static func address(from placemark: MKPlacemark) -> String {
-        let street = [placemark.subThoroughfare, placemark.thoroughfare]
+        formattedAddress(
+            subThoroughfare: placemark.subThoroughfare,
+            thoroughfare: placemark.thoroughfare,
+            subLocality: placemark.subLocality,
+            locality: placemark.locality,
+            administrativeArea: placemark.administrativeArea,
+            postalCode: placemark.postalCode,
+            country: placemark.country,
+            isoCountryCode: placemark.isoCountryCode
+        )
+    }
+
+    static func formattedAddress(
+        subThoroughfare: String?,
+        thoroughfare: String?,
+        subLocality: String?,
+        locality: String?,
+        administrativeArea: String?,
+        postalCode: String?,
+        country: String?,
+        isoCountryCode: String? = nil
+    ) -> String {
+        let street = [subThoroughfare, thoroughfare]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+        let resolvedAdmin: String? = {
+            guard let rawAdmin = administrativeArea?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawAdmin.isEmpty else { return nil }
+            let isTaiwan = isoCountryCode?.uppercased() == "TW"
+                || country.flatMap(SaveAddressLocality.country(in:)) == "taiwan"
+            if isTaiwan, let taiwanCity = SaveAddressLocality.taiwanMunicipality(forSubdivisionCode: rawAdmin) {
+                return taiwanCity
+            }
+            return rawAdmin
+        }()
         return [
             street,
-            placemark.subLocality,
-            placemark.locality,
-            placemark.administrativeArea,
-            placemark.postalCode,
-            placemark.country
+            subLocality,
+            locality,
+            resolvedAdmin,
+            postalCode,
+            country
         ]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -570,6 +602,405 @@ final class AppleMapsPlaceSearchService: AppleMapsPlaceSearchServiceProtocol {
                 if !values.contains(value) { values.append(value) }
             }
             .joined(separator: ", ")
+    }
+}
+
+// MARK: - Query Relevance, Branch Preservation & Location Ranking
+
+/// Filters unrelated provider noise (e.g. `老山東牛肉麵` / `和牛涮` returned by
+/// broad MapKit CJK search for `八和和牛`), preserves distinct branches (>= 150m)
+/// while deduplicating cross-provider listings of the same venue, and orders
+/// equal-tier matches nearest-first when `near` is available.
+nonisolated enum PlaceSearchMatchRanker {
+    static let samePlaceDedupeRadiusMeters: CLLocationDistance = 150
+
+    private static let nonWordRegex = try! NSRegularExpression(
+        pattern: #"[^\p{L}\p{N}]+"#
+    )
+    private static let addressCueTokens: Set<String> = [
+        "rd", "road", "st", "street", "ave", "avenue", "blvd", "ln", "lane", "no"
+    ]
+    private static let genericCategoryTokens: Set<String> = [
+        "coffee", "cafe", "bar", "restaurant", "tea", "hotel", "shop", "store",
+        "bakery", "bistro", "grill", "kitchen", "house", "club", "lounge", "studio",
+        "ramen", "sushi", "pizza", "burger", "bbq", "noodle", "noodles", "food",
+        "brunch", "dessert", "park", "museum",
+        "咖啡", "咖啡廳", "咖啡館", "咖啡店", "燒肉", "火鍋", "鍋物", "拉麵", "牛肉麵",
+        "餐廳", "餐酒館", "居酒屋", "甜點", "麵包", "早餐", "早午餐", "茶", "奶茶",
+        "飲料", "小吃", "宵夜", "酒吧", "飯店", "酒店", "公園", "市場", "景點", "博物館"
+    ]
+
+    private static let categoryTypeMap: [(tokens: Set<String>, providerTypes: Set<String>)] = [
+        (["coffee", "cafe", "咖啡", "咖啡廳", "咖啡館", "咖啡店"], ["cafe", "coffee_shop", "coffee"]),
+        (["bar", "lounge", "club", "酒吧", "餐酒館", "居酒屋"], ["bar", "night_club", "pub", "wine_bar"]),
+        (["bakery", "dessert", "甜點", "麵包"], ["bakery", "dessert_shop", "pastry_shop", "cafe"]),
+        (["tea", "茶", "奶茶", "飲料"], ["tea_house", "cafe", "coffee_shop", "beverage"]),
+        (["hotel", "飯店", "酒店"], ["lodging", "hotel", "resort_hotel"]),
+        (["park", "公園"], ["park"]),
+        (["museum", "景點", "博物館"], ["museum", "tourist_attraction", "art_gallery"]),
+        ([
+            "restaurant", "bistro", "grill", "kitchen", "ramen", "sushi", "pizza",
+            "burger", "bbq", "noodle", "noodles", "food", "brunch",
+            "燒肉", "火鍋", "鍋物", "拉麵", "牛肉麵", "餐廳", "早餐", "早午餐", "小吃", "宵夜"
+        ], ["restaurant", "food", "meal_takeaway", "meal_delivery", "ramen_restaurant", "japanese_restaurant", "chinese_restaurant", "cafe"]),
+    ]
+
+    private struct ScoredMatch {
+        let match: PlaceProviderMatch
+        let tier: Int
+        let score: Double
+        let distanceMeters: CLLocationDistance?
+        let originalIndex: Int
+        let compactName: String
+        let location: CLLocation?
+    }
+
+    static func rank(
+        _ matches: [PlaceProviderMatch],
+        for query: String,
+        near: CLLocationCoordinate2D?
+    ) -> [PlaceProviderMatch] {
+        guard !matches.isEmpty else { return [] }
+        let normalizedQuery = normalize(query)
+        let compactQuery = normalizedQuery.replacingOccurrences(of: " ", with: "")
+        guard !compactQuery.isEmpty else { return matches }
+
+        let queryTokens = tokens(from: normalizedQuery)
+        let queryIsAddress = looksLikeAddressQuery(normalizedQuery, compact: compactQuery)
+        let queryIsGenericCategory = !queryTokens.isEmpty && (
+            genericCategoryTokens.contains(compactQuery)
+                || queryTokens.allSatisfy { genericCategoryTokens.contains($0) }
+        )
+        let nearLocation: CLLocation? = near.flatMap { coord in
+            isValidCoordinate(coord) ? CLLocation(latitude: coord.latitude, longitude: coord.longitude) : nil
+        }
+
+        let scored: [ScoredMatch] = matches.enumerated().map { index, match in
+            let normName = normalize(match.name)
+            let compName = normName.replacingOccurrences(of: " ", with: "")
+            let normAddress = normalize(match.address)
+            let compAddress = normAddress.replacingOccurrences(of: " ", with: "")
+            var rel = relevance(
+                queryNormalized: normalizedQuery,
+                queryCompact: compactQuery,
+                queryTokens: queryTokens,
+                queryIsAddress: queryIsAddress,
+                nameNormalized: normName,
+                nameCompact: compName,
+                addressNormalized: normAddress,
+                addressCompact: compAddress
+            )
+            if rel.tier < 2,
+               matchesProviderCategory(
+                   match.types,
+                   queryTokens: queryTokens,
+                   compactQuery: compactQuery,
+                   combinedNormalized: "\(normName) \(normAddress)",
+                   combinedCompact: compName + compAddress,
+                   isPureCategoryQuery: queryIsGenericCategory
+               ) {
+                rel = (2, 0.80)
+            }
+            let wgs = wgs84Coordinate(for: match)
+            let location: CLLocation? = isValidCoordinate(wgs)
+                ? CLLocation(latitude: wgs.latitude, longitude: wgs.longitude)
+                : nil
+            let distance: CLLocationDistance? = {
+                guard let nearLocation, let location else { return nil }
+                return nearLocation.distance(from: location)
+            }()
+            return ScoredMatch(
+                match: match,
+                tier: rel.tier,
+                score: rel.score,
+                distanceMeters: distance,
+                originalIndex: index,
+                compactName: compName,
+                location: location
+            )
+        }
+
+        let maxTier = scored.map(\.tier).max() ?? 0
+        let filtered: [ScoredMatch]
+        if queryIsGenericCategory {
+            // For pure category queries (e.g. `咖啡`, `拉麵`, `coffee`), preserve all
+            // provider-returned venues even when their names omit the category literal
+            // (e.g. `路易莎` for `咖啡`).
+            filtered = scored
+        } else if maxTier >= 3 {
+            // For single-token brand queries (e.g. `和牛涮` or `八和和牛`), once full
+            // brand matches exist, drop partial-prefix lookalikes (`和牛燒肉`).
+            // For multi-token queries (e.g. `八和和牛 安和`), retain Tier 2 sibling branches.
+            let minTier = queryTokens.count == 1 ? 3 : 2
+            filtered = scored.filter { $0.tier >= minTier }
+        } else if maxTier == 2 {
+            filtered = scored.filter { $0.tier >= 2 }
+        } else if maxTier == 1 {
+            filtered = scored.filter { $0.tier >= 1 }
+        } else {
+            filtered = scored
+        }
+
+        let sorted = filtered.sorted { lhs, rhs in
+            if lhs.tier != rhs.tier {
+                return lhs.tier > rhs.tier
+            }
+            if let lhsDist = lhs.distanceMeters, let rhsDist = rhs.distanceMeters {
+                if abs(lhsDist - rhsDist) > 1.0 {
+                    return lhsDist < rhsDist
+                }
+            } else if lhs.distanceMeters != nil || rhs.distanceMeters != nil {
+                return lhs.distanceMeters != nil
+            }
+            if abs(lhs.score - rhs.score) > 0.001 {
+                return lhs.score > rhs.score
+            }
+            return lhs.originalIndex < rhs.originalIndex
+        }
+
+        return deduplicatePreservingBranches(sorted).map(\.match)
+    }
+
+    private static func relevance(
+        queryNormalized: String,
+        queryCompact: String,
+        queryTokens: [String],
+        queryIsAddress: Bool,
+        nameNormalized: String,
+        nameCompact: String,
+        addressNormalized: String,
+        addressCompact: String
+    ) -> (tier: Int, score: Double) {
+        let combinedNormalized = "\(nameNormalized) \(addressNormalized)"
+        let combinedCompact = nameCompact + addressCompact
+
+        if !nameCompact.isEmpty {
+            if nameCompact == queryCompact {
+                return (3, 1.0)
+            }
+            if queryCompact.count >= 2, nameCompact.contains(queryCompact) {
+                return (3, nameCompact.hasPrefix(queryCompact) ? 0.95 : 0.92)
+            }
+            if queryTokens.count == 1, nameCompact.count >= 2, queryCompact.contains(nameCompact) {
+                let coverage = Double(nameCompact.count) / Double(max(queryCompact.count, 1))
+                if coverage >= 0.5 || containsHan(nameCompact) {
+                    return (3, 0.85 + 0.05 * coverage)
+                }
+            }
+        }
+
+        let tokensInName = queryTokens.filter { tokenMatches($0, inNormalized: nameNormalized, compact: nameCompact) }.count
+        let tokensInCombined = queryTokens.filter { tokenMatches($0, inNormalized: combinedNormalized, compact: combinedCompact) }.count
+
+        if queryTokens.count >= 2, tokensInCombined == queryTokens.count, tokensInName >= 1 {
+            let nameRatio = Double(tokensInName) / Double(queryTokens.count)
+            return (3, 0.88 + 0.08 * nameRatio)
+        }
+
+        // Tier 2 (strong sibling branch): multi-token query where one token covers >= 50%
+        // of the venue name (e.g. `Starbucks Coffee` for `Starbucks Shibuya`). Kept below
+        // Tier 3 complete matches so nearby wrong-city branches never outrank the requested branch.
+        if queryTokens.count >= 2,
+           !nameCompact.isEmpty,
+           nameCompact.count >= 2,
+           queryTokens.contains(where: { token in
+               token == nameCompact || (token.count >= 2 && nameCompact.contains(token) && Double(token.count) / Double(nameCompact.count) >= 0.5)
+           }),
+           Double(tokensInCombined) / Double(queryTokens.count) >= 0.5 {
+            return (2, 0.84)
+        }
+
+        // Tier 2: partial brand match — for CJK single-chunk queries require the
+        // leading 2-char brand prefix plus >= 50% bigram recall (rejects `和牛涮`/`老山東牛肉麵` for `八和和牛`).
+        if queryTokens.count == 1, containsHan(queryCompact), queryCompact.count >= 3, !nameCompact.isEmpty {
+            let brandPrefix = String(queryCompact.prefix(2))
+            let bigramRecall = cjkBigramRecall(query: queryCompact, target: nameCompact)
+            if nameCompact.contains(brandPrefix), bigramRecall >= 0.5 {
+                return (2, 0.65 + 0.18 * bigramRecall)
+            }
+        }
+
+        if queryTokens.count >= 2, !nameCompact.isEmpty {
+            let distinctiveToken = queryTokens.first(where: {
+                $0.count >= 2 && !genericCategoryTokens.contains($0)
+            })
+            let matchesDistinctiveInName = distinctiveToken.map {
+                tokenMatches($0, inNormalized: nameNormalized, compact: nameCompact)
+            } ?? false
+            let nameRecall = Double(tokensInName) / Double(queryTokens.count)
+            let combinedRecall = Double(tokensInCombined) / Double(queryTokens.count)
+            if (matchesDistinctiveInName && combinedRecall >= 0.5)
+                || (nameRecall >= 0.5 && (queryTokens.count == 2 || tokensInName >= 2)) {
+                return (2, 0.60 + 0.20 * combinedRecall)
+            }
+        }
+
+        if queryIsAddress, !addressCompact.isEmpty {
+            if queryCompact.count >= 4, addressCompact.contains(queryCompact) {
+                return (2, 0.72)
+            }
+            if containsHan(queryCompact), queryCompact.count >= 4 {
+                let addressBigramRecall = cjkBigramRecall(query: queryCompact, target: addressCompact)
+                if addressBigramRecall >= 0.5 {
+                    return (2, 0.62 + 0.12 * addressBigramRecall)
+                }
+            }
+            if queryTokens.count >= 2, Double(tokensInCombined) / Double(queryTokens.count) >= 0.6 {
+                return (2, 0.62)
+            }
+        }
+
+        // Tier 1: weak overlap (kept only if no Tier 2/3 matches exist).
+        let bigramRecall = containsHan(queryCompact) ? cjkBigramRecall(query: queryCompact, target: nameCompact) : 0
+        let combinedRecall = queryTokens.isEmpty ? 0 : Double(tokensInCombined) / Double(queryTokens.count)
+        if bigramRecall >= 0.25 || combinedRecall >= 0.33 {
+            return (1, max(bigramRecall, combinedRecall) * 0.45)
+        }
+
+        return (0, 0)
+    }
+
+    private static func deduplicatePreservingBranches(_ sorted: [ScoredMatch]) -> [ScoredMatch] {
+        var kept: [ScoredMatch] = []
+        for candidate in sorted {
+            let isDuplicate = kept.contains { existing in
+                if existing.match.provider == candidate.match.provider && existing.match.id == candidate.match.id {
+                    return true
+                }
+                guard let candidateLocation = candidate.location, let existingLocation = existing.location else {
+                    return false
+                }
+                let distance = existingLocation.distance(from: candidateLocation)
+                guard distance < samePlaceDedupeRadiusMeters else {
+                    return false
+                }
+                return namesRepresentSameVenue(existing.compactName, candidate.compactName)
+            }
+            if !isDuplicate {
+                kept.append(candidate)
+            }
+        }
+        return kept
+    }
+
+    private static func namesRepresentSameVenue(_ lhs: String, _ rhs: String) -> Bool {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return false }
+        if lhs == rhs { return true }
+        let shorter = min(lhs.count, rhs.count)
+        if shorter >= 2 && (lhs.contains(rhs) || rhs.contains(lhs)) {
+            return true
+        }
+        if containsHan(lhs), containsHan(rhs) {
+            return max(
+                cjkBigramRecall(query: lhs, target: rhs),
+                cjkBigramRecall(query: rhs, target: lhs)
+            ) >= 0.6
+        }
+        return false
+    }
+
+    private static func tokenMatches(_ token: String, inNormalized text: String, compact: String) -> Bool {
+        guard !token.isEmpty else { return false }
+        if containsHan(token) {
+            return compact.contains(token)
+        }
+        if token.count <= 2 {
+            return text.split(separator: " ").contains(Substring(token))
+        }
+        return text.contains(token) || compact.contains(token)
+    }
+
+    private static func cjkBigramRecall(query: String, target: String) -> Double {
+        let queryChars = Array(query)
+        guard queryChars.count >= 2, !target.isEmpty else { return 0 }
+        var queryBigrams = Set<String>()
+        for i in 0..<(queryChars.count - 1) {
+            queryBigrams.insert(String([queryChars[i], queryChars[i + 1]]))
+        }
+        guard !queryBigrams.isEmpty else { return 0 }
+        let hits = queryBigrams.filter { target.contains($0) }.count
+        return Double(hits) / Double(queryBigrams.count)
+    }
+
+    private static func matchesProviderCategory(
+        _ rawTypes: [String],
+        queryTokens: [String],
+        compactQuery: String,
+        combinedNormalized: String,
+        combinedCompact: String,
+        isPureCategoryQuery: Bool
+    ) -> Bool {
+        guard !rawTypes.isEmpty else { return false }
+        let normalizedTypes = Set(rawTypes.map { $0.lowercased() })
+        let matchedCategoryTokens = queryTokens.filter { token in
+            categoryTypeMap.contains { entry in
+                entry.tokens.contains(token) && !entry.providerTypes.isDisjoint(with: normalizedTypes)
+            }
+        }
+        let compactMatched = categoryTypeMap.contains { entry in
+            entry.tokens.contains(compactQuery) && !entry.providerTypes.isDisjoint(with: normalizedTypes)
+        }
+        guard !matchedCategoryTokens.isEmpty || compactMatched else { return false }
+        if isPureCategoryQuery {
+            return true
+        }
+        // For location + category queries (e.g. `台北 咖啡`), require every remaining
+        // non-category token to appear in the venue's name or address so brand queries
+        // like `Blue Bottle Coffee` never admit unrelated cafes.
+        let nonCategoryTokens = queryTokens.filter { !genericCategoryTokens.contains($0) }
+        guard !nonCategoryTokens.isEmpty else { return true }
+        return nonCategoryTokens.allSatisfy {
+            tokenMatches($0, inNormalized: combinedNormalized, compact: combinedCompact)
+        }
+    }
+
+    private static func looksLikeAddressQuery(_ normalized: String, compact: String) -> Bool {
+        if compact.contains(where: { "路街巷弄段號樓區".contains($0) }) {
+            return true
+        }
+        let words = tokens(from: normalized)
+        return words.contains(where: { addressCueTokens.contains($0) })
+            && words.contains(where: { $0.contains(where: \.isNumber) })
+    }
+
+    private static func normalize(_ value: String) -> String {
+        let traditional = SavePlaceScriptNormalizer.convertSimplifiedToTraditional(value)
+            .replacingOccurrences(of: "臺", with: "台")
+        let folded = traditional
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased(with: Locale(identifier: "en_US_POSIX"))
+        let fullRange = NSRange(folded.startIndex..<folded.endIndex, in: folded)
+        return nonWordRegex
+            .stringByReplacingMatches(in: folded, range: fullRange, withTemplate: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func tokens(from normalized: String) -> [String] {
+        normalized.split(separator: " ").map(String.init).filter { !$0.isEmpty }
+    }
+
+    private static func containsHan(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v)
+        }
+    }
+
+    private static func wgs84Coordinate(for match: PlaceProviderMatch) -> CLLocationCoordinate2D {
+        let converted = ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: match.latitude,
+            longitude: match.longitude,
+            coordinateSystem: match.coordinateSystem.rawValue
+        )
+        return CLLocationCoordinate2D(latitude: converted.latitude, longitude: converted.longitude)
+    }
+
+    private static func isValidCoordinate(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        coordinate.latitude.isFinite
+            && coordinate.longitude.isFinite
+            && (-90...90).contains(coordinate.latitude)
+            && (-180...180).contains(coordinate.longitude)
+            && !(abs(coordinate.latitude) < 0.0001 && abs(coordinate.longitude) < 0.0001)
     }
 }
 
@@ -708,7 +1139,7 @@ final class GooglePlacesService: GooglePlacesServiceProtocol {
             }
             if let location = near, SaveChromeNavigation.isTrustworthyMapCoordinate(location) {
                 body["locationBias"] = ["circle": ["center": ["latitude": location.latitude,
-                    "longitude": location.longitude], "radius": 5000]]
+                    "longitude": location.longitude], "radius": 15000]]
             }
             var request = newAPIRequest(path: "places:searchText", apiKey: apiKey,
                 fields: GooglePlacesNewPayload.searchFields)

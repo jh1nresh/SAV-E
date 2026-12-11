@@ -603,3 +603,97 @@ test("CJK inter-character spaces and duplicate 號號 in Google Taiwan addresses
   ]));
   assert.equal(wrongNumber.venues[0].mapStatus, "conflict");
 });
+
+test("six-venue Threads list posts succeed under the raised 10-venue cap while 11 venues are rejected", async () => {
+  const sixCaption = [
+    "《圓山站｜大龍峒在地吃這 6 家》",
+    "01 重慶豆漿程｜重慶北路三段335巷32號",
+    "02 大龍峒肉羹｜重慶北路三段297號",
+    "03 梅滿美食｜哈密街83號",
+    "04 阿仁炒飯｜哈密街45巷2之4號",
+    "05 第一土鵝｜酒泉街54之1號",
+    "06 大龍峒熊會長油飯｜哈密街59巷18弄18號",
+  ].join("\n");
+  const sixVenues = [
+    ["重慶豆漿程", "重慶北路三段335巷32號"],
+    ["大龍峒肉羹", "重慶北路三段297號"],
+    ["梅滿美食", "哈密街83號"],
+    ["阿仁炒飯", "哈密街45巷2之4號"],
+    ["第一土鵝", "酒泉街54之1號"],
+    ["大龍峒熊會長油飯", "哈密街59巷18弄18號"],
+  ].map(([name, address]) => ({ name: f(name), branch: null, address: f(address), transport: null }));
+
+  const sixResult = await analyzeSocialCaption({ caption: sixCaption }, {
+    extract: async () => ({ venues: sixVenues }),
+    search: async () => [],
+  });
+  assert.equal(sixResult.status, "ready");
+  assert.equal(sixResult.venues.length, 6);
+
+  const elevenCaption = Array.from({ length: 11 }, (_, i) => `Shop ${i + 1}\n${i + 1} Main St`).join("\n");
+  const elevenVenues = Array.from({ length: 11 }, (_, i) => ({
+    name: f(`Shop ${i + 1}`),
+    branch: null,
+    address: f(`${i + 1} Main St`),
+    transport: null,
+  }));
+  const elevenResult = await analyzeSocialCaption({ caption: elevenCaption }, {
+    extract: async () => ({ venues: elevenVenues }),
+    search: async () => [],
+  });
+  assert.equal(elevenResult.status, "analysis_pending");
+});
+
+test("gemini-4-hydrogen normalizes thinkingLevel and extracts non-thought JSON part alongside thought parts", async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevModel = process.env.SAVE_SOCIAL_SEMANTIC_GEMINI_MODEL;
+  const prevFetch = globalThis.fetch;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.SAVE_SOCIAL_SEMANTIC_GEMINI_MODEL = "gemini-4-hydrogen";
+  let capturedBody: Record<string, any> | undefined;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body ?? "{}"));
+    return Response.json({
+      candidates: [{
+        finishReason: "STOP",
+        content: {
+          parts: [
+            { text: "internal thinking summary", thought: true },
+            { text: JSON.stringify(payload()) },
+          ],
+        },
+      }],
+      usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 80, thoughtsTokenCount: 40, totalTokenCount: 240 },
+    });
+  }) as typeof fetch;
+  try {
+    const result = await analyzeSocialCaption({ caption }, { search: async () => [place()] });
+    assert.equal(result.status, "ready");
+    assert.equal(result.venues.length, 1);
+    assert.equal(result.venues[0].name.value, "初泰Pikul");
+    assert.deepEqual(capturedBody?.generationConfig?.thinkingConfig, { thinkingLevel: "low" });
+    assert.equal("thinkingBudget" in (capturedBody?.generationConfig?.thinkingConfig ?? {}), false);
+
+    // Boundary matrix for Gemini multi-part responses:
+    // - thought + whitespace + JSON -> ready
+    // - thought only -> analysis_pending
+    // - two non-thought text payloads -> analysis_pending
+    const partMatrix: Array<{ label: string; parts: unknown[]; expectedStatus: string }> = [
+      { label: "thought + blank + JSON", parts: [{ text: "plan", thought: true }, { text: "   " }, { text: JSON.stringify(payload()) }], expectedStatus: "ready" },
+      { label: "thought only", parts: [{ text: JSON.stringify(payload()), thought: true }], expectedStatus: "analysis_pending" },
+      { label: "two text payloads", parts: [{ text: JSON.stringify(payload()) }, { text: JSON.stringify(payload()) }], expectedStatus: "analysis_pending" },
+      { label: "empty parts", parts: [], expectedStatus: "analysis_pending" },
+    ];
+    for (const entry of partMatrix) {
+      globalThis.fetch = (async () => Response.json({
+        candidates: [{ finishReason: "STOP", content: { parts: entry.parts } }],
+      })) as typeof fetch;
+      const matrixResult = await analyzeSocialCaption({ caption }, { search: async () => [place()] });
+      assert.equal(matrixResult.status, entry.expectedStatus, `part matrix failed for: ${entry.label}`);
+    }
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = prevKey;
+    if (prevModel === undefined) delete process.env.SAVE_SOCIAL_SEMANTIC_GEMINI_MODEL; else process.env.SAVE_SOCIAL_SEMANTIC_GEMINI_MODEL = prevModel;
+  }
+});

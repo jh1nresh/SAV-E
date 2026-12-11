@@ -348,6 +348,680 @@ final class PlaceDeduplicationTests: XCTestCase {
     }
 
     @MainActor
+    func testProviderMatchAndMapCandidateMatchSavedPlacesCanonically() {
+        var huashan = makePlace(
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "100台灣台北市中正區金山南路一段8號",
+            latitude: 25.0441,
+            longitude: 121.5317,
+            googlePlaceId: "ChIJhuashan123",
+            sourceUrl: nil
+        )
+        huashan.locationProvider = .googlePlaces
+        huashan.providerPlaceId = "ChIJhuashan123"
+
+        var appleSaved = makePlace(
+            name: "Hidden Ramen",
+            address: "Da'an, Taipei",
+            latitude: 25.0330,
+            longitude: 121.5500,
+            googlePlaceId: nil,
+            sourceUrl: nil
+        )
+        appleSaved.locationProvider = .appleMaps
+        appleSaved.providerPlaceId = "apple-poi-999"
+
+        let savedPlaces = [huashan, appleSaved]
+
+        // 1. Matches by Google Place ID even when display name varies
+        let googleMatch = PlaceProviderMatch(
+            provider: .googlePlaces,
+            id: "ChIJhuashan123",
+            name: "Yakiniku Huashan",
+            address: "Zhongzheng, Taipei",
+            latitude: 25.0442,
+            longitude: 121.5318,
+            rating: 4.8,
+            reviewCount: 200,
+            priceLevel: nil,
+            types: ["restaurant"],
+            coordinateSystem: .wgs84,
+            mapURL: nil
+        )
+        XCTAssertEqual(googleMatch.existingSavedPlace(in: savedPlaces)?.id, huashan.id)
+
+        // 2. Matches by (locationProvider, providerPlaceId) for Apple Maps
+        let appleMatch = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "apple-poi-999",
+            name: "Hidden Ramen Taipei",
+            address: "Da'an",
+            latitude: 25.0331,
+            longitude: 121.5501,
+            rating: nil,
+            reviewCount: nil,
+            priceLevel: nil,
+            types: ["restaurant"],
+            coordinateSystem: .wgs84,
+            mapURL: nil
+        )
+        XCTAssertEqual(appleMatch.existingSavedPlace(in: savedPlaces)?.id, appleSaved.id)
+
+        // 3. Matches by normalized name + <120m coordinates without any provider ID
+        let nameAndCoordMatch = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "apple-other-id",
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.0449, // ~89m north (< 120m)
+            longitude: 121.5317,
+            rating: nil,
+            reviewCount: nil,
+            priceLevel: nil,
+            types: ["restaurant"],
+            coordinateSystem: .wgs84,
+            mapURL: nil
+        )
+        XCTAssertEqual(nameAndCoordMatch.existingSavedPlace(in: savedPlaces)?.id, huashan.id)
+
+        // 4. Distinct branch of the same chain > 120m away must NOT match
+        let hsinchuBranch = PlaceProviderMatch(
+            provider: .googlePlaces,
+            id: "ChIJhsinchu456",
+            name: "山上走走-日式燒肉 - 新竹店",
+            address: "新竹市東區中正路96巷24號",
+            latitude: 24.8066,
+            longitude: 120.9686,
+            rating: 4.7,
+            reviewCount: 150,
+            priceLevel: nil,
+            types: ["restaurant"],
+            coordinateSystem: .wgs84,
+            mapURL: nil
+        )
+        XCTAssertNil(hsinchuBranch.existingSavedPlace(in: savedPlaces))
+    }
+
+    @MainActor
+    func testMapCandidateSearchServiceDedupMatchesCanonicalPlaceRules() {
+        let saved = makePlace(
+            name: "八和和牛燒肉專門店",
+            address: "台北市大安區安和路一段102巷4號",
+            latitude: 25.0360,
+            longitude: 121.5522,
+            googlePlaceId: "ChIJbaheAnhe",
+            sourceUrl: nil
+        )
+
+        // Same chain name at a different branch (> 120m away) must NOT be hidden as already saved
+        let otherBranchSameName = SaveMapCandidate(
+            id: "apple:dunbei",
+            title: "八和和牛燒肉專門店",
+            subtitle: "台北市松山區敦化北路100號",
+            latitude: 25.0528,
+            longitude: 121.5491,
+            locationProvider: .appleMaps,
+            providerPlaceId: "dunbei"
+        )
+        XCTAssertFalse(
+            MapCandidateSearchService.isAlreadySaved(otherBranchSameName, in: [saved]),
+            "Distinct chain branches with the same title must not be hidden"
+        )
+
+        // Different restaurant in the same building/mall (< 80m) must NOT be hidden
+        let neighborVenue = SaveMapCandidate(
+            id: "apple:neighbor",
+            title: "隔壁咖啡廳",
+            subtitle: "台北市大安區安和路一段102巷6號",
+            latitude: 25.0361,
+            longitude: 121.5523
+        )
+        XCTAssertFalse(
+            MapCandidateSearchService.isAlreadySaved(neighborVenue, in: [saved]),
+            "Unrelated nearby venue <80m away must not be treated as already saved"
+        )
+
+        // Same place ~95m away with fullwidth/spacing drift IS already saved
+        let driftMatch = SaveMapCandidate(
+            id: "apple:anhe-drift",
+            title: "  八和和牛燒肉專門店 ",
+            subtitle: "大安區",
+            latitude: 25.0368, // ~89m north
+            longitude: 121.5522
+        )
+        XCTAssertTrue(MapCandidateSearchService.isAlreadySaved(driftMatch, in: [saved]))
+
+        // Same Google Place ID with English title IS already saved
+        let googleIDMatch = SaveMapCandidate(
+            id: "google_places:ChIJbaheAnhe",
+            title: "Bahe Wagyu Yakiniku",
+            subtitle: "Da'an, Taipei",
+            latitude: 25.0360,
+            longitude: 121.5522,
+            sourcePlatform: .googleMaps,
+            locationProvider: .googlePlaces,
+            providerPlaceId: "ChIJbaheAnhe",
+            googlePlaceId: "ChIJbaheAnhe"
+        )
+        XCTAssertTrue(MapCandidateSearchService.isAlreadySaved(googleIDMatch, in: [saved]))
+    }
+
+    @MainActor
+    func testTaiwanISOAdministrativeAreaAndShareAreaLabelSkipPostcodes() {
+        XCTAssertEqual(
+            MapCandidateSearchService.normalizedTaiwanAdministrativeArea("TPE", isoCountryCode: "TW", country: "台灣"),
+            "台北市"
+        )
+        XCTAssertEqual(
+            MapCandidateSearchService.normalizedTaiwanAdministrativeArea("NWT", isoCountryCode: "TW", country: "Taiwan"),
+            "新北市"
+        )
+        XCTAssertEqual(
+            MapCandidateSearchService.normalizedTaiwanAdministrativeArea("CA", isoCountryCode: "US", country: "United States"),
+            "CA"
+        )
+
+        // All 22 Taiwan ISO 3166-2:TW codes normalize to Traditional Chinese city/county names for TW only
+        let allTaiwanISO: [(String, String)] = [
+            ("TPE", "台北市"), ("NWT", "新北市"), ("TAO", "桃園市"), ("TXG", "台中市"),
+            ("TNN", "台南市"), ("KHH", "高雄市"), ("KEE", "基隆市"), ("HSZ", "新竹市"),
+            ("CYI", "嘉義市"), ("HSQ", "新竹縣"), ("MIA", "苗栗縣"), ("CHA", "彰化縣"),
+            ("NAN", "南投縣"), ("YUN", "雲林縣"), ("CYQ", "嘉義縣"), ("PIF", "屏東縣"),
+            ("ILA", "宜蘭縣"), ("HUA", "花蓮縣"), ("TTT", "台東縣"), ("PEN", "澎湖縣"),
+            ("KIN", "金門縣"), ("LIE", "連江縣"),
+        ]
+        for (iso, expected) in allTaiwanISO {
+            XCTAssertEqual(
+                MapCandidateSearchService.normalizedTaiwanAdministrativeArea(iso, isoCountryCode: "TW", country: "台灣"),
+                expected,
+                "Expected \(iso) to normalize to \(expected)"
+            )
+            XCTAssertEqual(
+                MapCandidateSearchService.normalizedTaiwanAdministrativeArea(iso, isoCountryCode: "US", country: "United States"),
+                iso,
+                "Non-Taiwan country must not rewrite \(iso)"
+            )
+        }
+
+        let candidateWithPostcode = SaveMapCandidate(
+            title: "八和和牛燒肉專門店",
+            subtitle: "4號 安和路一段102巷, 敦安里, 大安區, TPE, 106064, 台灣",
+            latitude: 25.0360,
+            longitude: 121.5522
+        )
+        XCTAssertNotEqual(candidateWithPostcode.shareAreaLabel, "106064")
+        XCTAssertFalse(candidateWithPostcode.shareAreaLabel.allSatisfy(\.isNumber))
+
+        // Parameterized postcode matrix: 3..6 digit, hyphenated, and fullwidth postcodes never leak
+        let postcodeAddresses: [(String, String)] = [
+            ("4號 安和路一段102巷, 大安區, 106, 台灣", "106"),
+            ("4號 安和路一段102巷, 大安區, 106064, 台灣", "106064"),
+            ("4號 安和路一段102巷, 大安區, １０６０６４, 台灣", "１０６０６４"),
+            ("123 Main St, New York, 10001, USA", "10001"),
+            ("123 Main St, New York, 10001-1234, USA", "10001-1234"),
+            ("1-1-1 Marunouchi, Chiyoda, 100-0005, Japan", "100-0005"),
+            ("1-1-1 Marunouchi, Chiyoda, １００－０００５, Japan", "１００－０００５"),
+            ("106064", "106064"),
+        ]
+        for (address, forbiddenPostcode) in postcodeAddresses {
+            let candidate = SaveMapCandidate(title: "Test", subtitle: address, latitude: 25.03, longitude: 121.55)
+            XCTAssertNotEqual(candidate.shareAreaLabel, forbiddenPostcode, "Postcode leaked for: \(address)")
+        }
+    }
+
+    @MainActor
+    func testSyntheticAppleMapsIDCoordinateJitterStillMatchesSavedPlace() {
+        // Counterexample: AppleMapsPlaceSearchService synthesizes IDs as "apple-<name>-<lat>-<lng>".
+        // Slight coordinate jitter between searches must not defeat canonical name+distance dedup.
+        var saved = makePlace(
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.044100,
+            longitude: 121.531700,
+            googlePlaceId: nil,
+            sourceUrl: nil
+        )
+        saved.locationProvider = .appleMaps
+        saved.providerPlaceId = PlaceProviderMatch.canonicalProviderPlaceId(
+            for: .appleMaps,
+            rawID: "apple-山上走走-日式燒肉 - 台北華山店-25.044100-121.531700"
+        )
+        XCTAssertNil(saved.providerPlaceId)
+
+        let jitteredMatch = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "apple-山上走走-日式燒肉 - 台北華山店-25.044105-121.531705",
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.044105,
+            longitude: 121.531705,
+            rating: nil,
+            reviewCount: nil,
+            priceLevel: nil,
+            types: ["restaurant"],
+            coordinateSystem: .wgs84,
+            mapURL: nil
+        )
+        XCTAssertEqual(jitteredMatch.existingSavedPlace(in: [saved])?.id, saved.id)
+
+        // Boundary distance check: ~105m matches (<120m), ~145m does not (>=120m)
+        let inside120m = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "apple-near",
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.04505, // ~105m north
+            longitude: 121.531700,
+            rating: nil,
+            reviewCount: nil,
+            priceLevel: nil,
+            types: ["restaurant"],
+            coordinateSystem: .wgs84,
+            mapURL: nil
+        )
+        XCTAssertEqual(inside120m.existingSavedPlace(in: [saved])?.id, saved.id)
+
+        let outside120m = PlaceProviderMatch(
+            provider: .appleMaps,
+            id: "apple-far",
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.04540, // ~145m north
+            longitude: 121.531700,
+            rating: nil,
+            reviewCount: nil,
+            priceLevel: nil,
+            types: ["restaurant"],
+            coordinateSystem: .wgs84,
+            mapURL: nil
+        )
+        XCTAssertNil(outside120m.existingSavedPlace(in: [saved]))
+
+        // Synthetic Apple Maps coordinate ID boundary matrix:
+        // Positive, Western/Southern negative coords, and hyphenated venue names ("Circum-")
+        // MUST be recognized as synthetic; real numeric/dashed provider IDs MUST be preserved.
+        let syntheticIDs = [
+            "apple-山上走走-25.044100-121.531700",
+            "apple-blue bottle-37.7749--122.4194",
+            "apple-bills--33.8688-151.2093",
+            "apple-cafe--34.6037--58.3816",
+            "apple-circum--25.0441-121.5317",
+        ]
+        for rawID in syntheticIDs {
+            XCTAssertTrue(
+                PlaceProviderMatch.isSyntheticAppleCoordinateID(rawID),
+                "Expected synthetic coordinate ID to be stripped: \(rawID)"
+            )
+            XCTAssertNil(PlaceProviderMatch.canonicalProviderPlaceId(for: .appleMaps, rawID: rawID))
+        }
+        let realProviderIDs = [
+            "apple-poi-12-34",
+            "apple-poi-999",
+            "apple-store-2024-01",
+            "apple--33.8688-151.2093",
+        ]
+        for rawID in realProviderIDs {
+            XCTAssertFalse(
+                PlaceProviderMatch.isSyntheticAppleCoordinateID(rawID),
+                "Real provider ID must not be falsely stripped: \(rawID)"
+            )
+            XCTAssertEqual(PlaceProviderMatch.canonicalProviderPlaceId(for: .appleMaps, rawID: rawID), rawID)
+        }
+
+        // Cross-coordinate-system dedup: GCJ-02 saved place vs GCJ-02 Amap match converted to WGS-84
+        var gcjSaved = makePlace(
+            name: "外灘咖啡",
+            address: "上海市黃浦區中山東一路",
+            latitude: 31.2304,
+            longitude: 121.4737,
+            googlePlaceId: nil,
+            sourceUrl: nil
+        )
+        gcjSaved.coordinateSystem = .gcj02
+        gcjSaved.locationProvider = .amap
+        let gcjMatch = PlaceProviderMatch(
+            provider: .amap,
+            id: "B00155A1",
+            name: "外灘咖啡",
+            address: "上海市黃浦區中山東一路",
+            latitude: 31.2304,
+            longitude: 121.4737,
+            rating: nil,
+            reviewCount: nil,
+            priceLevel: nil,
+            types: ["cafe"],
+            coordinateSystem: .gcj02,
+            mapURL: nil
+        )
+        XCTAssertEqual(gcjMatch.existingSavedPlace(in: [gcjSaved])?.id, gcjSaved.id)
+    }
+
+    @MainActor
+    func testSavedPlaceLookupIndexMatchesLinearScanAndScales() {
+        // 1. Exact equivalence across diverse boundary cases (order, IDs, conflicts, diacritics, branches)
+        var corpus: [Place] = []
+        var googlePlace = makePlace(
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.0441,
+            longitude: 121.5317,
+            googlePlaceId: "ChIJhuashan123",
+            sourceUrl: nil
+        )
+        googlePlace.locationProvider = .googlePlaces
+        googlePlace.providerPlaceId = "ChIJhuashan123"
+        corpus.append(googlePlace)
+
+        var amapPlace = makePlace(
+            name: "Hidden Cafe",
+            address: "Shanghai",
+            latitude: 31.2304,
+            longitude: 121.4737,
+            googlePlaceId: nil,
+            sourceUrl: nil
+        )
+        amapPlace.locationProvider = .amap
+        amapPlace.providerPlaceId = "B00155"
+        corpus.append(amapPlace)
+
+        let accented = makePlace(
+            name: "Café São",
+            address: "1 Main St",
+            latitude: 35.6500,
+            longitude: 139.7000,
+            googlePlaceId: nil,
+            sourceUrl: nil
+        )
+        corpus.append(accented)
+
+        let probes: [SaveMapCandidate] = [
+            // Google ID match with different localized title
+            SaveMapCandidate(title: "Yakiniku", subtitle: "Taipei", latitude: 25.0441, longitude: 121.5317,
+                             locationProvider: .googlePlaces, providerPlaceId: "ChIJhuashan123", googlePlaceId: "ChIJhuashan123"),
+            // Same provider + conflicting ID at same spot -> must NOT match
+            SaveMapCandidate(title: "Hidden Cafe", subtitle: "Shanghai", latitude: 31.2304, longitude: 121.4737,
+                             locationProvider: .amap, providerPlaceId: "B99999"),
+            // Diacritic folded match <120m
+            SaveMapCandidate(title: "Cafe Sao", subtitle: "1 Main St", latitude: 35.6505, longitude: 139.7000),
+            // Same name >120m away (different branch) -> must NOT match
+            SaveMapCandidate(title: "Café São", subtitle: "Other Branch", latitude: 35.6600, longitude: 139.7000),
+            // Empty title -> must NOT match
+            SaveMapCandidate(title: "   ", subtitle: "Nowhere", latitude: 25.0441, longitude: 121.5317),
+        ]
+
+        let index = SavedPlaceLookupIndex(places: corpus)
+        for candidate in probes {
+            let probe = candidate.asMatchingPlace()
+            let linear = corpus.first { $0.matches(probe) }
+            let indexed = index.firstMatch(for: probe)
+            XCTAssertEqual(indexed?.id, linear?.id, "Index must match linear Place.matches for \(candidate.title)")
+        }
+
+        // Same-UUID probe with renamed title and no provider IDs must also match linear Place.matches
+        let sameIDRenamedProbe = Place(
+            id: accented.id,
+            name: "Completely Different Name",
+            address: "Unrelated Address",
+            latitude: 0,
+            longitude: 0,
+            googlePlaceId: nil,
+            category: .cafe,
+            status: .wantToGo,
+            rating: nil,
+            note: nil,
+            sourceUrl: nil,
+            sourcePlatform: .other,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: nil,
+            googlePriceLevel: nil,
+            openingHours: nil,
+            createdAt: Date()
+        )
+        XCTAssertEqual(index.firstMatch(for: sameIDRenamedProbe)?.id, accented.id)
+        XCTAssertEqual(corpus.first { $0.matches(sameIDRenamedProbe) }?.id, accented.id)
+
+        // Verify MapViewModel.savedPlaceLookupIndex invalidates cleanly when places mutates
+        let mapVM = MapViewModel(usesRemotePersistence: false)
+        mapVM.places = [googlePlace]
+        XCTAssertEqual(mapVM.existingSavedPlace(matching: probes[0])?.id, googlePlace.id)
+        XCTAssertNil(mapVM.existingSavedPlace(matching: probes[2]))
+        mapVM.places.append(accented)
+        XCTAssertEqual(mapVM.existingSavedPlace(matching: probes[2])?.id, accented.id)
+        mapVM.places.removeAll()
+        XCTAssertNil(mapVM.existingSavedPlace(matching: probes[0]))
+
+        // 2. Large-library benchmark sanity: 1,500 saved places x 60 candidates
+        var largeCorpus: [Place] = []
+        largeCorpus.reserveCapacity(1_500)
+        for i in 0..<1_500 {
+            largeCorpus.append(makePlace(
+                name: "Saved Venue \(i)",
+                address: "\(i) Example Rd",
+                latitude: 25.0 + Double(i) * 0.001,
+                longitude: 121.5 + Double(i % 50) * 0.001,
+                googlePlaceId: "ChIJvenue\(i)",
+                sourceUrl: nil
+            ))
+        }
+        var candidates: [SaveMapCandidate] = []
+        candidates.reserveCapacity(60)
+        for i in 0..<60 {
+            let isSaved = (i % 3 == 0)
+            let target = i * 20
+            let title = isSaved ? "Saved Venue \(target)" : "Fresh Spot \(i)"
+            let placeID = isSaved ? "ChIJvenue\(target)" : "ChIJfresh\(i)"
+            let lat = 25.0 + Double(target) * 0.001
+            let lng = 121.5 + Double(target % 50) * 0.001
+            candidates.append(SaveMapCandidate(
+                id: "cand-\(i)",
+                title: title,
+                subtitle: "Taipei",
+                latitude: lat,
+                longitude: lng,
+                locationProvider: .googlePlaces,
+                providerPlaceId: placeID,
+                googlePlaceId: placeID
+            ))
+        }
+
+        let linearStart = CFAbsoluteTimeGetCurrent()
+        let linearMatches = candidates.map { candidate -> UUID? in
+            let probe = candidate.asMatchingPlace()
+            return largeCorpus.first { $0.matches(probe) }?.id
+        }
+        let linearMs = (CFAbsoluteTimeGetCurrent() - linearStart) * 1_000
+
+        let indexedStart = CFAbsoluteTimeGetCurrent()
+        let largeIndex = SavedPlaceLookupIndex(places: largeCorpus)
+        let indexedMatches = candidates.map { largeIndex.firstMatch(for: $0.asMatchingPlace())?.id }
+        let coldIndexedMs = (CFAbsoluteTimeGetCurrent() - indexedStart) * 1_000
+
+        let warmStart = CFAbsoluteTimeGetCurrent()
+        let warmMatches = candidates.map { largeIndex.firstMatch(for: $0.asMatchingPlace())?.id }
+        let warmIndexedMs = (CFAbsoluteTimeGetCurrent() - warmStart) * 1_000
+
+        XCTAssertEqual(indexedMatches, linearMatches)
+        XCTAssertEqual(warmMatches, linearMatches)
+        print(
+            "SavedPlaceLookupIndex benchmark (1500 saved x 60 candidates): "
+            + "linear=\(String(format: "%.2f", linearMs))ms "
+            + "coldIndex=\(String(format: "%.2f", coldIndexedMs))ms (\(String(format: "%.1f", linearMs / max(coldIndexedMs, 0.01)))x) "
+            + "cachedIndex=\(String(format: "%.2f", warmIndexedMs))ms (\(String(format: "%.1f", linearMs / max(warmIndexedMs, 0.01)))x)"
+        )
+    }
+
+    @MainActor
+    func testReviewCandidateAndDraftErrorsAreLocalizedWithoutMapStampJargon() {
+        let allErrors: [ReviewCandidateError] = [
+            .needsReliableCoordinates,
+            .alreadySavedMapStamp("山上走走-日式燒肉 - 台北華山店"),
+            .sourceStillUnresolved,
+            .sourceAlreadyReviewed,
+            .noActiveCorrectionSession,
+            .correctionInFlight,
+            .correctionLockedToPreviousStamp,
+            .signInRequired,
+            .sessionChangedAfterCommit,
+            .exactSearchPartiallyCommitted("network timeout"),
+        ]
+
+        for error in allErrors {
+            for language in AppLanguage.allCases {
+                let text = error.localizedMessage(language: language)
+                XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                XCTAssertFalse(
+                    text.contains("Map Stamp"),
+                    "User-facing error must not leak internal 'Map Stamp' jargon: \(text)"
+                )
+            }
+        }
+
+        XCTAssertFalse(
+            (ReviewCandidateError.alreadySavedMapStamp("山上走走").errorDescription ?? "").contains("Map Stamp")
+        )
+        XCTAssertEqual(
+            ReviewCandidateError.alreadySavedMapStamp("山上走走-日式燒肉 - 台北華山店")
+                .localizedMessage(language: .traditionalChinese),
+            "「山上走走-日式燒肉 - 台北華山店」已在你的收藏中。"
+        )
+        XCTAssertEqual(
+            ReviewCandidateError.localizedCorrectionMessage(
+                from: "山上走走-日式燒肉 - 台北華山店 is already saved as a Map Stamp.",
+                language: .traditionalChinese
+            ),
+            "「山上走走-日式燒肉 - 台北華山店」已在你的收藏中。"
+        )
+        XCTAssertEqual(
+            ReviewCandidateError.localizedCorrectionMessage(
+                from: ReviewCandidateError.correctionInFlight.errorDescription ?? "",
+                language: .traditionalChinese
+            ),
+            ReviewCandidateError.correctionInFlight.localizedMessage(language: .traditionalChinese)
+        )
+
+        for draftError in [SavePlaceDraftError.notSaveableMapCandidate, .missingCoordinates] {
+            for language in AppLanguage.allCases {
+                let text = draftError.message(language: language)
+                XCTAssertFalse(text.isEmpty)
+                XCTAssertFalse(text.contains("map memory"))
+            }
+        }
+    }
+
+    @MainActor
+    func testOpenExistingPlaceRetiresInlineReviewCandidateWithoutError() async {
+        let map = MapViewModel(usesRemotePersistence: false)
+        let saved = makePlace(
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.0441,
+            longitude: 121.5317,
+            googlePlaceId: "ChIJhuashan123",
+            sourceUrl: nil
+        )
+        let clue = PlaceReviewCandidate(
+            id: UUID(),
+            captureId: UUID(),
+            name: "山上走走",
+            address: "",
+            city: nil,
+            latitude: nil,
+            longitude: nil,
+            evidence: ["Source text: 山上走走"],
+            confidence: nil,
+            missingInfo: [],
+            status: "review",
+            createdAt: Date()
+        )
+        map.places = [saved]
+        map.reviewCandidates = [clue]
+
+        let resolved = await map.openExistingPlace(saved, retiringReviewCandidate: clue)
+        XCTAssertEqual(resolved?.id, saved.id)
+        XCTAssertNil(map.correctionDrawerError)
+        XCTAssertFalse(map.reviewCandidates.contains(where: { $0.id == clue.id }))
+        XCTAssertEqual(map.places.count, 1)
+    }
+
+    @MainActor
+    func testOpenExistingPlacePreservesFailureStateWhenClueRetirementFails() async {
+        // Remote persistence with no signed-in owner forces `chooseSavedStampFromExactSearch`
+        // to fail without a rollback lock (pre-commit failure path).
+        let map = MapViewModel(usesRemotePersistence: true)
+        let saved = makePlace(
+            name: "山上走走-日式燒肉 - 台北華山店",
+            address: "台北市中正區金山南路一段8號",
+            latitude: 25.0441,
+            longitude: 121.5317,
+            googlePlaceId: "ChIJhuashan123",
+            sourceUrl: nil
+        )
+        let clue = PlaceReviewCandidate(
+            id: UUID(),
+            captureId: UUID(),
+            name: "山上走走",
+            address: "",
+            city: nil,
+            latitude: nil,
+            longitude: nil,
+            evidence: ["Source text: 山上走走"],
+            confidence: nil,
+            missingInfo: [],
+            status: "review",
+            createdAt: Date()
+        )
+        map.places = [saved]
+        map.reviewCandidates = [clue]
+
+        let resolved = await map.openExistingPlace(saved, retiringReviewCandidate: clue)
+        XCTAssertNil(resolved, "Failed clue retirement must return nil instead of opening as if it succeeded")
+        XCTAssertNotNil(map.correctionDrawerError, "Failure message must be preserved for the user")
+        XCTAssertEqual(map.activeExactSearchClueID, clue.id, "Restored correction session must be preserved")
+        XCTAssertTrue(map.reviewCandidates.contains(where: { $0.id == clue.id }), "Unretired clue must remain in reviewCandidates")
+        XCTAssertNil(map.selectedPlace, "Failed openExistingPlace must not focus the saved place")
+    }
+
+    @MainActor
+    func testSearchAndDuplicateUIContracts() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let searchSource = try String(
+            contentsOf: root.appendingPathComponent("SAV-E/Views/Drawer/SaveMapSearchContent.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(searchSource.contains("map.search.clear"))
+        XCTAssertTrue(searchSource.contains("map.search.close"))
+        XCTAssertTrue(searchSource.contains("map.search.clearAndRetype"))
+        XCTAssertTrue(searchSource.contains("clearMapSearchResults(preservesExactSearchClue: preservesExactSearchClue)"))
+        XCTAssertTrue(searchSource.contains("mapViewModel.savedPlaceLookupIndex"))
+        XCTAssertTrue(searchSource.contains("searchRequestID = UUID()"))
+
+        let drawerSource = try String(
+            contentsOf: root.appendingPathComponent("SAV-E/Views/Drawer/AIDrawerView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(drawerSource.contains("capture.inlineMatch.saved."))
+        XCTAssertTrue(drawerSource.contains("capture.inlineMatch.save."))
+        XCTAssertTrue(drawerSource.contains("authorizedUserCoordinateWithoutPrompt"))
+        XCTAssertTrue(drawerSource.contains("inlineMatches.prefix(6)"))
+        XCTAssertTrue(drawerSource.contains("drawer.unsaved.alreadySavedAction"))
+
+        let contentSource = try String(
+            contentsOf: root.appendingPathComponent("SAV-E/App/ContentView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(contentSource.contains(".presentationDetents([.height(430), .large])"))
+        XCTAssertTrue(contentSource.contains("已在收藏中"))
+        XCTAssertTrue(contentSource.contains("localizedCorrectionMessage"))
+        XCTAssertTrue(contentSource.contains("presentFullScreenActionError"))
+    }
+
+    @MainActor
     private func review(date: Double, located: Bool) -> PlaceReviewCandidate {
         PlaceReviewCandidate(id: UUID(), captureId: UUID(), name: "Cafe", address: located ? "1 Test Way" : "",
             city: nil, latitude: located ? 25.03 : nil, longitude: located ? 121.55 : nil,

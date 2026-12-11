@@ -254,7 +254,7 @@ final class SocialLinkReviewCandidateService {
         )
     }
 
-    private struct PublicMetadata {
+    private struct PublicMetadata: Sendable {
         var resolvedURL: String?
         var title: String?
         var description: String?
@@ -301,6 +301,27 @@ final class SocialLinkReviewCandidateService {
         let bundle = SocialShareTextNormalizer.normalize(rawShareText)
         guard let url = bundle.primaryURL else {
             let evidenceText = bundle.captionEvidence.isEmpty ? cleanHTMLText(rawShareText) : bundle.captionEvidence
+            let trimmed = evidenceText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let shouldUseSemanticAnalysis = trimmed.contains("\n") || trimmed.count > 40
+            if shouldUseSemanticAnalysis, !Task.isCancelled {
+                let result = await socialSemanticAnalyzer.analyze(caption: trimmed, ocrText: nil)
+                if result.status == "cancelled" || Task.isCancelled { return [] }
+                if result.status == "ready", !result.venues.isEmpty {
+                    return semanticCandidates(result, sourceURL: "", caption: trimmed, ocrLines: [])
+                }
+                if result.status == "analysis_pending" {
+                    return reviewCandidatesOrSourceOnly(fromEvidenceText: trimmed, sourceURL: "")
+                }
+                let deterministic = reviewCandidatesOrSourceOnly(fromEvidenceText: trimmed, sourceURL: "")
+                let hasStructuredMatch = deterministic.contains { candidate in
+                    !candidate.isSourceOnly
+                        && (!candidate.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || candidate.hasReliableCoordinates)
+                }
+                return hasStructuredMatch
+                    ? deterministic
+                    : [forcedSourceOnlyCandidate(evidenceText: trimmed, sourceURL: "")]
+            }
             return reviewCandidatesOrSourceOnly(fromEvidenceText: evidenceText, sourceURL: "")
         }
         return await reviewCandidates(from: url, sharedCaption: bundle.captionEvidence.isEmpty ? nil : bundle.captionEvidence)
@@ -408,8 +429,11 @@ final class SocialLinkReviewCandidateService {
     }
 
     func pendingSemanticSource(caption: String, sourceURL: String) -> PendingReviewCandidate {
-        PendingReviewCandidate(candidateName: "Source clue", address: "", category: "other",
-            sourceURL: sourceURL, sourceText: caption, evidence: ["Source URL: \(sourceURL)", "Source preserved; semantic analysis pending"],
+        let cleanSourceURL = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let evidence = (cleanSourceURL.isEmpty ? [] : ["Source URL: \(cleanSourceURL)"])
+            + ["Source preserved; semantic analysis pending"]
+        return PendingReviewCandidate(candidateName: "Source clue", address: "", category: "other",
+            sourceURL: cleanSourceURL.isEmpty ? nil : cleanSourceURL, sourceText: caption, evidence: evidence,
             confidence: 0, missingInfo: ["Analysis pending", "Exact place", "User confirmation"],
             savedAt: Date(), isSourceOnly: true, reviewState: "analysis_pending")
     }
@@ -424,6 +448,9 @@ final class SocialLinkReviewCandidateService {
             }
             return [pending]
         }
+        let cleanSourceURL = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedSourceURL: String? = cleanSourceURL.isEmpty ? nil : cleanSourceURL
+        let sourceURLEvidence = cleanSourceURL.isEmpty ? [] : ["Source URL: \(cleanSourceURL)"]
         return result.venues.flatMap { venue -> [PendingReviewCandidate] in
             let name = [venue.name.value, venue.branch?.value].compactMap { $0 }.joined(separator: " ")
             let fields = [venue.name, venue.branch, venue.address, venue.transport].compactMap { $0 }
@@ -436,7 +463,7 @@ final class SocialLinkReviewCandidateService {
             let semanticSource = venue.address.map {
                 SemanticSourceIdentity(name: venue.name.value, branch: venue.branch?.value, address: $0.value)
             }
-            let evidence = ["Source URL: \(sourceURL)"] + fields.map { "Source \($0.source) quote: \($0.quote)" }
+            let evidence = sourceURLEvidence + fields.map { "Source \($0.source) quote: \($0.quote)" }
                 + ["Extracted venue: \(name)", "Map identity: \(venue.mapStatus)"]
             let matches = venue.matches.filter { match in
                 !match.id.isEmpty && !match.name.isEmpty && !match.address.isEmpty
@@ -447,7 +474,7 @@ final class SocialLinkReviewCandidateService {
                 return matches.map { match in
                     PendingReviewCandidate(candidateName: match.name, address: match.address,
                         category: (PlaceCategory.from(googleTypes: match.types ?? []) ?? PlaceCategory.inferred(from: "\(match.name) \(match.address)")).rawValue,
-                        latitude: match.latitude, longitude: match.longitude, sourceURL: sourceURL, sourceText: caption,
+                        latitude: match.latitude, longitude: match.longitude, sourceURL: storedSourceURL, sourceText: caption,
                         evidence: evidence + ["Google Place ID: \(match.id)"], confidence: venue.mapStatus == "matched" ? 0.85 : 0.6,
                         missingInfo: ["User confirmation before saving as Map Stamp"] + (venue.mapStatus == "ambiguous" ? ["Choose the correct map candidate"] : []),
                         savedAt: Date(), reviewState: "review_candidate", accessNotes: venue.transport.map { [$0.value] } ?? [],
@@ -455,7 +482,7 @@ final class SocialLinkReviewCandidateService {
                 }
             }
             return [PendingReviewCandidate(candidateName: name, address: venue.address?.value ?? "", category: "other",
-                sourceURL: sourceURL, sourceText: caption,
+                sourceURL: storedSourceURL, sourceText: caption,
                 evidence: evidence + matches.map { "Conflicting map alternative: \($0.name) — \($0.address)" }, confidence: 0.45,
                 missingInfo: ["Map identity not verified", "Verified coordinates", "User confirmation before saving as Map Stamp"],
                 savedAt: Date(), reviewState: "unresolved_place_candidate", accessNotes: venue.transport.map { [$0.value] } ?? [], semanticSource: semanticSource)]
@@ -1734,45 +1761,86 @@ final class SocialLinkReviewCandidateService {
                     originalURL: url,
                     resolvedURL: response.url
                 )
-                // Login/error-shell metadata is not place evidence. Keep the
-                // recovered source identity but discard the shell document.
                 let statusOK = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? true
                 let shouldUseResponseMetadata = statusOK && (response.url == nil || canonicalURL == response.url)
-                // Lossy decode keeps partially valid UTF-8 metadata readable.
-                let html = shouldUseResponseMetadata
-                    ? String(decoding: data.prefix(300_000), as: UTF8.self)
-                    : ""
-                let rawTitle = metadataValue(in: html, keys: ["og:title", "twitter:title", "title"])
-                let genericTitle = #"(?i)^(?:美团|美團|美团外卖|美團外賣|淘宝|淘寶|淘宝闪购|淘寶閃購|饿了么|餓了麼|小红书|小紅書|抖音|大众点评|大眾點評|Ele\.me|Instagram|TikTok|Threads)$"#
-                let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines).range(of: genericTitle, options: .regularExpression) == nil ? rawTitle : nil
-                let description = metadataValue(in: html, keys: ["og:description", "twitter:description", "description"])
-                let keywords = metadataValue(in: html, keys: ["keywords"])
-                let imageURL = metadataImageURL(in: html, baseURL: canonicalURL)
-                let videoURL = metadataVideoURL(in: html, baseURL: canonicalURL)
-                let jsonCaption = embeddedSocialCaption(in: html, sourceURL: canonicalURL)
-                let loginPattern = #"(?i)^(?:log\s*in|sign\s*in|登入|登录|登錄)(?:\b|[ •·|:：—-])"#
-                let loginShell = [rawTitle, description].compactMap { $0 }.contains {
-                    $0.trimmingCharacters(in: .whitespacesAndNewlines).range(of: loginPattern, options: .regularExpression) != nil
-                }
-                if loginShell && jsonCaption == nil {
-                    return PublicMetadata(resolvedURL: canonicalURL.absoluteString, fetchReturnedNothing: true)
-                }
-                return PublicMetadata(
-                    resolvedURL: canonicalURL.absoluteString,
-                    title: title,
-                    description: description,
-                    keywords: keywords,
-                    imageURL: imageURL,
-                    videoURL: videoURL,
-                    jsonCaption: jsonCaption,
-                    fetchReturnedNothing: !shouldUseResponseMetadata || [title, description, jsonCaption].allSatisfy { $0?.isEmpty != false }
-                )
+                let includesSocialCaption = SocialShareTextNormalizer
+                    .platform(forURLString: canonicalURL.absoluteString)
+                    .includesCaptionInAnalysis
+                // Parse HTML & embedded Relay JSON off MainActor so large social pages
+                // (e.g. Threads ~1.5 MB SSR documents) never freeze the capture UI.
+                return await Task.detached(priority: .userInitiated) {
+                    Self.parsePublicMetadataOffMain(
+                        data: data,
+                        canonicalURL: canonicalURL,
+                        shouldUseResponseMetadata: shouldUseResponseMetadata,
+                        includesSocialCaption: includesSocialCaption
+                    )
+                }.value
             } catch {
                 guard attempt < maxAttempts, isTransientNetworkError(error) else { break }
                 try? await Task.sleep(nanoseconds: 400_000_000)
             }
         }
         return PublicMetadata(resolvedURL: url.absoluteString, title: nil, description: nil, keywords: nil, imageURL: nil, videoURL: nil, jsonCaption: nil, fetchReturnedNothing: true)
+    }
+
+    nonisolated static let socialHTMLPrefixByteLimit = 1_600_000
+    nonisolated static let defaultHTMLPrefixByteLimit = 300_000
+
+    private nonisolated static let metaPropertyRegex = try! NSRegularExpression(
+        pattern: #"\bproperty\s*=\s*(["'])([\s\S]*?)\1"#,
+        options: [.caseInsensitive]
+    )
+    private nonisolated static let metaNameRegex = try! NSRegularExpression(
+        pattern: #"\bname\s*=\s*(["'])([\s\S]*?)\1"#,
+        options: [.caseInsensitive]
+    )
+    private nonisolated static let metaContentRegex = try! NSRegularExpression(
+        pattern: #"\bcontent\s*=\s*(["'])([\s\S]*?)\1"#,
+        options: [.caseInsensitive]
+    )
+
+    private nonisolated static func parsePublicMetadataOffMain(
+        data: Data,
+        canonicalURL: URL,
+        shouldUseResponseMetadata: Bool,
+        includesSocialCaption: Bool
+    ) -> PublicMetadata {
+        let byteLimit = includesSocialCaption ? socialHTMLPrefixByteLimit : defaultHTMLPrefixByteLimit
+        // Lossy decode keeps partially valid UTF-8 metadata readable.
+        let html = shouldUseResponseMetadata
+            ? String(decoding: data.prefix(byteLimit), as: UTF8.self)
+            : ""
+        let metaMap = extractMetaTagMapOffMain(in: html)
+        let rawTitle = firstMetaValueOffMain(in: metaMap, html: html, keys: ["og:title", "twitter:title", "title"])
+        let genericTitle = #"(?i)^(?:美团|美團|美团外卖|美團外賣|淘宝|淘寶|淘宝闪购|淘寶閃購|饿了么|餓了麼|小红书|小紅書|抖音|大众点评|大眾點評|Ele\.me|Instagram|TikTok|Threads)$"#
+        let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines).range(of: genericTitle, options: .regularExpression) == nil ? rawTitle : nil
+        let description = firstMetaValueOffMain(in: metaMap, html: html, keys: ["og:description", "twitter:description", "description"])
+        let keywords = firstMetaValueOffMain(in: metaMap, html: html, keys: ["keywords"])
+        let imageURL = metadataImageURLOffMain(in: metaMap, html: html, baseURL: canonicalURL)
+        let videoURL = metadataVideoURLOffMain(in: metaMap, html: html, baseURL: canonicalURL)
+        let jsonCaption = extractEmbeddedSocialCaption(
+            in: html,
+            sourceURL: canonicalURL,
+            includesSocialCaption: includesSocialCaption
+        )
+        let loginPattern = #"(?i)^(?:log\s*in|sign\s*in|登入|登录|登錄)(?:\b|[ •·|:：—-])"#
+        let loginShell = [rawTitle, description].compactMap { $0 }.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).range(of: loginPattern, options: .regularExpression) != nil
+        }
+        if loginShell && jsonCaption == nil {
+            return PublicMetadata(resolvedURL: canonicalURL.absoluteString, fetchReturnedNothing: true)
+        }
+        return PublicMetadata(
+            resolvedURL: canonicalURL.absoluteString,
+            title: title,
+            description: description,
+            keywords: keywords,
+            imageURL: imageURL,
+            videoURL: videoURL,
+            jsonCaption: jsonCaption,
+            fetchReturnedNothing: !shouldUseResponseMetadata || [title, description, jsonCaption].allSatisfy { $0?.isEmpty != false }
+        )
     }
 
     private func isTransientNetworkError(_ error: Error) -> Bool {
@@ -1785,8 +1853,8 @@ final class SocialLinkReviewCandidateService {
         }
     }
 
-    private func metadataImageURL(in html: String, baseURL: URL) -> URL? {
-        guard let value = metadataValue(in: html, keys: ["og:image:secure_url", "og:image", "twitter:image"]) else {
+    private nonisolated static func metadataImageURLOffMain(in metaMap: [String: String], html: String, baseURL: URL) -> URL? {
+        guard let value = firstMetaValueOffMain(in: metaMap, html: html, keys: ["og:image:secure_url", "og:image", "twitter:image"]) else {
             return nil
         }
         guard let url = URL(string: value, relativeTo: baseURL)?.absoluteURL else {
@@ -1795,8 +1863,8 @@ final class SocialLinkReviewCandidateService {
         return isSafePublicHTTPURL(url) ? url : nil
     }
 
-    private func metadataVideoURL(in html: String, baseURL: URL) -> URL? {
-        guard let value = metadataValue(in: html, keys: [
+    private nonisolated static func metadataVideoURLOffMain(in metaMap: [String: String], html: String, baseURL: URL) -> URL? {
+        guard let value = firstMetaValueOffMain(in: metaMap, html: html, keys: [
             "og:video:secure_url",
             "og:video:url",
             "og:video",
@@ -1812,21 +1880,58 @@ final class SocialLinkReviewCandidateService {
     }
 
     func embeddedSocialCaption(in html: String, sourceURL: URL) -> String? {
-        guard SocialShareTextNormalizer.platform(forURLString: sourceURL.absoluteString).includesCaptionInAnalysis else { return nil }
+        let includesSocialCaption = SocialShareTextNormalizer
+            .platform(forURLString: sourceURL.absoluteString)
+            .includesCaptionInAnalysis
+        return Self.extractEmbeddedSocialCaption(
+            in: html,
+            sourceURL: sourceURL,
+            includesSocialCaption: includesSocialCaption
+        )
+    }
+
+    nonisolated static func extractEmbeddedSocialCaption(
+        in html: String,
+        sourceURL: URL,
+        includesSocialCaption: Bool
+    ) -> String? {
+        guard includesSocialCaption, !html.isEmpty else { return nil }
         let parts = sourceURL.path.split(separator: "/").map(String.init)
         let markers = ["p", "reel", "reels", "tv", "post", "explore", "item", "video", "note"]
         let pathID = parts.indices.first { markers.contains(parts[$0].lowercased()) && $0 + 1 < parts.count }.map { parts[$0 + 1] }
         let queryID = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)?.queryItems?.first {
             ["id", "noteid", "note_id", "videoid", "video_id"].contains($0.name.lowercased())
         }?.value
-        guard let contentID = pathID ?? queryID, !contentID.isEmpty,
-              let regex = try? NSRegularExpression(pattern: #"<script\b[^>]*>([\s\S]*?)</script>"#, options: [.caseInsensitive]) else { return nil }
+        guard let contentID = pathID ?? queryID, !contentID.isEmpty else { return nil }
         let identities = ["shortcode", "code", "id", "noteId", "note_id", "aweme_id"]
         var captions = Set<String>()
         var visited = 0
-        for match in regex.matches(in: html, range: NSRange(html.startIndex..<html.endIndex, in: html)) {
-            guard let range = Range(match.range(at: 1), in: html),
-                  let data = String(html[range]).data(using: .utf8),
+        let nsHTML = html as NSString
+        let fullLen = nsHTML.length
+        var loc = 0
+        while loc < fullLen {
+            let openStart = nsHTML.range(of: "<script", options: [.caseInsensitive, .literal], range: NSRange(location: loc, length: fullLen - loc))
+            guard openStart.location != NSNotFound else { break }
+            let afterTagName = openStart.location + openStart.length
+            if afterTagName < fullLen {
+                let nextChar = nsHTML.character(at: afterTagName)
+                let isBoundary = nextChar == 0x3E /* > */ || nextChar == 0x20 || nextChar == 0x09 || nextChar == 0x0A || nextChar == 0x0D || nextChar == 0x2F /* / */
+                if !isBoundary {
+                    loc = afterTagName
+                    continue
+                }
+            }
+            let openEnd = nsHTML.range(of: ">", options: [.literal], range: NSRange(location: afterTagName, length: fullLen - afterTagName))
+            guard openEnd.location != NSNotFound else { break }
+            let bodyStart = openEnd.location + 1
+            let closeRange = nsHTML.range(of: "</script", options: [.caseInsensitive, .literal], range: NSRange(location: bodyStart, length: fullLen - bodyStart))
+            guard closeRange.location != NSNotFound else { break }
+            let bodyRange = NSRange(location: bodyStart, length: closeRange.location - bodyStart)
+            loc = closeRange.location + closeRange.length
+            // Pre-filter before JSONSerialization + BFS so unrelated Relay scripts on
+            // large SSR pages (e.g. Threads ~1.5 MB) do not exhaust the 20k node cap.
+            guard nsHTML.range(of: contentID, options: [.literal], range: bodyRange).location != NSNotFound,
+                  let data = nsHTML.substring(with: bodyRange).data(using: .utf8),
                   let root = try? JSONSerialization.jsonObject(with: data) else { continue }
             var pending: [(Any, Int)] = [(root, 0)]
             while let (value, depth) = pending.popLast() {
@@ -1852,13 +1957,13 @@ final class SocialLinkReviewCandidateService {
     }
 
     private func thumbnailOCRLines(from imageURL: URL?) async -> [String] {
-        guard let imageURL, isSafePublicHTTPURL(imageURL) else { return [] }
+        guard let imageURL, Self.isSafePublicHTTPURL(imageURL) else { return [] }
         do {
             var request = URLRequest(url: imageURL)
             request.timeoutInterval = 8
             request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
             request.setValue("image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-            let fetcher = SafeThumbnailDataFetcher(maxBytes: thumbnailImageByteLimit, isSafeURL: isSafePublicHTTPURL)
+            let fetcher = SafeThumbnailDataFetcher(maxBytes: thumbnailImageByteLimit, isSafeURL: Self.isSafePublicHTTPURL)
             let (data, _) = try await SAVEAnalysisScope.measure(.metadata, outcome: SAVEAnalysisScope.httpOutcome) {
                 try await fetcher.fetch(request)
             }
@@ -1870,7 +1975,7 @@ final class SocialLinkReviewCandidateService {
         }
     }
 
-    private nonisolated func isSafePublicHTTPURL(_ url: URL) -> Bool {
+    private nonisolated static func isSafePublicHTTPURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return false
         }
@@ -2012,27 +2117,28 @@ final class SocialLinkReviewCandidateService {
     }
 
     private func recognizedThumbnailTextLines(from imageData: Data) async -> [String] {
+        await Task.detached(priority: .userInitiated) {
+            Self.recognizeThumbnailTextLinesOffMain(from: imageData)
+        }.value
+    }
+
+    /// Runs ImageIO downsampling and Vision `.accurate` OCR off `@MainActor` so
+    /// thumbnail OCR during social link analysis never blocks the UI runloop.
+    nonisolated static func recognizeThumbnailTextLinesOffMain(from imageData: Data) -> [String] {
         #if canImport(Vision) && canImport(ImageIO)
-        guard let cgImage = downsampledCGImage(from: imageData) else { return [] }
-
-        return await withCheckedContinuation { continuation in
-            let request = VNRecognizeTextRequest { request, _ in
-                let observations = request.results as? [VNRecognizedTextObservation] ?? []
-                let lines = observations
-                    .compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                continuation.resume(returning: lines)
-            }
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            request.recognitionLanguages = ["zh-Hant", "zh-Hans", "en-US"]
-
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            do {
-                try handler.perform([request])
-            } catch {
-                continuation.resume(returning: [])
-            }
+        guard !Task.isCancelled, let cgImage = downsampledCGImageOffMain(from: imageData) else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["zh-Hant", "zh-Hans", "en-US"]
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+            return (request.results ?? [])
+                .compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        } catch {
+            return []
         }
         #else
         return []
@@ -2040,7 +2146,7 @@ final class SocialLinkReviewCandidateService {
     }
 
     #if canImport(ImageIO)
-    private func downsampledCGImage(from imageData: Data, maxPixelSize: CGFloat = 1_024) -> CGImage? {
+    private nonisolated static func downsampledCGImageOffMain(from imageData: Data, maxPixelSize: CGFloat = 1_024) -> CGImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(imageData as CFData, sourceOptions) else { return nil }
         let downsampleOptions = [
@@ -3772,14 +3878,29 @@ final class SocialLinkReviewCandidateService {
             }
         }
 
-        if let leadingName = firstCapture(in: line, pattern: #"^([^/\n]{2,60})\s*/"#) {
-            let cleaned = cleanCandidateName(leadingName)
-            if isUsableCandidateName(cleaned),
-               !looksLikeAddressLine(cleaned),
-               !looksLikeOperatingHoursLine(cleaned),
-               !looksLikeReviewMetricLine(cleaned),
-               !looksLikeMarketingLine(cleaned) {
-                return cleaned
+        let slashCount = line.reduce(into: 0) { if $1 == "/" { $0 += 1 } }
+        if slashCount >= 1,
+           !looksLikeReviewMetricLine(line),
+           !looksLikeOperatingHoursLine(line),
+           let slashIdx = line.firstIndex(of: "/") {
+            let leadingName = String(line[..<slashIdx])
+            let trailingPart = String(line[line.index(after: slashIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let trailingIsUnitOrRating = trailingPart.range(
+                of: #"(?i)^(?:套|人|份|位|顆|颗|塊|块|杯|碗|盤|盘|個|个|組|组|客|盒|set|sets|person|pax|guest|serving|piece|pcs|ea|each|\d+(?:\.\d+)?)$"#,
+                options: .regularExpression
+            ) != nil
+            let multiSlashAllowed = slashCount == 1
+                || SocialPlaceEvidenceScorer.looksLikeMenuOrPriceLine(trailingPart)
+            if !trailingIsUnitOrRating, multiSlashAllowed {
+                let cleaned = cleanCandidateName(leadingName)
+                if isUsableCandidateName(cleaned),
+                   !SocialPlaceEvidenceScorer.looksLikeMenuOrPriceLine(cleaned),
+                   !looksLikeAddressLine(cleaned),
+                   !looksLikeOperatingHoursLine(cleaned),
+                   !looksLikeReviewMetricLine(cleaned),
+                   !looksLikeMarketingLine(cleaned) {
+                    return cleaned
+                }
             }
         }
 
@@ -3931,41 +4052,94 @@ final class SocialLinkReviewCandidateService {
         return "attraction"
     }
 
-    private func metadataValue(in html: String, keys: [String]) -> String? {
-        guard !html.isEmpty else { return nil }
-
-        for key in keys {
-            if key == "title",
-               let start = html.range(of: "<title", options: [.caseInsensitive]),
-               let openEnd = html[start.upperBound...].range(of: ">"),
-               let close = html[openEnd.upperBound...].range(of: "</title>", options: [.caseInsensitive]) {
-                return cleanHTMLText(String(html[openEnd.upperBound..<close.lowerBound]))
-            }
-
-            let escapedKey = NSRegularExpression.escapedPattern(for: key)
-            let patterns: [(pattern: String, valueCaptureIndex: Int)] = [
-                (#"<meta[^>]+(?:property|name)=["']\#(escapedKey)["'][^>]+content=(["'])(.*?)\1[^>]*>"#, 2),
-                (#"<meta[^>]+content=(["'])(.*?)\1[^>]+(?:property|name)=["']\#(escapedKey)["'][^>]*>"#, 2)
-            ]
-
-            for (pattern, valueCaptureIndex) in patterns {
-                guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { continue }
-                let range = NSRange(html.startIndex..<html.endIndex, in: html)
-                guard let match = regex.firstMatch(in: html, range: range),
-                      match.numberOfRanges > valueCaptureIndex,
-                      let valueRange = Range(match.range(at: valueCaptureIndex), in: html) else {
+    /// Strictly linear-time `<meta>` extractor over the document `<head>` (clamped
+    /// to 250 KB, or 200 KB without `</head>`) that eliminates quadratic ReDoS
+    /// backtracking on malformed/unclosed tags and large SSR HTML documents.
+    nonisolated static func extractMetaTagMapOffMain(in html: String) -> [String: String] {
+        guard !html.isEmpty else { return [:] }
+        let nsHTML = html as NSString
+        let fullLen = nsHTML.length
+        let headEnd = nsHTML.range(of: "</head>", options: [.caseInsensitive, .literal])
+        let scanLen = headEnd.location != NSNotFound
+            ? min(headEnd.location + headEnd.length, 250_000)
+            : min(fullLen, 200_000)
+        var map: [String: String] = [:]
+        var loc = 0
+        while loc < scanLen {
+            let openStart = nsHTML.range(of: "<meta", options: [.caseInsensitive, .literal], range: NSRange(location: loc, length: scanLen - loc))
+            guard openStart.location != NSNotFound else { break }
+            let afterTagName = openStart.location + openStart.length
+            if afterTagName < scanLen {
+                let nextChar = nsHTML.character(at: afterTagName)
+                let isBoundary = nextChar == 0x3E /* > */ || nextChar == 0x20 || nextChar == 0x09 || nextChar == 0x0A || nextChar == 0x0D || nextChar == 0x2F /* / */
+                if !isBoundary {
+                    loc = afterTagName
                     continue
                 }
-                let value = cleanHTMLText(String(html[valueRange]))
-                if !value.isEmpty { return value }
+            }
+            let closeEnd = nsHTML.range(of: ">", options: [.literal], range: NSRange(location: afterTagName, length: scanLen - afterTagName))
+            guard closeEnd.location != NSNotFound else { break }
+            let tagRange = NSRange(location: openStart.location, length: (closeEnd.location + 1) - openStart.location)
+            loc = closeEnd.location + 1
+            guard tagRange.length <= 8_192 else { continue }
+            let tag = nsHTML.substring(with: tagRange)
+            let nsTag = tag as NSString
+            let tagNS = NSRange(location: 0, length: nsTag.length)
+            let keyMatch = metaPropertyRegex.firstMatch(in: tag, range: tagNS)
+                ?? metaNameRegex.firstMatch(in: tag, range: tagNS)
+            guard let keyMatch else { continue }
+            let prop = nsTag.substring(with: keyMatch.range(at: 2)).lowercased()
+            guard !prop.isEmpty, map[prop] == nil,
+                  let contentMatch = metaContentRegex.firstMatch(in: tag, range: tagNS) else {
+                continue
+            }
+            let cleaned = cleanHTMLTextOffMain(nsTag.substring(with: contentMatch.range(at: 2)))
+            if !cleaned.isEmpty {
+                map[prop] = cleaned
             }
         }
+        return map
+    }
 
+    private nonisolated static func firstMetaValueOffMain(
+        in metaMap: [String: String],
+        html: String,
+        keys: [String]
+    ) -> String? {
+        for key in keys {
+            let lowered = key.lowercased()
+            if lowered == "title" {
+                if let value = metaMap["title"], !value.isEmpty { return value }
+                let nsHTML = html as NSString
+                let scanLen = min(nsHTML.length, 200_000)
+                let start = nsHTML.range(of: "<title", options: [.caseInsensitive, .literal], range: NSRange(location: 0, length: scanLen))
+                if start.location != NSNotFound {
+                    let afterStart = start.location + start.length
+                    let openEnd = nsHTML.range(of: ">", options: [.literal], range: NSRange(location: afterStart, length: scanLen - afterStart))
+                    if openEnd.location != NSNotFound {
+                        let bodyStart = openEnd.location + 1
+                        let close = nsHTML.range(of: "</title>", options: [.caseInsensitive, .literal], range: NSRange(location: bodyStart, length: scanLen - bodyStart))
+                        if close.location != NSNotFound {
+                            let cleaned = cleanHTMLTextOffMain(nsHTML.substring(with: NSRange(location: bodyStart, length: close.location - bodyStart)))
+                            if !cleaned.isEmpty { return cleaned }
+                        }
+                    }
+                }
+                continue
+            }
+            if let value = metaMap[lowered], !value.isEmpty {
+                return value
+            }
+        }
         return nil
     }
 
     private func cleanHTMLText(_ value: String) -> String {
-        decodeNumericHTMLEntities(in: value)
+        Self.cleanHTMLTextOffMain(value)
+    }
+
+    private nonisolated static func cleanHTMLTextOffMain(_ value: String) -> String {
+        decodeNumericHTMLEntitiesOffMain(in: value)
             .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&#034;", with: "\"")
@@ -3978,7 +4152,7 @@ final class SocialLinkReviewCandidateService {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func decodeNumericHTMLEntities(in value: String) -> String {
+    private nonisolated static func decodeNumericHTMLEntitiesOffMain(in value: String) -> String {
         guard let regex = try? NSRegularExpression(pattern: #"&#(x[0-9A-Fa-f]+|\d+);"#) else {
             return value
         }

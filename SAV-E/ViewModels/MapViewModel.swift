@@ -36,6 +36,140 @@ enum ReviewCandidateError: LocalizedError {
     case sessionChangedAfterCommit
     case exactSearchPartiallyCommitted(String)
 
+    func localizedMessage(language: AppLanguage) -> String {
+        switch self {
+        case .sourceAlreadyReviewed:
+            return language.localized(
+                english: "This source was already saved or reviewed. No new review was added.",
+                traditionalChinese: "這個來源已收藏或處理過，沒有新增待確認項目。",
+                simplifiedChinese: "这个来源已收藏或处理过，未新增待确认项目。",
+                japanese: "この出典はすでに保存または確認済みです。新しい確認待ちは追加されませんでした。",
+                korean: "이 출처는 이미 저장했거나 확인 완료되었어요. 새로운 확인 대기 항목이 추가되지 않았어요."
+            )
+        case .sourceStillUnresolved:
+            return language.localized(
+                english: "This clue still needs a city, address, or map link. Your original clue is kept in To review.",
+                traditionalChinese: "這則線索還需要城市、地址或地圖連結，原本的線索已保留在待確認清單。",
+                simplifiedChinese: "这条线索还需要城市、地址或地图链接，原始线索已保留在待确认列表中。",
+                japanese: "この手がかりには都市・住所・地図リンクが必要です。元の手がかりは確認待ちに残っています。",
+                korean: "이 단서에는 도시, 주소 또는 지도 링크가 필요해요. 원래 단서는 확인 대기에 보관되어 있어요."
+            )
+        case .needsReliableCoordinates:
+            return language.localized(
+                english: "Choose the exact place on the map or add a map link before saving.",
+                traditionalChinese: "請先選擇確切地點或補上地圖連結後再收藏。",
+                simplifiedChinese: "请先选择确切地点或补上地图链接后再收藏。",
+                japanese: "保存する前に正確な場所を選ぶか、地図リンクを追加してください。",
+                korean: "저장하기 전에 정확한 장소를 선택하거나 지도 링크를 추가해 주세요."
+            )
+        case .alreadySavedMapStamp(let name):
+            return language.localized(
+                english: "“\(name)” is already in your Saved places.",
+                traditionalChinese: "「\(name)」已在你的收藏中。",
+                simplifiedChinese: "“\(name)”已在你的收藏中。",
+                japanese: "「\(name)」はすでに保存済みです。",
+                korean: "‘\(name)’은(는) 이미 저장한 장소에 있어요."
+            )
+        case .noActiveCorrectionSession:
+            return language.localized(
+                english: "This item is still waiting in To review. Open it again to finish saving.",
+                traditionalChinese: "這個項目仍在待確認清單中，請重新開啟後再試一次。",
+                simplifiedChinese: "这个项目仍在待确认列表中，请重新打开后再试一次。",
+                japanese: "この項目は確認待ちに残っています。もう一度開いて操作を完了してください。",
+                korean: "이 항목은 아직 확인 대기에 있어요. 다시 열어 저장을 완료해 주세요."
+            )
+        case .correctionInFlight:
+            return language.localized(
+                english: "Still saving this place. Wait a moment for it to finish.",
+                traditionalChinese: "正在保存這個地點，請稍候完成。",
+                simplifiedChinese: "正在保存这个地点，请稍候完成。",
+                japanese: "この場所を保存中です。完了まで少しお待ちください。",
+                korean: "이 장소를 저장하는 중이에요. 완료될 때까지 잠시만 기다려 주세요."
+            )
+        case .correctionLockedToPreviousStamp:
+            return language.localized(
+                english: "Couldn’t finish updating the saved place. Select that place again.",
+                traditionalChinese: "無法完成更新先前選擇的地點，請再選一次該地點。",
+                simplifiedChinese: "无法完成更新先前选择的地点，请再选一次该地点。",
+                japanese: "前回選択した場所の更新を完了できませんでした。もう一度その場所を選んでください。",
+                korean: "이전에 선택한 장소를 업데이트하지 못했어요. 그 장소를 다시 선택해 주세요."
+            )
+        case .signInRequired:
+            return language.localized(
+                english: "Sign in again to finish this action.",
+                traditionalChinese: "請重新登入後再試一次。",
+                simplifiedChinese: "请重新登录后再试一次。",
+                japanese: "この操作を完了するには再度サインインしてください。",
+                korean: "이 작업을 완료하려면 다시 로그인해 주세요."
+            )
+        case .exactSearchPartiallyCommitted(let message):
+            return Self.localizedCorrectionMessage(from: message, language: language)
+                ?? language.localized(
+                    english: "The place was saved, but finishing the update hit a network issue. Try again.",
+                    traditionalChinese: "地點已收藏，但完成同步時發生網路問題，請再試一次。",
+                    simplifiedChinese: "地点已收藏，但完成同步时发生网络问题，请再试一次。",
+                    japanese: "場所は保存されましたが、更新の完了中に通信エラーが発生しました。もう一度お試しください。",
+                    korean: "장소는 저장되었지만 동기화를 마무리하는 중 연결 문제가 발생했어요. 다시 시도해 주세요."
+                )
+        case .sessionChangedAfterCommit:
+            return language.localized(
+                english: "Your account changed before this finished. The previous account already saved it.",
+                traditionalChinese: "帳號在完成前已切換，原本的帳號已完成收藏。",
+                simplifiedChinese: "账号在完成前已切换，原账号已完成收藏。",
+                japanese: "完了前にアカウントが切り替わりました。前のアカウントに保存済みです。",
+                korean: "작업이 끝나기 전에 계정이 변경되었어요. 이전 계정에 이미 저장되었습니다."
+            )
+        }
+    }
+
+    static func localizedMessage(for error: Error, language: AppLanguage) -> String? {
+        if let reviewError = error as? ReviewCandidateError {
+            return reviewError.localizedMessage(language: language)
+        }
+        if let draftError = error as? SavePlaceDraftError {
+            return draftError.message(language: language)
+        }
+        if case SavePlaceLimitError.parkedInUnplacedInbox = error {
+            return language.localized(
+                english: "You’ve reached the free \(SAVEProAccessPolicy.freeSavedPlaceLimit)-place limit. Kept in To review so nothing is lost.",
+                traditionalChinese: "已達免費 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 個地點上限，已先保留在待確認清單。",
+                simplifiedChinese: "已达免费 \(SAVEProAccessPolicy.freeSavedPlaceLimit) 个地点上限，已先保留在待确认列表。",
+                japanese: "無料枠の \(SAVEProAccessPolicy.freeSavedPlaceLimit) 件に達しました。失われないよう確認待ちに残しています。",
+                korean: "무료 \(SAVEProAccessPolicy.freeSavedPlaceLimit)곳 한도에 도달해 확인 대기에 보관해 두었어요."
+            )
+        }
+        return nil
+    }
+
+    private static let staticCorrectionCases: [ReviewCandidateError] = [
+        .sourceAlreadyReviewed,
+        .sourceStillUnresolved,
+        .needsReliableCoordinates,
+        .noActiveCorrectionSession,
+        .correctionInFlight,
+        .correctionLockedToPreviousStamp,
+        .signInRequired,
+        .sessionChangedAfterCommit,
+    ]
+
+    static func localizedCorrectionMessage(from rawMessage: String, language: AppLanguage) -> String? {
+        let trimmed = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        for candidate in staticCorrectionCases where candidate.errorDescription == trimmed {
+            return candidate.localizedMessage(language: language)
+        }
+        for legacySuffix in [" is already saved as a Map Stamp.", " is already in your Saved places."] {
+            if trimmed.hasSuffix(legacySuffix) {
+                let rawName = String(trimmed.dropLast(legacySuffix.count))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "“”\" "))
+                if !rawName.isEmpty {
+                    return ReviewCandidateError.alreadySavedMapStamp(rawName).localizedMessage(language: language)
+                }
+            }
+        }
+        return nil
+    }
+
     var errorDescription: String? {
         switch self {
         case .sourceAlreadyReviewed:
@@ -45,7 +179,7 @@ enum ReviewCandidateError: LocalizedError {
         case .needsReliableCoordinates:
             return "This candidate needs Google Places refinement or a map link before it can be saved."
         case .alreadySavedMapStamp(let name):
-            return "\(name) is already saved as a Map Stamp."
+            return "“\(name)” is already in your Saved places."
         case .noActiveCorrectionSession:
             return "This correction is still waiting. Try again from Review."
         case .correctionInFlight:
@@ -145,6 +279,7 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
         categories: Set<PlaceCategory> = []
     ) async -> [SaveMapCandidate] {
         let region = MKCoordinateRegion(center: coordinate, span: span)
+        let savedIndex = SavedPlaceLookupIndex(places: savedPlaces)
         var candidates: [SaveMapCandidate] = []
         var seenKeys: Set<String> = []
 
@@ -152,7 +287,7 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
             let googleResults = await googleSearch(seed: seed, near: coordinate)
             let appleResults = await search(seed: seed, region: region)
             let results = googleResults + appleResults
-            for candidate in results where !isAlreadySaved(candidate, in: savedPlaces) && categoryAllowed(candidate, categories: categories) {
+            for candidate in results where !savedIndex.contains(candidate) && categoryAllowed(candidate, categories: categories) {
                 let key = dedupeKey(for: candidate)
                 guard !seenKeys.contains(key) else { continue }
                 seenKeys.insert(key)
@@ -172,10 +307,11 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
+        let savedIndex = SavedPlaceLookupIndex(places: savedPlaces)
         let seed = SearchSeed(query: trimmed, category: PlaceCategory.inferred(from: trimmed))
         if Self.containsCJK(trimmed) {
             let providerResults = await chinaProviderSearch(seed: seed, near: coordinate)
-            let usableProviderResults = providerResults.filter { !isAlreadySaved($0, in: savedPlaces) }
+            let usableProviderResults = providerResults.filter { !savedIndex.contains($0) }
             if !usableProviderResults.isEmpty {
                 return Array(usableProviderResults.prefix(12))
             }
@@ -196,7 +332,7 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
 
         var candidates: [SaveMapCandidate] = []
         var seenKeys: Set<String> = []
-        for candidate in googleResults + appleResults where !isAlreadySaved(candidate, in: savedPlaces) {
+        for candidate in googleResults + appleResults where !savedIndex.contains(candidate) {
             let key = dedupeKey(for: candidate)
             guard !seenKeys.contains(key) else { continue }
             seenKeys.insert(key)
@@ -278,6 +414,7 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
         case .googlePlaces: .googleMaps
         case .baidu: .baidu
         }
+        let providerID = PlaceProviderMatch.canonicalProviderPlaceId(for: match.provider, rawID: match.id)
         return SaveMapCandidate(
             id: "\(match.provider.rawValue):\(match.id)",
             title: match.name,
@@ -290,6 +427,9 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
             reviewCount: match.reviewCount,
             sourceURL: match.mapURL,
             sourcePlatform: sourcePlatform,
+            locationProvider: match.provider,
+            providerPlaceId: providerID,
+            googlePlaceId: match.provider == .googlePlaces ? providerID : nil,
             distanceMeters: distance,
             evidence: evidence
         )
@@ -369,6 +509,8 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
             evidence.append(String(format: "Google rating: %.1f", rating))
         }
 
+        let trimmedMatchID = match.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let googleID = trimmedMatchID.isEmpty ? nil : trimmedMatchID
         return SaveMapCandidate(
             id: match.id,
             title: match.name,
@@ -380,11 +522,27 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
             reviewCount: match.reviewCount,
             sourceURL: googleMapsURL(title: match.name, placeID: match.id, coordinate: coordinate),
             sourcePlatform: .googleMaps,
+            locationProvider: .googlePlaces,
+            providerPlaceId: googleID,
+            googlePlaceId: googleID,
             photoURL: photoURL,
             businessPhotoURLs: photoURL.map { [$0] },
             distanceMeters: distance,
             evidence: evidence
         )
+    }
+
+    static func normalizedTaiwanAdministrativeArea(_ area: String?, isoCountryCode: String?, country: String?) -> String? {
+        guard let trimmed = area?.trimmedNonEmpty else { return nil }
+        let isTaiwan = isoCountryCode?.uppercased() == "TW"
+            || country?.localizedCaseInsensitiveContains("taiwan") == true
+            || country?.contains("台灣") == true
+            || country?.contains("臺灣") == true
+            || country?.contains("台湾") == true
+        if isTaiwan, let mapped = SaveAddressLocality.taiwanMunicipality(forSubdivisionCode: trimmed) {
+            return mapped
+        }
+        return trimmed
     }
 
     private func subtitle(for placemark: MKPlacemark) -> String {
@@ -399,7 +557,11 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
         if let locality = placemark.locality?.trimmedNonEmpty {
             pieces.append(locality)
         }
-        if let administrativeArea = placemark.administrativeArea?.trimmedNonEmpty {
+        if let administrativeArea = Self.normalizedTaiwanAdministrativeArea(
+            placemark.administrativeArea,
+            isoCountryCode: placemark.isoCountryCode,
+            country: placemark.country
+        ) {
             pieces.append(administrativeArea)
         }
         return pieces.joined(separator: ", ")
@@ -435,15 +597,8 @@ struct MapCandidateSearchService: MapCandidateSearchServiceProtocol {
         return "\(normalizedTitle)-\(lat)-\(lon)"
     }
 
-    private func isAlreadySaved(_ candidate: SaveMapCandidate, in savedPlaces: [Place]) -> Bool {
-        let candidateLocation = CLLocation(latitude: candidate.latitude, longitude: candidate.longitude)
-        return savedPlaces.contains { place in
-            let savedWGS = place.wgs84Coordinate
-            let savedLocation = CLLocation(latitude: savedWGS.latitude, longitude: savedWGS.longitude)
-            let sameNearbyPlace = candidateLocation.distance(from: savedLocation) < 80
-            let sameName = place.name.localizedCaseInsensitiveCompare(candidate.title) == .orderedSame
-            return sameNearbyPlace || sameName
-        }
+    static func isAlreadySaved(_ candidate: SaveMapCandidate, in savedPlaces: [Place]) -> Bool {
+        candidate.existingSavedPlace(in: savedPlaces) != nil
     }
 
     private func seeds(for categories: Set<PlaceCategory>) -> [SearchSeed] {
@@ -682,7 +837,24 @@ final class MapViewModel: ObservableObject {
     /// added while only this many enter Review.
     static let pendingReviewImportBatchLimit = 4
 
-    @Published var places: [Place] = []
+    @Published var places: [Place] = [] {
+        didSet {
+            cachedSavedPlaceLookupIndex = nil
+        }
+    }
+    private var cachedSavedPlaceLookupIndex: SavedPlaceLookupIndex?
+
+    /// Cached O(1)-amortized lookup index over `places`, invalidated on any
+    /// mutation to `places` so hot UI surfaces (search list keystrokes, inline
+    /// candidate rows) never rebuild or linearly scan saved places.
+    var savedPlaceLookupIndex: SavedPlaceLookupIndex {
+        if let cachedSavedPlaceLookupIndex {
+            return cachedSavedPlaceLookupIndex
+        }
+        let built = SavedPlaceLookupIndex(places: places)
+        cachedSavedPlaceLookupIndex = built
+        return built
+    }
     @Published var selectedPlace: Place?
     @Published var cameraPosition: MapCameraPosition = .region(MKCoordinateRegion(
         center: CLLocationCoordinate2D(latitude: 37.7749, longitude: -122.4194),
@@ -2367,10 +2539,16 @@ final class MapViewModel: ObservableObject {
             }
             place.sourceImageUrl = candidate.photoURL
             place.businessPhotoUrls = candidate.businessPhotoURLStrings
-            if candidate.sourcePlatform == .googleMaps,
-               let source = candidate.sourceURL.flatMap({ URLComponents(string: $0) }),
-               source.host == "www.google.com" || source.host == "maps.google.com" {
-                place.googlePlaceId = source.queryItems?.first(where: { $0.name == "query_place_id" })?.value
+            if let googlePlaceId = candidate.resolvedGooglePlaceId {
+                place.googlePlaceId = googlePlaceId
+            }
+            if let locationProvider = candidate.locationProvider {
+                place.locationProvider = locationProvider
+            } else if place.googlePlaceId != nil {
+                place.locationProvider = .googlePlaces
+            }
+            if let providerPlaceId = candidate.resolvedProviderPlaceId {
+                place.providerPlaceId = providerPlaceId
             }
 
             if let match = existingSavedPlace(matching: place) {
@@ -4094,34 +4272,47 @@ final class MapViewModel: ObservableObject {
     }
 
     private func existingSavedPlace(matching place: Place) -> Place? {
-        places.first { $0.matches(place) }
+        savedPlaceLookupIndex.firstMatch(for: place)
+    }
+
+    func existingSavedPlace(matching match: PlaceProviderMatch) -> Place? {
+        savedPlaceLookupIndex.firstMatch(for: match.asMatchingPlace())
+    }
+
+    func existingSavedPlace(matching candidate: SaveMapCandidate) -> Place? {
+        savedPlaceLookupIndex.firstMatch(for: candidate.asMatchingPlace())
+    }
+
+    /// Resolves an inline Review candidate match that already exists in `places`:
+    /// merges the clue evidence onto the existing place, retires the Review clue,
+    /// focuses the existing place, and returns it without throwing a duplicate error.
+    /// Returns `nil` (preserving restored correction state and `correctionDrawerError`)
+    /// when retiring the active Review clue fails or is blocked by an active operation.
+    @discardableResult
+    func openExistingPlace(
+        _ existing: Place,
+        retiringReviewCandidate reviewCandidate: PlaceReviewCandidate?
+    ) async -> Place? {
+        guard let reviewCandidate,
+              reviewCandidates.contains(where: { $0.id == reviewCandidate.id }) else {
+            focusSavedPlace(existing, showStampMoment: false)
+            return places.first(where: { $0.id == existing.id }) ?? existing
+        }
+        guard !isResolvingExactSearchClue,
+              exactSearchRollbackLockPlaceID == nil || exactSearchResolution?.clue.id == reviewCandidate.id else {
+            return nil
+        }
+        beginExactSearchResolution(for: reviewCandidate)
+        if let resolved = await chooseSavedStampFromExactSearch(existing) {
+            return resolved
+        }
+        // Preserve restored correction state and `correctionDrawerError` so callers
+        // do not navigate as if clue retirement succeeded.
+        return nil
     }
 
     private func mapCandidateMatchesStamp(_ candidate: SaveMapCandidate, _ stamp: Place) -> Bool {
-        stamp.matches(
-            Place(
-                id: UUID(),
-                name: candidate.title,
-                address: candidate.subtitle,
-                latitude: candidate.latitude,
-                longitude: candidate.longitude,
-                googlePlaceId: nil,
-                category: candidate.category ?? stamp.category,
-                status: .wantToGo,
-                rating: nil,
-                note: nil,
-                sourceUrl: candidate.sourceURL,
-                sourcePlatform: candidate.sourcePlatform ?? .other,
-                sourceImageUrl: nil,
-                extractedDishes: nil,
-                priceRange: nil,
-                recommender: nil,
-                googleRating: nil,
-                googlePriceLevel: nil,
-                openingHours: nil,
-                createdAt: candidate.createdAt
-            )
-        )
+        stamp.matches(candidate.asMatchingPlace())
     }
 
     private func completeReferralHandoffIfNeeded() async {
