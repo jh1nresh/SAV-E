@@ -321,3 +321,88 @@ test("ingestCityFromMonid wires default Google Places grounder for non-mainland 
   assert.equal(pack.places[0]?.display_gcj02, null);
   assert.equal(pack.places[0]?.inbound_china_kit, null);
 });
+
+test("buildCityCanonicalPack scopes signature items and caveats per venue in multi-venue posts", async () => {
+  const multiPost: MonidResolvedSocialPost = {
+    platform: "xiaohongshu",
+    originalURL: "https://www.xiaohongshu.com/explore/multi-venue-1",
+    resolvedURL: "https://www.xiaohongshu.com/explore/multi-venue-1",
+    canonicalContentID: "multi-venue-1",
+    title: "上海两家店实测",
+    caption: [
+      "📍 Example Cafe",
+      "必点：手冲拿铁",
+      "周末排队长，建议错峰",
+      "📍 Example Noodles",
+      "必点：红烧牛肉面",
+      "汤底太咸注意少盐",
+    ].join("\n"),
+    comments: [
+      "Example Cafe 咖啡不错但排队久",
+      "Example Noodles 牛肉面分量大但太咸",
+    ],
+    authorHandle: "local_eater",
+    authorDisplayName: "本地吃货",
+    publishedAt: "2026-12-10T10:00:00.000Z",
+    engagement: { likes: 620, replies: 40, reposts: 15, views: 8000, saves: 260 },
+    antiShillFlags: [],
+    costMicros: 1_000,
+  };
+
+  const { pack } = await buildCityCanonicalPack({
+    citySlug: "shanghai",
+    cityName: "上海",
+    jurisdiction: "CN_MAINLAND",
+    posts: [multiPost],
+    now: new Date("2026-12-11T00:00:00.000Z"),
+    groundVenue: async ({ name }) => {
+      if (name === "Example Cafe") {
+        return {
+          canonicalName: "Example Cafe",
+          address: "静安区愚园路10号",
+          district: "静安区",
+          category: "cafe",
+          amapTypeCode: "050500",
+          wgs84: { lat: 31.224, lng: 121.445 },
+          gcj02: { lat: 31.222, lng: 121.45 },
+          coordPrecision: "rooftop",
+          amapId: "B000CAFE01",
+          googlePlaceId: null,
+          amapMapUrl: "https://uri.amap.com/marker?position=121.45,31.222",
+        };
+      }
+      if (name === "Example Noodles") {
+        return {
+          canonicalName: "Example Noodles",
+          address: "黄浦区南京西路20号",
+          district: "黄浦区",
+          category: "restaurant",
+          amapTypeCode: "050100",
+          wgs84: { lat: 31.231, lng: 121.465 },
+          gcj02: { lat: 31.229, lng: 121.47 },
+          coordPrecision: "rooftop",
+          amapId: "B000NOOD02",
+          googlePlaceId: null,
+          amapMapUrl: "https://uri.amap.com/marker?position=121.47,31.229",
+        };
+      }
+      return undefined;
+    },
+  });
+
+  const cafe = pack.places.find((p) => p.canonical_name === "Example Cafe");
+  const noodles = pack.places.find((p) => p.canonical_name === "Example Noodles");
+  assert.ok(cafe, "Expected Example Cafe place");
+  assert.ok(noodles, "Expected Example Noodles place");
+
+  const cafeLink = pack.social_links.find((l) => l.savvy_place_id === cafe.savvy_place_id);
+  const noodlesLink = pack.social_links.find((l) => l.savvy_place_id === noodles.savvy_place_id);
+  assert.ok(cafeLink && noodlesLink);
+
+  assert.deepEqual(cafeLink.extracted_facts.signature_items, ["手冲拿铁"]);
+  assert.deepEqual(noodlesLink.extracted_facts.signature_items, ["红烧牛肉面"]);
+  assert.ok(!cafeLink.extracted_facts.caveat_notes.some((c) => c.includes("太咸")));
+  assert.ok(cafeLink.extracted_facts.caveat_notes.some((c) => c.includes("排队")));
+  assert.ok(!noodlesLink.extracted_facts.caveat_notes.some((c) => c.includes("排队")));
+  assert.ok(noodlesLink.extracted_facts.caveat_notes.some((c) => c.includes("太咸")));
+});

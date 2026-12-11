@@ -177,6 +177,8 @@ export type ExtractedVenueMention = {
   name: string;
   address?: string;
   poi?: MonidStructuredPOI;
+  /** Venue-scoped slice of the post caption/evidence so multi-venue posts do not cross-contaminate facts. */
+  evidenceText?: string;
 };
 
 export type VenueExtractor = (
@@ -309,7 +311,11 @@ export async function buildCityCanonicalPack(
   type PlaceBucket = {
     savvyPlaceId: string;
     grounded: GroundedVenue;
-    posts: Array<{ post: MonidResolvedSocialPost; mention: ExtractedVenueMention }>;
+    posts: Array<{
+      post: MonidResolvedSocialPost;
+      mention: ExtractedVenueMention;
+      postMentions: ExtractedVenueMention[];
+    }>;
   };
 
   const bucketsByPlaceKey = new Map<string, PlaceBucket>();
@@ -341,7 +347,7 @@ export async function buildCityCanonicalPack(
         bucketsByPlaceKey.set(placeKey, bucket);
       }
       if (!bucket.posts.some((entry) => entry.post.resolvedURL === post.resolvedURL)) {
-        bucket.posts.push({ post, mention });
+        bucket.posts.push({ post, mention, postMentions: mentions });
       }
     }
   }
@@ -354,7 +360,7 @@ export async function buildCityCanonicalPack(
     const { savvyPlaceId, grounded } = bucket;
     const linksForPlace: PlaceSocialLink[] = [];
 
-    for (const { post } of bucket.posts) {
+    for (const { post, mention, postMentions } of bucket.posts) {
       const combinedFlags = uniqueStrings([
         ...post.antiShillFlags,
         ...detectAntiShillFlags(post.caption),
@@ -365,8 +371,9 @@ export async function buildCityCanonicalPack(
 
       const linkId = buildLinkId(savvyPlaceId, post.resolvedURL);
       const quote = buildCopyrightSafeQuote(post, grounded.canonicalName);
-      const caveats = extractCaveatNotes(post);
-      const signatures = extractSignatureItems(post);
+      const scopedEvidence = scopePostEvidenceToVenue(post, mention, postMentions, grounded.canonicalName);
+      const caveats = extractCaveatNotes(scopedEvidence);
+      const signatures = extractSignatureItems(scopedEvidence);
 
       const link: PlaceSocialLink = {
         link_id: linkId,
@@ -392,9 +399,9 @@ export async function buildCityCanonicalPack(
         evidence_quote: quote,
         extracted_facts: {
           signature_items: signatures,
-          price_note: extractPriceNote(post.caption),
+          price_note: extractPriceNote(scopedEvidence.caption),
           hours_note: null,
-          transit_note: extractTransitHint(post.caption),
+          transit_note: extractTransitHint(scopedEvidence.caption),
           caveat_notes: caveats,
         },
         source_title: post.title ? safeSliceUtf16(post.title, 180) : null,
@@ -590,14 +597,21 @@ export async function defaultVenueExtractor(
   }
 
   // Deterministic pin-line fallback (📍 Venue Name) when no structured POI or LLM key is available.
+  const pinMatches = [...post.caption.matchAll(/📍\s*([^\n(（]{2,48})(?:[(（]([^)）]{4,120})[)）])?/g)];
   const mentions: ExtractedVenueMention[] = [];
-  const pinRegex = /📍\s*([^\n(（]{2,48})(?:[(（]([^)）]{4,120})[)）])?/g;
-  for (const match of post.caption.matchAll(pinRegex)) {
+  for (let i = 0; i < pinMatches.length; i += 1) {
+    const match = pinMatches[i]!;
     const name = match[1]?.trim();
     const address = match[2]?.trim();
-    if (name && !mentions.some((m) => m.name === name)) {
-      mentions.push({ name, ...(address ? { address } : {}) });
-    }
+    if (!name || mentions.some((m) => m.name === name)) continue;
+    const startIdx = match.index ?? 0;
+    const endIdx = i + 1 < pinMatches.length ? (pinMatches[i + 1]!.index ?? post.caption.length) : post.caption.length;
+    const evidenceText = post.caption.slice(startIdx, endIdx).trim();
+    mentions.push({
+      name,
+      ...(address ? { address } : {}),
+      ...(evidenceText ? { evidenceText } : {}),
+    });
   }
   return mentions.slice(0, 5);
 }
@@ -840,7 +854,52 @@ function buildCopyrightSafeQuote(post: MonidResolvedSocialPost, fallbackName: st
   return sliced || safeSliceUtf16(fallbackName, 155);
 }
 
-function extractCaveatNotes(post: MonidResolvedSocialPost): string[] {
+function scopePostEvidenceToVenue(
+  post: MonidResolvedSocialPost,
+  mention: ExtractedVenueMention,
+  postMentions: ExtractedVenueMention[],
+  canonicalName: string,
+): Pick<MonidResolvedSocialPost, "caption" | "comments"> {
+  if (postMentions.length <= 1) {
+    return {
+      caption: mention.evidenceText?.trim() || post.caption,
+      comments: post.comments,
+    };
+  }
+
+  let scopedCaption = mention.evidenceText?.trim() ?? "";
+  if (!scopedCaption) {
+    const lowerCaption = post.caption.toLowerCase();
+    const positions = postMentions
+      .map((item) => {
+        const needle = item.name.trim().toLowerCase();
+        return { item, index: needle ? lowerCaption.indexOf(needle) : -1 };
+      })
+      .filter((entry) => entry.index >= 0)
+      .sort((a, b) => a.index - b.index);
+    const currentPos = positions.findIndex((entry) => entry.item.name === mention.name);
+    if (currentPos >= 0) {
+      const start = positions[currentPos]!.index;
+      const end = currentPos + 1 < positions.length ? positions[currentPos + 1]!.index : post.caption.length;
+      scopedCaption = post.caption.slice(start, end).trim();
+    }
+  }
+
+  const needles = [mention.name, canonicalName]
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length >= 2);
+  const scopedComments = post.comments.filter((comment) => {
+    const lower = comment.toLowerCase();
+    return needles.some((needle) => lower.includes(needle));
+  });
+
+  return {
+    caption: scopedCaption,
+    comments: scopedComments,
+  };
+}
+
+function extractCaveatNotes(post: Pick<MonidResolvedSocialPost, "caption" | "comments">): string[] {
   const lines = [...post.comments, ...post.caption.split(/\r?\n/)];
   const caveats: string[] = [];
   for (const line of lines) {
@@ -855,7 +914,7 @@ function extractCaveatNotes(post: MonidResolvedSocialPost): string[] {
   return caveats;
 }
 
-function extractSignatureItems(post: MonidResolvedSocialPost): string[] {
+function extractSignatureItems(post: Pick<MonidResolvedSocialPost, "caption">): string[] {
   const matches = post.caption.match(/(?:必点|必點|推荐|推薦|招牌|must[- ]?try)[:：]?\s*([^\n。！!]{2,60})/gi) ?? [];
   const items: string[] = [];
   for (const raw of matches) {

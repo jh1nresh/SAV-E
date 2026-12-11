@@ -456,6 +456,7 @@ class MonidClient:
         self.api_key = api_key
         self.max_budget_usd = max_budget_usd
         self.spent_usd = 0.0
+        self.reserved_usd = 0.0
         self.calls = 0
         self._lock = Lock()
 
@@ -485,31 +486,36 @@ class MonidClient:
 
     def run(self, provider: str, endpoint: str, inp: dict, est_usd: float):
         with self._lock:
-            if self.spent_usd + est_usd > self.max_budget_usd + 1e-9:
+            if self.spent_usd + self.reserved_usd + est_usd > self.max_budget_usd + 1e-9:
                 return None
+            self.reserved_usd += est_usd
             self.calls += 1
-        st, body = self._req("POST", "/v1/run", {"provider": provider, "endpoint": endpoint, "input": inp})
-        if st == 202 and isinstance(body, dict) and body.get("runId"):
-            rid = body["runId"]
-            for _ in range(15):
-                time.sleep(2.0)
-                st, body = self._req("GET", f"/v1/runs/{urllib.parse.quote(rid)}")
-                if not isinstance(body, dict):
-                    break
-                if body.get("status") in ("COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
-                    break
-        if not isinstance(body, dict) or st >= 400:
-            return None
-        if body.get("status") in ("FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
-            return None
-        p_http = (body.get("providerResponse") or {}).get("httpStatus")
-        if isinstance(p_http, int) and p_http >= 400:
-            return None
-        cost_obj = body.get("cost") if isinstance(body.get("cost"), dict) else {}
-        actual = float(cost_obj.get("value", est_usd) or 0.0)
-        with self._lock:
-            self.spent_usd += actual
-        return body.get("output")
+        actual = 0.0
+        try:
+            st, body = self._req("POST", "/v1/run", {"provider": provider, "endpoint": endpoint, "input": inp})
+            if st == 202 and isinstance(body, dict) and body.get("runId"):
+                rid = body["runId"]
+                for _ in range(15):
+                    time.sleep(2.0)
+                    st, body = self._req("GET", f"/v1/runs/{urllib.parse.quote(rid)}")
+                    if not isinstance(body, dict):
+                        break
+                    if body.get("status") in ("COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
+                        break
+            if not isinstance(body, dict) or st >= 400:
+                return None
+            if body.get("status") in ("FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
+                return None
+            p_http = (body.get("providerResponse") or {}).get("httpStatus")
+            if isinstance(p_http, int) and p_http >= 400:
+                return None
+            cost_obj = body.get("cost") if isinstance(body.get("cost"), dict) else {}
+            actual = float(cost_obj.get("value", est_usd) or 0.0)
+            return body.get("output")
+        finally:
+            with self._lock:
+                self.reserved_usd = max(0.0, self.reserved_usd - est_usd)
+                self.spent_usd += actual
 
 
 def fetch_douyin_query(client: MonidClient, query: str, now_iso: str) -> list:
@@ -976,10 +982,21 @@ def main():
                 continue
             kept_mentions.extend(grp["recommended"])
 
-        # Deduplicate Amap queries per city
+        def grounding_query_key(mention: dict) -> tuple:
+            norm_name = re.sub(r"\s+", "", str(mention.get("name") or "").lower())
+            norm_addr = re.sub(r"\s+", "", str(mention.get("address") or "").lower())
+            poi = (mention.get("post") or {}).get("poi") or {}
+            poi_id = str(poi.get("amap_id") or "").strip().lower()
+            poi_addr = re.sub(r"\s+", "", str(poi.get("address") or "").lower())
+            poi_name = re.sub(r"\s+", "", str(poi.get("name") or "").lower())
+            return (norm_name, norm_addr, poi_id, poi_addr, poi_name)
+
+        # Deduplicate Amap queries per city, preserving branch/address/POI identity so
+        # distinct branches of the same chain are grounded separately and only merged
+        # afterward if Amap confirms the same POI ID.
         unique_queries = {}
         for m in kept_mentions:
-            qkey = re.sub(r"\s+", "", m["name"].lower())
+            qkey = grounding_query_key(m)
             if qkey not in unique_queries:
                 unique_queries[qkey] = (m["name"], m["address"], m["category"], m["post"].get("poi"))
 
@@ -996,7 +1013,7 @@ def main():
         # Bucket by Amap POI ID (merges multi-post / cross-platform Douyin + XHS mentions of the exact same shop!)
         buckets = {}
         for m in kept_mentions:
-            qkey = re.sub(r"\s+", "", m["name"].lower())
+            qkey = grounding_query_key(m)
             grounded = grounded_map.get(qkey)
             if not grounded:
                 continue
