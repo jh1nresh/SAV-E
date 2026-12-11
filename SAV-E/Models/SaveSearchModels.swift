@@ -1066,6 +1066,9 @@ struct SaveMapCandidate: Identifiable, Hashable {
     var reviewCount: Int?
     var sourceURL: String?
     var sourcePlatform: SourcePlatform?
+    var locationProvider: PlaceMatchProvider?
+    var providerPlaceId: String?
+    var googlePlaceId: String?
     var photoURL: String?
     var businessPhotoURLs: [String]?
     var distanceMeters: Double?
@@ -1083,6 +1086,9 @@ struct SaveMapCandidate: Identifiable, Hashable {
         reviewCount: Int? = nil,
         sourceURL: String? = nil,
         sourcePlatform: SourcePlatform? = nil,
+        locationProvider: PlaceMatchProvider? = nil,
+        providerPlaceId: String? = nil,
+        googlePlaceId: String? = nil,
         photoURL: String? = nil,
         businessPhotoURLs: [String]? = nil,
         distanceMeters: Double? = nil,
@@ -1099,6 +1105,9 @@ struct SaveMapCandidate: Identifiable, Hashable {
         self.reviewCount = reviewCount
         self.sourceURL = sourceURL
         self.sourcePlatform = sourcePlatform
+        self.locationProvider = locationProvider
+        self.providerPlaceId = providerPlaceId
+        self.googlePlaceId = googlePlaceId
         self.photoURL = photoURL
         self.businessPhotoURLs = businessPhotoURLs
         self.distanceMeters = distanceMeters
@@ -1108,6 +1117,75 @@ struct SaveMapCandidate: Identifiable, Hashable {
 }
 
 extension SaveMapCandidate {
+    var resolvedGooglePlaceId: String? {
+        if let trimmed = googlePlaceId?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            return trimmed
+        }
+        if locationProvider == .googlePlaces,
+           let trimmed = providerPlaceId?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            return trimmed
+        }
+        if sourcePlatform == .googleMaps,
+           let source = sourceURL.flatMap({ URLComponents(string: $0) }),
+           source.host == "www.google.com" || source.host == "maps.google.com",
+           let queryID = source.queryItems?.first(where: { $0.name == "query_place_id" })?.value?
+               .trimmingCharacters(in: .whitespacesAndNewlines),
+           !queryID.isEmpty {
+            return queryID
+        }
+        return nil
+    }
+
+    var resolvedProviderPlaceId: String? {
+        if let trimmed = providerPlaceId?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            if let provider = locationProvider {
+                return PlaceProviderMatch.canonicalProviderPlaceId(for: provider, rawID: trimmed)
+            }
+            return PlaceProviderMatch.isSyntheticAppleCoordinateID(trimmed) ? nil : trimmed
+        }
+        if let googleID = resolvedGooglePlaceId {
+            return googleID
+        }
+        return nil
+    }
+
+    /// Canonical temporary `Place` used to run `Place.matches(_:)` consistently
+    /// across candidate cards, manual map search, and save-time deduplication.
+    func asMatchingPlace() -> Place {
+        let googleID = resolvedGooglePlaceId
+        let provider = locationProvider ?? (googleID != nil ? .googlePlaces : nil)
+        return Place(
+            id: UUID(),
+            name: title,
+            address: subtitle,
+            latitude: latitude,
+            longitude: longitude,
+            googlePlaceId: googleID,
+            category: category ?? .food,
+            status: .wantToGo,
+            rating: nil,
+            note: nil,
+            sourceUrl: sourceURL,
+            sourcePlatform: sourcePlatform ?? .other,
+            coordinateSystem: .wgs84,
+            locationProvider: provider,
+            providerPlaceId: resolvedProviderPlaceId,
+            sourceImageUrl: photoURL,
+            businessPhotoUrls: businessPhotoURLs,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: rating,
+            googlePriceLevel: nil,
+            openingHours: nil,
+            createdAt: createdAt
+        )
+    }
+
+    func existingSavedPlace(in savedPlaces: [Place]) -> Place? {
+        let probe = asMatchingPlace()
+        return savedPlaces.first { $0.matches(probe) }
+    }
     var coordinate: CLLocationCoordinate2D {
         let projected = ChinaCoordinateTransform.mapKitCoordinate(
             latitude: latitude,
@@ -1198,12 +1276,27 @@ extension SaveMapCandidate {
     }
 
     var shareAreaLabel: String {
+        if let resolved = SaveAddressLocality.resolve(subtitle)?.label
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !resolved.isEmpty,
+           !Self.isStandalonePostcode(resolved) {
+            return resolved
+        }
         let parts = subtitle
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !Self.isStandalonePostcode($0) }
         if parts.count >= 2 { return parts[parts.count - 2] }
         return parts.first ?? ""
+    }
+
+    private static func isStandalonePostcode(_ value: String) -> Bool {
+        let normalized = value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .applyingTransform(.fullwidthToHalfwidth, reverse: false)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return SaveAddressLocality.isStandalonePostcodeToken(normalized)
     }
 
     var shareNote: String? {
@@ -1467,17 +1560,222 @@ struct SavePlaceDraft: Hashable {
     var externalReviewCount: Int?
 }
 
+/// O(1)-amortized lookup index for checking many map candidates against a user's
+/// saved places without O(candidates * savedPlaces) Unicode normalization or
+/// `CLLocation` allocations. Preserves exact `Place.matches(_:)` semantics and
+/// first-match ordering.
+struct SavedPlaceLookupIndex {
+    private struct ProviderKey: Hashable {
+        let provider: PlaceMatchProvider
+        let id: String
+    }
+
+    private let places: [Place]
+    private let indexByID: [UUID: Int]
+    private let indicesByGoogleID: [String: [Int]]
+    private let indicesByProviderKey: [ProviderKey: [Int]]
+    private let indicesByNormalizedName: [String: [Int]]
+
+    init(places: [Place]) {
+        self.places = places
+        var byID: [UUID: Int] = [:]
+        byID.reserveCapacity(places.count)
+        var byGoogleID: [String: [Int]] = [:]
+        var byProviderKey: [ProviderKey: [Int]] = [:]
+        var byNormalizedName: [String: [Int]] = [:]
+        byNormalizedName.reserveCapacity(places.count)
+
+        for (index, place) in places.enumerated() {
+            if byID[place.id] == nil {
+                byID[place.id] = index
+            }
+            if let googleID = place.googlePlaceId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !googleID.isEmpty {
+                byGoogleID[googleID, default: []].append(index)
+            }
+            if let provider = place.locationProvider,
+               let rawProviderID = place.providerPlaceId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawProviderID.isEmpty {
+                byProviderKey[ProviderKey(provider: provider, id: rawProviderID), default: []].append(index)
+            }
+            let normalizedName = place.name.normalizedVenueIdentity
+            if !normalizedName.isEmpty {
+                byNormalizedName[normalizedName, default: []].append(index)
+            }
+        }
+
+        self.indexByID = byID
+        self.indicesByGoogleID = byGoogleID
+        self.indicesByProviderKey = byProviderKey
+        self.indicesByNormalizedName = byNormalizedName
+    }
+
+    func firstMatch(for probe: Place) -> Place? {
+        guard !places.isEmpty else { return nil }
+        var bestIndex: Int? = indexByID[probe.id]
+
+        func consider(_ indices: [Int]?) {
+            guard let indices else { return }
+            for idx in indices {
+                if let currentBest = bestIndex, idx >= currentBest { break }
+                if places[idx].matches(probe) {
+                    bestIndex = idx
+                    break
+                }
+            }
+        }
+
+        if let provider = probe.locationProvider,
+           let providerID = probe.providerPlaceId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !providerID.isEmpty {
+            consider(indicesByProviderKey[ProviderKey(provider: provider, id: providerID)])
+        }
+        if let googleID = probe.googlePlaceId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !googleID.isEmpty {
+            consider(indicesByGoogleID[googleID])
+        }
+        let normalizedName = probe.name.normalizedVenueIdentity
+        if !normalizedName.isEmpty {
+            consider(indicesByNormalizedName[normalizedName])
+        }
+
+        return bestIndex.map { places[$0] }
+    }
+
+    func contains(_ candidate: SaveMapCandidate) -> Bool {
+        firstMatch(for: candidate.asMatchingPlace()) != nil
+    }
+}
+
+extension PlaceProviderMatch {
+    /// Synthetic Apple Maps IDs (`"apple-<name>-<lat>-<lng>"`) embed floating-point
+    /// coordinates and vary on slight coordinate jitter. Drop them so `Place.matches(_:)`
+    /// uses canonical normalized-name + <120m distance instead of failing an ID comparison.
+    static func isSyntheticAppleCoordinateID(_ rawID: String) -> Bool {
+        let trimmed = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("apple-") else { return false }
+        guard let beforeLng = popTrailingSignedDecimalCoordinate(from: trimmed[...], range: -180...180),
+              let beforeLat = popTrailingSignedDecimalCoordinate(from: beforeLng, range: -90...90),
+              beforeLat.hasPrefix("apple-"),
+              beforeLat.count > "apple-".count else {
+            return false
+        }
+        return true
+    }
+
+    private static func popTrailingSignedDecimalCoordinate(
+        from value: Substring,
+        range: ClosedRange<Double>
+    ) -> Substring? {
+        guard let lastDash = value.lastIndex(of: "-") else { return nil }
+        let afterDash = value[value.index(after: lastDash)...]
+        guard !afterDash.isEmpty,
+              afterDash.contains("."),
+              afterDash.allSatisfy({ ($0.isASCII && $0.isNumber) || $0 == "." }) else {
+            return nil
+        }
+        let beforeDash = value[..<lastDash]
+        let numberText: Substring
+        let remaining: Substring
+        if beforeDash.hasSuffix("-") {
+            numberText = value[lastDash...]
+            remaining = beforeDash.dropLast()
+        } else {
+            numberText = afterDash
+            remaining = beforeDash
+        }
+        guard let parsed = Double(numberText),
+              parsed.isFinite,
+              range.contains(parsed) else {
+            return nil
+        }
+        return remaining
+    }
+
+    static func canonicalProviderPlaceId(for provider: PlaceMatchProvider, rawID: String) -> String? {
+        let trimmed = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if provider == .appleMaps, isSyntheticAppleCoordinateID(trimmed) {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Canonical temporary `Place` (with WGS-84 coordinates and provider IDs)
+    /// used to match inline provider search results against saved places.
+    func asMatchingPlace() -> Place {
+        let wgs84 = ChinaCoordinateTransform.wgs84Coordinate(
+            latitude: latitude,
+            longitude: longitude,
+            coordinateSystem: coordinateSystem.rawValue
+        )
+        let providerID = Self.canonicalProviderPlaceId(for: provider, rawID: id)
+        let sourcePlatform: SourcePlatform = switch provider {
+        case .amap: .amap
+        case .appleMaps: .appleMaps
+        case .googlePlaces: .googleMaps
+        case .baidu: .baidu
+        }
+        return Place(
+            id: UUID(),
+            name: name,
+            address: address,
+            latitude: wgs84.latitude,
+            longitude: wgs84.longitude,
+            googlePlaceId: provider == .googlePlaces ? providerID : nil,
+            category: PlaceCategory.from(googleTypes: types) ?? .food,
+            status: .wantToGo,
+            rating: nil,
+            note: nil,
+            sourceUrl: mapURL,
+            sourcePlatform: sourcePlatform,
+            coordinateSystem: .wgs84,
+            locationProvider: provider,
+            providerPlaceId: providerID,
+            sourceImageUrl: nil,
+            extractedDishes: nil,
+            priceRange: nil,
+            recommender: nil,
+            googleRating: rating,
+            googlePriceLevel: priceLevel,
+            openingHours: nil,
+            createdAt: Date()
+        )
+    }
+
+    func existingSavedPlace(in savedPlaces: [Place]) -> Place? {
+        let probe = asMatchingPlace()
+        return savedPlaces.first { $0.matches(probe) }
+    }
+}
+
 enum SavePlaceDraftError: LocalizedError {
     case notSaveableMapCandidate
     case missingCoordinates
 
-    var errorDescription: String? {
+    func message(language: AppLanguage) -> String {
         switch self {
         case .notSaveableMapCandidate:
-            return "This result needs a concrete map place before it can be saved."
+            return language.localized(
+                english: "Choose a specific place on the map before saving.",
+                traditionalChinese: "請先在地圖上選擇確切地點再收藏。",
+                simplifiedChinese: "请先在地图上选择确切地点再收藏。",
+                japanese: "保存する前に地図上で正確な場所を選んでください。",
+                korean: "저장하기 전에 지도에서 정확한 장소를 선택해 주세요."
+            )
         case .missingCoordinates:
-            return "This place needs coordinates before it can be saved as a map memory."
+            return language.localized(
+                english: "This place needs a confirmed location before it can be saved.",
+                traditionalChinese: "這個地點需要先確認位置才能收藏。",
+                simplifiedChinese: "这个地点需要先确认位置才能收藏。",
+                japanese: "保存するにはこの場所の位置情報が必要です。",
+                korean: "저장하려면 이 장소의 정확한 위치가 필요해요."
+            )
         }
+    }
+
+    var errorDescription: String? {
+        message(language: .english)
     }
 }
 

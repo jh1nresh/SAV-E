@@ -1803,9 +1803,17 @@ struct SocialPlaceParser {
         if let composed = composedChineseVenueName(in: text) {
             names.append(composed)
         }
+        if names.isEmpty {
+            names.append(contentsOf: explicitChineseIntroVenueNames(in: text))
+            for line in text.components(separatedBy: .newlines) {
+                if let headerVenue = dashDelimitedHeaderVenueName(in: line) {
+                    names.append(headerVenue)
+                }
+            }
+        }
 
         let location = firstLocationClue(in: text)
-        return names.compactMap { name in
+        return uniqueStrings(names).compactMap { name in
             guard SocialPlaceEvidenceScorer.isUsableCandidateName(name) else { return nil }
             return draft(
                 name: name,
@@ -2158,8 +2166,51 @@ struct SocialPlaceParser {
 
     // MARK: - Extraction helpers
 
+    private static let numberedNameRegex = try! NSRegularExpression(
+        pattern: #"^\s*(?:\d{1,2}(?:\.(?!\d)|\))|[①②③④⑤⑥⑦⑧⑨])\s*([^\n\r]+)"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let trailingUnitOrRatingRegex = try! NSRegularExpression(
+        pattern: #"^(?:套|人|份|位|顆|颗|杯|碗|盤|盘|客|組|组|隻|只|片|支|瓶|壺|壶|person|pax|set|each|[0-9０-９]+)(?:\s|$|[，,。！!？?])"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let explicitChineseIntroRegex = try! NSRegularExpression(
+        pattern: #"(?:(?:這|这|那|另一)(?:家|間|间)(?:店)?(?:是|叫|叫做|名為|名为)|店名(?:是|叫|為|为)\s*[:：]?)\s*[「『《\"]?([^\n\r，,、。！!？?；;（()）」』》\"\p{So}]{2,40})"#,
+        options: []
+    )
+
+    private static let explicitChineseIntroRejectedPrefixRegex = try! NSRegularExpression(
+        pattern: #"^(?:我|你|他|她|它|我們|我们|大家|目前|最近|今年|去年|真的|超級|超级|超|非常|很|滿|蠻|蛮|最|一間|一间|一家|一個|一个|預約制|预约制|無菜單|无菜单|米其林|必吃|必訪|必访|隱藏版|隐藏版|老字號|老字号|連鎖|连锁|主打|專門|专门|專賣|专卖|台灣|台湾|台北|臺北|台中|臺中|台南|臺南|高雄)"#,
+        options: []
+    )
+
+    private static let dashDelimitedHeaderRegex = try! NSRegularExpression(
+        pattern: #"^\s*@?[a-z][a-z0-9._]{2,29}\s+[—–-]{1,2}\s+([^\n\r—–]{2,40}?)\s+[—–-]{1,2}\s*$"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let cityOnlyHeaderNames: Set<String> = [
+        "taipei", "tokyo", "seoul", "osaka", "kyoto", "taiwan", "japan", "korea",
+        "bangkok", "paris", "london", "new york", "los angeles", "san francisco",
+        "shanghai", "beijing", "hong kong", "singapore"
+    ]
+
+    private func firstGroupCapture(_ regex: NSRegularExpression, in text: String) -> String? {
+        let range = NSRange(location: 0, length: text.utf16.count)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > 1,
+              let captureRange = Range(match.range(at: 1), in: text) else {
+            return nil
+        }
+        return String(text[captureRange])
+    }
+
     private func numberedName(from line: String) -> String? {
-        firstCapture(in: line, pattern: #"^\s*(?:\d{1,2}[\.)]|[①②③④⑤⑥⑦⑧⑨])\s*([^\n\r]+)"#)
+        // Disallow a digit immediately after '.' so decimal scores ("4.8/5", "4.6")
+        // never parse as numbered venue list entries ("8/5", "6").
+        firstGroupCapture(Self.numberedNameRegex, in: line)
     }
 
     private func douyinListSegments(from text: String, sourceURL: String) -> [(line: String, body: String)] {
@@ -2431,10 +2482,35 @@ struct SocialPlaceParser {
             return launchHeadlineName
         }
 
-        if let leadingName = firstCapture(in: line, pattern: #"^([^/\n]{2,60})\s*/"#) {
-            let cleaned = SocialPlaceEvidenceScorer.cleanCandidateName(leadingName)
-            if SocialPlaceEvidenceScorer.isLikelyCaptionPlaceName(cleaned) {
-                return cleaned
+        let slashCount = line.reduce(into: 0) { count, ch in
+            if ch == "/" { count += 1 }
+        }
+        if slashCount >= 1,
+           !SocialPlaceEvidenceScorer.looksLikeReviewMetricLine(line),
+           !SocialPlaceEvidenceScorer.looksLikeOperatingHoursLine(line),
+           let firstSlash = line.firstIndex(of: "/") {
+            let leadingName = String(line[..<firstSlash])
+            let trailingSegment = String(line[line.index(after: firstSlash)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let trailingRange = NSRange(location: 0, length: trailingSegment.utf16.count)
+            let trailingIsUnitOrRating = Self.trailingUnitOrRatingRegex.firstMatch(
+                in: trailingSegment,
+                options: [],
+                range: trailingRange
+            ) != nil
+            // Allow single-slash headers ("牛寓 / 以下餐點及價位", "Bar Nine / Taipei") and
+            // multi-slash venue-course-price headers ("YAKINIKU 37west NY / 吟コース / ¥24000(税込)"),
+            // while still rejecting pure ingredient lists ("鹹檸檬 / 魚子醬 / 馬鈴薯") and
+            // price-per-unit lines ("午間套餐 NT$2,880 / 套").
+            let slashStructureAllowed = slashCount == 1
+                || SocialPlaceEvidenceScorer.looksLikeMenuOrPriceLine(trailingSegment)
+            if !trailingIsUnitOrRating && slashStructureAllowed {
+                let cleaned = SocialPlaceEvidenceScorer.cleanCandidateName(leadingName)
+                if cleaned.count >= 2,
+                   cleaned.count <= 60,
+                   SocialPlaceEvidenceScorer.isLikelyCaptionPlaceName(cleaned) {
+                    return cleaned
+                }
             }
         }
 
@@ -2617,6 +2693,40 @@ struct SocialPlaceParser {
             }
         }
         return nil
+    }
+
+    private func explicitChineseIntroVenueNames(in text: String) -> [String] {
+        let range = NSRange(location: 0, length: text.utf16.count)
+        var results: [String] = []
+        for match in Self.explicitChineseIntroRegex.matches(in: text, options: [], range: range) where match.numberOfRanges > 1 {
+            guard let nameRange = Range(match.range(at: 1), in: text) else { continue }
+            let cleaned = SocialPlaceEvidenceScorer.cleanCandidateName(String(text[nameRange]))
+            let cleanedRange = NSRange(location: 0, length: cleaned.utf16.count)
+            guard cleaned.count >= 2,
+                  cleaned.count <= 30,
+                  !cleaned.contains("的"),
+                  Self.explicitChineseIntroRejectedPrefixRegex.firstMatch(in: cleaned, options: [], range: cleanedRange) == nil,
+                  SocialPlaceEvidenceScorer.isLikelyCaptionPlaceName(cleaned) else {
+                continue
+            }
+            results.append(cleaned)
+        }
+        return results
+    }
+
+    private func dashDelimitedHeaderVenueName(in line: String) -> String? {
+        // Matches IG/Threads food-review headers like "huhgry — Circum- —".
+        guard let raw = firstGroupCapture(Self.dashDelimitedHeaderRegex, in: line) else {
+            return nil
+        }
+        let cleaned = SocialPlaceEvidenceScorer.cleanCandidateName(raw)
+        guard cleaned.count >= 2,
+              cleaned.count <= 40,
+              !Self.cityOnlyHeaderNames.contains(cleaned.lowercased()),
+              SocialPlaceEvidenceScorer.isLikelyCaptionPlaceName(cleaned) else {
+            return nil
+        }
+        return cleaned
     }
 
     private func category(from text: String) -> String {

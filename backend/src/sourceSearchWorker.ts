@@ -217,26 +217,29 @@ export async function runSourceSearchRecovery(
   options: SourceSearchWorkerOptions = {},
 ): Promise<SourceSearchOutput> {
   const url = safeURL(input.sourceUrl ?? "");
-  if (!url || !isPlacePlatformURL(url)) {
+  const captured = input.semanticSourceText !== undefined ? input.semanticSourceText : input.rawText;
+  const isUrlLessText = !input.sourceUrl?.trim() && typeof captured === "string" && captured.trim().length > 0;
+  if ((!url || !isPlacePlatformURL(url)) && !isUrlLessText) {
     return runLegacySourceSearchRecovery(input, fetchText, fetchMediaEvidence, options);
   }
   const errors: string[] = [];
-  const document = await fetchSourceDocument(input.sourceUrl, fetchText, errors,
-    options.sourceDocumentResolver, undefined, options.monidSocialResolver);
+  const document = url
+    ? await fetchSourceDocument(input.sourceUrl, fetchText, errors,
+      options.sourceDocumentResolver, undefined, options.monidSocialResolver)
+    : undefined;
   const sourceFetchErrorCount = errors.length;
   const metadata = document?.metadata;
   // Legacy persisted resolutions have no caption-to-post provenance. Fetch the
   // requested post again rather than trusting an older unscoped JSON caption.
   // Keep source paragraph boundaries and every available character, not a
   // head/tail sample or a list of regex-selected venue lines.
-  const captured = input.semanticSourceText !== undefined ? input.semanticSourceText : input.rawText;
-  const capturedCaption = typeof captured === "string" && safeURL(captured.trim())?.href === url.href ? undefined : captured;
+  const capturedCaption = typeof captured === "string" && (!url || safeURL(captured.trim())?.href !== url.href) ? captured : undefined;
   const caption = unique([capturedCaption, metadata?.description, hasUsableSourceTitle(metadata?.title?.trim()) ? metadata?.title : undefined]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)).join("\n\n");
   const analyze = options.semanticAnalyzer ?? analyzeSocialCaption;
   const initialOcrText = typeof input.ocrText === "string" && input.ocrText.trim().length > 0 ? input.ocrText : undefined;
   let effectiveOcrText = initialOcrText;
-  const sourceUnavailable = !caption.trim() && !effectiveOcrText && document?.resolution.status !== "resolved";
+  const sourceUnavailable = !caption.trim() && !effectiveOcrText && Boolean(url) && document?.resolution.status !== "resolved";
   let result: SemanticAnalysisResult = caption.trim() || effectiveOcrText
     ? await analyze(effectiveOcrText ? { caption, ocrText: effectiveOcrText } : { caption })
     : { status: "no_place_evidence", venues: [] };
@@ -296,14 +299,14 @@ export async function runSourceSearchRecovery(
     sourceFailure = { kind: "insufficient_source", reason: "no_place_evidence" };
   }
   const candidates = await enrichCandidatesWithMapsToolsNames(
-    semanticRecoveryCandidates(result, url.href, { caption, ocrText: effectiveOcrText }),
+    semanticRecoveryCandidates(result, url?.href ?? "", { caption, ocrText: effectiveOcrText }),
     options,
   );
   return {
     queries: [], searchResults: [], candidates, mediaEvidence, semanticStatus: result.status, semanticInputKey: result.extractionKey,
     sourceResolution: document?.resolution, errors,
     receipt: {
-      input: "social_url", capabilityLevel: mediaEvidence.length ? "media_evidence_recovery" : "metadata_enrichment",
+      input: url ? "social_url" : "text", capabilityLevel: mediaEvidence.length ? "media_evidence_recovery" : "metadata_enrichment",
       found: [...(caption ? ["source_text"] : []), ...(initialOcrText ? ["ocr_text"] : [])],
       tried: [...(caption.trim() || effectiveOcrText || mediaEvidence.some(item => item.text?.trim()) ? ["grounded_semantic_extraction"] : []), ...(result.venues.length ? ["map_identity_verification"] : [])],
       missing: result.status === "analysis_pending" ? ["Analysis pending"] : candidates.flatMap(candidate => candidate.missingInfo),
@@ -334,7 +337,7 @@ export function semanticRecoveryCandidates(
   return result.venues.flatMap(venue => {
     const name = [venue.name.value, venue.branch?.value].filter(Boolean).join(" ");
     const semanticSource = venue.address?.value.trim() ? { name: venue.name.value, branch: venue.branch?.value ?? null, address: venue.address.value } : undefined;
-    const quotes = [`Source URL: ${sourceURL}`, ...[venue.name, venue.branch, venue.address, venue.transport]
+    const quotes = [...(sourceURL ? [`Source URL: ${sourceURL}`] : []), ...[venue.name, venue.branch, venue.address, venue.transport]
       .filter(field => field != null).map(field => `Source ${field.source} quote: ${field.quote}`)];
     const options = (venue.mapStatus === "matched" || (semanticSource && venue.mapStatus === "ambiguous")) ? venue.matches : [];
     if (options.length) return options.map(match => {
@@ -1856,9 +1859,15 @@ export async function defaultFetchText(url: string, signal?: AbortSignal): Promi
   }
 }
 
+export const defaultSocialMetadataMaxBytes = 2_000_000;
+
+export function effectiveMetadataMaxBytes(url: URL, requestedMaxBytes?: number): number {
+  return requestedMaxBytes ?? (isPlacePlatformURL(url) ? defaultSocialMetadataMaxBytes : 512_000);
+}
+
 export async function defaultFetchMetadataHTML(
   url: string,
-  maxBytes = 512_000,
+  maxBytes?: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string> {
   return (await resolveSourceDocument(url, maxBytes, fetchImpl)).html;
@@ -1866,7 +1875,7 @@ export async function defaultFetchMetadataHTML(
 
 export async function resolveSourceDocument(
   url: string,
-  maxBytes = 512_000,
+  maxBytes?: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ResolvedSourceDocument> {
   let parsed = safeURL(url);
@@ -1901,7 +1910,9 @@ export async function resolveSourceDocument(
           return { redirect };
         }
         if (!response.ok && ![401, 403, 404, 410].includes(response.status)) throw new Error(`HTTP ${response.status}`);
-        const html = await boundedHeadResponseText(response, maxBytes, isPlacePlatformURL(currentURL));
+        const isSocialDoc = isPlacePlatformURL(currentURL);
+        const effectiveMaxBytes = effectiveMetadataMaxBytes(currentURL, maxBytes);
+        const html = await boundedHeadResponseText(response, effectiveMaxBytes, isSocialDoc);
         const canonicalURL = canonicalSourceURL(html, currentURL) ?? recoveredOriginalURL(currentURL) ?? currentURL;
         const resolvedURL = canonicalURL.toString();
         const metadata = sourceMetadataFromHTML(html, resolvedURL);
@@ -2118,6 +2129,18 @@ function cacheResolvedSourceDocument(cacheKey: string, document: ResolvedSourceD
   });
 }
 
+function isHTMLTagBoundary(code: number | undefined): boolean {
+  return code === 0x3e /* > */ || code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x2f /* / */;
+}
+
+/**
+ * Lowercases ASCII A-Z only so UTF-16 code-unit indices stay 1:1 with `input`
+ * (unlike `String.prototype.toLowerCase()`, which expands characters such as `İ` U+0130).
+ */
+function asciiLowerCase(input: string): string {
+  return input.replace(/[A-Z]+/g, (chunk) => chunk.toLowerCase());
+}
+
 function socialCaptionFromHTML(html: string, sourceURL: URL | undefined): string | undefined {
   if (!sourceURL || !isPlacePlatformURL(sourceURL)) return undefined;
   const contentID = canonicalContentIDFromURL(sourceURL);
@@ -2125,9 +2148,55 @@ function socialCaptionFromHTML(html: string, sourceURL: URL | undefined): string
   const captions = new Set<string>();
   const identityKeys = ["shortcode", "code", "id", "noteId", "note_id", "aweme_id"];
   let visited = 0;
-  for (const script of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+  // Strictly O(N) script scanner: avoids quadratic ReDoS backtracking on
+  // unclosed `<script>` tags and quadratic `indexOf(contentID)` rescans across
+  // 2 MB social HTML documents.
+  let nextContentIDIndex = html.indexOf(contentID, 0);
+  if (nextContentIDIndex < 0) return undefined;
+  const lowered = asciiLowerCase(html);
+  const len = html.length;
+  let cursor = 0;
+  while (cursor < len) {
+    const openStart = lowered.indexOf("<script", cursor);
+    if (openStart < 0) break;
+    const afterTagName = openStart + 7;
+    if (afterTagName < len && !isHTMLTagBoundary(lowered.charCodeAt(afterTagName))) {
+      cursor = afterTagName;
+      continue;
+    }
+    const openEnd = lowered.indexOf(">", afterTagName);
+    if (openEnd < 0) break;
+    const bodyStart = openEnd + 1;
+    let closeSearch = bodyStart;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (closeSearch < len) {
+      const candidate = lowered.indexOf("</script", closeSearch);
+      if (candidate < 0) break;
+      const afterCloseName = candidate + 8;
+      if (afterCloseName < len && !isHTMLTagBoundary(lowered.charCodeAt(afterCloseName))) {
+        closeSearch = afterCloseName;
+        continue;
+      }
+      const closeGt = lowered.indexOf(">", afterCloseName);
+      if (closeGt < 0) break;
+      closeStart = candidate;
+      closeEnd = closeGt + 1;
+      break;
+    }
+    if (closeStart < 0) break;
+    cursor = closeEnd;
+    // Pre-filter before JSON.parse + BFS so large SSR pages (e.g. Threads 1.5 MB
+    // Relay payloads) do not exhaust the 20,000-node budget on unrelated scripts.
+    // Advance monotonically so `indexOf` scans the document at most once overall.
+    if (nextContentIDIndex < bodyStart) {
+      nextContentIDIndex = html.indexOf(contentID, bodyStart);
+      if (nextContentIDIndex < 0) break;
+    }
+    if (nextContentIDIndex >= closeStart) continue;
+    const rawScript = html.slice(bodyStart, closeStart);
     let root: unknown;
-    try { root = JSON.parse(script[1]); } catch { continue; }
+    try { root = JSON.parse(rawScript); } catch { continue; }
     const pending: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }];
     while (pending.length && ++visited <= 20_000) {
       const { value, depth } = pending.pop()!;
@@ -2330,7 +2399,6 @@ function hasUsableSourceCaption(value: string | undefined): boolean {
   return !/(请先|請先)?(?:登录|登入)|\b(?:log\s*in|sign\s*in|login required)\b/i.test(value);
 }
 
-const META_TAG_RE = /<meta\b[^>]*>/gi;
 const ATTR_RE_CACHE = new Map<string, RegExp>([
   ["property", /\bproperty\s*=\s*(["'])([\s\S]*?)\1/i],
   ["name", /\bname\s*=\s*(["'])([\s\S]*?)\1/i],
@@ -2350,13 +2418,26 @@ function attrValue(tag: string, name: string): string | undefined {
 
 function extractMetaTagMap(html: string): Map<string, string> {
   const map = new Map<string, string>();
-  META_TAG_RE.lastIndex = 0;
+  const lowered = asciiLowerCase(html);
+  const headEnd = lowered.indexOf("</head>");
+  const scanLen = headEnd >= 0 ? Math.min(headEnd + 7, 250_000) : Math.min(html.length, 200_000);
   const propertyRe = ATTR_RE_CACHE.get("property")!;
   const nameRe = ATTR_RE_CACHE.get("name")!;
   const contentRe = ATTR_RE_CACHE.get("content")!;
-  let match: RegExpExecArray | null;
-  while ((match = META_TAG_RE.exec(html)) !== null) {
-    const tag = match[0];
+  let cursor = 0;
+  while (cursor < scanLen) {
+    const openStart = lowered.indexOf("<meta", cursor);
+    if (openStart < 0 || openStart >= scanLen) break;
+    const afterTagName = openStart + 5;
+    if (afterTagName < scanLen && !isHTMLTagBoundary(lowered.charCodeAt(afterTagName))) {
+      cursor = afterTagName;
+      continue;
+    }
+    const closeEnd = lowered.indexOf(">", afterTagName);
+    if (closeEnd < 0 || closeEnd >= scanLen) break;
+    cursor = closeEnd + 1;
+    if (cursor - openStart > 8_192) continue;
+    const tag = html.slice(openStart, cursor);
     const property = (propertyRe.exec(tag)?.[2] ?? nameRe.exec(tag)?.[2])?.toLowerCase();
     if (!property || map.has(property)) continue;
     const content = contentRe.exec(tag)?.[2];
@@ -2775,7 +2856,7 @@ export async function boundedResponseText(response: Response, maxBytes: number):
   return new TextDecoder().decode(data);
 }
 
-async function boundedHeadResponseText(response: Response, maxBytes: number, scanFullBody = false): Promise<string> {
+export async function boundedHeadResponseText(response: Response, maxBytes: number, scanFullBody = false): Promise<string> {
   if (!response.body) return "";
 
   const reader = response.body.getReader();
