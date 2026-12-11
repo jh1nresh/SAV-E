@@ -17,7 +17,7 @@ export const COORD_PRECISIONS = ["rooftop", "street", "station_anchor", "city_ce
 export type CoordPrecision = (typeof COORD_PRECISIONS)[number];
 
 export const SOCIAL_LINK_PLATFORMS = [
-  "threads", "instagram", "youtube", "xiaohongshu", "reddit", "blog", "other",
+  "threads", "instagram", "youtube", "xiaohongshu", "douyin", "tiktok", "reddit", "blog", "other",
 ] as const;
 export type SocialLinkPlatform = (typeof SOCIAL_LINK_PLATFORMS)[number];
 

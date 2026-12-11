@@ -13,7 +13,7 @@ export function canonicalSourceURL(value: unknown): string | undefined {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || url.port) return undefined;
     const host = url.hostname.toLowerCase().replace(/^www\./, "");
-    if (!["instagram.com", "threads.net", "threads.com", "x.com", "twitter.com", "tiktok.com", "youtube.com", "youtu.be", "xiaohongshu.com", "xhslink.com", "douyin.com", "maps.app.goo.gl", "maps.google.com", "google.com"].includes(host)) return undefined;
+    if (!["instagram.com", "threads.net", "threads.com", "x.com", "twitter.com", "tiktok.com", "m.tiktok.com", "vt.tiktok.com", "vm.tiktok.com", "youtube.com", "m.youtube.com", "youtu.be", "reddit.com", "old.reddit.com", "m.reddit.com", "redd.it", "xiaohongshu.com", "xhslink.com", "douyin.com", "v.douyin.com", "iesdouyin.com", "maps.app.goo.gl", "maps.google.com", "google.com"].includes(host)) return undefined;
     url.hostname = host === "twitter.com" ? "x.com" : host;
     for (const key of [...url.searchParams.keys()]) {
       if (/^utm_/i.test(key) || ["igsh", "igshid", "fbclid", "gclid", "si"].includes(key)) url.searchParams.delete(key);

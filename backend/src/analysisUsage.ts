@@ -5,13 +5,14 @@ import type { Pool, PoolClient } from "pg";
 export class AnalysisControlError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
-export type AnalysisOperation = "google_places" | "gemini" | "metadata" | "public_search" | "media_download" | "rubric" | "local_ocr" | "local_asr" | "apple_maps" | "china_places";
+export type AnalysisOperation = "google_places" | "gemini" | "metadata" | "public_search" | "media_download" | "rubric" | "local_ocr" | "local_asr" | "apple_maps" | "china_places" | "monid_social";
 export type AnalysisOutcome = "success" | "failure" | "cancelled";
 export type AnalysisPrice = { requestMicros?: number; inputMicrosPerMillion?: number; outputMicrosPerMillion?: number; cachedInputMicrosPerMillion?: number };
 // Gross published retail estimates, before free allowances, tax or infrastructure.
 export const analysisPrices: Record<string, AnalysisPrice> = {
   google_places: { requestMicros: 32_000 },
   china_places: { requestMicros: 5_000 },
+  monid_social: { requestMicros: 1_000 },
   rubric: { requestMicros: 2_000 },
   "gemini:gemini-4-hydrogen": { inputMicrosPerMillion: 1_500_000, outputMicrosPerMillion: 7_500_000, cachedInputMicrosPerMillion: 75_000 },
   "gemini:gemini-3.5-flash": { inputMicrosPerMillion: 1_500_000, outputMicrosPerMillion: 9_000_000, cachedInputMicrosPerMillion: 150_000 },

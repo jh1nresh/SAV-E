@@ -1,0 +1,877 @@
+import { createHash } from "node:crypto";
+import {
+  PUBLIC_PACK_POLICY,
+  CANONICAL_SCHEMA_VERSION,
+  parseCanonicalSocialPlacePack,
+  safeSliceUtf16,
+  type BookingFriction,
+  type CanonicalPlace,
+  type CanonicalPlaceCategory,
+  type CanonicalSocialPlacePack,
+  type Coordinate,
+  type InboundChinaKit,
+  type OrderingMode,
+  type PackCreatorMetadata,
+  type PaymentSupportValue,
+  type PlaceSocialLink,
+  type RegionJurisdiction,
+  type SocialLinkPlatform,
+} from "./canonicalSocialPlaces.js";
+import {
+  resolveChinaPlace,
+  type ChinaPlaceMatch,
+  type ChinaPlaceResolverConfig,
+} from "./chinaPlaceResolver.js";
+import {
+  gcj02ToWgs84 as transformGcj02ToWgs84,
+  wgs84ToGcj02 as transformWgs84ToGcj02,
+} from "./publicDiscovery.js";
+import {
+  analyzeSocialCaption,
+  type SemanticMapPlace,
+} from "./socialSemanticExtraction.js";
+import {
+  detectAntiShillFlags,
+  regionalSocialRouting,
+  searchMonidCitySocialPosts,
+  type MonidClient,
+  type MonidResolvedSocialPost,
+  type MonidSocialPlatform,
+  type MonidStructuredPOI,
+} from "./monidSocialSource.js";
+
+export type CityPreset = {
+  slug: string;
+  displayName: string;
+  jurisdiction: RegionJurisdiction;
+  defaultQueries: string[];
+};
+
+export const CITY_PRESETS: Record<string, CityPreset> = {
+  shanghai: {
+    slug: "shanghai",
+    displayName: "上海",
+    jurisdiction: "CN_MAINLAND",
+    defaultQueries: ["上海 必吃美食 避雷 探店"],
+  },
+  chengdu: {
+    slug: "chengdu",
+    displayName: "成都",
+    jurisdiction: "CN_MAINLAND",
+    defaultQueries: ["成都 必吃美食 避雷 本地人推荐"],
+  },
+  chongqing: {
+    slug: "chongqing",
+    displayName: "重庆",
+    jurisdiction: "CN_MAINLAND",
+    defaultQueries: ["重庆 必吃美食 火锅 避雷"],
+  },
+  shenzhen: {
+    slug: "shenzhen",
+    displayName: "深圳",
+    jurisdiction: "CN_MAINLAND",
+    defaultQueries: ["深圳 必吃美食 探店 避雷"],
+  },
+  beijing: {
+    slug: "beijing",
+    displayName: "北京",
+    jurisdiction: "CN_MAINLAND",
+    defaultQueries: ["北京 必吃美食 避雷 本地人推荐"],
+  },
+  guangzhou: {
+    slug: "guangzhou",
+    displayName: "广州",
+    jurisdiction: "CN_MAINLAND",
+    defaultQueries: ["广州 必吃美食 老字号 避雷"],
+  },
+  hangzhou: {
+    slug: "hangzhou",
+    displayName: "杭州",
+    jurisdiction: "CN_MAINLAND",
+    defaultQueries: ["杭州 必吃美食 探店 避雷"],
+  },
+  xian: {
+    slug: "xian",
+    displayName: "西安",
+    jurisdiction: "CN_MAINLAND",
+    defaultQueries: ["西安 必吃美食 避雷 本地人推荐"],
+  },
+  taipei: {
+    slug: "taipei",
+    displayName: "台北",
+    jurisdiction: "TW",
+    defaultQueries: ["台北 美食 推薦 必吃"],
+  },
+  taichung: {
+    slug: "taichung",
+    displayName: "台中",
+    jurisdiction: "TW",
+    defaultQueries: ["台中 美食 推薦 必吃"],
+  },
+  tainan: {
+    slug: "tainan",
+    displayName: "台南",
+    jurisdiction: "TW",
+    defaultQueries: ["台南 美食 小吃 推薦"],
+  },
+  hong_kong: {
+    slug: "hong_kong",
+    displayName: "香港",
+    jurisdiction: "HK_MO",
+    defaultQueries: ["Hong Kong best local food dim sum hidden gems"],
+  },
+  tokyo: {
+    slug: "tokyo",
+    displayName: "Tokyo",
+    jurisdiction: "GLOBAL",
+    defaultQueries: ["Tokyo best local food ramen hidden gems"],
+  },
+  osaka: {
+    slug: "osaka",
+    displayName: "Osaka",
+    jurisdiction: "GLOBAL",
+    defaultQueries: ["Osaka best local food street food restaurants"],
+  },
+  seoul: {
+    slug: "seoul",
+    displayName: "Seoul",
+    jurisdiction: "GLOBAL",
+    defaultQueries: ["Seoul best local food restaurants cafes"],
+  },
+  bangkok: {
+    slug: "bangkok",
+    displayName: "Bangkok",
+    jurisdiction: "GLOBAL",
+    defaultQueries: ["Bangkok best local food street food restaurants"],
+  },
+};
+
+export type GroundedVenue = {
+  canonicalName: string;
+  zhHans?: string | null;
+  zhHant?: string | null;
+  en?: string | null;
+  address: string | null;
+  district: string | null;
+  category: CanonicalPlaceCategory;
+  amapTypeCode: string | null;
+  wgs84: Coordinate;
+  gcj02: Coordinate | null;
+  coordPrecision: "rooftop" | "street" | "station_anchor" | "city_centroid";
+  amapId: string | null;
+  googlePlaceId: string | null;
+  amapMapUrl: string | null;
+};
+
+export type VenueGrounder = (input: {
+  name: string;
+  address?: string;
+  citySlug: string;
+  cityName: string;
+  jurisdiction: RegionJurisdiction;
+  poi?: MonidStructuredPOI;
+}) => Promise<GroundedVenue | undefined>;
+
+export type ExtractedVenueMention = {
+  name: string;
+  address?: string;
+  poi?: MonidStructuredPOI;
+};
+
+export type VenueExtractor = (
+  post: MonidResolvedSocialPost,
+  context: { cityName: string; jurisdiction: RegionJurisdiction },
+) => Promise<ExtractedVenueMention[]>;
+
+export type BuildCityPackOptions = {
+  citySlug: string;
+  cityName: string;
+  jurisdiction: RegionJurisdiction;
+  packVersion?: string;
+  now?: Date;
+  posts: MonidResolvedSocialPost[];
+  extractVenues?: VenueExtractor;
+  groundVenue: VenueGrounder;
+  enforceRegionalPlatforms?: boolean;
+};
+
+export type CityIngestionSummary = {
+  citySlug: string;
+  jurisdiction: RegionJurisdiction;
+  allowedPlatforms: readonly SocialLinkPlatform[];
+  postsReceived: number;
+  postsAcceptedByRegion: number;
+  placesBuilt: number;
+  verifiedLinks: number;
+  quarantinedLinks: number;
+};
+
+export function resolveCityPreset(
+  cityInput: string,
+  overrides: { cityName?: string; jurisdiction?: RegionJurisdiction } = {},
+): CityPreset {
+  const normalizedSlug = cityInput
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  const preset = CITY_PRESETS[normalizedSlug];
+  if (preset) {
+    return {
+      slug: preset.slug,
+      displayName: overrides.cityName?.trim() || preset.displayName,
+      jurisdiction: overrides.jurisdiction ?? preset.jurisdiction,
+      defaultQueries: preset.defaultQueries,
+    };
+  }
+  if (!normalizedSlug || !/^[a-z0-9_-]+$/.test(normalizedSlug)) {
+    throw new Error(`Invalid city slug: ${cityInput}`);
+  }
+  const jurisdiction = overrides.jurisdiction ?? "GLOBAL";
+  const displayName = overrides.cityName?.trim() || normalizedSlug;
+  return {
+    slug: normalizedSlug,
+    displayName,
+    jurisdiction,
+    defaultQueries:
+      jurisdiction === "CN_MAINLAND"
+        ? [`${displayName} 必吃美食 避雷 探店`]
+        : [`${displayName} best local food restaurants`],
+  };
+}
+
+export async function ingestCityFromMonid(options: {
+  citySlug: string;
+  cityName: string;
+  jurisdiction: RegionJurisdiction;
+  queries?: string[];
+  platforms?: readonly MonidSocialPlatform[];
+  limitPerPlatform?: number;
+  packVersion?: string;
+  client: MonidClient;
+  amapConfig?: ChinaPlaceResolverConfig;
+  extractVenues?: VenueExtractor;
+  groundVenue?: VenueGrounder;
+  now?: Date;
+}): Promise<{ pack: CanonicalSocialPlacePack; summary: CityIngestionSummary }> {
+  const posts = await searchMonidCitySocialPosts({
+    cityName: options.cityName,
+    cityQueryTerms: options.queries,
+    jurisdiction: options.jurisdiction,
+    platforms: options.platforms,
+    limitPerPlatform: options.limitPerPlatform,
+    client: options.client,
+  });
+
+  const groundVenue =
+    options.groundVenue ??
+    createDefaultVenueGrounder({
+      amapConfig: options.amapConfig,
+    });
+
+  return buildCityCanonicalPack({
+    citySlug: options.citySlug,
+    cityName: options.cityName,
+    jurisdiction: options.jurisdiction,
+    packVersion: options.packVersion,
+    now: options.now,
+    posts,
+    extractVenues: options.extractVenues,
+    groundVenue,
+    enforceRegionalPlatforms: true,
+  });
+}
+
+export async function buildCityCanonicalPack(
+  options: BuildCityPackOptions,
+): Promise<{ pack: CanonicalSocialPlacePack; summary: CityIngestionSummary }> {
+  const routing = regionalSocialRouting(options.jurisdiction);
+  const allowedPlatformSet = new Set<SocialLinkPlatform>(routing.primaryPlatforms);
+  const enforceRegion = options.enforceRegionalPlatforms ?? true;
+  const nowIso = (options.now ?? new Date()).toISOString();
+  const packVersion =
+    options.packVersion?.trim() ||
+    `monid-${options.citySlug}-${nowIso.slice(0, 10).replace(/-/g, "")}`;
+
+  const acceptedPosts = enforceRegion
+    ? options.posts.filter((post) => allowedPlatformSet.has(post.platform))
+    : options.posts;
+
+  const extractVenues = options.extractVenues ?? defaultVenueExtractor;
+
+  type PlaceBucket = {
+    savvyPlaceId: string;
+    grounded: GroundedVenue;
+    posts: Array<{ post: MonidResolvedSocialPost; mention: ExtractedVenueMention }>;
+  };
+
+  const bucketsByPlaceKey = new Map<string, PlaceBucket>();
+
+  for (const post of acceptedPosts) {
+    const mentions = await extractVenues(post, {
+      cityName: options.cityName,
+      jurisdiction: options.jurisdiction,
+    });
+    for (const mention of mentions) {
+      const grounded = await options.groundVenue({
+        name: mention.name,
+        address: mention.address,
+        citySlug: options.citySlug,
+        cityName: options.cityName,
+        jurisdiction: options.jurisdiction,
+        poi: mention.poi,
+      });
+      if (!grounded) continue;
+
+      const placeKey = canonicalPlaceKey(options.citySlug, grounded);
+      let bucket = bucketsByPlaceKey.get(placeKey);
+      if (!bucket) {
+        bucket = {
+          savvyPlaceId: buildSavvyPlaceId(options.citySlug, placeKey),
+          grounded,
+          posts: [],
+        };
+        bucketsByPlaceKey.set(placeKey, bucket);
+      }
+      if (!bucket.posts.some((entry) => entry.post.resolvedURL === post.resolvedURL)) {
+        bucket.posts.push({ post, mention });
+      }
+    }
+  }
+
+  const places: CanonicalPlace[] = [];
+  const socialLinks: PlaceSocialLink[] = [];
+  const creatorsById = new Map<string, PackCreatorMetadata>();
+
+  for (const bucket of bucketsByPlaceKey.values()) {
+    const { savvyPlaceId, grounded } = bucket;
+    const linksForPlace: PlaceSocialLink[] = [];
+
+    for (const { post } of bucket.posts) {
+      const combinedFlags = uniqueStrings([
+        ...post.antiShillFlags,
+        ...detectAntiShillFlags(post.caption),
+      ]) as PlaceSocialLink["anti_shill_flags"];
+      const isQuarantined = combinedFlags.length > 0;
+      const viral = isPostViral(post);
+      const creatorMeta = normalizeCreatorIdentity(post);
+
+      const linkId = buildLinkId(savvyPlaceId, post.resolvedURL);
+      const quote = buildCopyrightSafeQuote(post, grounded.canonicalName);
+      const caveats = extractCaveatNotes(post);
+      const signatures = extractSignatureItems(post);
+
+      const link: PlaceSocialLink = {
+        link_id: linkId,
+        savvy_place_id: savvyPlaceId,
+        canonical_url: post.resolvedURL,
+        platform: post.platform,
+        creator_id: creatorMeta.creatorId,
+        creator_handle: creatorMeta.creatorHandle,
+        creator_display_name: creatorMeta.displayName,
+        ownership: viral ? "external_viral" : "external_public",
+        trust_tier: isQuarantined ? "quarantine" : viral ? "verified_viral" : "verified_creator",
+        relation: bucket.posts.length === 1 || post.poi?.name ? "same_place" : "mentions_place",
+        anti_shill_flags: combinedFlags,
+        virality_signals: {
+          likes: post.engagement.likes,
+          replies: post.engagement.replies,
+          reposts: post.engagement.reposts,
+          views: post.engagement.views,
+          saves: post.engagement.saves,
+          engagement_score: computeEngagementScore(post),
+          is_viral_threshold_met: viral,
+        },
+        evidence_quote: quote,
+        extracted_facts: {
+          signature_items: signatures,
+          price_note: extractPriceNote(post.caption),
+          hours_note: null,
+          transit_note: extractTransitHint(post.caption),
+          caveat_notes: caveats,
+        },
+        source_title: post.title ? safeSliceUtf16(post.title, 180) : null,
+        published_at: post.publishedAt ?? nowIso,
+        freshness_weight: 0.9,
+        attribution_required: true,
+        media_rehosted: false,
+      };
+      linksForPlace.push(link);
+    }
+
+    const verifiedLinks = linksForPlace.filter(
+      (link) => link.trust_tier !== "quarantine" && link.anti_shill_flags.length === 0,
+    );
+    const quarantinedLinks = linksForPlace.filter(
+      (link) => link.trust_tier === "quarantine" || link.anti_shill_flags.length > 0,
+    );
+    // Invariant: paid/shill-only venues with zero organic evidence never enter Savvy's public map.
+    if (verifiedLinks.length === 0) {
+      continue;
+    }
+
+    for (const link of linksForPlace) {
+      const existingCreator = creatorsById.get(link.creator_id);
+      if (!existingCreator) {
+        creatorsById.set(link.creator_id, {
+          creator_id: link.creator_id,
+          creator_handle: link.creator_handle,
+          display_name: link.creator_display_name,
+          ownership: link.ownership,
+          default_trust_tier: link.trust_tier,
+          platforms: [link.platform],
+          profile_urls: {},
+          cities: [options.citySlug],
+        });
+      } else {
+        if (!existingCreator.platforms.includes(link.platform)) {
+          existingCreator.platforms.push(link.platform);
+        }
+        if (!existingCreator.cities.includes(options.citySlug)) {
+          existingCreator.cities.push(options.citySlug);
+        }
+      }
+    }
+
+    const platformBreakdown: Record<string, number> = {};
+    const verifiedCreators = new Set<string>();
+    const highlights: string[] = [];
+    const caveats: string[] = [];
+
+    for (const link of verifiedLinks) {
+      platformBreakdown[link.platform] = (platformBreakdown[link.platform] ?? 0) + 1;
+      verifiedCreators.add(link.creator_id);
+      for (const item of link.extracted_facts.signature_items) {
+        if (highlights.length < 5 && !highlights.includes(item)) {
+          highlights.push(item);
+        }
+      }
+      for (const caveat of link.extracted_facts.caveat_notes) {
+        if (caveats.length < 5 && !caveats.includes(caveat)) {
+          caveats.push(caveat);
+        }
+      }
+    }
+    if (highlights.length === 0 && verifiedLinks.length > 0) {
+      highlights.push(
+        options.jurisdiction === "CN_MAINLAND"
+          ? `來自小紅書／抖音共 ${verifiedLinks.length} 則去業配實測來源`
+          : `Grounded across ${verifiedLinks.length} verified social source(s)`,
+      );
+    }
+
+    const combinedVerifiedText = bucket.posts
+      .filter((_, idx) => linksForPlace[idx]?.trust_tier !== "quarantine")
+      .map((entry) => entry.post.caption)
+      .join("\n");
+
+    const isMainland = options.jurisdiction === "CN_MAINLAND";
+    const gcj02 = isMainland
+      ? (grounded.gcj02 ?? wgs84ToGcj02(grounded.wgs84))
+      : null;
+    const inboundChinaKit: InboundChinaKit | null = isMainland
+      ? buildInboundChinaKit(grounded, combinedVerifiedText)
+      : null;
+
+    const place: CanonicalPlace = {
+      savvy_place_id: savvyPlaceId,
+      canonical_name: grounded.canonicalName,
+      localized_names: {
+        zh_hant: grounded.zhHant ?? null,
+        zh_hans: grounded.zhHans ?? (isMainland ? grounded.canonicalName : null),
+        en: grounded.en ?? null,
+      },
+      aliases: uniqueStrings(
+        bucket.posts.map((entry) => entry.mention.name).filter((n) => n !== grounded.canonicalName),
+      ),
+      category: grounded.category,
+      amap_type_code: grounded.amapTypeCode,
+      city: options.citySlug,
+      district: grounded.district,
+      address: grounded.address,
+      nearest_transit: extractTransitHint(combinedVerifiedText),
+      region_jurisdiction: options.jurisdiction,
+      canonical_wgs84: grounded.wgs84,
+      display_gcj02: gcj02,
+      coord_precision: grounded.coordPrecision,
+      external_refs: {
+        amap_id: grounded.amapId,
+        google_place_id: grounded.googlePlaceId,
+        apple_muid: null,
+        overture_id: null,
+        osm_id: null,
+      },
+      inbound_china_kit: inboundChinaKit,
+      unbiased_consensus: {
+        summary: buildConsensusSummary(grounded.canonicalName, verifiedLinks, options.jurisdiction),
+        highlights,
+        caveats,
+        anti_ad_badge: {
+          zero_paid_ads: true,
+          label_zh: "無收費廣告・已過濾業配來源",
+          label_en: "Zero Paid Ads · Shill Filtered",
+          quarantined_count: quarantinedLinks.length,
+          verified_source_count: verifiedLinks.length,
+        },
+        source_count: verifiedLinks.length,
+        creator_count: verifiedCreators.size,
+        platform_breakdown: platformBreakdown,
+        freshness_updated_at: nowIso,
+        freshness_score: 0.9,
+      },
+      pack_version: packVersion,
+      updated_at: nowIso,
+    };
+
+    places.push(place);
+    socialLinks.push(...linksForPlace);
+  }
+
+  const rawPack: CanonicalSocialPlacePack = {
+    schema_version: CANONICAL_SCHEMA_VERSION,
+    pack_version: packVersion,
+    generated_at: nowIso,
+    policy: PUBLIC_PACK_POLICY,
+    creators: [...creatorsById.values()],
+    places,
+    social_links: socialLinks,
+  };
+
+  // Validate through the authoritative canonical parser to guarantee zero schema drift.
+  const validatedPack = parseCanonicalSocialPlacePack(rawPack);
+  const totalVerified = validatedPack.social_links.filter(
+    (link) => link.trust_tier !== "quarantine" && link.anti_shill_flags.length === 0,
+  ).length;
+
+  return {
+    pack: validatedPack,
+    summary: {
+      citySlug: options.citySlug,
+      jurisdiction: options.jurisdiction,
+      allowedPlatforms: routing.primaryPlatforms,
+      postsReceived: options.posts.length,
+      postsAcceptedByRegion: acceptedPosts.length,
+      placesBuilt: validatedPack.places.length,
+      verifiedLinks: totalVerified,
+      quarantinedLinks: validatedPack.social_links.length - totalVerified,
+    },
+  };
+}
+
+export async function defaultVenueExtractor(
+  post: MonidResolvedSocialPost,
+  _context: { cityName: string; jurisdiction: RegionJurisdiction },
+): Promise<ExtractedVenueMention[]> {
+  if (post.poi?.name) {
+    return [
+      {
+        name: post.poi.name,
+        address: post.poi.address,
+        poi: post.poi,
+      },
+    ];
+  }
+
+  if (process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GEMINI_API_KEY?.trim()) {
+    const analysis = await analyzeSocialCaption({ caption: post.caption });
+    if (analysis.status === "ready" && analysis.venues.length > 0) {
+      return analysis.venues.map((venue) => ({
+        name: [venue.name.value, venue.branch?.value].filter(Boolean).join(" "),
+        address: venue.address?.value ?? undefined,
+      }));
+    }
+  }
+
+  // Deterministic pin-line fallback (📍 Venue Name) when no structured POI or LLM key is available.
+  const mentions: ExtractedVenueMention[] = [];
+  const pinRegex = /📍\s*([^\n(（]{2,48})(?:[(（]([^)）]{4,120})[)）])?/g;
+  for (const match of post.caption.matchAll(pinRegex)) {
+    const name = match[1]?.trim();
+    const address = match[2]?.trim();
+    if (name && !mentions.some((m) => m.name === name)) {
+      mentions.push({ name, ...(address ? { address } : {}) });
+    }
+  }
+  return mentions.slice(0, 5);
+}
+
+export function createDefaultVenueGrounder(options: {
+  amapConfig?: ChinaPlaceResolverConfig;
+  googleSearch?: (query: string) => Promise<SemanticMapPlace[]>;
+} = {}): VenueGrounder {
+  return async ({ name, address, cityName, jurisdiction, poi }) => {
+    const query = [cityName, name, address].filter(Boolean).join(" ").slice(0, 80);
+
+    if (jurisdiction === "CN_MAINLAND") {
+      const amapConfig: ChinaPlaceResolverConfig = options.amapConfig ?? {
+        usageAuthorized: true,
+        internationalApiKey:
+          process.env.AMAP_INTERNATIONAL_WEB_SERVICE_KEY?.trim() ||
+          process.env.AMAP_INTERNATIONAL_API_KEY?.trim() ||
+          undefined,
+        domesticApiKey: process.env.AMAP_WEB_SERVICE_KEY?.trim() || process.env.AMAP_API_KEY?.trim() || undefined,
+      };
+      if (amapConfig.internationalApiKey || amapConfig.domesticApiKey) {
+        try {
+          const near =
+            poi?.latitude !== undefined && poi?.longitude !== undefined
+              ? { latitude: poi.latitude, longitude: poi.longitude }
+              : undefined;
+          const result = await resolveChinaPlace(
+            { query, provider: "china", ...(near ? { near } : {}) },
+            amapConfig,
+          );
+          const match = result.matches[0];
+          if (match) return groundedFromAmapMatch(match);
+        } catch {
+          // Fall back to verified structured Douyin/XHS POI coordinates if present.
+        }
+      }
+      if (poi?.latitude !== undefined && poi?.longitude !== undefined) {
+        const gcj02: Coordinate = { lat: poi.latitude, lng: poi.longitude };
+        return {
+          canonicalName: poi.name,
+          zhHans: poi.name,
+          address: poi.address ?? address ?? null,
+          district: poi.district ?? null,
+          category: "restaurant",
+          amapTypeCode: "050000",
+          wgs84: gcj02ToWgs84(gcj02),
+          gcj02,
+          coordPrecision: "street",
+          amapId: poi.amapId ?? null,
+          googlePlaceId: null,
+          amapMapUrl: `https://uri.amap.com/marker?position=${gcj02.lng},${gcj02.lat}&name=${encodeURIComponent(poi.name)}`,
+        };
+      }
+      return undefined;
+    }
+
+    if (options.googleSearch) {
+      const results = await options.googleSearch(query);
+      const best = results[0];
+      if (!best) return undefined;
+      return {
+        canonicalName: best.name,
+        address: best.address,
+        district: null,
+        category: "restaurant",
+        amapTypeCode: null,
+        wgs84: { lat: best.latitude, lng: best.longitude },
+        gcj02: null,
+        coordPrecision: "rooftop",
+        amapId: null,
+        googlePlaceId: best.id,
+        amapMapUrl: null,
+      };
+    }
+
+    return undefined;
+  };
+}
+
+function groundedFromAmapMatch(match: ChinaPlaceMatch): GroundedVenue {
+  const isWgs = match.coordinateSystem === "WGS84";
+  const wgs84: Coordinate = isWgs
+    ? { lat: match.latitude, lng: match.longitude }
+    : gcj02ToWgs84({ lat: match.latitude, lng: match.longitude });
+  const gcj02: Coordinate = isWgs
+    ? wgs84ToGcj02(wgs84)
+    : { lat: match.latitude, lng: match.longitude };
+  return {
+    canonicalName: match.name,
+    zhHans: match.name,
+    address: match.address || null,
+    district: null,
+    category: inferCategoryFromAmapTypes(match.types),
+    amapTypeCode: null,
+    wgs84,
+    gcj02,
+    coordPrecision: "rooftop",
+    amapId: match.id,
+    googlePlaceId: null,
+    amapMapUrl: match.mapURL,
+  };
+}
+
+function inferCategoryFromAmapTypes(types: string[]): CanonicalPlaceCategory {
+  const joined = types.join(" ").toLowerCase();
+  if (/咖啡|cafe|coffee/.test(joined)) return "cafe";
+  if (/甜品|甜点|烘焙|dessert|bakery/.test(joined)) return "dessert";
+  if (/酒吧|清吧|bar|pub/.test(joined)) return "bar";
+  if (/夜市|小吃街|night/.test(joined)) return "night_market";
+  if (/景点|风景|公园|博物馆|attraction|scenic/.test(joined)) return "attraction";
+  if (/酒店|宾馆|民宿|hotel/.test(joined)) return "hotel";
+  if (/购物|商场|市集|shopping|mall/.test(joined)) return "shopping";
+  return "restaurant";
+}
+
+function buildInboundChinaKit(grounded: GroundedVenue, verifiedText: string): InboundChinaKit {
+  const paymentSupport: PaymentSupportValue[] = [];
+  if (/支付宝|支付寶|alipay/i.test(verifiedText)) paymentSupport.push("alipay_foreign_card");
+  if (/微信|wechat/i.test(verifiedText)) paymentSupport.push("wechat_pay_foreign_card");
+  if (/现金|現金|cash/i.test(verifiedText)) paymentSupport.push("cash_cny");
+  if (/visa|mastercard|外卡|信用卡/i.test(verifiedText)) paymentSupport.push("visa_mastercard");
+  if (paymentSupport.length === 0) paymentSupport.push("unknown");
+
+  let orderingMode: OrderingMode = "unknown";
+  if (/微信小程序|扫码点餐|掃碼點餐/i.test(verifiedText)) orderingMode = "wechat_mini_program";
+  else if (/支付宝小程序|支付寶小程序/i.test(verifiedText)) orderingMode = "alipay_mini_program";
+  else if (/扫码|掃碼|qr/i.test(verifiedText)) orderingMode = "qr_table_order";
+  else if (/柜台|櫃檯|口头|現場點/i.test(verifiedText)) orderingMode = "counter_verbal";
+
+  let bookingFriction: BookingFriction = "unknown";
+  if (/内地手机号|大陆手机号|大陸手機號|中国手机号/i.test(verifiedText)) bookingFriction = "china_phone_required";
+  else if (/微信取号|微信排号|微信預約|小程序取号|小程序排号/i.test(verifiedText)) bookingFriction = "wechat_queue_needed";
+  else if (/现场取号|現場取號|排队|排隊/i.test(verifiedText)) bookingFriction = "queue_number_on_site";
+  else if (/不用排队|免排队|随到随吃|walk.?in/i.test(verifiedText)) bookingFriction = "walk_in_ok";
+
+  const taxiAddress = grounded.address ? `，地址：${grounded.address}` : "";
+  const transit = extractTransitHint(verifiedText) ?? "請以高德導航確認最近地鐵出口";
+
+  return {
+    zh_taxi_card: safeSliceUtf16(`师傅您好，请带我去「${grounded.canonicalName}」${taxiAddress}`, 200),
+    nearest_metro_exit: safeSliceUtf16(transit, 160),
+    payment_support: paymentSupport,
+    ordering_mode: orderingMode,
+    booking_friction: bookingFriction,
+    amap_map_url: grounded.amapMapUrl,
+  };
+}
+
+function buildConsensusSummary(
+  placeName: string,
+  verifiedLinks: PlaceSocialLink[],
+  jurisdiction: RegionJurisdiction,
+): string {
+  const platforms = uniqueStrings(verifiedLinks.map((l) => l.platform));
+  if (jurisdiction === "CN_MAINLAND") {
+    const label = platforms
+      .map((p) => (p === "xiaohongshu" ? "小紅書" : p === "douyin" ? "抖音" : p))
+      .join("、");
+    return safeSliceUtf16(
+      `${placeName}：聚合 ${label || "本地社群"} 共 ${verifiedLinks.length} 則去業配實測，可直接於 Savvy 查看必點與避雷。`,
+      200,
+    );
+  }
+  return safeSliceUtf16(
+    `${placeName}: aggregated across ${verifiedLinks.length} verified ${platforms.join("/") || "social"} source(s) with ad filtering.`,
+    200,
+  );
+}
+
+function buildCopyrightSafeQuote(post: MonidResolvedSocialPost, fallbackName: string): string {
+  const raw = (post.title || post.caption.split(/\r?\n/)[0] || fallbackName)
+    .replace(/\s+/g, " ")
+    .trim();
+  const sliced = safeSliceUtf16(raw, 155).trim();
+  return sliced || safeSliceUtf16(fallbackName, 155);
+}
+
+function extractCaveatNotes(post: MonidResolvedSocialPost): string[] {
+  const lines = [...post.comments, ...post.caption.split(/\r?\n/)];
+  const caveats: string[] = [];
+  for (const line of lines) {
+    const cleaned = line.replace(/^[-•*]\s*/, "").trim();
+    if (cleaned.length < 6 || cleaned.length > 140) continue;
+    if (/(?:避雷|踩雷|排[队隊]|等位|太咸|太鹹|偏贵|偏貴|态度|態度|不推荐|不推薦|一般|提前|现金|現金|手机号|手機號|cash only|long wait|overrated|skip|queue|booking)/i.test(cleaned)) {
+      const safe = safeSliceUtf16(cleaned, 120);
+      if (!caveats.includes(safe)) caveats.push(safe);
+    }
+    if (caveats.length >= 4) break;
+  }
+  return caveats;
+}
+
+function extractSignatureItems(post: MonidResolvedSocialPost): string[] {
+  const matches = post.caption.match(/(?:必点|必點|推荐|推薦|招牌|must[- ]?try)[:：]?\s*([^\n。！!]{2,60})/gi) ?? [];
+  const items: string[] = [];
+  for (const raw of matches) {
+    const cleaned = raw.replace(/^(?:必点|必點|推荐|推薦|招牌|must[- ]?try)[:：]?\s*/i, "").trim();
+    if (cleaned.length >= 2 && cleaned.length <= 60 && !items.includes(cleaned)) {
+      items.push(cleaned);
+    }
+    if (items.length >= 4) break;
+  }
+  return items;
+}
+
+function extractPriceNote(text: string): string | null {
+  const match = text.match(/(?:人均|约|約|約台幣|NT\$|RMB|¥|￥|\$)\s*\d{2,5}(?:\s*[-–~]\s*\d{2,5})?(?:\s*(?:元|块|塊|rmb|cny|usd|twd))?/i);
+  return match ? safeSliceUtf16(match[0].trim(), 60) : null;
+}
+
+function extractTransitHint(text: string): string | null {
+  const match = text.match(/(?:(?:地铁|地鐵|捷運)\s*\d*\s*号线?[^，。\n]{1,24}(?:站|出口)|[A-Za-z0-9\u4e00-\u9fff]{2,14}站\s*[A-Za-z0-9一二三四五六七八九十]{1,3}口)/i);
+  return match ? safeSliceUtf16(match[0].trim(), 120) : null;
+}
+
+function canonicalPlaceKey(citySlug: string, grounded: GroundedVenue): string {
+  if (grounded.amapId) return `amap:${grounded.amapId}`;
+  if (grounded.googlePlaceId) return `gpid:${grounded.googlePlaceId}`;
+  const normName = grounded.canonicalName.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+  return `${citySlug}:${normName}:${grounded.wgs84.lat.toFixed(3)},${grounded.wgs84.lng.toFixed(3)}`;
+}
+
+function buildSavvyPlaceId(citySlug: string, key: string): string {
+  const safeCity = citySlug.toLowerCase().replace(/[^a-z0-9]+/g, "") || "city";
+  const hash = createHash("sha256").update(key).digest("hex").slice(0, 14);
+  return `svp_${safeCity}_${hash}`;
+}
+
+function buildLinkId(savvyPlaceId: string, canonicalUrl: string): string {
+  const hash = createHash("sha256").update(`${savvyPlaceId}::${canonicalUrl}`).digest("hex").slice(0, 20);
+  return `psl_${hash}`;
+}
+
+function normalizeCreatorIdentity(post: MonidResolvedSocialPost): {
+  creatorId: string;
+  creatorHandle: string;
+  displayName: string | null;
+} {
+  const rawHandle = post.authorHandle?.replace(/^@+/, "") ?? "";
+  const ascii = rawHandle
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, "")
+    .slice(0, 40);
+  const creatorId =
+    ascii.length >= 2
+      ? ascii
+      : `${post.platform}_${createHash("sha256").update(post.authorDisplayName ?? post.resolvedURL).digest("hex").slice(0, 10)}`;
+  return {
+    creatorId,
+    creatorHandle: `@${creatorId}`,
+    displayName: post.authorDisplayName ? safeSliceUtf16(post.authorDisplayName, 80) : null,
+  };
+}
+
+function isPostViral(post: MonidResolvedSocialPost): boolean {
+  const { likes, saves, views } = post.engagement;
+  return (likes ?? 0) >= 500 || (saves ?? 0) >= 200 || (views ?? 0) >= 50_000;
+}
+
+function computeEngagementScore(post: MonidResolvedSocialPost): number | null {
+  const { likes, replies, saves } = post.engagement;
+  if (likes === null && replies === null && saves === null) return null;
+  return (likes ?? 0) + (replies ?? 0) * 3 + (saves ?? 0) * 2;
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.filter(Boolean))];
+}
+
+export function wgs84ToGcj02(coord: Coordinate): Coordinate {
+  const converted = transformWgs84ToGcj02(coord.lat, coord.lng);
+  return {
+    lat: Number(converted.latitude.toFixed(6)),
+    lng: Number(converted.longitude.toFixed(6)),
+  };
+}
+
+export function gcj02ToWgs84(coord: Coordinate): Coordinate {
+  const converted = transformGcj02ToWgs84(coord.lat, coord.lng);
+  return {
+    lat: Number(converted.latitude.toFixed(6)),
+    lng: Number(converted.longitude.toFixed(6)),
+  };
+}

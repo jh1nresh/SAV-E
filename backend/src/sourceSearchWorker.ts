@@ -10,6 +10,11 @@ import {
 import { recoverInstagramVideoVenues, type VideoVenueEvidence } from "./videoVenueAnalysis.js";
 import { AnalysisControlError, trackAnalysisOperation, type AnalysisOperation } from "./analysisUsage.js";
 import {
+  classifyMonidSourceURL,
+  resolveMonidSocialPost,
+  type MonidResolvedSocialPost,
+} from "./monidSocialSource.js";
+import {
   isGoogleMapsShareUrl,
   isValidGooglePlaceId,
   MAPS_TOOLS_MAX_BATCH_SIZE,
@@ -166,6 +171,7 @@ export type SourceSearchWorkerOptions = {
   includeMediaEvidence?: boolean;
   semanticAnalyzer?: typeof analyzeSocialCaption;
   videoVenueRecovery?: (sourceURL: string) => Promise<VideoVenueEvidence[]>;
+  monidSocialResolver?: (sourceURL: string) => Promise<MonidResolvedSocialPost | undefined>;
   mapsUrlResolver?: (urls: readonly string[]) => Promise<MapsToolsResolvedPlace[] | null>;
   mapsNameResolver?: (names: readonly string[]) => Promise<MapsToolsResolvedPlace[] | null>;
   googlePlaceDetailsResolver?: (placeId: string) => Promise<PlacesCorroboration | undefined>;
@@ -216,7 +222,7 @@ export async function runSourceSearchRecovery(
   }
   const errors: string[] = [];
   const document = await fetchSourceDocument(input.sourceUrl, fetchText, errors,
-    options.sourceDocumentResolver, undefined);
+    options.sourceDocumentResolver, undefined, options.monidSocialResolver);
   const sourceFetchErrorCount = errors.length;
   const metadata = document?.metadata;
   // Legacy persisted resolutions have no caption-to-post provenance. Fetch the
@@ -1047,6 +1053,10 @@ function isPlacePlatformURL(url: URL): boolean {
     "threads.net",
     "threads.com",
     "tiktok.com",
+    "youtube.com",
+    "youtu.be",
+    "reddit.com",
+    "redd.it",
     "xiaohongshu.com",
     "xhslink.com",
     "douyin.com",
@@ -1997,6 +2007,7 @@ async function fetchSourceDocument(
   errors: string[],
   resolver?: SourceDocumentResolver,
   persistedValue?: unknown,
+  monidSocialResolver?: (sourceURL: string) => Promise<MonidResolvedSocialPost | undefined>,
 ): Promise<SourceDocumentFetchResult | undefined> {
   const source = sourceUrl?.trim();
   const url = source ? safeURL(source) : undefined;
@@ -2008,6 +2019,48 @@ async function fetchSourceDocument(
       metadata: sourceMetadataFromResolution(persisted),
       resolution: persisted,
     };
+  }
+
+  const shouldTryMonid = !resolver
+    && Boolean(classifyMonidSourceURL(url.toString()))
+    && (Boolean(monidSocialResolver) || (fetchText === defaultFetchText && Boolean(process.env.MONID_API_KEY?.trim())));
+  if (shouldTryMonid) {
+    try {
+      const post = monidSocialResolver
+        ? await monidSocialResolver(url.toString())
+        : await resolveMonidSocialPost(url.toString());
+      if (post && post.caption.trim()) {
+        const redirectChain = post.resolvedURL === post.originalURL
+          ? [post.originalURL]
+          : [post.originalURL, post.resolvedURL];
+        const canonicalContentID = post.canonicalContentID && isCanonicalContentToken(post.canonicalContentID)
+          ? post.canonicalContentID
+          : undefined;
+        const resolution: SourceResolution = {
+          originalURL: post.originalURL,
+          resolvedURL: post.resolvedURL,
+          redirectChain,
+          ...(canonicalContentID ? { canonicalContentID } : {}),
+          status: "resolved",
+          ...(post.title ? { title: post.title.slice(0, 300) } : {}),
+          caption: post.caption.slice(0, 20_000),
+          ...(post.thumbnailURL && persistedPublicURL(post.thumbnailURL) ? { thumbnailURL: post.thumbnailURL } : {}),
+        };
+        return {
+          metadata: {
+            resolvedURL: post.resolvedURL,
+            title: post.title,
+            description: post.caption,
+            imageURL: post.thumbnailURL,
+          },
+          resolution,
+        };
+      }
+    } catch (error) {
+      if (error instanceof AnalysisControlError) throw error;
+      const message = error instanceof Error ? error.message : "Unknown Monid social resolution error";
+      errors.push(`monid social ${url.toString()}: ${message}`);
+    }
   }
 
   try {
@@ -2261,7 +2314,7 @@ function isBlockedLoginDocument(status: number, title: string | undefined, text:
   if (status === 401 || status === 403) return true;
   const loginSignal = /(请先|請先)?(?:登录|登入)|\b(?:log\s*in|sign\s*in|login required)\b|安全验(?:证|證)|安全驗證|访问受限|訪問受限/i;
   const openAppSignal = /(?:打开|打開).{0,16}(?:App|应用|應用)|\bopen (?:this )?(?:in|with) (?:the )?app\b/i;
-  const genericTitle = /^(?:美团|美團|美团外卖|美團外賣|淘宝|淘寶|淘宝闪购|淘寶閃購|饿了么|餓了麼|小红书|小紅書|抖音|大众点评|大眾點評|Ele\.me|Instagram|TikTok|Threads)$/i;
+  const genericTitle = /^(?:美团|美團|美团外卖|美團外賣|淘宝|淘寶|淘宝闪购|淘寶閃購|饿了么|餓了麼|小红书|小紅書|抖音|大众点评|大眾點評|Ele\.me|Instagram|TikTok|Threads|YouTube|Reddit)$/i;
   return loginSignal.test(title ?? "") ||
     (!hasUsableSourceTitle(title) && loginSignal.test(text)) ||
     (genericTitle.test(title ?? "") && openAppSignal.test(text));
@@ -2269,7 +2322,7 @@ function isBlockedLoginDocument(status: number, title: string | undefined, text:
 
 function hasUsableSourceTitle(value: string | undefined): boolean {
   if (!value || value.length < 2) return false;
-  return !/^(?:登录|登入|log\s*in|sign\s*in|美团|美團|美团外卖|美團外賣|淘宝|淘寶|淘宝闪购|淘寶閃購|饿了么|餓了麼|小红书|小紅書|抖音|大众点评|大眾點評|Ele\.me|Instagram|TikTok|Threads)$/i.test(value);
+  return !/^(?:登录|登入|log\s*in|sign\s*in|美团|美團|美团外卖|美團外賣|淘宝|淘寶|淘宝闪购|淘寶閃購|饿了么|餓了麼|小红书|小紅書|抖音|大众点评|大眾點評|Ele\.me|Instagram|TikTok|Threads|YouTube|Reddit)$/i.test(value);
 }
 
 function hasUsableSourceCaption(value: string | undefined): boolean {
