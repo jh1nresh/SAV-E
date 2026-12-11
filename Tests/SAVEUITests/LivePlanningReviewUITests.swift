@@ -51,7 +51,7 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         attach(app, name: reduceMotion ? "memory-reduced-scrolled" : "memory-walk-scrolled")
         cards.swipeRight(velocity: .slow)
         app.buttons["demo.tab.saved"].tap()
-        app.buttons["demo.tab.mosey"].tap()
+        app.buttons["demo.tab.trips"].tap()
         XCTAssertTrue(caption.waitForExistence(timeout: stepTimeout))
         XCTAssertEqual(walker.value as? String, "Standing")
     }
@@ -170,36 +170,40 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
             "--preview-tab-saved", "-save.appLanguage", "en"],
             launchEnvironment: ["SAVE_UI_TEST_STORAGE_ID": UUID().uuidString])
         launch(app)
-        let searchButton = app.buttons["live.library.search"]
+        let searchButton = app.buttons["live.ai.open"]
         XCTAssertTrue(searchButton.waitForExistence(timeout: launchTimeout))
         let add = app.buttons["live.library.add"]
-        for id in ["demo.tab.mosey", "demo.tab.saved", "demo.tab.map"] {
+        XCTAssertTrue(add.waitForExistence(timeout: stepTimeout))
+        for id in ["demo.tab.saved", "demo.tab.map", "demo.tab.trips", "live.ai.open"] {
             let tab = app.buttons[id]
-            XCTAssertTrue(tab.isHittable)
+            XCTAssertTrue(tab.isHittable, "Expected hittable bottom dock control: \(id)")
             XCTAssertEqual(tab.frame.midY, add.frame.midY, accuracy: 2)
         }
-        XCTAssertFalse(app.textFields["live.library.search"].exists)
+        XCTAssertFalse(app.textFields["live.searchAI.field"].exists)
         attach(app, name: "bottom-navigation-collapsed")
         tap(searchButton, in: app)
-        let input = app.textFields["live.library.search"]
+        let input = app.textFields["live.searchAI.field"]
         XCTAssertTrue(input.waitForExistence(timeout: stepTimeout))
+        XCTAssertFalse(app.buttons["demo.tab.map"].isHittable)
+        tap(input, in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: stepTimeout))
-        XCTAssertFalse(app.buttons["demo.tab.map"].exists)
         typeText("no matching saved place", into: input)
         XCTAssertEqual(input.value as? String, "no matching saved place")
         attach(app, name: "bottom-navigation-search-expanded")
-        tap(app.buttons["Close search"], in: app)
+        let clearSearch = app.buttons["live.searchAI.clear"]
+        XCTAssertTrue(clearSearch.waitForExistence(timeout: stepTimeout))
+        tap(clearSearch, in: app)
+        XCTAssertTrue(clearSearch.waitForNonExistence(timeout: stepTimeout), "Clear search resets the query")
+        tap(app.buttons["live.searchAI.close"], in: app)
         XCTAssertTrue(searchButton.waitForExistence(timeout: stepTimeout))
-        XCTAssertFalse(input.exists)
+        XCTAssertTrue(input.waitForNonExistence(timeout: stepTimeout))
         XCTAssertTrue(app.buttons["demo.tab.map"].isHittable)
-        tap(searchButton, in: app)
-        XCTAssertTrue(input.waitForExistence(timeout: stepTimeout))
-        XCTAssertEqual(input.value as? String, "Search Saved", "Closing search clears its query")
-        tap(app.buttons["Close search"], in: app)
         tap(app.buttons["demo.tab.map"], in: app)
-        XCTAssertTrue(app.buttons["live.search"].waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(app.buttons["live.map.dock.filter"].waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(searchButton.isHittable)
         tap(app.buttons["demo.tab.saved"], in: app)
-        XCTAssertTrue(searchButton.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(add.waitForExistence(timeout: stepTimeout))
+        XCTAssertTrue(searchButton.isHittable)
         XCTAssertFalse(input.exists)
     }
 
@@ -253,10 +257,23 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         XCTAssertTrue(library.waitForExistence(timeout: launchTimeout))
         let account = isolated.buttons["demo.tab.passport"]
         tap(account, in: isolated)
+        let profileRow = isolated.buttons["live.settingsEar.profile"]
+        let hittable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND isHittable == true"),
+            object: profileRow
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: stepTimeout), .completed,
+                       "Expected hittable settings ear profile row")
+        profileRow.tap()
         XCTAssertTrue(library.exists)
         XCTAssertFalse(isolated.descendants(matching: .any)["live.passport"].exists,
                        "Profile must not introduce an intermediate Passport page")
-        XCTAssertTrue(account.isHittable, "Fixture account action must keep the read-only fixture visible")
+        let accountReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND isHittable == true"),
+            object: account
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [accountReady], timeout: stepTimeout), .completed,
+                       "Fixture account action must keep the read-only fixture visible")
         XCTAssertFalse(isolated.descendants(matching: .any)["live.fixture.accountUnavailable"].exists)
         attach(isolated, name: "synthetic-live-review-account-action-blocked")
     }
@@ -278,19 +295,20 @@ final class LivePlanningReviewUITests: SAVEUITestCase {
         let library = app.descendants(matching: .any)["live.library"].firstMatch
         XCTAssertTrue(library.waitForExistence(timeout: launchTimeout), "Exact fixture launch must reach the real Saved root")
         XCTAssertFalse(app.descendants(matching: .any)["live.fixture.unavailable"].exists)
-        for id in ["demo.tab.saved", "demo.tab.map", "demo.tab.passport", "live.library.add"] {
+        for id in ["demo.tab.saved", "demo.tab.map", "demo.tab.trips", "demo.tab.passport", "live.ai.open", "live.library.add"] {
             let control = app.buttons[id]
-            XCTAssertTrue(control.exists)
+            XCTAssertTrue(control.exists, "Expected control: \(id)")
             XCTAssertGreaterThanOrEqual(control.frame.minX, app.frame.minX)
             XCTAssertLessThanOrEqual(control.frame.maxX, app.frame.maxX)
         }
-        XCTAssertEqual(app.buttons["live.library.search"].frame.midY,
+        XCTAssertEqual(app.buttons["live.ai.open"].frame.midY,
                        app.buttons["live.library.add"].frame.midY, accuracy: 2)
         XCTAssertFalse(app.buttons["live.library.review.entry"].exists)
         XCTAssertFalse(app.buttons["live.library.review.disclosure"].exists)
         attach(app, name: "gallery-without-review-\(theme)")
 
         tap(app.buttons["live.library.add"], in: app)
+        tap(app.buttons["live.saved.glass.capture.manual"], in: app)
         let input = app.textViews["capture.input"]
         XCTAssertTrue(input.waitForExistence(timeout: stepTimeout))
         typeText("1. Harbor Oven Pizza\nLos Angeles\n2. Fixture Tea House\nLos Angeles", into: input)
