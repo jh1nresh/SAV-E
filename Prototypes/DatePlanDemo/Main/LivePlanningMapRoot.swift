@@ -2936,35 +2936,48 @@ struct LivePlanningMapRoot: View {
                 LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey
             }
         }
-        let onSaveHandler: (() -> Void)? = (owned != nil || pin.confirmationCandidate == nil)
-            ? nil
-            : { save(pin) }
-        let onShowOnMapHandler: (() -> Void)? = destination == .map ? nil : {
-            guard sessionIsCurrent else { return }
-            selected = nil
-            if pin.origin == .search { searchPin = pin }
-            destination = .map
-            let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.008, longitudeDelta: 0.010))
-            camera = .region(region)
-            searchRegion = region
+        var onSaveHandler: (() -> Void)? = nil
+        if owned == nil && pin.confirmationCandidate != nil {
+            onSaveHandler = { save(pin) }
         }
-        let onChangeVisitStatusHandler: ((PlaceStatus) -> Void)? = owned.map { place in
-            { (status: PlaceStatus) in updateVisitStatus(status, placeID: place.id) }
+        var onShowOnMapHandler: (() -> Void)? = nil
+        if destination != .map {
+            onShowOnMapHandler = {
+                guard sessionIsCurrent else { return }
+                selected = nil
+                if pin.origin == .search { searchPin = pin }
+                destination = .map
+                let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.008, longitudeDelta: 0.010))
+                camera = .region(region)
+                searchRegion = region
+            }
         }
-        let onSaveNoteHandler: ((String?) async throws -> Void)? = owned.map { place in
-            { (note: String?) async throws in try await updatePlaceNote(note, placeID: place.id) }
-        }
-        let onUpdatePlaceHandler: ((Place) async throws -> Void)? = owned == nil ? nil : { (updated: Place) async throws in
-            try await updateSavedPlace(updated)
-        }
-        let onDeletePlaceHandler: (() async throws -> Void)? = owned.map { savedPlace in
-            { () async throws in try await deleteSavedPlace(savedPlace) }
-        }
-        let onCreateListHandler: ((String) -> SaveCollaborativeList)? = owned == nil ? nil : { (title: String) -> SaveCollaborativeList in
-            mapVM.createCollaborativeList(title: title, note: nil)
-        }
-        let onAddPlaceToListHandler: ((UUID) throws -> Void)? = owned.map { savedPlace in
-            { (listID: UUID) throws in try mapVM.addPlace(savedPlace, toListID: listID) }
+        var onChangeVisitStatusHandler: ((PlaceStatus) -> Void)? = nil
+        var onSaveNoteHandler: ((String?) async throws -> Void)? = nil
+        var onUpdatePlaceHandler: ((Place) async throws -> Void)? = nil
+        var onDeletePlaceHandler: (() async throws -> Void)? = nil
+        var onCreateListHandler: ((String) -> SaveCollaborativeList)? = nil
+        var onAddPlaceToListHandler: ((UUID) throws -> Void)? = nil
+        if let savedPlace = owned {
+            let savedID = savedPlace.id
+            onChangeVisitStatusHandler = { status in
+                updateVisitStatus(status, placeID: savedID)
+            }
+            onSaveNoteHandler = { note in
+                try await updatePlaceNote(note, placeID: savedID)
+            }
+            onUpdatePlaceHandler = { updated in
+                try await updateSavedPlace(updated)
+            }
+            onDeletePlaceHandler = {
+                try await deleteSavedPlace(savedPlace)
+            }
+            onCreateListHandler = { title in
+                mapVM.createCollaborativeList(title: title, note: nil)
+            }
+            onAddPlaceToListHandler = { listID in
+                try mapVM.addPlace(savedPlace, toListID: listID)
+            }
         }
         return LivePlaceDetail(
             pin: resolvedDetailPin,
