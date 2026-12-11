@@ -877,8 +877,17 @@ final class SavvyOnboardingTests: XCTestCase {
         XCTAssertTrue(
             SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(
                 hasSeenOnboardingPaywall: false,
-                isReplay: false
+                isReplay: false,
+                isAuthenticated: true
             )
+        )
+        XCTAssertFalse(
+            SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(
+                hasSeenOnboardingPaywall: false,
+                isReplay: false,
+                isAuthenticated: false
+            ),
+            "Onboarding paywall must wait until authentication so StoreKit purchase/restore has a session owner"
         )
         XCTAssertFalse(
             SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(

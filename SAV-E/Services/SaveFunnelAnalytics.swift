@@ -225,8 +225,10 @@ nonisolated final class SaveFunnelAnalytics: @unchecked Sendable {
     private static let anonymousIDDefaultsKey = "savvy.funnel.anonymous_id.v1"
     private static let appFirstOpenSentKey = "savvy.funnel.sent.app_first_open.v1"
     private static let firstPlaceSavedPrefix = "savvy.funnel.sent.first_place_saved.v1."
+    private static let identifiedAccountPrefix = "savvy.funnel.identified.v1."
 
     private let lock = NSLock()
+    private var activeAccountID: String?
     private let userDefaults: UserDefaults
     private let configurationProvider: @Sendable () -> SaveFunnelAnalyticsConfiguration
     private let transport: Transport
@@ -248,6 +250,53 @@ nonisolated final class SaveFunnelAnalytics: @unchecked Sendable {
             _ = try await URLSession.shared.data(for: request)
         }
         self.now = now
+    }
+
+    /// Updates the active signed-in account ID used when callers omit `accountID`
+    /// (for example `SavvyPaywallViewModel`), without dispatching an identify event.
+    func setActiveAccountID(_ accountID: String?) {
+        lock.lock()
+        let trimmed = accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        activeAccountID = (trimmed?.isEmpty == false) ? trimmed : nil
+        lock.unlock()
+    }
+
+    /// Links the anonymous install ID (`inst_…`) to the hashed authenticated account
+    /// ID (`acct_…`) via PostHog `$identify` and backend mirror `session_identified`,
+    /// deduplicated once per hashed account on this install.
+    @discardableResult
+    func identify(accountID: String) -> Bool {
+        let requests = prepareIdentifyRequests(for: accountID)
+        guard let requests else { return false }
+        guard !requests.isEmpty else { return true }
+
+        let send = transport
+        Task(priority: .utility) {
+            for request in requests {
+                do {
+                    try await send(request)
+                } catch {
+                    // Fail-open: never block UI, never crash offline, never log secrets.
+                }
+            }
+        }
+        return true
+    }
+
+    /// Awaits transport completion for `identify(accountID:)`. Intended for unit tests.
+    @discardableResult
+    func identifyAndFlush(accountID: String) async -> Bool {
+        guard let requests = prepareIdentifyRequests(for: accountID) else {
+            return false
+        }
+        for request in requests {
+            do {
+                try await transport(request)
+            } catch {
+                // Fail-open: swallow transport failures silently.
+            }
+        }
+        return true
     }
 
     // MARK: - Public Tracking API
@@ -390,6 +439,78 @@ nonisolated final class SaveFunnelAnalytics: @unchecked Sendable {
 
     // MARK: - Private
 
+    private func prepareIdentifyRequests(for rawAccountID: String) -> [URLRequest]? {
+        let installID: String
+        let hashedAccount: String
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        let trimmed = rawAccountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let hashed = Self.hashedAccountIdentifier(trimmed) else { return nil }
+        activeAccountID = trimmed
+        installID = lockedInstallID()
+        hashedAccount = hashed
+
+        let identifiedKey = Self.identifiedAccountPrefix + hashedAccount
+        if userDefaults.bool(forKey: identifiedKey) {
+            return nil
+        }
+        userDefaults.set(true, forKey: identifiedKey)
+
+        let config = configurationProvider()
+        let timestampISO8601 = Self.iso8601String(from: now())
+        let baseProperties: [String: Any] = [
+            "app_version": config.appVersion,
+            "build_number": config.buildNumber,
+            "platform": "ios",
+            "locale": config.localeIdentifier,
+            "install_id": installID,
+        ]
+
+        var requests: [URLRequest] = []
+        if let apiKey = config.postHogAPIKey,
+           let captureURL = config.postHogCaptureURL {
+            var postHogProps = baseProperties
+            postHogProps["$lib"] = "savvy-ios-funnel"
+            postHogProps["$anon_distinct_id"] = installID
+            let payload: [String: Any] = [
+                "api_key": apiKey,
+                "event": "$identify",
+                "distinct_id": hashedAccount,
+                "timestamp": timestampISO8601,
+                "properties": postHogProps,
+            ]
+            if let body = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
+                var request = URLRequest(url: captureURL)
+                request.httpMethod = "POST"
+                request.timeoutInterval = config.requestTimeout
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = body
+                requests.append(request)
+            }
+        }
+
+        if let mirrorURL = config.backendMirrorURL {
+            let payload: [String: Any] = [
+                "event": "session_identified",
+                "distinct_id": hashedAccount,
+                "timestamp": timestampISO8601,
+                "properties": baseProperties,
+            ]
+            if let body = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
+                var request = URLRequest(url: mirrorURL)
+                request.httpMethod = "POST"
+                request.timeoutInterval = config.requestTimeout
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = body
+                requests.append(request)
+            }
+        }
+
+        return requests
+    }
+
     /// Returns `nil` when deduplicated; returns `[URLRequest]` (possibly empty when no endpoint is configured) otherwise.
     private func prepareRequests(for event: SaveFunnelEvent, accountID: String?) -> [URLRequest]? {
         let distinctID: String
@@ -399,7 +520,8 @@ nonisolated final class SaveFunnelAnalytics: @unchecked Sendable {
         defer { lock.unlock() }
 
         let installID = lockedInstallID()
-        let hashedAccount = accountID.flatMap(Self.hashedAccountIdentifier)
+        let effectiveAccountID = accountID ?? activeAccountID
+        let hashedAccount = effectiveAccountID.flatMap(Self.hashedAccountIdentifier)
         distinctID = hashedAccount ?? installID
 
         switch event {
@@ -437,6 +559,7 @@ nonisolated final class SaveFunnelAnalytics: @unchecked Sendable {
             "build_number": config.buildNumber,
             "platform": "ios",
             "locale": config.localeIdentifier,
+            "install_id": installID,
         ]
 
         var requests: [URLRequest] = []

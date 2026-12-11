@@ -14,6 +14,7 @@ export const ALLOWED_FUNNEL_EVENTS = new Set<string>([
   "purchase_completed",
   "purchase_failed",
   "restore_completed",
+  "session_identified",
   "app_store_cta_click",
   "testflight_cta_click",
 ]);

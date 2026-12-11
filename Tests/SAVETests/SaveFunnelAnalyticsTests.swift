@@ -238,6 +238,74 @@ final class SaveFunnelAnalyticsTests: XCTestCase {
         XCTAssertEqual(SavvyPaywallTrigger.dailyAILimitReached().analyticsKey, "daily_ai_limit")
     }
 
+    func testIdentifyLinksInstallAndAccountAndSubsequentPaywallEventsShareDistinctID() async throws {
+        let (analytics, recorder) = makeAnalytics()
+
+        // 1. Pre-auth event emits under anonymous install ID (`inst_...`) with `install_id`.
+        _ = await analytics.trackAndFlush(.onboardingCompleted)
+        let preAuthRequests = recorder.snapshot()
+        XCTAssertEqual(preAuthRequests.count, 2)
+        let preAuthPayload = try decodeJSON(preAuthRequests[0].httpBody)
+        let installID = try XCTUnwrap(preAuthPayload["distinct_id"] as? String)
+        XCTAssertTrue(installID.hasPrefix("inst_"))
+        let preAuthProps = try XCTUnwrap(preAuthPayload["properties"] as? [String: Any])
+        XCTAssertEqual(preAuthProps["install_id"] as? String, installID)
+
+        // 2. Sign-in identify emits PostHog `$identify` + backend mirror `session_identified`
+        //    with hashed account ID and original `inst_...` alias, and deduplicates repeat calls.
+        let rawUserID = "user-funnel-stitch-42"
+        let expectedHashedAccount = try XCTUnwrap(SaveFunnelAnalytics.hashedAccountIdentifier(rawUserID))
+        let firstIdentify = await analytics.identifyAndFlush(accountID: rawUserID)
+        let secondIdentify = await analytics.identifyAndFlush(accountID: rawUserID)
+        XCTAssertTrue(firstIdentify)
+        XCTAssertFalse(secondIdentify, "identify must deduplicate repeat calls for the same hashed account")
+
+        let afterIdentifyRequests = recorder.snapshot()
+        XCTAssertEqual(afterIdentifyRequests.count, 4)
+
+        let postHogIdentify = try decodeJSON(afterIdentifyRequests[2].httpBody)
+        XCTAssertEqual(postHogIdentify["event"] as? String, "$identify")
+        XCTAssertEqual(postHogIdentify["distinct_id"] as? String, expectedHashedAccount)
+        let postHogIdentifyProps = try XCTUnwrap(postHogIdentify["properties"] as? [String: Any])
+        XCTAssertEqual(postHogIdentifyProps["$anon_distinct_id"] as? String, installID)
+        XCTAssertEqual(postHogIdentifyProps["install_id"] as? String, installID)
+
+        let mirrorIdentify = try decodeJSON(afterIdentifyRequests[3].httpBody)
+        XCTAssertEqual(mirrorIdentify["event"] as? String, "session_identified")
+        XCTAssertEqual(mirrorIdentify["distinct_id"] as? String, expectedHashedAccount)
+        let mirrorIdentifyProps = try XCTUnwrap(mirrorIdentify["properties"] as? [String: Any])
+        XCTAssertEqual(mirrorIdentifyProps["install_id"] as? String, installID)
+
+        // Ensure raw account ID is never leaked into any serialized request body.
+        for request in afterIdentifyRequests {
+            let bodyText = String(data: try XCTUnwrap(request.httpBody), encoding: .utf8) ?? ""
+            XCTAssertFalse(bodyText.contains(rawUserID), "Raw user ID must never be sent to analytics")
+        }
+
+        // 3. Subsequent paywall/purchase events with `accountID: nil` inherit the active `acct_...`
+        //    distinct ID and still carry `install_id`.
+        _ = await analytics.trackAndFlush(
+            .paywallViewed(trigger: "onboarding_offer", savedPlaceCount: nil, freeLimit: 15),
+            accountID: nil
+        )
+        let postAuthRequests = recorder.snapshot()
+        XCTAssertEqual(postAuthRequests.count, 6)
+        let postAuthPostHog = try decodeJSON(postAuthRequests[4].httpBody)
+        let postAuthMirror = try decodeJSON(postAuthRequests[5].httpBody)
+        XCTAssertEqual(postAuthPostHog["distinct_id"] as? String, expectedHashedAccount)
+        XCTAssertEqual(postAuthMirror["distinct_id"] as? String, expectedHashedAccount)
+        let postAuthMirrorProps = try XCTUnwrap(postAuthMirror["properties"] as? [String: Any])
+        XCTAssertEqual(postAuthMirrorProps["install_id"] as? String, installID)
+
+        // 4. Clearing active account on sign-out reverts anonymous events to `inst_...`.
+        analytics.setActiveAccountID(nil)
+        _ = await analytics.trackAndFlush(.paywallDismissed(trigger: "onboarding_offer"), accountID: nil)
+        let signedOutRequests = recorder.snapshot()
+        XCTAssertEqual(signedOutRequests.count, 8)
+        let signedOutPostHog = try decodeJSON(signedOutRequests[6].httpBody)
+        XCTAssertEqual(signedOutPostHog["distinct_id"] as? String, installID)
+    }
+
     // MARK: - Fail-Open & Config Resolution
 
     func testUnsetOrPlaceholderPostHogKeyFailsSilentlyWithoutSendingPostHogRequest() async {

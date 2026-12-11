@@ -112,12 +112,14 @@ nonisolated enum SavvyUnauthenticatedEntryRoute: Equatable, Sendable {
     }
 
     /// Presents the dismissible onboarding Pro offer once right after a non-replay
-    /// user finishes onboarding, before handing off to sign-in/main app.
+    /// user finishes onboarding and authenticates so StoreKit purchase/restore
+    /// has a signed-in account owner.
     static func shouldPresentPostOnboardingPaywall(
         hasSeenOnboardingPaywall: Bool,
-        isReplay: Bool = false
+        isReplay: Bool = false,
+        isAuthenticated: Bool = true
     ) -> Bool {
-        !isReplay && !hasSeenOnboardingPaywall
+        isAuthenticated && !isReplay && !hasSeenOnboardingPaywall
     }
 }
 
@@ -129,6 +131,7 @@ struct SaveApp: App {
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("savvy.hasCompletedOneLineWelcome") private var hasCompletedOneLineWelcome = false
     @AppStorage("savvy.hasSeenOnboardingPaywall") private var hasSeenOnboardingPaywall = false
+    @AppStorage("savvy.pendingPostOnboardingPaywall") private var pendingPostOnboardingPaywall = false
     @State private var showsPostOnboardingPaywall = false
     @AppStorage(
         "pendingFriendShareURL",
@@ -212,6 +215,7 @@ struct SaveApp: App {
                 UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
                 UserDefaults.standard.removeObject(forKey: "savvy.hasCompletedOneLineWelcome")
                 UserDefaults.standard.removeObject(forKey: "savvy.hasSeenOnboardingPaywall")
+                UserDefaults.standard.removeObject(forKey: "savvy.pendingPostOnboardingPaywall")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClue")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClueOwnerID")
                 SavvyOnboardingStarterStore.clear()
@@ -228,6 +232,7 @@ struct SaveApp: App {
                 UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
                 UserDefaults.standard.set(true, forKey: "savvy.hasCompletedOneLineWelcome")
                 UserDefaults.standard.set(true, forKey: "savvy.hasSeenOnboardingPaywall")
+                UserDefaults.standard.removeObject(forKey: "savvy.pendingPostOnboardingPaywall")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClue")
                 UserDefaults.standard.removeObject(forKey: "pendingOnboardingClueOwnerID")
                 SavvyOnboardingStarterStore.clear()
@@ -379,21 +384,17 @@ struct SaveApp: App {
                 onVerificationChanged: updateVerifiedAccount
             )
             .environmentObject(authService)
+            .onAppear(perform: syncAuthenticatedFunnelAndOnboardingPaywall)
         } else if shouldShowOneLineWelcome {
             SavvyOneLineOpeningView(
                 showsGetStartedCTA: true,
                 onGetStarted: {
-                    let shouldPresentPaywall = SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(
-                        hasSeenOnboardingPaywall: hasSeenOnboardingPaywall,
-                        isReplay: false
-                    )
                     SaveFunnelAnalytics.shared.track(.onboardingCompleted)
                     withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.28)) {
                         hasCompletedOnboarding = true
                         hasCompletedOneLineWelcome = true
-                        if shouldPresentPaywall {
-                            hasSeenOnboardingPaywall = true
-                            showsPostOnboardingPaywall = true
+                        if !hasSeenOnboardingPaywall {
+                            pendingPostOnboardingPaywall = true
                         }
 #if DEBUG
                         forceOnboardingForUITests = false
@@ -555,6 +556,7 @@ struct SaveApp: App {
         let previousUserId = lastAccountUserId
         let currentUserId = authService.currentUserId
         lastAccountUserId = currentUserId
+        syncAuthenticatedFunnelAndOnboardingPaywall()
         verifiedAccountGeneration = nil
         accountScopedURLProcessingID = nil
         if let ownerGeneration = deferredAccountScopedLink?.ownerGeneration,
@@ -576,6 +578,30 @@ struct SaveApp: App {
         pendingFriendShareURL = ""
         deferredAccountScopedLink = nil
         ClipPlaceHandoff.resetPlaceHandoffOnAccountChange()
+    }
+
+    private func syncAuthenticatedFunnelAndOnboardingPaywall() {
+        guard case .authenticated = authService.authState,
+              let userId = authService.currentUserId else {
+            SaveFunnelAnalytics.shared.setActiveAccountID(nil)
+            return
+        }
+        if !authService.isReviewerDemo {
+            SaveFunnelAnalytics.shared.identify(accountID: userId)
+        } else {
+            SaveFunnelAnalytics.shared.setActiveAccountID(nil)
+        }
+        if pendingPostOnboardingPaywall,
+           !authService.isReviewerDemo,
+           SavvyUnauthenticatedEntryRoute.shouldPresentPostOnboardingPaywall(
+               hasSeenOnboardingPaywall: hasSeenOnboardingPaywall,
+               isReplay: false,
+               isAuthenticated: true
+           ) {
+            pendingPostOnboardingPaywall = false
+            hasSeenOnboardingPaywall = true
+            showsPostOnboardingPaywall = true
+        }
     }
 
     private func storeUnclaimedOnboardingClue(_ clue: String) {

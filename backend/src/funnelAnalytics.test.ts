@@ -161,3 +161,20 @@ test("POST /v0/analytics/events fails open when logger throws or rate limit is h
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("normalizeFunnelEventPayload accepts session_identified with opaque install_id correlation", () => {
+  const result = normalizeFunnelEventPayload({
+    event: "session_identified",
+    distinct_id: "acct_11223344556677889900aabb",
+    properties: {
+      install_id: "inst_abcdef1234567890",
+      platform: "ios",
+    },
+  });
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.value.event, "session_identified");
+    assert.equal(result.value.distinct_id, "acct_11223344556677889900aabb");
+    assert.equal(result.value.properties.install_id, "inst_abcdef1234567890");
+  }
+});
