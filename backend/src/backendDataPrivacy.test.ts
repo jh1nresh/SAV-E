@@ -112,6 +112,15 @@ function staticAllowlist(sql: string): string[] {
 test("privacy allowlists cover every backend schema table without including unrelated tables", () => {
   assert.ok(managedTables.length > 0);
   assert.equal(new Set(managedTables).size, managedTables.length);
+  const canonicalSocialTables = tableNames(
+    readFileSync(new URL("../sql/canonical-social-places.sql", import.meta.url), "utf8"),
+  );
+  const collidingTables = canonicalSocialTables.filter(name => coreTables.includes(name));
+  assert.deepEqual(
+    collidingTables,
+    [],
+    `canonical-social-places.sql must not collide with schema.sql table names: ${collidingTables.join(", ")}`,
+  );
   assert.deepEqual(staticAllowlist(privacySQL), managedTables, "each new backend table needs an explicit reviewed privacy entry");
   assert.deepEqual(staticAllowlist(schemaSQL.slice(schemaSQL.indexOf(marker))), managedTables, "fresh install and upgrade must cover the same tables");
   assert.equal(schemaSQL.slice(schemaSQL.indexOf(marker)), privacySQL.slice(privacySQL.indexOf(marker)), "fresh schema and upgrade must share the same privacy boundary");
