@@ -2918,24 +2918,24 @@ struct LivePlanningMapRoot: View {
         let onDeletePlaceAction: (() async throws -> Void)?
         let onCreateListAction: ((String) -> SaveCollaborativeList)?
         let onAddPlaceToListAction: ((UUID) throws -> Void)?
-        if let owned {
+        if let place = owned {
             onChangeVisitStatusAction = { status in
-                updateVisitStatus(status, placeID: owned.id)
+                updateVisitStatus(status, placeID: place.id)
             }
             onSaveNoteAction = { note in
-                try await updatePlaceNote(note, placeID: owned.id)
+                try await updatePlaceNote(note, placeID: place.id)
             }
             onUpdatePlaceAction = { updated in
                 try await updateSavedPlace(updated)
             }
             onDeletePlaceAction = {
-                try await deleteSavedPlace(owned)
+                try await deleteSavedPlace(place)
             }
             onCreateListAction = { title in
                 mapVM.createCollaborativeList(title: title, note: nil)
             }
             onAddPlaceToListAction = { listID in
-                try mapVM.addPlace(owned, toListID: listID)
+                try mapVM.addPlace(place, toListID: listID)
             }
         } else {
             onChangeVisitStatusAction = nil
