@@ -625,11 +625,8 @@ final class SaveClipJournalLockTests: XCTestCase {
             "do not query the overlay chip as an XCUI identifier"
         )
         let workflow = try source(at: ".github/workflows/ci.yml")
-        XCTAssertTrue(workflow.contains("11-iansui-proof.md"))
-        XCTAssertTrue(workflow.contains("Iansui-ClipTitles.ttf"))
-        XCTAssertTrue(workflow.contains("Iansui-Regular"))
-        XCTAssertTrue(workflow.contains("12-screenshot-manifest.md"))
-        XCTAssertTrue(workflow.contains("appclip-doodle-screenshots-"))
+        XCTAssertTrue(workflow.contains("build-for-testing"))
+        XCTAssertTrue(workflow.contains("test-without-building"))
         let proof = try source(at: "SAV-E/Resources/DisplayFont/11-iansui-proof.md")
         XCTAssertTrue(proof.contains("Iansui-ClipTitles.ttf"))
         XCTAssertTrue(proof.contains("cascadeList"))

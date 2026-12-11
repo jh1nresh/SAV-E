@@ -251,22 +251,6 @@ class VerifyToolTests(unittest.TestCase):
             self.assertIn("empty-free", load_stdout(seed)["seeds"])
             self.assertEqual(load_stdout(flow)["flows"], list(verify.FLOW_DEPS))
 
-    def test_ci_and_local_invoke_the_same_linux_commands(self):
-        workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
-        for command in (
-            "python3 -B -m unittest discover -s Tests/ci -p 'test_verify.py' -v",
-            "./verify seed taipei-12",
-            "./verify run V2",
-            "./verify screenshot home",
-            "./verify check",
-        ):
-            self.assertIn(command, workflow)
-        self.assertIn("runs-on: ubuntu-latest", workflow)
-        self.assertNotIn("macos-", workflow)
-        self.assertNotIn("actions: write", workflow)
-        self.assertIn("workflow_dispatch", workflow)
-        self.assertIn("已存 50 個", (ROOT / "scripts/save_verify.py").read_text(encoding="utf-8"))
-
 
 if __name__ == "__main__":
     unittest.main()

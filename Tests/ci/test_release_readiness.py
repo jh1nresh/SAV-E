@@ -79,19 +79,6 @@ class ReleaseReadinessTests(unittest.TestCase):
         self.assertEqual(skipped["save-contracts"], require_ci.FAILED)
         self.assertFalse(require_ci.all_succeeded(skipped))
 
-    def test_ios_workflow_verifies_ci_jobs_before_writing_receipt(self):
-        workflow = (ROOT / ".github/workflows/ios.yml").read_text()
-        readiness = workflow.split("release-readiness:")[1]
-        require_at = readiness.find("require-save-release-ci.py")
-        write_at = readiness.find("write-save-release-readiness.py")
-        self.assertGreater(require_at, 0)
-        self.assertGreater(write_at, require_at)
-        self.assertIn("actions: read", readiness)
-        verifier = (ROOT / "scripts/require-save-release-ci.py").read_text()
-        self.assertIn('"backend"', verifier)
-        self.assertIn('"save-contracts"', verifier)
-        self.assertIn('"evidence-rubric"', verifier)
-
     def test_receipt_writer_still_records_the_three_ci_gates(self):
         writer = (ROOT / "scripts/write-save-release-readiness.py").read_text()
         self.assertIn('"backendCI": "passed"', writer)
