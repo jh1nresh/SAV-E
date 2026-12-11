@@ -55,6 +55,8 @@ declare
         'collections',
         'credit_ledger',
         'daily_ai_quota_usage',
+        'editorial_canonical_places',
+        'editorial_place_social_links',
         'evidence_items',
         'extraction_cache_epochs',
         'follows',
