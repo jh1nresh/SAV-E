@@ -273,19 +273,30 @@ def check_funnel_telemetry_wiring(
     if "SHA256.hash(" not in swift_analytics_text or 'return "acct_' not in swift_analytics_text:
         violations.append("SaveFunnelAnalytics.swift must locally SHA-256 hash account IDs with `acct_` prefix")
 
+    allowlist_match = re.search(
+        r"ALLOWED_PROPERTY_VALIDATORS\s*(?::[^=]+)?=\s*\{([\s\S]*?)\};",
+        backend_analytics_text,
+    )
     forbidden_match = re.search(
         r"FORBIDDEN_PROPERTY_KEYS\s*=\s*new\s+Set(?:<string>)?\(\s*\[([\s\S]*?)\]\s*\)",
         backend_analytics_text,
     )
-    if not forbidden_match:
-        violations.append("backend/src/funnelAnalytics.ts missing FORBIDDEN_PROPERTY_KEYS set")
-    else:
+    if allowlist_match:
+        allowed_keys = set(re.findall(r"^\s*([a-zA-Z0-9_]+)\s*:", allowlist_match.group(1), re.MULTILINE))
+        leaked_pii = [k for k in REQUIRED_FORBIDDEN_PII_KEYS if k in allowed_keys]
+        if leaked_pii:
+            violations.append(
+                f"backend/src/funnelAnalytics.ts ALLOWED_PROPERTY_VALIDATORS permits forbidden PII keys: {leaked_pii}"
+            )
+    elif forbidden_match:
         forbidden_keys = set(re.findall(r'"([a-z0-9_]+)"', forbidden_match.group(1)))
         missing_pii = [k for k in REQUIRED_FORBIDDEN_PII_KEYS if k not in forbidden_keys]
         if missing_pii:
             violations.append(
                 f"backend/src/funnelAnalytics.ts FORBIDDEN_PROPERTY_KEYS missing PII keys: {missing_pii}"
             )
+    else:
+        violations.append("backend/src/funnelAnalytics.ts missing ALLOWED_PROPERTY_VALIDATORS or FORBIDDEN_PROPERTY_KEYS guard")
 
     return violations
 
@@ -434,7 +445,7 @@ class MonetizationContractNegativeProofTests(unittest.TestCase):
             (ROOT / "backend/src/funnelAnalytics.ts")
             .read_text(encoding="utf-8")
             .replace('"purchase_completed",', "")
-            .replace('"email",', "")
+            .replace("platform: boundedString", "email: strictBoolean,\n  platform: boundedString")
         )
         server_ts = (ROOT / "backend/src/server.ts").read_text(encoding="utf-8").replace(
             '"/v0/analytics/events"', '"/v0/disabled"'
@@ -449,7 +460,7 @@ class MonetizationContractNegativeProofTests(unittest.TestCase):
         self.assertTrue(any("/v0/analytics/events" in v for v in violations), violations)
         self.assertTrue(any("purchase_completed" in v for v in violations), violations)
         self.assertTrue(any("SHA-256" in v for v in violations), violations)
-        self.assertTrue(any("FORBIDDEN_PROPERTY_KEYS" in v for v in violations), violations)
+        self.assertTrue(any("ALLOWED_PROPERTY_VALIDATORS" in v for v in violations), violations)
 
     def test_negative_catches_stale_500_cap_and_retired_wanderly_service(self):
         doc_violations = check_design_docs_no_stale_500_cap("- **Free Limit**: **500** confirmed places.", "DESIGN.md")
