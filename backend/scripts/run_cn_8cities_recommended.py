@@ -551,7 +551,7 @@ def fetch_douyin_query(client: MonidClient, query: str, now_iso: str):
                     "district": str(addr_info.get("district") or "").strip() or None,
                     "lat": poi_raw.get("poi_latitude") or poi_raw.get("latitude"),
                     "lng": poi_raw.get("poi_longitude") or poi_raw.get("longitude"),
-                    "amap_id": str(poi_raw.get("poi_id") or "").strip() or None,
+                    "douyin_poi_id": str(poi_raw.get("poi_id") or "").strip() or None,
                 }
         author = aweme.get("author") if isinstance(aweme.get("author"), dict) else {}
         stats = aweme.get("statistics") if isinstance(aweme.get("statistics"), dict) else {}
@@ -766,7 +766,7 @@ def extract_batch_with_gemini(city: dict, batch: list, api_key: str) -> list:
                 time.sleep(2.0 * (attempt + 1))
             else:
                 print(f"  [gemini warn] {city['slug']} batch failed: {exc}", flush=True)
-    return []
+    return None
 
 
 def infer_category(gemini_cat: str, amap_type: str, amap_typecode: str) -> str:
@@ -888,7 +888,7 @@ def ground_amap_venue(city: dict, name: str, address: str, gemini_cat: str, amap
                     "wgs84": gcj02_to_wgs84(lat, lng),
                     "gcj02": gcj,
                     "coord_precision": "street",
-                    "amap_id": poi_hint.get("amap_id"),
+                    "amap_id": None,
                     "amap_map_url": f"https://uri.amap.com/marker?position={gcj['lng']},{gcj['lat']}&name={urllib.parse.quote(pname)}",
                 }
         except Exception:
@@ -997,6 +997,80 @@ def build_inbound_china_kit(grounded: dict, text: str) -> dict:
     }
 
 
+def extract_city_mentions(city: dict, posts: list, gemini_key: str) -> list:
+    """Extract venue mentions with per-post completion tracking so failed Gemini
+    batches are retried on resume rather than cached as complete."""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    mentions_cache = CACHE_DIR / f"{city['slug']}.mentions.json"
+    extracted_urls = set()
+    mentions = []
+    if mentions_cache.exists():
+        try:
+            cached = json.loads(mentions_cache.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and isinstance(cached.get("mentions"), list):
+                mentions = cached["mentions"]
+                extracted_urls = {str(u) for u in (cached.get("extracted_urls") or [])}
+            elif isinstance(cached, list):
+                mentions = cached
+                extracted_urls = {p["url"] for p in posts}
+        except Exception:
+            mentions = []
+            extracted_urls = set()
+
+    pending_posts = [p for p in posts if p["url"] not in extracted_urls]
+    if pending_posts:
+        batches = [pending_posts[i : i + 5] for i in range(0, len(pending_posts), 5)]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            fut_to_batch = {pool.submit(extract_batch_with_gemini, city, b, gemini_key): b for b in batches}
+            for fut in as_completed(fut_to_batch):
+                batch = fut_to_batch[fut]
+                try:
+                    batch_mentions = fut.result()
+                except Exception:
+                    batch_mentions = None
+                if batch_mentions is None:
+                    continue
+                mentions.extend(batch_mentions)
+                for p in batch:
+                    extracted_urls.add(p["url"])
+
+        # Also include clean Douyin structured POIs from successfully extracted non-negative posts
+        extracted_urls_per_name = {(m["post"]["url"], re.sub(r"\s+", "", m["name"].lower())) for m in mentions}
+        avoid_urls = {m["post"]["url"] for m in mentions if m["verdict"] == "avoid"}
+        for p in pending_posts:
+            if p["url"] not in extracted_urls:
+                continue
+            poi = p.get("poi")
+            if not isinstance(poi, dict) or not poi.get("name"):
+                continue
+            if p["url"] in avoid_urls:
+                continue
+            body_text = f"{p.get('title', '')}\n{p.get('body', '')}"
+            if re.search(r"避雷|踩雷|难吃|難吃|太难吃|千万别去|千萬別去|差评|差評|拉黑", body_text):
+                continue
+            norm_poi = re.sub(r"\s+", "", poi["name"].lower())
+            if (p["url"], norm_poi) not in extracted_urls_per_name and not NOISE_POI_RE.search(poi["name"]):
+                mentions.append({
+                    "post": p,
+                    "name": poi["name"],
+                    "address": poi.get("address"),
+                    "category": "restaurant",
+                    "verdict": "recommended",
+                    "signature_items": [],
+                    "practical_tips": [],
+                })
+                extracted_urls_per_name.add((p["url"], norm_poi))
+
+        mentions_cache.write_text(
+            json.dumps(
+                {"extracted_urls": sorted(extracted_urls), "mentions": mentions},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    return mentions
+
+
 def main():
     load_env()
     monid_key = os.environ.get("MONID_API_KEY", "").strip()
@@ -1016,40 +1090,7 @@ def main():
     for city in CN_CITIES:
         t0 = time.time()
         posts = fetch_city_posts(client, city, now_iso)
-        mentions_cache = CACHE_DIR / f"{city['slug']}.mentions.json"
-        if mentions_cache.exists():
-            mentions = json.loads(mentions_cache.read_text(encoding="utf-8"))
-        else:
-            batches = [posts[i : i + 5] for i in range(0, len(posts), 5)]
-            mentions = []
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                futs = [pool.submit(extract_batch_with_gemini, city, b, gemini_key) for b in batches]
-                for fut in as_completed(futs):
-                    mentions.extend(fut.result() or [])
-            # Also include clean Douyin structured POIs from non-negative posts if Gemini missed them
-            extracted_urls_per_name = {(m["post"]["url"], re.sub(r"\s+", "", m["name"].lower())) for m in mentions}
-            avoid_urls = {m["post"]["url"] for m in mentions if m["verdict"] == "avoid"}
-            for p in posts:
-                poi = p.get("poi")
-                if not isinstance(poi, dict) or not poi.get("name"):
-                    continue
-                if p["url"] in avoid_urls:
-                    continue
-                body_text = f"{p.get('title', '')}\n{p.get('body', '')}"
-                if re.search(r"避雷|踩雷|难吃|難吃|太难吃|千万别去|千萬別去|差评|差評|拉黑", body_text):
-                    continue
-                norm_poi = re.sub(r"\s+", "", poi["name"].lower())
-                if (p["url"], norm_poi) not in extracted_urls_per_name and not NOISE_POI_RE.search(poi["name"]):
-                    mentions.append({
-                        "post": p,
-                        "name": poi["name"],
-                        "address": poi.get("address"),
-                        "category": "restaurant",
-                        "verdict": "recommended",
-                        "signature_items": [],
-                        "practical_tips": [],
-                    })
-            mentions_cache.write_text(json.dumps(mentions, ensure_ascii=False), encoding="utf-8")
+        mentions = extract_city_mentions(city, posts, gemini_key)
 
         # Aggregate verdicts per normalized venue name BEFORE Amap grounding:
         # Exclude any venue flagged as `avoid` (dud/blacklist) or lacking positive recommendation!
@@ -1076,7 +1117,7 @@ def main():
             norm_name = re.sub(r"\s+", "", str(mention.get("name") or "").lower())
             norm_addr = re.sub(r"\s+", "", str(mention.get("address") or "").lower())
             poi = (mention.get("post") or {}).get("poi") or {}
-            poi_id = str(poi.get("amap_id") or "").strip().lower()
+            poi_id = str(poi.get("douyin_poi_id") or poi.get("amap_id") or "").strip().lower()
             poi_addr = re.sub(r"\s+", "", str(poi.get("address") or "").lower())
             poi_name = re.sub(r"\s+", "", str(poi.get("name") or "").lower())
             return (norm_name, norm_addr, poi_id, poi_addr, poi_name)

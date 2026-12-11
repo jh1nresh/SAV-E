@@ -729,7 +729,7 @@ export function createDefaultVenueGrounder(options: {
           wgs84: gcj02ToWgs84(gcj02),
           gcj02,
           coordPrecision: "street",
-          amapId: poi.amapId ?? null,
+          amapId: null,
           googlePlaceId: null,
           amapMapUrl: `https://uri.amap.com/marker?position=${gcj02.lng},${gcj02.lat}&name=${encodeURIComponent(poi.name)}`,
         };

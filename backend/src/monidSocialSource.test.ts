@@ -263,7 +263,8 @@ test("resolveMonidSocialPost extracts Douyin POI, fails over Xiaohongshu to AnyA
   assert.ok(douyin);
   assert.equal(douyin.platform, "douyin");
   assert.equal(douyin.poi?.name, "老弄堂蟹黄面(静安店)");
-  assert.equal(douyin.poi?.amapId, "B00155L123");
+  assert.equal(douyin.poi?.douyinPoiId, "B00155L123");
+  assert.equal(douyin.poi?.amapId, undefined);
   assert.match(douyin.caption, /📍 老弄堂蟹黄面\(静安店\) \(愚园路168号\)/);
   assert.match(douyin.caption, /中午12点排队半小时/);
 

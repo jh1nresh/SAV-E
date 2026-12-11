@@ -605,6 +605,7 @@ export type MonidStructuredPOI = {
   latitude?: number;
   longitude?: number;
   amapId?: string;
+  douyinPoiId?: string;
 };
 
 export type MonidResolvedSocialPost = {
@@ -1478,7 +1479,7 @@ function extractDouyinPOI(detail: Record<string, unknown>): MonidStructuredPOI |
     ...(lat !== undefined && lng !== undefined && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
       ? { latitude: lat, longitude: lng }
       : {}),
-    ...(nonEmptyString(poi.poi_id) ? { amapId: nonEmptyString(poi.poi_id) } : {}),
+    ...(nonEmptyString(poi.poi_id) ? { douyinPoiId: nonEmptyString(poi.poi_id) } : {}),
   };
 }
 
