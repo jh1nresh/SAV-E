@@ -26,11 +26,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 
-ROOT_DIR = Path(__file__).resolve().parents[3]  # /Users/jhinresh/projects/savvy
-ENV_PATH = ROOT_DIR / "ios/backend/.env"
-CACHE_DIR = ROOT_DIR / "output/cn-8cities-cache"
-OUT_PACK_PATH = ROOT_DIR / "output/savvy-monid-cn-18cities-recommended.json"
-OUT_REPORT_PATH = ROOT_DIR / "output/savvy-monid-cn-18cities-report.json"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ENV_PATH = REPO_ROOT / "backend" / ".env"
+OUTPUT_DIR = Path(os.environ.get("SAVVY_MONID_OUTPUT_DIR", str(REPO_ROOT / "output")))
+CACHE_DIR = OUTPUT_DIR / "cn-8cities-cache"
+OUT_PACK_PATH = OUTPUT_DIR / "savvy-monid-cn-18cities-recommended.json"
+OUT_REPORT_PATH = OUTPUT_DIR / "savvy-monid-cn-18cities-report.json"
 
 MAX_BUDGET_USD = float(os.environ.get("MONID_MAX_BUDGET_USD", "2.50"))
 GEMINI_MODEL = os.environ.get("SAVVY_GEMINI_MODEL", "gemini-4-hydrogen")
@@ -834,12 +835,19 @@ def ground_amap_venue(city: dict, name: str, address: str, gemini_cat: str, amap
             if attempt < 2:
                 time.sleep(0.8 * (attempt + 1))
 
-    # Fallback: verified structured Douyin POI with coordinates inside target city
+    # Fallback: verified structured Douyin POI with coordinates inside target city,
+    # only when the tagged POI identity matches the extracted mention (prevents
+    # multi-venue posts from attributing Venue B's facts onto tagged Venue A).
     if isinstance(poi_hint, dict) and poi_hint.get("lat") and poi_hint.get("lng"):
         try:
             lat, lng = float(poi_hint["lat"]), float(poi_hint["lng"])
-            pname = str(poi_hint.get("name") or name).strip()
-            if pname and not NOISE_POI_RE.search(pname) and within_radius_km(city["center"], lat, lng, max_km=85.0):
+            pname = str(poi_hint.get("name") or "").strip()
+            if (
+                pname
+                and poi_matches_mention(name, pname)
+                and not NOISE_POI_RE.search(pname)
+                and within_radius_km(city["center"], lat, lng, max_km=85.0)
+            ):
                 gcj = {"lat": round(lat, 6), "lng": round(lng, 6)}
                 return {
                     "canonical_name": pname,
@@ -856,6 +864,16 @@ def ground_amap_venue(city: dict, name: str, address: str, gemini_cat: str, amap
         except Exception:
             pass
     return None
+
+
+def poi_matches_mention(mention_name: str, poi_name: str) -> bool:
+    norm = lambda s: re.sub(r"[\s·•\-()（）【】\[\]「」『』.,，。:：]+", "", str(s or "").lower())
+    a, b = norm(mention_name), norm(poi_name)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return min(len(a), len(b)) >= 2 and (a in b or b in a)
 
 
 def build_inbound_china_kit(grounded: dict, text: str) -> dict:
