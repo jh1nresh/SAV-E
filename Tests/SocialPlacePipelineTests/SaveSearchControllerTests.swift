@@ -7236,7 +7236,7 @@ final class MapReviewLocationRepairTests: XCTestCase {
         XCTAssertFalse(content.contains("openMapSearch(initialQuery: query)"))
         XCTAssertTrue(content.contains("chooseSavedStampFromExactSearch"))
         XCTAssertTrue(content.contains("preservesExactSearchClue: false"))
-        XCTAssertTrue(content.contains("openSavedPlaceFromMapSearch($0)"))
+        XCTAssertTrue(content.contains("onOpenPlace: openSavedPlaceFromMapSearch"))
         XCTAssertTrue(content.contains("endCanceledExactSearchCorrection()"))
         XCTAssertTrue(content.contains("saveMapCandidateAndEndExactSearchIfNeeded"))
         XCTAssertTrue(content.contains("clearResolvedExactSearchSession()"))

@@ -228,15 +228,16 @@ final class LivePlanningInvariantPropertyTests: XCTestCase {
         let saveAppURL = repoRoot.appendingPathComponent("SAV-E/App/SaveApp.swift")
         let source = try String(contentsOf: saveAppURL, encoding: .utf8)
 
-        XCTAssertTrue(source.contains("SavvyOriginalOpening(startedAt: openingStartedAt)"),
-                      "Opening splash must preserve the SavvyOriginalOpening animation")
+        XCTAssertTrue(source.contains("SavvyOneLineOpeningView()"),
+                      "Opening splash must render the SavvyOneLineOpeningView animation")
         let brandMarker = "private struct SaveInkEntryBrand: View"
         let brandStart = try XCTUnwrap(source.range(of: brandMarker)?.lowerBound)
         let signInStart = try XCTUnwrap(source.range(of: "// MARK: - Sign In View")?.lowerBound)
         let brandBlock = String(source[brandStart..<signInStart])
         XCTAssertTrue(brandBlock.contains("Image(\"SavvyWordmark\")"),
                       "SaveInkEntryBrand must render the authentic SavvyWordmark asset")
-        XCTAssertTrue(brandBlock.contains(".renderingMode(usesBrandTint ? .template : .original)"))
+        XCTAssertTrue(brandBlock.contains(".renderingMode(.template)"))
+        XCTAssertTrue(brandBlock.contains(".foregroundStyle(AuthEditsPalette.ink)"))
         XCTAssertFalse(brandBlock.contains("Text(\"S\")"),
                        "SaveInkEntryBrand must not render an extraneous S circle icon")
         XCTAssertFalse(brandBlock.contains("Text(\"Savvy\")"),

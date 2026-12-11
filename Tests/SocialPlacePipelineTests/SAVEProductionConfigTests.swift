@@ -9243,7 +9243,7 @@ final class SAVEAnalysisTransportTests: XCTestCase {
             await SAVEAnalysisScope.$current.withValue(SAVEAnalysisContext(id: UUID())) {
                 for _ in 0..<2 {
                     do {
-                        _ = try await resolver.searchPlace(query: "台北咖啡", near: nil)
+                        _ = try await resolver.searchPlace(query: "上海咖啡", near: nil)
                         XCTFail("Expected terminal analysis denial")
                     } catch SAVEAnalysisError.denied {} catch { XCTFail("Unexpected error: \(error)") }
                 }
