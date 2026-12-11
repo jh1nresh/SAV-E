@@ -2899,32 +2899,53 @@ struct LivePlanningMapRoot: View {
                 LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey
             }
         }
-        let onSaveAction: (() -> Void)? = (owned != nil || pin.confirmationCandidate == nil)
-            ? nil
-            : { save(pin) }
-        let onShowOnMapAction: (() -> Void)? = destination == .map
-            ? nil
-            : { showPlaceOnMap(pin) }
+        let onSaveAction: (() -> Void)?
+        if owned != nil || pin.confirmationCandidate == nil {
+            onSaveAction = nil
+        } else {
+            onSaveAction = { save(pin) }
+        }
+        let onShowOnMapAction: (() -> Void)?
+        if destination == .map {
+            onShowOnMapAction = nil
+        } else {
+            onShowOnMapAction = { showPlaceOnMap(pin) }
+        }
         let onDirectionsAction: () -> Void = { openWalkingDirections(for: pin) }
-        let onChangeVisitStatusAction: ((PlaceStatus) -> Void)? = owned.map { place in
-            { (status: PlaceStatus) in updateVisitStatus(status, placeID: place.id) }
-        }
-        let onSaveNoteAction: ((String?) async throws -> Void)? = owned.map { place in
-            { (note: String?) async throws in try await updatePlaceNote(note, placeID: place.id) }
-        }
-        let onUpdatePlaceAction: ((Place) async throws -> Void)? = owned != nil
-            ? { (updated: Place) async throws in try await updateSavedPlace(updated) }
-            : nil
-        let onDeletePlaceAction: (() async throws -> Void)? = owned.map { savedPlace in
-            { try await deleteSavedPlace(savedPlace) }
+        let onChangeVisitStatusAction: ((PlaceStatus) -> Void)?
+        let onSaveNoteAction: ((String?) async throws -> Void)?
+        let onUpdatePlaceAction: ((Place) async throws -> Void)?
+        let onDeletePlaceAction: (() async throws -> Void)?
+        let onCreateListAction: ((String) -> SaveCollaborativeList)?
+        let onAddPlaceToListAction: ((UUID) throws -> Void)?
+        if let owned {
+            onChangeVisitStatusAction = { status in
+                updateVisitStatus(status, placeID: owned.id)
+            }
+            onSaveNoteAction = { note in
+                try await updatePlaceNote(note, placeID: owned.id)
+            }
+            onUpdatePlaceAction = { updated in
+                try await updateSavedPlace(updated)
+            }
+            onDeletePlaceAction = {
+                try await deleteSavedPlace(owned)
+            }
+            onCreateListAction = { title in
+                mapVM.createCollaborativeList(title: title, note: nil)
+            }
+            onAddPlaceToListAction = { listID in
+                try mapVM.addPlace(owned, toListID: listID)
+            }
+        } else {
+            onChangeVisitStatusAction = nil
+            onSaveNoteAction = nil
+            onUpdatePlaceAction = nil
+            onDeletePlaceAction = nil
+            onCreateListAction = nil
+            onAddPlaceToListAction = nil
         }
         let editableLists: [SaveCollaborativeList] = mapVM.collaborativeLists.filter(\.canEdit)
-        let onCreateListAction: ((String) -> SaveCollaborativeList)? = owned != nil
-            ? { (title: String) in mapVM.createCollaborativeList(title: title, note: nil) }
-            : nil
-        let onAddPlaceToListAction: ((UUID) throws -> Void)? = owned.map { savedPlace in
-            { (listID: UUID) throws in try mapVM.addPlace(savedPlace, toListID: listID) }
-        }
         return LivePlaceDetail(
             pin: resolvedDetailPin,
             isSaving: savingPinID != nil,
