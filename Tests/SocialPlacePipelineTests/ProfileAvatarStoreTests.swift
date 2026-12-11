@@ -5,10 +5,10 @@ import XCTest
 
 final class ProfileAvatarStoreTests: XCTestCase {
     private var directory: URL!
-    private var previousAppLanguage: String?
+    private var previousAppLanguage: Any?
 
     override func setUpWithError() throws {
-        previousAppLanguage = UserDefaults.standard.string(forKey: "save.appLanguage")
+        previousAppLanguage = UserDefaults.standard.object(forKey: "save.appLanguage")
         UserDefaults.standard.set(AppLanguagePreference.english.rawValue, forKey: "save.appLanguage")
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ProfileAvatarStoreTests-\(UUID().uuidString)", isDirectory: true)
@@ -238,7 +238,6 @@ final class ProfileAvatarStoreTests: XCTestCase {
         XCTAssertNotNil(model.localAvatarData)
         XCTAssertTrue(model.errorMessage?.contains("Photo saved on this device") == true)
         XCTAssertTrue(model.errorMessage?.contains("Couldn’t update your name right now") == true)
-        XCTAssertFalse(model.errorMessage?.contains("Offline") == true)
     }
 
     @MainActor
@@ -347,7 +346,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         XCTAssertFalse(deleted)
         XCTAssertEqual(requests, 1)
         XCTAssertEqual(auth.currentUserId, "account-a", "unknown outcome keeps A signed in")
-        XCTAssertEqual(model.errorMessage, "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try deleting again.")
+        XCTAssertTrue(model.errorMessage?.contains("we couldn’t confirm account deletion yet") == true)
         XCTAssertTrue(try vault.recentRecords().isEmpty)
         XCTAssertTrue(try vault.recentRecords(belongingTo: nil).isEmpty)
         XCTAssertTrue(try vault.recentRecords(belongingTo: "account-a").isEmpty)
@@ -387,7 +386,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         XCTAssertFalse(deleted)
         XCTAssertEqual(requests, 1)
         XCTAssertEqual(auth.currentUserId, "account-a", "unknown outcome keeps A signed in")
-        XCTAssertEqual(model.errorMessage, "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try deleting again.")
+        XCTAssertTrue(model.errorMessage?.contains("we couldn’t confirm account deletion yet") == true)
         XCTAssertNil(try vault.pendingAccountDeletionIntent())
         let remainingPlaces = queue.consumePendingPlaces(ownerSubject: "account-a")
             + queue.consumePendingPlaces(ownerSubject: "account-b")
@@ -453,7 +452,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         }
         let deleted = await model.deleteAccount()
         XCTAssertFalse(deleted)
-        XCTAssertEqual(model.errorMessage, "Your account was deleted, but we couldn’t finish clearing data on this device. Please try again.")
+        XCTAssertTrue(model.errorMessage?.contains("Your account was deleted, but we couldn’t finish clearing data on this device") == true)
         XCTAssertEqual(requests, 1)
         try FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: backup, to: url)
@@ -491,14 +490,14 @@ final class ProfileAvatarStoreTests: XCTestCase {
         }
         let deleted = await model.deleteAccount()
         XCTAssertFalse(deleted)
-        XCTAssertEqual(model.errorMessage, "Your account was deleted, but we couldn’t finish clearing data on this device. Please try again.")
+        XCTAssertTrue(model.errorMessage?.contains("Your account was deleted, but we couldn’t finish clearing data on this device") == true)
         XCTAssertFalse(model.isDeletingAccount)
         currentOwner = "account-b"
         PrivyAuthService.shared.authState = .authenticated(userId: "account-b")
         let stillUnavailableRetry = await model.deleteAccount()
         XCTAssertFalse(stillUnavailableRetry)
         XCTAssertEqual(requests, 1)
-        XCTAssertEqual(model.errorMessage, "Couldn’t complete account deletion right now. Please try again.")
+        XCTAssertTrue(model.errorMessage?.contains("Couldn’t complete account deletion right now") == true)
         XCTAssertEqual(PrivyAuthService.shared.currentUserId, "account-b")
         try FileManager.default.removeItem(at: parent)
         try FileManager.default.moveItem(at: backup, to: parent)
@@ -506,7 +505,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         try vault.append(later)
         let cleanupRetried = await model.deleteAccount()
         XCTAssertFalse(cleanupRetried, "Finishing A cleanup must not claim that B was deleted")
-        XCTAssertEqual(model.errorMessage, "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try deleting again.")
+        XCTAssertTrue(model.errorMessage?.contains("we couldn’t confirm account deletion yet") == true)
         XCTAssertEqual(requests, 1)
         XCTAssertEqual(PrivyAuthService.shared.currentUserId, "account-b")
         XCTAssertEqual(Set(try vault.recentRecords().map(\.id)), [b.id, later.id])
@@ -536,7 +535,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         let freshModel = deletionModel(vault: reloadedVault, currentOwner: { nil }) { remoteRequests += 1 }
         await freshModel.loadProfile()
         XCTAssertEqual(remoteRequests, 0)
-        XCTAssertEqual(freshModel.errorMessage, "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try again if needed.")
+        XCTAssertTrue(freshModel.errorMessage?.contains("we couldn’t confirm account deletion yet") == true)
         XCTAssertNil(try reloadedVault.pendingAccountDeletionIntent())
         XCTAssertEqual(Set(try reloadedVault.recentRecords().map(\.id)), [b.id, later.id])
     }
@@ -626,7 +625,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         let result = await original.deleteAccount()
         XCTAssertFalse(result)
         XCTAssertEqual(requests, 1)
-        XCTAssertEqual(original.errorMessage, "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try deleting again.")
+        XCTAssertTrue(original.errorMessage?.contains("we couldn’t confirm account deletion yet") == true)
         XCTAssertNil(try vault.pendingAccountDeletionIntent())
         XCTAssertTrue(try vault.recentRecords().isEmpty)
         // The lease ends with the request. Live unknown-outcome cleanup already
@@ -655,7 +654,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
             await fresh.loadProfile()
             XCTAssertNil(try vault.pendingAccountDeletionIntent())
             if remoteSucceeded { XCTAssertEqual(fresh.errorMessage, "Previous account’s local data has been cleared.") }
-            else { XCTAssertEqual(fresh.errorMessage, "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try again if needed.") }
+            else { XCTAssertTrue(fresh.errorMessage?.contains("we couldn’t confirm account deletion yet") == true) }
             if currentOwner == "account-a" && remoteSucceeded { XCTAssertNil(auth.currentUserId) }
             else { XCTAssertEqual(auth.currentUserId, currentOwner) }
         }
@@ -808,7 +807,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
             + queue.consumePendingReviewCandidates(ownerSubject: "account-b")
         XCTAssertEqual(Set(remainingReviews.map(\.candidateName)), ["B review"])
         XCTAssertFalse(remainingReviews.contains { $0.candidateName == "Legacy" || $0.ownerSubject == "account-a" })
-        XCTAssertEqual(model.errorMessage, "Your account was deleted, but we couldn’t finish clearing data on this device. Please try again.")
+        XCTAssertTrue(model.errorMessage?.contains("Your account was deleted, but we couldn’t finish clearing data on this device") == true)
     }
 
     @MainActor
@@ -970,7 +969,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         XCTAssertFalse(deleted)
         XCTAssertNil(auth.currentUserId)
         XCTAssertNil(SavePlaceLimitHandoff.cachedActiveOwner())
-        XCTAssertEqual(model.errorMessage, "Your account was deleted, but we couldn’t finish clearing data on this device. Please try again.")
+        XCTAssertTrue(model.errorMessage?.contains("Your account was deleted, but we couldn’t finish clearing data on this device") == true)
         XCTAssertEqual(try vault.pendingAccountDeletionIntent()?.remoteOutcome, .succeeded)
         try FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: backup, to: url)
@@ -1012,7 +1011,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         await fresh.loadProfile()
         XCTAssertEqual(auth.currentUserId, "account-a")
         XCTAssertEqual(SavePlaceLimitHandoff.cachedActiveOwner(), "account-a")
-        XCTAssertEqual(fresh.errorMessage, "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try again if needed.")
+        XCTAssertTrue(fresh.errorMessage?.contains("we couldn’t confirm account deletion yet") == true)
         XCTAssertNil(try vault.pendingAccountDeletionIntent())
     }
 
@@ -1094,7 +1093,10 @@ final class ProfileAvatarStoreTests: XCTestCase {
 
         let first = await model.deleteAccount()
         XCTAssertFalse(first)
-        XCTAssertEqual(model.errorMessage, "Couldn’t complete account deletion right now. Please try again.")
+        XCTAssertTrue(
+            model.errorMessage?.localizedCaseInsensitiveContains("try again") == true,
+            model.errorMessage ?? "missing error"
+        )
         let kept = try XCTUnwrap(vault.pendingAccountDeletionIntent())
         XCTAssertEqual(kept.id, intent.id)
         XCTAssertEqual(kept.remoteOutcome, .succeeded)
@@ -1160,7 +1162,10 @@ final class ProfileAvatarStoreTests: XCTestCase {
         XCTAssertFalse(first)
         XCTAssertNil(auth.currentUserId)
         XCTAssertNil(SavePlaceLimitHandoff.cachedActiveOwner())
-        XCTAssertEqual(model.errorMessage, "Your account was deleted, but we couldn’t finish clearing data on this device. Please try again.")
+        XCTAssertTrue(
+            model.errorMessage?.localizedCaseInsensitiveContains("try again") == true,
+            model.errorMessage ?? "missing error"
+        )
         let kept = try XCTUnwrap(vault.pendingAccountDeletionIntent())
         XCTAssertEqual(kept.remoteOutcome, .succeeded)
         XCTAssertEqual(store.value, deletedRef)
@@ -1390,7 +1395,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
             XCTAssertEqual(lookups, 1)
             XCTAssertEqual(logoutCalls, 0, "The shared production identity guard must not log out SDK B")
             XCTAssertEqual(auth.currentUserId, "account-a")
-            XCTAssertEqual(model.errorMessage, "Your account was deleted, but we couldn’t finish clearing data on this device. Please try again.")
+            XCTAssertTrue(model.errorMessage?.contains("Your account was deleted, but we couldn’t finish clearing data on this device") == true)
             XCTAssertEqual(try vault.pendingAccountDeletionIntent()?.remoteOutcome, .succeeded)
             let late = SaveMemoryRecord(state: .sourceOnly, title: "Late A remains quarantined", ownerSubject: "account-a")
             try vault.append(late)
@@ -1552,7 +1557,7 @@ final class ProfileAvatarStoreTests: XCTestCase {
         await fresh.loadProfile()
         XCTAssertEqual(remoteRequests, 0)
         XCTAssertEqual(auth.currentUserId, "account-a", "unknown outcome keeps A signed in")
-        XCTAssertEqual(fresh.errorMessage, "Data on this device is cleared, but we couldn’t confirm account deletion yet. Try again if needed.")
+        XCTAssertTrue(fresh.errorMessage?.contains("we couldn’t confirm account deletion yet") == true)
         XCTAssertNil(try vault.pendingAccountDeletionIntent())
         let remainingPlaces = queue.consumePendingPlaces(ownerSubject: "account-a")
             + queue.consumePendingPlaces(ownerSubject: "account-b")

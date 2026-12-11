@@ -2059,9 +2059,9 @@ create table if not exists share_extension_analyses (
 create index if not exists share_extension_analyses_session_created
     on share_extension_analyses(session_id, created_at desc);
 
--- Multi-provider editorial discovery venues for curated Explore & cross-platform attribution.
--- Kept distinct from canonical_places / place_social_links (backend/sql/canonical-social-places.sql)
--- so fresh installs can apply schema.sql followed by canonical-social-places.sql without collision.
+-- Multi-provider editorial venues for curated Explore & cross-platform attribution.
+-- Distinct from canonical-social-places.sql (`canonical_places` / `place_social_links`,
+-- keyed by `savvy_place_id`), which serves the production canonical social-places API.
 -- Supports both global Google/Apple WGS84 venues and Mainland China AMap GCJ02 venues.
 -- Coordinates may remain NULL until verified by an authoritative provider; never store (0, 0).
 create table if not exists editorial_canonical_places (
@@ -2125,7 +2125,7 @@ drop trigger if exists update_editorial_canonical_places_updated_at on editorial
 create trigger update_editorial_canonical_places_updated_at before update on editorial_canonical_places
     for each row execute procedure update_updated_at();
 
--- Many-to-many links between editorial discovery venues and public multi-platform social posts.
+-- Many-to-many links between editorial venues and public multi-platform social posts.
 -- One post may reference multiple venues, and one venue may be covered across all 7 platforms.
 create table if not exists editorial_place_social_links (
     id uuid primary key default gen_random_uuid(),

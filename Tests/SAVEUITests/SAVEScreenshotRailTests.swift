@@ -977,19 +977,17 @@ final class SAVEScreenshotRailTests: SAVEUITestCase {
         try captureInkNotebookAsTheMainScreen()
     }
 
-    /// The signed-in app opens on the LivePlanning Saved library with the 3-tab Edits dock.
+    /// The signed-in app opens on the ink notebook, with no tab bar.
+    /// Screen 14 is covered by SaveInkNotebookTests ImageRenderer stills.
     @MainActor
     private func captureInkNotebookAsTheMainScreen() throws {
         let app = makeE4App()
         launch(app)
         try signInViaReviewDemoRequired(app: app)
         XCTAssertTrue(
-            app.descendants(matching: .any)["live.library"].waitForExistence(timeout: launchTimeout),
-            "The signed-in main screen is the Saved library."
+            app.descendants(matching: .any)["ink.home"].waitForExistence(timeout: launchTimeout),
+            "The signed-in main screen is the ink notebook."
         )
-        XCTAssertTrue(app.buttons["demo.tab.saved"].waitForExistence(timeout: stepTimeout))
-        XCTAssertTrue(app.buttons["demo.tab.map"].exists)
-        XCTAssertTrue(app.buttons["demo.tab.trips"].exists)
         XCTAssertFalse(app.buttons["root.tab.home"].exists)
         XCTAssertFalse(app.buttons["root.tab.map"].exists)
         XCTAssertFalse(app.buttons["root.tab.friends"].exists)
@@ -1213,41 +1211,16 @@ final class SAVEScreenshotRailTests: SAVEUITestCase {
         )
     }
 
-    /// Width lanes still use the legacy attachment filenames on the LivePlanning surfaces.
+    /// Width lanes still use the old filenames. The screen is the ink notebook.
     @MainActor
     private func captureInkNotebookWidth(name: String) throws {
-        let isPassport = name.hasPrefix("passport-")
-        let app = makeE4App(extraArguments: isPassport ? ["--preview-account"] : [])
+        let app = makeE4App()
         launch(app)
         try signInViaReviewDemoRequired(app: app)
-        if isPassport {
-            XCTAssertTrue(
-                app.descendants(matching: .any)["passport.root"].waitForExistence(timeout: launchTimeout),
-                "Passport width lane must open Profile/Passport."
-            )
-            XCTAssertTrue(
-                app.buttons["profile.account.close"].waitForExistence(timeout: stepTimeout),
-                "Passport width lane must render account close button."
-            )
-            XCTAssertFalse(app.buttons["root.tab.home"].exists)
-        } else {
-            XCTAssertTrue(
-                app.descendants(matching: .any)["live.library"].waitForExistence(timeout: launchTimeout),
-                "Signed-in main screen must render live.library."
-            )
-            XCTAssertFalse(app.buttons["root.tab.home"].exists)
-            if name.hasPrefix("map-") {
-                let mapTab = app.buttons["demo.tab.map"]
-                XCTAssertTrue(waitUntilHittable(mapTab), "Map tab button must be reachable.")
-                mapTab.tap()
-                XCTAssertTrue(
-                    app.descendants(matching: .any)["live.map"].waitForExistence(timeout: stepTimeout),
-                    "Map width lane must render live.map."
-                )
-            } else {
-                XCTAssertTrue(app.buttons["demo.tab.saved"].waitForExistence(timeout: stepTimeout))
-            }
-        }
+        XCTAssertTrue(
+            app.descendants(matching: .any)["ink.home"].waitForExistence(timeout: launchTimeout)
+        )
+        XCTAssertFalse(app.buttons["root.tab.home"].exists)
         attach(app, name: name)
         terminate(app)
     }
@@ -1530,15 +1503,11 @@ final class SAVEScreenshotRailTests: SAVEUITestCase {
                 "--uitest-complete-onboarding",
                 "--skip-map-tour",
                 "--uitest-repair-review-demo-seed",
-                "--uitest-review-demo-offline",
                 // E4 Settings Map Stamp signal: home.place.* needs a resolved city.
                 "--uitest-location-denied",
                 "--savvy-ink-skip-welcome",
             ] + extraArguments + [
                 "-save.appLanguage", "en",
-            ],
-            launchEnvironment: [
-                "SAVE_UI_TEST_STORAGE_ID": UUID().uuidString,
             ]
         )
     }
@@ -4800,71 +4769,15 @@ final class SAVEScreenshotRailTests: SAVEUITestCase {
 
     // MARK: - Demo sign-in
 
-    @MainActor
-    private func hasSignedInRoot(in app: XCUIApplication) -> Bool {
-        app.descendants(matching: .any)["live.library"].exists
-            || app.buttons["demo.tab.saved"].exists
-            || app.descendants(matching: .any)["live.map"].exists
-            || app.descendants(matching: .any)["passport.root"].exists
-            || app.descendants(matching: .any)["home.root"].exists
-    }
-
-    @MainActor
-    private func waitForSignedInRoot(in app: XCUIApplication, timeout budget: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(budget)
-        repeat {
-            if hasSignedInRoot(in: app) { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        } while Date() < deadline
-        return hasSignedInRoot(in: app)
-    }
-
-    /// Waits for `signin.emailField`, expanding `signin.expandEmail` or advancing past
-    /// onboarding if shown, and returning `nil` immediately if already signed in.
-    @MainActor
-    private func waitForReviewDemoEmailField(in app: XCUIApplication, timeout budget: TimeInterval) -> XCUIElement? {
-        let emailField = app.textFields["signin.emailField"]
-        let expandEmail = app.buttons["signin.expandEmail"]
-        let onboardingSkip = app.buttons["onboarding.skip"]
-        let onboardingPrimary = app.buttons["onboarding.primary"]
-        var didTapExpand = false
-        var didAdvanceOnboarding = false
-        let deadline = Date().addingTimeInterval(budget)
-
-        repeat {
-            if emailField.exists { return emailField }
-            if hasSignedInRoot(in: app) { return nil }
-            if !didTapExpand && expandEmail.exists && expandEmail.isHittable {
-                expandEmail.tap()
-                didTapExpand = true
-                if emailField.waitForExistence(timeout: timeout(5)) { return emailField }
-                continue
-            }
-            if !didAdvanceOnboarding {
-                if onboardingSkip.exists && onboardingSkip.isHittable {
-                    onboardingSkip.tap()
-                    didAdvanceOnboarding = true
-                    continue
-                } else if onboardingPrimary.exists && onboardingPrimary.isHittable {
-                    onboardingPrimary.tap()
-                    didAdvanceOnboarding = true
-                    continue
-                }
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        } while Date() < deadline
-
-        return emailField.exists ? emailField : nil
-    }
-
     /// Types the App Review demo email + code (native SwiftUI fields — the
     /// demo pair never hits Privy or the network, see ReviewDemoService).
     @MainActor
     private func signInViaReviewDemo(app: XCUIApplication) throws {
+        let emailField = app.textFields["signin.emailField"]
         // The opening animation holds the screen for ~2s before SignInView.
-        guard let emailField = waitForReviewDemoEmailField(in: app, timeout: timeout(20)) else {
+        guard emailField.waitForExistence(timeout: timeout(20)) else {
             // A previous demo session may already be signed in.
-            if waitForSignedInRoot(in: app, timeout: stepTimeout) {
+            if app.descendants(matching: .any)["home.root"].waitForExistence(timeout: stepTimeout) {
                 return
             }
             throw XCTSkip("Email sign-in field never appeared — cannot reach the demo session.")
@@ -4895,10 +4808,15 @@ final class SAVEScreenshotRailTests: SAVEUITestCase {
 
     @MainActor
     private func signInViaReviewDemoRequired(app: XCUIApplication) throws {
-        guard let emailField = waitForReviewDemoEmailField(in: app, timeout: timeout(20)) else {
+        let emailField = app.textFields["signin.emailField"]
+        if !emailField.waitForExistence(timeout: timeout(20)) {
+            if app.descendants(matching: .any)["ink.home"].waitForExistence(timeout: stepTimeout)
+                || app.descendants(matching: .any)["ink.welcome"].exists {
+                return
+            }
             XCTAssertTrue(
-                waitForSignedInRoot(in: app, timeout: stepTimeout),
-                "Email sign-in and the signed-in main screen were both unavailable."
+                app.descendants(matching: .any)["home.root"].waitForExistence(timeout: stepTimeout),
+                "Email sign-in and the ink notebook were both unavailable."
             )
             return
         }
@@ -5302,30 +5220,9 @@ final class SAVEScreenshotRailTests: SAVEUITestCase {
             launch(app)
             try signInViaReviewDemoRequired(app: app)
             XCTAssertTrue(
-                app.descendants(matching: .any)["live.library"].waitForExistence(timeout: launchTimeout),
-                "Signed-in main screen must render live.library before opening Map."
-            )
-            let mapTab = app.buttons["demo.tab.map"]
-            XCTAssertTrue(waitUntilHittable(mapTab), "Map tab button must be reachable.")
-            mapTab.tap()
-            XCTAssertTrue(
-                app.descendants(matching: .any)["live.map"].waitForExistence(timeout: launchTimeout),
-                "Map surface must render live.map."
+                app.descendants(matching: .any)["ink.home"].waitForExistence(timeout: launchTimeout)
             )
             attach(app, name: "peek-motion-\(mode)-reopened")
-            let savedTab = app.buttons["demo.tab.saved"]
-            XCTAssertTrue(waitUntilHittable(savedTab), "Saved tab button must be reachable.")
-            savedTab.tap()
-            XCTAssertTrue(
-                app.descendants(matching: .any)["live.library"].waitForExistence(timeout: stepTimeout),
-                "Returning to Saved tab must render live.library."
-            )
-            XCTAssertTrue(waitUntilHittable(mapTab), "Map tab button must remain reachable.")
-            mapTab.tap()
-            XCTAssertTrue(
-                app.descendants(matching: .any)["live.map"].waitForExistence(timeout: stepTimeout),
-                "Switching back to Map tab must render live.map."
-            )
             attach(app, name: "peek-motion-\(mode)-switched")
             terminate(app)
             XCTAssertEqual(UIAccessibility.isReduceMotionEnabled, enabled)

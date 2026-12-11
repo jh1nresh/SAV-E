@@ -117,7 +117,6 @@ struct ClipContentView: View {
                     pageIndex: 0,
                     pageCount: 1
                 )
-                .ignoresSafeArea(edges: .top)
             } else if let trip = tripData {
                 leftoverContent(title: trip.name, rows: trip.stops.map(\.name))
             } else {

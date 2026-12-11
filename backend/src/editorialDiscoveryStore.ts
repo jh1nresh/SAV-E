@@ -418,7 +418,7 @@ function buildEmptyPublicDiscoveryResponse(
 }
 
 /**
- * Loads curated public venues from Postgres (`canonical_places` JOIN `place_social_links`)
+ * Loads curated public venues from Postgres (`editorial_canonical_places` JOIN `editorial_place_social_links`)
  * and serves them through the exact same validated PublicDiscoveryResponse contract
  * consumed by iOS `GET /v0/discovery/posts` (including `amap` GCJ02 and `google_places` WGS84).
  */

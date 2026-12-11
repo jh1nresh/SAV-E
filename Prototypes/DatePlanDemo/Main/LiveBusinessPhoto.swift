@@ -1783,41 +1783,16 @@ final class LiveMapLookAroundCache {
         }
     }
 
-    @MainActor
-    private final class LookAroundCancelToken: Sendable {
-        private var request: MKLookAroundSceneRequest?
-        private var snapshotter: MKLookAroundSnapshotter?
-        private var isCancelled = false
+    private nonisolated final class CancellableSceneRequest: @unchecked Sendable {
+        let raw: MKLookAroundSceneRequest
+        init(_ raw: MKLookAroundSceneRequest) { self.raw = raw }
+        func cancel() { raw.cancel() }
+    }
 
-        func attach(_ request: MKLookAroundSceneRequest) {
-            if isCancelled {
-                request.cancel()
-            } else {
-                self.request = request
-            }
-        }
-
-        func attach(_ snapshotter: MKLookAroundSnapshotter) {
-            self.request = nil
-            if isCancelled {
-                snapshotter.cancel()
-            } else {
-                self.snapshotter = snapshotter
-            }
-        }
-
-        func clear() {
-            request = nil
-            snapshotter = nil
-        }
-
-        func cancel() {
-            isCancelled = true
-            request?.cancel()
-            request = nil
-            snapshotter?.cancel()
-            snapshotter = nil
-        }
+    private nonisolated final class CancellableSnapshotter: @unchecked Sendable {
+        let raw: MKLookAroundSnapshotter
+        init(_ raw: MKLookAroundSnapshotter) { self.raw = raw }
+        func cancel() { raw.cancel() }
     }
 
     @MainActor
@@ -1826,31 +1801,23 @@ final class LiveMapLookAroundCache {
         if LivePlanningReviewFixture.isRequested { return .unavailable }
 #endif
         guard !Task.isCancelled else { return .cancelled }
-        let cancelToken = LookAroundCancelToken()
-        defer { cancelToken.clear() }
-        let request = MKLookAroundSceneRequest(coordinate: coordinate)
-        cancelToken.attach(request)
+        let sceneRequest = CancellableSceneRequest(MKLookAroundSceneRequest(coordinate: coordinate))
         do {
             let scene: MKLookAroundScene? = try await withTaskCancellationHandler {
-                try await request.scene
+                try await sceneRequest.raw.scene
             } onCancel: {
-                Task { @MainActor in
-                    cancelToken.cancel()
-                }
+                sceneRequest.cancel()
             }
             guard !Task.isCancelled else { return .cancelled }
             guard let scene else { return .unavailable }
             let options = MKLookAroundSnapshotter.Options()
             options.size = Self.snapshotPixelSize
             options.pointOfInterestFilter = .includingAll
-            let snapshotter = MKLookAroundSnapshotter(scene: scene, options: options)
-            cancelToken.attach(snapshotter)
+            let box = CancellableSnapshotter(MKLookAroundSnapshotter(scene: scene, options: options))
             let snapshot: MKLookAroundSnapshotter.Snapshot = try await withTaskCancellationHandler {
-                try await snapshotter.snapshot
+                try await box.raw.snapshot
             } onCancel: {
-                Task { @MainActor in
-                    cancelToken.cancel()
-                }
+                box.cancel()
             }
             guard !Task.isCancelled else { return .cancelled }
             return .image(snapshot.image)
