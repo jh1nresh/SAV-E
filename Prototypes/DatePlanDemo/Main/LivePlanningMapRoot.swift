@@ -2876,11 +2876,10 @@ struct LivePlanningMapRoot: View {
         owned: Place?,
         isCanonicalDiscovery: Bool
     ) -> LiveMapPlace {
-        guard let owned else { return pin }
-        if isCanonicalDiscovery {
+        if isCanonicalDiscovery, let owned {
             return LiveMapPlace.savedDetail(owned)
         }
-        guard pin.origin != .publicPost else { return pin }
+        guard pin.origin != .publicPost, let owned else { return pin }
         var current = LiveMapPlace.savedDetail(owned)
         current.nativeMapItem = pin.nativeMapItem
         return current
