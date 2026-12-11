@@ -327,6 +327,137 @@ struct LivePlanningMapRoot: View {
     }
 
     var body: some View {
+        rootLifecycleView
+            .sheet(isPresented: $searchPresented, onDismiss: finishSearchSelection) {
+                LiveMapSearch(model: mapSearch, region: searchRegion, detent: $searchDetent) { pin in
+                    guard sessionIsCurrent else { return }
+                    destination = .map
+                    searchPin = pin.existingSavedProjection(in: mapVM.places) == nil ? pin : nil
+                    let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.012, longitudeDelta: 0.012))
+                    camera = .region(region)
+                    searchRegion = region
+                    pendingSearchSelection = pin
+                }
+                .presentationDetents([.medium, .large], selection: $searchDetent)
+                .presentationDragIndicator(.visible)
+                .modifier(LivePlaceSheetMaterial())
+            }
+            .sheet(item: $selected, onDismiss: finishPlaceDismissal) { pin in
+                placeCard(pin)
+                    .presentationDetents([.fraction(0.58), .large])
+                    .presentationDragIndicator(.visible)
+                    .modifier(LivePlaceSheetMaterial())
+            }
+            .onChange(of: selected?.id) { _, _ in saveError = nil }
+            .sheet(isPresented: $teamPresented, onDismiss: finishSiblingSheetDismissal) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
+            .sheet(isPresented: $starterBundlePresented, onDismiss: finishSiblingSheetDismissal) {
+                LiveStarterBundleSheet(
+                    isImporting: isImportingStarterPack,
+                    onImport: { candidates in
+                        importStarterCandidates(candidates)
+                    },
+                    onClose: {
+                        starterBundlePresented = false
+                    }
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .fullScreenCover(isPresented: $showProPaywall) {
+                SavvyPaywallView(trigger: paywallTrigger)
+                    .environment(\.appLanguageSettings, language)
+            }
+            .sheet(isPresented: $reviewInboxPresented, onDismiss: finishReviewInboxDismissal) {
+                reviewInboxSheet
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    .modifier(LivePlaceSheetMaterial())
+            }
+            .sheet(isPresented: $isUnifiedAISheetPresented, onDismiss: finishUnifiedAISheetDismissal) {
+                LiveUnifiedFullScreenAISheetContainer(
+                    query: $unifiedSearchQuery,
+                    turns: unifiedChatTurns,
+                    places: mapVM.places,
+                    aiState: unifiedAIState,
+                    activeCity: unifiedChatCityContext,
+                    prefersTripPrompts: destination == .trips || destination == .mosey,
+                    isChatExpanded: $isUnifiedAIChatExpanded,
+                    onSendFollowUp: { followUp in
+                        triggerUnifiedSavvyAI(for: followUp)
+                    },
+                    onStopAI: {
+                        cancelUnifiedAI()
+                    },
+                    onNewChat: {
+                        resetUnifiedAIConversation()
+                    },
+                    onClearQuery: {
+                        unifiedSearchQuery = ""
+                        cancelUnifiedAI()
+                        if unifiedChatTurns.isEmpty {
+                            unifiedAIState = .idle
+                        }
+                    },
+                    onUpgradeToPro: { limit in
+                        pendingUnifiedPaywallLimit = limit
+                        isUnifiedAISheetPresented = false
+                    },
+                    onOpenPlace: { place in
+                        pendingUnifiedPlace = place
+                        isUnifiedAISheetPresented = false
+                    },
+                    onOpenCityPlanner: { city in
+                        pendingUnifiedCityPlanner = city
+                        isUnifiedAISheetPresented = false
+                    },
+                    onCaptureURL: { url in
+                        pendingUnifiedCaptureURL = url
+                        isUnifiedAISheetPresented = false
+                    },
+                    onDismiss: {
+                        dismissUnifiedSearchAndKeyboard()
+                    },
+                    savedThreads: savedChatThreads,
+                    activeThreadID: activeUnifiedChatThreadID,
+                    isShowingHistory: $isShowingChatHistoryList,
+                    onSelectHistoryThread: { thread in
+                        selectSavedChatThread(thread)
+                    },
+                    onDeleteHistoryThread: { thread in
+                        deleteSavedChatThread(thread)
+                    }
+                )
+                .preferredColorScheme(.light)
+                .environment(\.colorScheme, .light)
+                .environment(\.appLanguageSettings, language)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(32)
+                .presentationBackground(EditsPalette.canvas)
+            }
+            .sheet(isPresented: $assistantPresented, onDismiss: finishAssistantDismissal) {
+                LiveGroundedAssistantSheet(
+                    places: mapVM.places,
+                    activeCity: cityFilter,
+                    onOpenPlace: { place in
+                        pendingAssistantPlaceID = place.id
+                        assistantPresented = false
+                    },
+                    onCapture: { link in
+                        pendingOpenCaptureFromAssistant = true
+                        pendingCaptureLinkFromAssistant = link
+                        assistantPresented = false
+                    },
+                    onClose: { assistantPresented = false }
+                )
+                .preferredColorScheme(.light)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .modifier(LivePlaceSheetMaterial())
+            }
+    }
+
+    private var rootCanvasView: some View {
         GeometryReader { geometry in
             ZStack {
                 EditsPalette.canvas.ignoresSafeArea()
@@ -496,7 +627,11 @@ struct LivePlanningMapRoot: View {
                 }
             }
         }
-        .onChange(of: bottomDockMode) { _, mode in
+    }
+
+    private var rootLifecycleView: some View {
+        rootCanvasView
+            .onChange(of: bottomDockMode) { _, mode in
             if mode == .primary {
                 if LiveUnifiedSearchSheetRouter.shouldOpenDirectlyIntoChat(
                     existingTurnCount: unifiedChatTurns.count,
@@ -603,20 +738,7 @@ struct LivePlanningMapRoot: View {
         }
         .task(id: weatherArea) { await followWeather(in: weatherArea) }
         .task(id: discoveryQuery) {
-            guard discoveryQuery != "inactive", let viewport = discoveryViewport, sessionIsCurrent else {
-                discovery.clear(); return
-            }
-            async let publicTask: Void = discovery.refreshMap(viewport)
-            async let canonicalTask: Void = {
-                guard usesCanonicalConsensusDiscovery else { return }
-                await consensusStore.refreshViewport(
-                    minLat: viewport.south,
-                    minLng: viewport.west,
-                    maxLat: viewport.north,
-                    maxLng: viewport.east
-                )
-            }()
-            _ = await (publicTask, canonicalTask)
+            await refreshDiscoveryViewportIfNeeded()
         }
         .onChange(of: discovery.page?.indexRevision) { _, _ in
             if selected?.origin == .publicPost, selected?.id.hasPrefix("canonical:") == false {
@@ -628,133 +750,6 @@ struct LivePlanningMapRoot: View {
         }
         .preferredColorScheme(.light)
         .tint(EditsPalette.ink)
-        .sheet(isPresented: $searchPresented, onDismiss: finishSearchSelection) {
-            LiveMapSearch(model: mapSearch, region: searchRegion, detent: $searchDetent) { pin in
-                guard sessionIsCurrent else { return }
-                destination = .map
-                searchPin = pin.existingSavedProjection(in: mapVM.places) == nil ? pin : nil
-                let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.012, longitudeDelta: 0.012))
-                camera = .region(region)
-                searchRegion = region
-                pendingSearchSelection = pin
-            }
-            .presentationDetents([.medium, .large], selection: $searchDetent)
-            .presentationDragIndicator(.visible)
-            .modifier(LivePlaceSheetMaterial())
-        }
-        .sheet(item: $selected, onDismiss: finishPlaceDismissal) { pin in
-            placeCard(pin)
-                .presentationDetents([.fraction(0.58), .large])
-                .presentationDragIndicator(.visible)
-                .modifier(LivePlaceSheetMaterial())
-        }
-        .onChange(of: selected?.id) { _, _ in saveError = nil }
-        .sheet(isPresented: $teamPresented, onDismiss: finishSiblingSheetDismissal) { teamSheet.presentationDetents([.large]).modifier(LivePlaceSheetMaterial()) }
-        .sheet(isPresented: $starterBundlePresented, onDismiss: finishSiblingSheetDismissal) {
-            LiveStarterBundleSheet(
-                isImporting: isImportingStarterPack,
-                onImport: { candidates in
-                    importStarterCandidates(candidates)
-                },
-                onClose: {
-                    starterBundlePresented = false
-                }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
-        .fullScreenCover(isPresented: $showProPaywall) {
-            SavvyPaywallView(trigger: paywallTrigger)
-                .environment(\.appLanguageSettings, language)
-        }
-        .sheet(isPresented: $reviewInboxPresented, onDismiss: finishReviewInboxDismissal) {
-            reviewInboxSheet
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .modifier(LivePlaceSheetMaterial())
-        }
-        .sheet(isPresented: $isUnifiedAISheetPresented, onDismiss: finishUnifiedAISheetDismissal) {
-            LiveUnifiedFullScreenAISheetContainer(
-                query: $unifiedSearchQuery,
-                turns: unifiedChatTurns,
-                places: mapVM.places,
-                aiState: unifiedAIState,
-                activeCity: unifiedChatCityContext,
-                prefersTripPrompts: destination == .trips || destination == .mosey,
-                isChatExpanded: $isUnifiedAIChatExpanded,
-                onSendFollowUp: { followUp in
-                    triggerUnifiedSavvyAI(for: followUp)
-                },
-                onStopAI: {
-                    cancelUnifiedAI()
-                },
-                onNewChat: {
-                    resetUnifiedAIConversation()
-                },
-                onClearQuery: {
-                    unifiedSearchQuery = ""
-                    cancelUnifiedAI()
-                    if unifiedChatTurns.isEmpty {
-                        unifiedAIState = .idle
-                    }
-                },
-                onUpgradeToPro: { limit in
-                    pendingUnifiedPaywallLimit = limit
-                    isUnifiedAISheetPresented = false
-                },
-                onOpenPlace: { place in
-                    pendingUnifiedPlace = place
-                    isUnifiedAISheetPresented = false
-                },
-                onOpenCityPlanner: { city in
-                    pendingUnifiedCityPlanner = city
-                    isUnifiedAISheetPresented = false
-                },
-                onCaptureURL: { url in
-                    pendingUnifiedCaptureURL = url
-                    isUnifiedAISheetPresented = false
-                },
-                onDismiss: {
-                    dismissUnifiedSearchAndKeyboard()
-                },
-                savedThreads: savedChatThreads,
-                activeThreadID: activeUnifiedChatThreadID,
-                isShowingHistory: $isShowingChatHistoryList,
-                onSelectHistoryThread: { thread in
-                    selectSavedChatThread(thread)
-                },
-                onDeleteHistoryThread: { thread in
-                    deleteSavedChatThread(thread)
-                }
-            )
-            .preferredColorScheme(.light)
-            .environment(\.colorScheme, .light)
-            .environment(\.appLanguageSettings, language)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-            .presentationCornerRadius(32)
-            .presentationBackground(EditsPalette.canvas)
-        }
-        .sheet(isPresented: $assistantPresented, onDismiss: finishAssistantDismissal) {
-            LiveGroundedAssistantSheet(
-                places: mapVM.places,
-                activeCity: cityFilter,
-                onOpenPlace: { place in
-                    pendingAssistantPlaceID = place.id
-                    assistantPresented = false
-                },
-                onCapture: { link in
-                    pendingOpenCaptureFromAssistant = true
-                    pendingCaptureLinkFromAssistant = link
-                    assistantPresented = false
-                },
-                onClose: { assistantPresented = false }
-            )
-            .preferredColorScheme(.light)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            .modifier(LivePlaceSheetMaterial())
-        }
     }
 
     private func clearFilters() {
@@ -2780,6 +2775,26 @@ struct LivePlanningMapRoot: View {
         )
     }
 
+    private func refreshDiscoveryViewportIfNeeded() async {
+        guard discoveryQuery != "inactive", let viewport = discoveryViewport, sessionIsCurrent else {
+            discovery.clear()
+            return
+        }
+        async let publicTask: Void = discovery.refreshMap(viewport)
+        async let canonicalTask: Void = refreshCanonicalConsensusViewport(viewport)
+        _ = await (publicTask, canonicalTask)
+    }
+
+    private func refreshCanonicalConsensusViewport(_ viewport: LivePublicDiscoveryViewport) async {
+        guard usesCanonicalConsensusDiscovery else { return }
+        await consensusStore.refreshViewport(
+            minLat: viewport.south,
+            minLng: viewport.west,
+            maxLat: viewport.north,
+            maxLng: viewport.east
+        )
+    }
+
     private func refreshOutingIfNeeded() async {
         guard shouldRefreshOuting, !Task.isCancelled, sessionIsCurrent else { return }
         outing.resumeAfterNavigation()
@@ -2884,6 +2899,32 @@ struct LivePlanningMapRoot: View {
                 LivePublicDiscoveryVenueKey(provider: $0.place.provider, id: $0.place.providerPlaceID) == venueKey
             }
         }
+        let onSaveAction: (() -> Void)? = (owned != nil || pin.confirmationCandidate == nil)
+            ? nil
+            : { save(pin) }
+        let onShowOnMapAction: (() -> Void)? = destination == .map
+            ? nil
+            : { showPlaceOnMap(pin) }
+        let onDirectionsAction: () -> Void = { openWalkingDirections(for: pin) }
+        let onChangeVisitStatusAction: ((PlaceStatus) -> Void)? = owned.map { place in
+            { (status: PlaceStatus) in updateVisitStatus(status, placeID: place.id) }
+        }
+        let onSaveNoteAction: ((String?) async throws -> Void)? = owned.map { place in
+            { (note: String?) async throws in try await updatePlaceNote(note, placeID: place.id) }
+        }
+        let onUpdatePlaceAction: ((Place) async throws -> Void)? = owned != nil
+            ? { (updated: Place) async throws in try await updateSavedPlace(updated) }
+            : nil
+        let onDeletePlaceAction: (() async throws -> Void)? = owned.map { savedPlace in
+            { try await deleteSavedPlace(savedPlace) }
+        }
+        let editableLists: [SaveCollaborativeList] = mapVM.collaborativeLists.filter(\.canEdit)
+        let onCreateListAction: ((String) -> SaveCollaborativeList)? = owned != nil
+            ? { (title: String) in mapVM.createCollaborativeList(title: title, note: nil) }
+            : nil
+        let onAddPlaceToListAction: ((UUID) throws -> Void)? = owned.map { savedPlace in
+            { (listID: UUID) throws in try mapVM.addPlace(savedPlace, toListID: listID) }
+        }
         return LivePlaceDetail(
             pin: resolvedDetailPin,
             isSaving: savingPinID != nil,
@@ -2891,44 +2932,36 @@ struct LivePlanningMapRoot: View {
             ownerSubject: ownerSubject,
             sessionGeneration: sessionGeneration,
             publicVenue: matchedPublicVenue,
-            onSave: owned != nil || pin.confirmationCandidate == nil ? nil : { save(pin) },
-            onShowOnMap: destination == .map ? nil : {
-                guard sessionIsCurrent else { return }
-                selected = nil
-                if pin.origin == .search { searchPin = pin }
-                destination = .map
-                let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.008, longitudeDelta: 0.010))
-                camera = .region(region)
-                searchRegion = region
-            },
-            onDirections: {
-                let item = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
-                item.name = pin.place.name
-                item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
-            },
+            onSave: onSaveAction,
+            onShowOnMap: onShowOnMapAction,
+            onDirections: onDirectionsAction,
             onAddToOuting: nil,
             canAddToOuting: false,
             onClose: { selected = nil },
-            onChangeVisitStatus: owned.map { place in
-                { status in updateVisitStatus(status, placeID: place.id) }
-            },
-            onSaveNote: owned.map { place in
-                { note in try await updatePlaceNote(note, placeID: place.id) }
-            },
-            onUpdatePlace: owned != nil ? { updated in
-                try await updateSavedPlace(updated)
-            } : nil,
-            onDeletePlace: owned.map { savedPlace in
-                { try await deleteSavedPlace(savedPlace) }
-            },
-            editableLists: mapVM.collaborativeLists.filter(\.canEdit),
-            onCreateList: owned != nil ? { title in
-                mapVM.createCollaborativeList(title: title, note: nil)
-            } : nil,
-            onAddPlaceToList: owned.map { savedPlace in
-                { listID in try mapVM.addPlace(savedPlace, toListID: listID) }
-            }
+            onChangeVisitStatus: onChangeVisitStatusAction,
+            onSaveNote: onSaveNoteAction,
+            onUpdatePlace: onUpdatePlaceAction,
+            onDeletePlace: onDeletePlaceAction,
+            editableLists: editableLists,
+            onCreateList: onCreateListAction,
+            onAddPlaceToList: onAddPlaceToListAction
         )
+    }
+
+    private func showPlaceOnMap(_ pin: LiveMapPlace) {
+        guard sessionIsCurrent else { return }
+        selected = nil
+        if pin.origin == .search { searchPin = pin }
+        destination = .map
+        let region = MKCoordinateRegion(center: pin.coordinate, span: .init(latitudeDelta: 0.008, longitudeDelta: 0.010))
+        camera = .region(region)
+        searchRegion = region
+    }
+
+    private func openWalkingDirections(for pin: LiveMapPlace) {
+        let item = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
+        item.name = pin.place.name
+        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
     }
 
     private func updateSavedPlace(_ updated: Place) async throws {
