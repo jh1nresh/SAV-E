@@ -193,7 +193,7 @@ test("normalizeFunnelEventPayload strictly allowlists properties and rejects raw
       trigger: "onboarding_offer",
       platform: "ios",
       install_id: "raw_not_inst_prefix",
-      phone_number: "+14155550199",
+      phone_number: "+15550199999",
       first_name: "Alice",
       user_id: "did:privy:raw-user-123",
       custom_pii: "should-drop",
