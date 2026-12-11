@@ -435,3 +435,21 @@ test("HTML script and meta scanners preserve UTF-16 offsets across length-expand
   assert.equal(meta.title, "İstanbul Guide");
   assert.equal(meta.description, caption);
 });
+
+test("HTML script scanner stays O(N) across 1.5 MB of unrelated closed script tags", () => {
+  const threadsURL = "https://www.threads.com/@food/post/DLinearScanID99";
+  const manyScripts = "<script>{}</script>".repeat(80_000); // ~1.52 MB
+
+  const tAbsent = performance.now();
+  const absentMeta = sourceMetadataFromHTML(manyScripts, threadsURL);
+  const absentMs = performance.now() - tAbsent;
+  assert.equal(absentMeta.description, undefined);
+  assert.ok(absentMs < 150, `absent-ID script scan took ${absentMs.toFixed(1)}ms`);
+
+  const trailingScript = `<script type="application/json">{"code":"DLinearScanID99","caption":{"text":"Trailing Match Cafe"}}</script>`;
+  const tTrailing = performance.now();
+  const trailingMeta = sourceMetadataFromHTML(manyScripts + trailingScript, threadsURL);
+  const trailingMs = performance.now() - tTrailing;
+  assert.equal(trailingMeta.description, "Trailing Match Cafe");
+  assert.ok(trailingMs < 150, `trailing-ID script scan took ${trailingMs.toFixed(1)}ms`);
+});

@@ -5140,7 +5140,13 @@ final class SocialPlacePipelineTests: XCTestCase {
         XCTAssertEqual(candidates.first?.candidateName, "重慶豆漿程")
     }
 
-    private nonisolated static func checkOffMainExtraction(html: String, postURL: URL) -> (Bool, String?, [String]) {
+    private struct OffMainExtractionResult: Sendable {
+        let ranOffMain: Bool
+        let extracted: String?
+        let ocrLines: [String]
+    }
+
+    private nonisolated static func checkOffMainExtraction(html: String, postURL: URL) -> OffMainExtractionResult {
         let offMain = !Thread.isMainThread
         let caption = SocialLinkReviewCandidateService.extractEmbeddedSocialCaption(
             in: html,
@@ -5148,20 +5154,20 @@ final class SocialPlacePipelineTests: XCTestCase {
             includesSocialCaption: true
         )
         let ocr = SocialLinkReviewCandidateService.recognizeThumbnailTextLinesOffMain(from: Data())
-        return (offMain, caption, ocr)
+        return OffMainExtractionResult(ranOffMain: offMain, extracted: caption, ocrLines: ocr)
     }
 
     func testThreadsCaptionAndThumbnailOCRHelpersRunOffMainActor() async throws {
         let postURL = try XCTUnwrap(URL(string: "https://www.threads.com/@savvysave_/post/DgxAOFEj1e1"))
         let html = #"<script type="application/json">{"code":"DgxAOFEj1e1","caption":{"text":"重慶豆漿程"}}</script>"#
 
-        let (ranOffMain, extracted, ocrLines) = await Task.detached(priority: .userInitiated) {
-            Self.checkOffMainExtraction(html: html, postURL: postURL)
+        let result = await Task.detached(priority: .userInitiated) { () -> OffMainExtractionResult in
+            SocialPlacePipelineTests.checkOffMainExtraction(html: html, postURL: postURL)
         }.value
 
-        XCTAssertTrue(ranOffMain, "HTML/JSON caption parsing and thumbnail OCR must execute off MainActor")
-        XCTAssertEqual(extracted, "重慶豆漿程")
-        XCTAssertEqual(ocrLines, [])
+        XCTAssertTrue(result.ranOffMain, "HTML/JSON caption parsing and thumbnail OCR must execute off MainActor")
+        XCTAssertEqual(result.extracted, "重慶豆漿程")
+        XCTAssertEqual(result.ocrLines, [])
     }
 
     func testSaveCaptureFlowViewExposesCancelAndTimeoutWithoutTrappingUser() throws {

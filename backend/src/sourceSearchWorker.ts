@@ -2096,7 +2096,10 @@ function socialCaptionFromHTML(html: string, sourceURL: URL | undefined): string
   const identityKeys = ["shortcode", "code", "id", "noteId", "note_id", "aweme_id"];
   let visited = 0;
   // Strictly O(N) script scanner: avoids quadratic ReDoS backtracking on
-  // unclosed `<script>` tags across 2 MB social HTML documents.
+  // unclosed `<script>` tags and quadratic `indexOf(contentID)` rescans across
+  // 2 MB social HTML documents.
+  let nextContentIDIndex = html.indexOf(contentID, 0);
+  if (nextContentIDIndex < 0) return undefined;
   const lowered = asciiLowerCase(html);
   const len = html.length;
   let cursor = 0;
@@ -2132,8 +2135,12 @@ function socialCaptionFromHTML(html: string, sourceURL: URL | undefined): string
     cursor = closeEnd;
     // Pre-filter before JSON.parse + BFS so large SSR pages (e.g. Threads 1.5 MB
     // Relay payloads) do not exhaust the 20,000-node budget on unrelated scripts.
-    const idIdx = html.indexOf(contentID, bodyStart);
-    if (idIdx < 0 || idIdx >= closeStart) continue;
+    // Advance monotonically so `indexOf` scans the document at most once overall.
+    if (nextContentIDIndex < bodyStart) {
+      nextContentIDIndex = html.indexOf(contentID, bodyStart);
+      if (nextContentIDIndex < 0) break;
+    }
+    if (nextContentIDIndex >= closeStart) continue;
     const rawScript = html.slice(bodyStart, closeStart);
     let root: unknown;
     try { root = JSON.parse(rawScript); } catch { continue; }
