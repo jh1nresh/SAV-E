@@ -4,6 +4,14 @@ export const FUNNEL_ANALYTICS_MAX_BODY_BYTES = 8 * 1024;
 const MAX_PROPERTIES = 24;
 const MAX_STRING_VALUE_LEN = 128;
 
+const PAYWALL_TRIGGERS = new Set(["onboarding_offer", "passport", "saved_place_limit", "daily_ai_limit"]);
+
+function normalizePaywallTrigger(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trigger = value.trim().toLowerCase();
+  return PAYWALL_TRIGGERS.has(trigger) ? trigger : undefined;
+}
+
 export const ALLOWED_FUNNEL_EVENTS = new Set<string>([
   "app_first_open",
   "onboarding_completed",
@@ -72,7 +80,7 @@ const ALLOWED_PROPERTY_VALIDATORS: Record<string, PropertyValidator> = {
 
   // iOS funnel properties
   source: boundedString(/^[a-z0-9_]{1,40}$/, 40),
-  trigger: boundedString(/^[a-z0-9_]{1,40}$/, 40),
+  trigger: normalizePaywallTrigger,
   saved_place_count: nonNegativeInt,
   free_limit: nonNegativeInt,
   product_id: boundedString(/^[a-zA-Z0-9._-]{1,64}$/, 64),
@@ -129,8 +137,10 @@ export function normalizeFunnelEventPayload(
     }
     const rawProps = obj.properties as Record<string, unknown>;
     let count = 0;
-    for (const [key, value] of Object.entries(rawProps)) {
+    for (const [rawKey, value] of Object.entries(rawProps)) {
       if (count >= MAX_PROPERTIES) break;
+      const key = rawKey.toLowerCase() === "trigger" ? "trigger" : rawKey;
+      if (key === "trigger" && properties.trigger !== undefined) continue;
       const validator = Object.prototype.hasOwnProperty.call(ALLOWED_PROPERTY_VALIDATORS, key)
         ? ALLOWED_PROPERTY_VALIDATORS[key]
         : undefined;

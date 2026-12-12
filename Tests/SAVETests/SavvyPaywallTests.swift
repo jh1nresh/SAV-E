@@ -761,6 +761,9 @@ final class SavvyPaywallTests: XCTestCase {
             func snapshot() -> [String] { names }
         }
         let recorder = EventRecorder()
+        let delivered = XCTestExpectation(description: "Paywall events recorded")
+        delivered.expectedFulfillmentCount = 4
+        delivered.assertForOverFulfill = true
         let analytics = SaveFunnelAnalytics(
             userDefaults: defaults,
             configuration: SaveFunnelAnalyticsConfiguration(
@@ -772,6 +775,7 @@ final class SavvyPaywallTests: XCTestCase {
                    let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                    let event = json["event"] as? String {
                     await recorder.append(event)
+                    delivered.fulfill()
                 }
             }
         )
@@ -802,8 +806,8 @@ final class SavvyPaywallTests: XCTestCase {
         XCTAssertTrue(succeeded)
         purchaseVM.trackDismissedIfNeeded()
 
-        // Allow fire-and-forget utility tasks to run
-        try await Task.sleep(for: .milliseconds(150))
+        let result = await XCTWaiter.fulfillment(of: [delivered], timeout: 3)
+        XCTAssertEqual(result, .completed)
         let events = await recorder.snapshot()
 
         XCTAssertEqual(events.filter { $0 == "paywall_viewed" }.count, 1)
