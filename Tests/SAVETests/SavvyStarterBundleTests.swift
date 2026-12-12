@@ -1297,4 +1297,106 @@ final class SavvyStarterBundleTests: XCTestCase {
         XCTAssertEqual(travelBundle.places.count, 6, "Must backfill full 6-spot Travel pack from Tier 2 instead of starving to 1 spot from legacy Tier 1")
         XCTAssertTrue(travelBundle.places.allSatisfy { StarterBundleFocus.travel.matches(rawCategory: $0.category) })
     }
+
+    func testInPlaceInteriorRecordUpdateInvalidatesCanonicalCityIndexAndBundleCache() async {
+        let store = CanonicalSocialConsensusStore(
+            bundle: .main,
+            apiBaseURL: nil,
+            loadBundledSynchronously: false
+        )
+        let first = makeCanonicalPlace(id: "tp-01", name: "Alpha Kitchen", city: "taipei", category: "restaurant", lat: 25.041, lng: 121.531, sourceCount: 10)
+        let interiorOld = makeCanonicalPlace(id: "tp-02", name: "Beta Kitchen", city: "taipei", category: "restaurant", lat: 25.042, lng: 121.532, sourceCount: 2)
+        let third = makeCanonicalPlace(id: "tp-03", name: "Gamma Kitchen", city: "taipei", category: "restaurant", lat: 25.043, lng: 121.533, sourceCount: 8)
+        let fourth = makeCanonicalPlace(id: "tp-04", name: "Delta Kitchen", city: "taipei", category: "restaurant", lat: 25.044, lng: 121.534, sourceCount: 6)
+
+        let revBefore = store.revision
+        store.ingest(places: [first, interiorOld, third, fourth], links: [], version: "test", overwrite: true)
+        let revAfterInitial = store.revision
+        XCTAssertGreaterThan(revAfterInitial, revBefore)
+
+        let service = SavvyStarterBundleService(
+            apiBaseURL: nil,
+            canonicalPlacesProvider: { store.places },
+            canonicalRevisionProvider: { store.revision },
+            verifiedSourcesProvider: { store.resolvedPlace(bySavvyID: $0)?.verifiedSources },
+            mapKitPlacesProvider: { _, _, _, _ in [] }
+        )
+
+        let initialBundle = await service.fetchStarterBundle(
+            city: "Taipei",
+            latitude: 25.042,
+            longitude: 121.532,
+            limit: 3,
+            language: .english
+        )
+        XCTAssertEqual(initialBundle.places.map(\.savvyPlaceID), ["tp-01", "tp-03", "tp-04"])
+
+        // Overwrite interior record `tp-02` in place: same total count (4), same IDs, same first/last packVersion,
+        // but higher sourceCount (99) and updated summary/coordinates.
+        let interiorUpdated = CanonicalPlaceRecord(
+            savvyPlaceId: "tp-02",
+            canonicalName: "Beta Kitchen",
+            localizedNames: CanonicalLocalizedNames(zhHant: "Beta Kitchen", zhHans: nil, en: "Beta Kitchen"),
+            aliases: nil,
+            category: "restaurant",
+            amapTypeCode: nil,
+            city: "taipei",
+            district: nil,
+            address: "Beta Ave",
+            nearestTransit: nil,
+            regionJurisdiction: .global,
+            canonicalWgs84: CanonicalCoordinate(lat: 25.049, lng: 121.539),
+            displayGcj02: nil,
+            coordPrecision: "rooftop",
+            externalRefs: CanonicalExternalRefs(amapId: nil, googlePlaceId: nil, appleMuid: nil, overtureId: nil, osmId: nil),
+            inboundChinaKit: nil,
+            unbiasedConsensus: CanonicalSocialConsensus(
+                summary: "Refreshed interior summary",
+                highlights: ["Updated pick"],
+                caveats: [],
+                antiAdBadge: CanonicalAntiAdBadge(zeroPaidAds: true, labelZh: "零業配", labelEn: "Zero Paid Ads", quarantinedCount: 0, verifiedSourceCount: 99),
+                sourceCount: 99,
+                creatorCount: 12,
+                freshnessUpdatedAt: "2026-12-12T00:00:00Z",
+                summaryEn: "Refreshed interior summary"
+            ),
+            placeInfo: nil,
+            packVersion: "test",
+            updatedAt: "2026-12-12T00:00:00Z",
+            socialLinks: nil
+        )
+        store.ingest(places: [interiorUpdated], links: [], version: "test", overwrite: true)
+        XCTAssertGreaterThan(store.revision, revAfterInitial, "In-place interior overwrite must bump store revision")
+
+        let refreshedBundle = await service.fetchStarterBundle(
+            city: "Taipei",
+            latitude: 25.042,
+            longitude: 121.532,
+            limit: 3,
+            language: .english
+        )
+        XCTAssertEqual(refreshedBundle.places.first?.savvyPlaceID, "tp-02", "Updated interior record must immediately re-rank to #1")
+        XCTAssertEqual(refreshedBundle.places.first?.summary, "Refreshed interior summary")
+        XCTAssertEqual(refreshedBundle.places.first?.reviewCount, 99)
+        XCTAssertEqual(refreshedBundle.places.first?.latitude ?? 0, 25.049, accuracy: 0.0001)
+
+        // Also verify direct custom-array callers (without canonicalRevisionProvider) never serve stale data
+        var rawArray = [first, interiorOld, third, fourth]
+        let arrayBackedService = SavvyStarterBundleService(
+            apiBaseURL: nil,
+            canonicalPlacesProvider: { rawArray },
+            verifiedSourcesProvider: { _ in nil },
+            mapKitPlacesProvider: { _, _, _, _ in [] }
+        )
+        let beforeArrayUpdate = await arrayBackedService.fetchStarterBundle(
+            city: "Taipei", latitude: 25.042, longitude: 121.532, limit: 3, language: .english
+        )
+        XCTAssertEqual(beforeArrayUpdate.places.map(\.savvyPlaceID), ["tp-01", "tp-03", "tp-04"])
+        rawArray[1] = interiorUpdated
+        let afterArrayUpdate = await arrayBackedService.fetchStarterBundle(
+            city: "Taipei", latitude: 25.042, longitude: 121.532, limit: 3, language: .english
+        )
+        XCTAssertEqual(afterArrayUpdate.places.first?.savvyPlaceID, "tp-02")
+        XCTAssertEqual(afterArrayUpdate.places.first?.summary, "Refreshed interior summary")
+    }
 }

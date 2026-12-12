@@ -1446,13 +1446,9 @@ final class SavvyStarterBundleService {
 
     static let backendStarterPackPath = "/public/v0/starter-pack"
 
-    private struct CanonicalIndexFingerprint: Equatable {
-        let count: Int
-        let firstID: String?
-        let midID: String?
-        let lastID: String?
-        let firstPackVersion: String?
-        let lastPackVersion: String?
+    private enum CanonicalIndexFingerprint: Equatable {
+        case storeRevision(UInt64)
+        case contentDigest(count: Int, digest: Int)
     }
 
     private struct CanonicalCityIndex {
@@ -1464,11 +1460,13 @@ final class SavvyStarterBundleService {
     private let apiBaseURL: String?
     private let session: URLSession
     private let canonicalPlacesProvider: @MainActor () -> [CanonicalPlaceRecord]
+    private let canonicalRevisionProvider: (@MainActor () -> UInt64)?
     private let verifiedSourcesProvider: @MainActor (String) -> [PlaceSocialSource]?
     private let mapKitPlacesProvider: (String, Double, Double, Int, StarterBundleFocus) async -> [StarterBundlePlace]
     private var bundleCache: [String: StarterBundle] = [:]
     private var bundleCacheOrder: [String] = []
     private var canonicalIndex: CanonicalCityIndex?
+    private var lastBundleCacheFingerprint: CanonicalIndexFingerprint?
     private static let maxCachedCities = 36
     static let bundledCitySlugMaxDistanceMeters: Double = 100_000.0
     static let bundledCoordinateFallbackMaxDistanceMeters: Double = 24_000.0
@@ -1476,9 +1474,8 @@ final class SavvyStarterBundleService {
     init(
         apiBaseURL: String? = SAVEProductionConfig.URLConfigValue(for: ["SAVE_API_URL", "WANDERLY_API_URL"]),
         session: URLSession = .shared,
-        canonicalPlacesProvider: @escaping @MainActor () -> [CanonicalPlaceRecord] = {
-            CanonicalSocialConsensusStore.shared.places
-        },
+        canonicalPlacesProvider: (@MainActor () -> [CanonicalPlaceRecord])? = nil,
+        canonicalRevisionProvider: (@MainActor () -> UInt64)? = nil,
         verifiedSourcesProvider: @escaping @MainActor (String) -> [PlaceSocialSource]? = { savvyPlaceID in
             CanonicalSocialConsensusStore.shared.resolvedPlace(bySavvyID: savvyPlaceID)?.verifiedSources
         },
@@ -1486,7 +1483,13 @@ final class SavvyStarterBundleService {
     ) {
         self.apiBaseURL = apiBaseURL
         self.session = session
-        self.canonicalPlacesProvider = canonicalPlacesProvider
+        if let canonicalPlacesProvider {
+            self.canonicalPlacesProvider = canonicalPlacesProvider
+            self.canonicalRevisionProvider = canonicalRevisionProvider
+        } else {
+            self.canonicalPlacesProvider = { CanonicalSocialConsensusStore.shared.places }
+            self.canonicalRevisionProvider = canonicalRevisionProvider ?? { CanonicalSocialConsensusStore.shared.revision }
+        }
         self.verifiedSourcesProvider = verifiedSourcesProvider
         if let customProvider = mapKitPlacesProvider {
             self.mapKitPlacesProvider = { city, latitude, longitude, limit, focus in
@@ -1561,6 +1564,8 @@ final class SavvyStarterBundleService {
             language: language,
             focus: focus
         )
+
+        invalidateCachesIfCanonicalDataChanged()
 
         if let cached = bundleCache[key] {
             if cached.cityLabel == resolvedDisplayCity {
@@ -1655,16 +1660,44 @@ final class SavvyStarterBundleService {
         return StarterBundle(cityLabel: resolvedDisplayCity, source: .localFavorites, places: [], focus: focus)
     }
 
+    private static func contentFingerprint(for records: [CanonicalPlaceRecord]) -> CanonicalIndexFingerprint {
+        var hasher = Hasher()
+        hasher.combine(records.count)
+        for record in records {
+            hasher.combine(record.savvyPlaceId)
+            hasher.combine(record.canonicalName)
+            hasher.combine(record.category)
+            hasher.combine(record.city)
+            hasher.combine(record.packVersion)
+            hasher.combine(record.updatedAt)
+            hasher.combine(record.canonicalWgs84.lat.bitPattern)
+            hasher.combine(record.canonicalWgs84.lng.bitPattern)
+            hasher.combine(record.unbiasedConsensus.sourceCount)
+            hasher.combine(record.unbiasedConsensus.summary)
+            hasher.combine(record.unbiasedConsensus.summaryEn)
+        }
+        return .contentDigest(count: records.count, digest: hasher.finalize())
+    }
+
+    private func currentCanonicalFingerprint(records: [CanonicalPlaceRecord]? = nil) -> CanonicalIndexFingerprint {
+        if let canonicalRevisionProvider {
+            return .storeRevision(canonicalRevisionProvider())
+        }
+        return Self.contentFingerprint(for: records ?? canonicalPlacesProvider())
+    }
+
+    private func invalidateCachesIfCanonicalDataChanged() {
+        let fingerprint = currentCanonicalFingerprint()
+        guard lastBundleCacheFingerprint != fingerprint else { return }
+        lastBundleCacheFingerprint = fingerprint
+        canonicalIndex = nil
+        bundleCache.removeAll()
+        bundleCacheOrder.removeAll()
+    }
+
     private func resolvedCanonicalIndex(from allCanonical: [CanonicalPlaceRecord]) -> CanonicalCityIndex {
         let count = allCanonical.count
-        let fingerprint = CanonicalIndexFingerprint(
-            count: count,
-            firstID: allCanonical.first?.savvyPlaceId,
-            midID: count > 0 ? allCanonical[count / 2].savvyPlaceId : nil,
-            lastID: allCanonical.last?.savvyPlaceId,
-            firstPackVersion: allCanonical.first?.packVersion,
-            lastPackVersion: allCanonical.last?.packVersion
-        )
+        let fingerprint = currentCanonicalFingerprint(records: allCanonical)
         if let existing = canonicalIndex, existing.fingerprint == fingerprint {
             return existing
         }
