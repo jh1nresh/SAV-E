@@ -992,9 +992,12 @@ struct ShareExtensionView: View {
                     .padding(.horizontal, 18)
                     .frame(maxHeight: .infinity)
                     .accessibilityIdentifier("share.capture.error")
-                } else if socialSelection != nil {
+                } else if let currentSelection = socialSelection {
                     socialPlanToReviewSheet(
-                        selection: Binding(get: { socialSelection! }, set: { socialSelection = $0 })
+                        selection: Binding(
+                            get: { socialSelection ?? currentSelection },
+                            set: { socialSelection = $0 }
+                        )
                     )
                 } else if !reviewCandidates.isEmpty {
                     reviewCandidatesPreview(reviewCandidates)

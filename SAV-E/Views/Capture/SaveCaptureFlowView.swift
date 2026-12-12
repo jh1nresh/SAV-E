@@ -84,6 +84,7 @@ struct SaveCaptureFlowView: View {
                 }
             } else {
                 captureStack
+                    .photosPicker(isPresented: $isPhotoPickerPresented, selection: $selectedPhoto, matching: .images)
             }
         }
         .interactiveDismissDisabled(isConfirmingSinglePlace)
@@ -108,7 +109,6 @@ struct SaveCaptureFlowView: View {
         .task {
             await entitlements.refresh()
         }
-        .photosPicker(isPresented: $isPhotoPickerPresented, selection: $selectedPhoto, matching: .images)
         .task(id: selectedPhoto) {
             await readSelectedPhoto()
         }
@@ -672,6 +672,7 @@ struct SaveCaptureFlowView: View {
         Button {
             isInputFocused = false
             detent = .large
+            isPhotoPickerPresented = false
             isGoogleTakeoutPresented = true
         } label: {
             HStack(spacing: 5) {

@@ -6330,5 +6330,72 @@ final class HistoricalBugPropertyTests: XCTestCase {
         XCTAssertFalse(historyStore.loadThreads(for: nil).isEmpty)
         XCTAssertFalse(historyStore.loadThreads(for: "guest").isEmpty)
     }
+
+    func testQA1212ConcurrencySheetCrashAndCacheInvariants() async throws {
+        // 1. LiveSourcePostWebPolicy.embedURL builds safe optional URLs without force-unwraps
+        let igSource = try XCTUnwrap(LiveSourcePostURL.parse(URL(string: "https://www.instagram.com/p/C8x123AbC/")!))
+        let igEmbed = try XCTUnwrap(LiveSourcePostWebPolicy.embedURL(for: igSource))
+        XCTAssertEqual(igEmbed.host, "www.instagram.com")
+        XCTAssertTrue(igEmbed.absoluteString.hasSuffix("/embed/captioned/"))
+        XCTAssertTrue(LiveSourcePostWebPolicy.allowsOriginalEmbed(igEmbed, source: igSource))
+
+        let threadsSource = try XCTUnwrap(LiveSourcePostURL.parse(URL(string: "https://www.threads.com/@savvy/post/C8x999XyZ")!))
+        let threadsEmbed = try XCTUnwrap(LiveSourcePostWebPolicy.embedURL(for: threadsSource))
+        XCTAssertEqual(threadsEmbed.absoluteString, "https://www.threads.com/t/C8x999XyZ/embed/")
+        XCTAssertTrue(LiveSourcePostWebPolicy.allowsOriginalEmbed(threadsEmbed, source: threadsSource))
+
+        // 2. SavvyPersistentDiskImageCache async background store/load works off @MainActor
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("savvy-async-disk-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let diskCache = SavvyPersistentDiskImageCache(directoryURL: tempDir, maxBytes: 16_384)
+        let key = "https://cdn.example.com/async-ramen.jpg"
+        let bytes = Data(repeating: 0x5A, count: 1_024)
+        diskCache.storeAsync(bytes, forKey: key)
+        let loaded = await diskCache.loadData(forKey: key)
+        XCTAssertEqual(loaded, bytes)
+
+        // 3. Source invariants for fixed bug classes
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let mapRootSource = try String(contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"), encoding: .utf8)
+        let tripsSheetCount = mapRootSource.components(separatedBy: ".sheet(item: $tripsLaunchPlan").count - 1
+        XCTAssertEqual(tripsSheetCount, 1, "tripsLaunchPlan sheet must be mounted exactly once at root level")
+        XCTAssertTrue(mapRootSource.contains("pendingTripsLaunchPlace"))
+
+        let contentViewSource = try String(contentsOf: repoRoot.appendingPathComponent("SAV-E/App/ContentView.swift"), encoding: .utf8)
+        XCTAssertFalse(contentViewSource.contains("onOpenAccount: {\n                        guard !usesLiveReviewFixture else { return }\n                        isPassportPresented = true"))
+
+        let shareExtSource = try String(contentsOf: repoRoot.appendingPathComponent("SAV-EShareExtension/ShareViewController.swift"), encoding: .utf8)
+        XCTAssertFalse(shareExtSource.contains("socialSelection!"), "ShareViewController must not force-unwrap socialSelection")
+
+        let sourcePostSource = try String(contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LiveSourcePostView.swift"), encoding: .utf8)
+        XCTAssertFalse(sourcePostSource.contains("/embed/captioned/\")!"))
+        XCTAssertFalse(sourcePostSource.contains("/embed/\")!"))
+
+        let mapSurfaceSource = try String(contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LiveInteractiveMapSurface.swift"), encoding: .utf8)
+        XCTAssertTrue(mapSurfaceSource.contains("isUpdatingFromSwiftUI"), "LiveLoupeMapRepresentable must fence synchronous MapKit callbacks during updateUIView")
+
+        let cachedImageSource = try String(contentsOf: repoRoot.appendingPathComponent("SAV-E/Views/Components/CachedAsyncImage.swift"), encoding: .utf8)
+        XCTAssertTrue(cachedImageSource.contains("nonisolated final class SavvyPersistentDiskImageCache"))
+        XCTAssertTrue(cachedImageSource.contains("enum SavvyLocalImageCache"))
+
+        for relPath in [
+            "SAV-E/App/SaveApp.swift",
+            "SAV-E/Views/Paywall/SavvyPaywallComponents.swift",
+            "SAV-E/Views/Profile/ProfileView.swift",
+            "Prototypes/DatePlanDemo/Main/LivePlaceDetail.swift",
+            "SAV-E/Views/Onboarding/OnboardingInkCollectionWall.swift"
+        ] {
+            let text = try String(contentsOf: repoRoot.appendingPathComponent(relPath), encoding: .utf8)
+            XCTAssertFalse(text.contains("UIImage(contentsOfFile:"), "\(relPath) must use SavvyLocalImageCache instead of uncached UIImage(contentsOfFile:)")
+        }
+
+        let captureSource = try String(contentsOf: repoRoot.appendingPathComponent("SAV-E/Views/Capture/SaveCaptureFlowView.swift"), encoding: .utf8)
+        XCTAssertTrue(captureSource.contains("isPhotoPickerPresented = false\n            isGoogleTakeoutPresented = true"))
+    }
 }
 #endif
