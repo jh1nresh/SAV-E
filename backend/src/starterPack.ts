@@ -1,5 +1,6 @@
 import type {
   BoundingBox,
+  CanonicalPlaceCategory,
   CanonicalPlaceWithSocialLinks,
   CanonicalSocialPlacesStore,
 } from "./canonicalSocialPlaces.js";
@@ -13,6 +14,30 @@ export function parseStarterPackFocus(raw: string | null | undefined): StarterPa
   if (!value || value === "all") return "all";
   if (value === "food" || value === "travel") return value;
   return null;
+}
+
+const CANONICAL_FOOD_CATEGORIES: readonly CanonicalPlaceCategory[] = [
+  "restaurant",
+  "cafe",
+  "dessert",
+  "bar",
+  "night_market",
+  "other",
+];
+
+const CANONICAL_TRAVEL_CATEGORIES: readonly CanonicalPlaceCategory[] = [
+  "attraction",
+  "hotel",
+  "shopping",
+  "street_walk",
+];
+
+export function canonicalCategoriesForFocus(
+  focus: StarterPackFocus,
+): readonly CanonicalPlaceCategory[] | undefined {
+  if (focus === "food") return CANONICAL_FOOD_CATEGORIES;
+  if (focus === "travel") return CANONICAL_TRAVEL_CATEGORIES;
+  return undefined;
 }
 
 export function matchesStarterPackFocus(category: string | null | undefined, focus: StarterPackFocus): boolean {
@@ -542,14 +567,15 @@ export function createStarterPackService(options: {
     focus: StarterPackFocus;
   }): Promise<StarterPackResponse> {
     const { lat, lng, city, limit, focus } = input;
-    const canonicalFetchLimit = focus === "all" ? 40 : 120;
+    const focusCategories = canonicalCategoriesForFocus(focus);
     let canonicalCandidates: CanonicalPlaceWithSocialLinks[] = [];
 
     try {
       if (lat !== null && lng !== null && isFiniteCoordinate(lat, lng)) {
         const listed = await options.canonicalStore.listPlaces({
           bbox: buildBoundingBox(lat, lng),
-          limit: canonicalFetchLimit,
+          categories: focusCategories,
+          limit: 40,
         });
         canonicalCandidates = listed.places.filter((p) => matchesStarterPackFocus(p.category, focus));
       }
@@ -558,7 +584,8 @@ export function createStarterPackService(options: {
         if (canonicalCity) {
           const listed = await options.canonicalStore.listPlaces({
             city: canonicalCity,
-            limit: canonicalFetchLimit,
+            categories: focusCategories,
+            limit: 40,
           });
           canonicalCandidates = listed.places.filter((p) => matchesStarterPackFocus(p.category, focus));
         }

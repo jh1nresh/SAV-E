@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type {
-  CanonicalPlaceWithSocialLinks,
-  CanonicalSocialPlacesStore,
+import { resolve } from "node:path";
+import {
+  FileCanonicalSocialPlacesStore,
+  type CanonicalPlaceWithSocialLinks,
+  type CanonicalSocialPlacesStore,
 } from "./canonicalSocialPlaces.js";
 import {
   createStarterPackService,
@@ -109,6 +111,8 @@ function makeStubCanonicalStore(places: CanonicalPlaceWithSocialLinks[]): Canoni
     async listPlaces(query) {
       const filtered = places.filter((p) => {
         if (query.city && p.city.toLowerCase() !== query.city.toLowerCase()) return false;
+        if (query.category && p.category !== query.category) return false;
+        if (query.categories && query.categories.length > 0 && !query.categories.includes(p.category)) return false;
         if (query.bbox) {
           const { lat, lng } = p.canonical_wgs84;
           if (
@@ -122,6 +126,8 @@ function makeStubCanonicalStore(places: CanonicalPlaceWithSocialLinks[]): Canoni
         }
         return true;
       });
+      const offset = query.offset ?? 0;
+      const page = query.limit !== undefined ? filtered.slice(offset, offset + query.limit) : filtered.slice(offset);
       return {
         schema_version: "1.0",
         pack_version: "2026-12-07.test",
@@ -135,7 +141,7 @@ function makeStubCanonicalStore(places: CanonicalPlaceWithSocialLinks[]): Canoni
         filters: { creator: null, city: query.city ?? null, jurisdiction: null, category: null, q: null },
         creators: [],
         total: filtered.length,
-        places: filtered,
+        places: page,
       };
     },
     async getPlace() {
@@ -543,4 +549,65 @@ test("starter pack filters food/travel focuses, normalizes night_market & street
     service,
   });
   assert.equal(invalidRes.statusCode, 400);
+});
+
+test("starter pack applies focus category filter before listPlaces limit so >120 food places never truncate travel spots", async () => {
+  // 150 higher-ranked food places followed by 4 lower-ranked travel places in Taipei
+  const foodPlaces = Array.from({ length: 150 }, (_, idx) =>
+    makeCanonicalPlace(`svp_food_${idx}`, `Taipei Diner ${idx}`, "restaurant", "taipei", 25.04 + idx * 0.0001, 121.53),
+  );
+  const travelPlaces: CanonicalPlaceWithSocialLinks[] = [
+    makeCanonicalPlace("svp_tr_1", "Dadaocheng Street Walk", "street_walk", "taipei", 25.0558, 121.5097),
+    makeCanonicalPlace("svp_tr_2", "National Palace Museum", "attraction", "taipei", 25.1024, 121.5485),
+    makeCanonicalPlace("svp_tr_3", "Eslite Songyan", "shopping", "taipei", 25.0443, 121.5612),
+    makeCanonicalPlace("svp_tr_4", "Kimpton Da An", "hotel", "taipei", 25.0412, 121.5453),
+  ];
+
+  let googleCalls = 0;
+  const service = createStarterPackService({
+    canonicalStore: makeStubCanonicalStore([...foodPlaces, ...travelPlaces]),
+    googleSearcher: async () => {
+      googleCalls += 1;
+      return [];
+    },
+  });
+
+  const travelPack = await service.getStarterPack({
+    lat: null,
+    lng: null,
+    city: "Taipei",
+    limit: 6,
+    focus: "travel",
+  });
+  assert.equal(travelPack.source, "savvy_consensus");
+  assert.equal(travelPack.places.length, 4);
+  assert.equal(googleCalls, 0, "must not fall back to Google when canonical store has >=3 travel spots");
+  assert.equal(
+    travelPack.places.every((p) => ["attraction", "shopping", "hotel"].includes(p.category)),
+    true,
+  );
+
+  // Also verify against the real bundled backend/data/canonical-social-pack.json pack store
+  const packPath = resolve(process.cwd(), "data/canonical-social-pack.json");
+  const realStore = new FileCanonicalSocialPlacesStore(packPath);
+  const realService = createStarterPackService({
+    canonicalStore: realStore,
+    googleSearcher: async () => [],
+  });
+  const realTaipeiTravel = await realService.getStarterPack({
+    lat: null,
+    lng: null,
+    city: "Taipei",
+    limit: 6,
+    focus: "travel",
+  });
+  assert.equal(realTaipeiTravel.source, "savvy_consensus");
+  assert.ok(
+    realTaipeiTravel.places.length >= 4,
+    `expected >=4 Taipei travel spots from canonical-social-pack.json, got ${realTaipeiTravel.places.length}`,
+  );
+  assert.equal(
+    realTaipeiTravel.places.every((p) => ["attraction", "shopping", "hotel"].includes(p.category)),
+    true,
+  );
 });
