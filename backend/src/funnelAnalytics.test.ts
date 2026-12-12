@@ -42,6 +42,44 @@ test("normalizeFunnelEventPayload accepts valid 5-step funnel events and strips 
   });
 });
 
+test("paywall triggers use the four canonical iOS values across key and value casing", () => {
+  for (const trigger of ["onboarding_offer", "passport", "saved_place_limit", "daily_ai_limit"]) {
+    for (const key of ["trigger", "Trigger", "TRIGGER", "tRiGgEr"]) {
+      const result = normalizeFunnelEventPayload({
+        event: "paywall_viewed",
+        distinct_id: "inst_12345678",
+        properties: { [key]: `  ${trigger.toUpperCase()}  ` },
+      });
+      assert.ok(result.ok);
+      assert.deepEqual(result.value.properties, { trigger });
+    }
+  }
+});
+
+test("invalid triggers are discarded before primitive handling without dropping sibling fields", () => {
+  for (const value of [0, 42, false, true, null, {}, ["passport"], "", "unknown", "123", "passport2"]) {
+    for (const key of ["trigger", "Trigger", "TRIGGER"]) {
+      const result = normalizeFunnelEventPayload({
+        event: "paywall_dismissed",
+        distinct_id: "inst_12345678",
+        properties: { [key]: value, saved_place_count: 0, has_free_trial: false },
+      });
+      assert.ok(result.ok);
+      assert.deepEqual(result.value.properties, { saved_place_count: 0, has_free_trial: false });
+    }
+  }
+});
+
+test("only the first valid trigger counts across case aliases", () => {
+  const result = normalizeFunnelEventPayload({
+    event: "trial_or_purchase_started",
+    distinct_id: "inst_12345678",
+    properties: { TRIGGER: false, Trigger: "Passport", trigger: "daily_ai_limit" },
+  });
+  assert.ok(result.ok);
+  assert.deepEqual(result.value.properties, { trigger: "passport" });
+});
+
 test("normalizeFunnelEventPayload rejects unsupported events and email-like distinct_id", () => {
   const badEvent = normalizeFunnelEventPayload({
     event: "arbitrary_event",
@@ -76,7 +114,7 @@ test("POST /v0/analytics/events logs valid funnel event and returns 202 fail-ope
       body: JSON.stringify({
         event: "first_place_saved",
         distinct_id: "inst_a1b2c3d4e5f6",
-        properties: { source: "review_confirm", platform: "ios" },
+        properties: { source: "review_confirm", platform: "ios", TrIgGeR: 12 },
       }),
     });
     assert.equal(okRes.status, 202);
