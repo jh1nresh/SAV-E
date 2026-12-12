@@ -2639,6 +2639,8 @@ struct LiveStarterBundleSheet: View {
     @State private var locationMode: StarterBundleLocationMode = .ready
     @State private var isCoveredCitiesExpanded = false
     @State private var selectedCityID: String?
+    @State private var selectedFocus: StarterBundleFocus = .all
+    @State private var activeCityTarget: (city: String, displayCityLabel: String?, latitude: Double?, longitude: Double?)?
     @State private var cityQuery = ""
     @State private var bundle: StarterBundle?
     @State private var selectedIDs: Set<String> = []
@@ -2725,6 +2727,8 @@ struct LiveStarterBundleSheet: View {
                         coveredCitiesSection
                     }
 
+                    focusPicker
+
                     if isLoading {
                         HStack(spacing: 10) {
                             ProgressView()
@@ -2762,10 +2766,24 @@ struct LiveStarterBundleSheet: View {
             refreshCoveredCities()
             let initialMode = locator.locationMode()
             locationMode = initialMode
-            if initialMode.emphasizesCoveredCities {
-                isCoveredCitiesExpanded = true
-            } else if locator.isAuthorized, bundle == nil, !isLoading {
+            if locator.isAuthorized, bundle == nil, !isLoading {
                 startLoadForCurrentLocation()
+            } else if bundle == nil, !isLoading,
+                      let defaultPreset = StarterBundleCityPreset.defaultRegionPreset(
+                        in: coveredCities,
+                        language: language.language
+                      ) {
+                // Preview-only smart regional default so new users see curated spots immediately.
+                // Never auto-saves; explicit confirmation tap is still required.
+                selectedCityID = defaultPreset.id
+                startLoadBundle(
+                    city: defaultPreset.queryCity,
+                    displayCityLabel: defaultPreset.label(language: language.language),
+                    latitude: defaultPreset.latitude,
+                    longitude: defaultPreset.longitude
+                )
+            } else if initialMode.emphasizesCoveredCities {
+                isCoveredCitiesExpanded = true
             }
         }
         .onChange(of: consensusStore.places.count) { _, _ in
@@ -3128,6 +3146,51 @@ struct LiveStarterBundleSheet: View {
         .accessibilityIdentifier("live.starterBundle.uncoveredSearch")
     }
 
+    private var focusPicker: some View {
+        HStack(spacing: 6) {
+            ForEach(StarterBundleFocus.allCases) { focus in
+                let isSelected = selectedFocus == focus
+                Button {
+                    guard selectedFocus != focus else { return }
+                    SaveHaptics.select()
+                    selectedFocus = focus
+                    if let target = activeCityTarget {
+                        startLoadBundle(
+                            city: target.city,
+                            displayCityLabel: target.displayCityLabel,
+                            latitude: target.latitude,
+                            longitude: target.longitude,
+                            focus: focus
+                        )
+                    }
+                } label: {
+                    Text(focus.title(language: language.language))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isSelected ? Color.white : EditsPalette.ink)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(
+                            isSelected ? EditsPalette.ink : Color.clear,
+                            in: Capsule()
+                        )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isImporting)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("live.starterBundle.focus.\(focus.rawValue)")
+            }
+        }
+        .padding(.horizontal, 4)
+        .background(EditsPalette.card, in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.starterBundle.focusPicker")
+    }
+
     private func selectCoveredCity(_ preset: StarterBundleCityPreset) {
         SaveHaptics.select()
         selectedCityID = preset.id
@@ -3137,22 +3200,63 @@ struct LiveStarterBundleSheet: View {
             city: preset.queryCity,
             displayCityLabel: preset.label(language: language.language),
             latitude: preset.latitude,
-            longitude: preset.longitude
+            longitude: preset.longitude,
+            focus: selectedFocus
         )
     }
 
     @ViewBuilder
     private func resultsSection(_ bundle: StarterBundle) -> some View {
         if bundle.places.isEmpty {
-            Text(copy(
-                "No local bundle found for \(bundle.cityLabel) right now. Try another city or paste a link to save your own.",
-                "暫時找不到「\(bundle.cityLabel)」的精選包，換個城市試試或直接貼連結收藏。",
-                "暂时找不到“\(bundle.cityLabel)”的精选包，换个城市试试或直接粘贴链接收藏。",
-                "現在「\(bundle.cityLabel)」のスターターパックが見つかりません。別の都市を試すか、リンクを貼って保存してください。",
-                "현재 ‘\(bundle.cityLabel)’ 스타터 팩을 찾을 수 없어요. 다른 도시를 찾거나 링크를 붙여넣어 직접 저장해 보세요."
-            ))
-            .font(.subheadline)
-            .foregroundStyle(EditsPalette.muted)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(
+                    selectedFocus == .all
+                        ? copy(
+                            "No local bundle found for \(bundle.cityLabel) right now. Try another city or paste a link to save your own.",
+                            "暫時找不到「\(bundle.cityLabel)」的精選包，換個城市試試或直接貼連結收藏。",
+                            "暂时找不到“\(bundle.cityLabel)”的精选包，换个城市试试或直接粘贴链接收藏。",
+                            "現在「\(bundle.cityLabel)」のスターターパックが見つかりません。別の都市を試すか、リンクを貼って保存してください。",
+                            "현재 ‘\(bundle.cityLabel)’ 스타터 팩을 찾을 수 없어요. 다른 도시를 찾거나 링크를 붙여넣어 직접 저장해 보세요."
+                        )
+                        : copy(
+                            "No dedicated \(selectedFocus.title(language: language.language)) bundle for \(bundle.cityLabel) right now. Switch to All picks or try another city.",
+                            "「\(bundle.cityLabel)」目前沒有獨立的\(selectedFocus.title(language: language.language))，可以切回「全部精選」或換個城市看看。",
+                            "“\(bundle.cityLabel)”目前没有独立的\(selectedFocus.title(language: language.language))，可以切回“全部精选”或换个城市看看。",
+                            "「\(bundle.cityLabel)」の\(selectedFocus.title(language: language.language))パックは現在ありません。「すべて」に切り替えるか別の都市をお試しください。",
+                            "‘\(bundle.cityLabel)’의 \(selectedFocus.title(language: language.language)) 팩이 아직 없어요. ‘전체’로 전환하거나 다른 도시를 선택해 보세요."
+                        )
+                )
+                .font(.subheadline)
+                .foregroundStyle(EditsPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+                if selectedFocus != .all {
+                    Button {
+                        SaveHaptics.select()
+                        selectedFocus = .all
+                        if let target = activeCityTarget {
+                            startLoadBundle(
+                                city: target.city,
+                                displayCityLabel: target.displayCityLabel,
+                                latitude: target.latitude,
+                                longitude: target.longitude,
+                                focus: .all
+                            )
+                        }
+                    } label: {
+                        Text(copy("Show all picks", "切換回全部精選", "切换回全部精选", "すべて表示", "전체 추천 보기"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(EditsPalette.ink, in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("live.starterBundle.resetFocus")
+                }
+            }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -3379,8 +3483,11 @@ struct LiveStarterBundleSheet: View {
         city: String,
         displayCityLabel: String? = nil,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        focus: StarterBundleFocus? = nil
     ) {
+        let resolvedFocus = focus ?? selectedFocus
+        activeCityTarget = (city, displayCityLabel, latitude, longitude)
         let generation = beginLoadGeneration()
         loadTask = Task {
             await finishLoadBundle(
@@ -3388,7 +3495,8 @@ struct LiveStarterBundleSheet: View {
                 city: city,
                 displayCityLabel: displayCityLabel,
                 latitude: latitude,
-                longitude: longitude
+                longitude: longitude,
+                focus: resolvedFocus
             )
         }
     }
@@ -3398,15 +3506,19 @@ struct LiveStarterBundleSheet: View {
         city: String,
         displayCityLabel: String?,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        focus: StarterBundleFocus? = nil
     ) async {
+        let resolvedFocus = focus ?? selectedFocus
+        activeCityTarget = (city, displayCityLabel, latitude, longitude)
         let result = await SavvyStarterBundleService.shared.fetchStarterBundle(
             city: city,
             latitude: latitude,
             longitude: longitude,
             limit: 6,
             language: language.language,
-            displayCityLabel: displayCityLabel
+            displayCityLabel: displayCityLabel,
+            focus: resolvedFocus
         )
         guard !Task.isCancelled, loadGeneration == generation else { return }
         bundle = result
@@ -4573,7 +4685,36 @@ struct LiveTripsHomeView: View {
 
     private func cityCollectionsSection(_ summaries: [LiveTripCitySummary]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(copy("By city", "城市收藏", "按城市", "都市別", "도시별")).font(.headline.weight(.bold)).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
+                Text(copy("By city", "城市收藏", "按城市", "都市別", "도시별"))
+                    .font(.headline.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                if let onImportStarterPack {
+                    Button {
+                        SaveHaptics.tap()
+                        onImportStarterPack()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text(copy("Starter packs", "城市精選包", "城市精选包", "スターターパック", "스타터 팩"))
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                        .background(EditsPalette.activePill, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isImportingStarterPack)
+                    .accessibilityIdentifier("live.trips.starterBundle")
+                }
+            }
             ForEach(summaries) { summary in
                 let cityName = summary.city.displayName(language: language.language)
                 let tripURL = LiveCityTripShareBuilder.shareURL(for: summary.city, places: places, language: language.language)
@@ -8608,6 +8749,7 @@ struct LiveSavedV2ToolsUpwardSheet: View {
     let onPasteLinkFromClipboard: () -> Void
     let onCapturePhotoOrManual: () -> Void
     let onOpenReviewInbox: () -> Void
+    var onImportStarterPack: (() -> Void)? = nil
     var overrideViewMode: LiveSavedViewMode? = nil
 
     @AppStorage(LiveSavedViewMode.storageKey) private var savedViewModeRaw: String = LiveSavedViewMode.gallery.rawValue
@@ -8732,6 +8874,44 @@ struct LiveSavedV2ToolsUpwardSheet: View {
                     quickCapturePill(icon: "link.badge.plus", title: copy("Paste link", "貼上連結", "粘贴链接", "リンクを貼り付け", "링크 붙여넣기"), prominent: true, id: "live.saved.glass.capture.paste", action: onPasteLinkFromClipboard)
                     quickCapturePill(icon: "photo", title: copy("Screenshot", "截圖", "截图", "スクショ", "스크린샷"), prominent: false, id: "live.saved.glass.capture.photo", action: onCapturePhotoOrManual)
                     quickCapturePill(icon: "plus", title: copy("Manual", "手動新增", "手动添加", "手動追加", "직접 추가"), prominent: false, id: "live.saved.glass.capture.manual", action: onCapturePhotoOrManual)
+                }
+
+                if let onImportStarterPack {
+                    Button {
+                        SaveHaptics.tap()
+                        onImportStarterPack()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.caption.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text(copy(
+                                "Browse city food & travel starter packs",
+                                "瀏覽城市美食・旅遊精選包",
+                                "浏览城市美食・旅游精选包",
+                                "都市のグルメ・観光スターターパックを見る",
+                                "도시 맛집・여행 스타터 팩 둘러보기"
+                            ))
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(EditsPalette.muted)
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(EditsPalette.ink)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(EditsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(EditsPalette.hairline, lineWidth: 0.75)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("live.saved.glass.tools.starterBundle")
                 }
             }
         }

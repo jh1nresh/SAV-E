@@ -6,6 +6,30 @@ import type {
 
 export type StarterPackSource = "savvy_consensus" | "local_favorites" | "unavailable";
 
+export type StarterPackFocus = "all" | "food" | "travel";
+
+export function parseStarterPackFocus(raw: string | null | undefined): StarterPackFocus | null {
+  const value = (raw ?? "").trim().toLowerCase();
+  if (!value || value === "all") return "all";
+  if (value === "food" || value === "travel") return value;
+  return null;
+}
+
+export function matchesStarterPackFocus(category: string | null | undefined, focus: StarterPackFocus): boolean {
+  if (focus === "all") return true;
+  const normalized = normalizeStarterCategory(category);
+  if (focus === "food") {
+    return (
+      normalized === "food" ||
+      normalized === "cafe" ||
+      normalized === "dessert" ||
+      normalized === "bar" ||
+      normalized === "night_market"
+    );
+  }
+  return normalized === "attraction" || normalized === "shopping" || normalized === "hotel";
+}
+
 export type StarterPackPlace = {
   id: string;
   savvy_place_id: string | null;
@@ -55,6 +79,7 @@ export type StarterPackGoogleSearcher = (input: {
   lat: number | null;
   lng: number | null;
   limit: number;
+  focus?: StarterPackFocus;
 }) => Promise<StarterPackGooglePlace[]>;
 
 export interface StarterPackService {
@@ -63,6 +88,7 @@ export interface StarterPackService {
     lng: number | null;
     city: string | null;
     limit?: number;
+    focus?: StarterPackFocus;
   }): Promise<StarterPackResponse>;
 }
 
@@ -133,13 +159,21 @@ export function normalizeStarterCategory(raw: string | null | undefined): string
   ) {
     return "bar";
   }
+  if (value.includes("night_market") || value.includes("night market")) {
+    return "night_market";
+  }
   if (
     value.includes("attraction") ||
     value.includes("museum") ||
     value.includes("park") ||
     value.includes("landmark") ||
     value.includes("gallery") ||
-    value.includes("street_walk")
+    value.includes("street_walk") ||
+    value.includes("street walk") ||
+    value.includes("temple") ||
+    value.includes("shrine") ||
+    value.includes("viewpoint") ||
+    value.includes("sightseeing")
   ) {
     return "attraction";
   }
@@ -322,6 +356,7 @@ export async function searchGoogleStarterPlaces(input: {
   lat: number | null;
   lng: number | null;
   limit: number;
+  focus?: StarterPackFocus;
   apiKey?: string;
   fetcher?: typeof fetch;
 }): Promise<StarterPackGooglePlace[]> {
@@ -331,9 +366,14 @@ export async function searchGoogleStarterPlaces(input: {
 
   const targetCount = Math.min(20, Math.max(input.limit * 2 + 4, 14));
   const queryCity = input.city.trim();
-  const textQuery = queryCity
-    ? `best local restaurants and specialty coffee shops in ${queryCity}`
-    : "best local restaurants and specialty coffee shops";
+  const focus = input.focus ?? "all";
+  const baseQuery =
+    focus === "travel"
+      ? "best local attractions, landmarks, and museums"
+      : focus === "food"
+        ? "best local restaurants, desserts, and specialty coffee shops"
+        : "best local restaurants and specialty coffee shops";
+  const textQuery = queryCity ? `${baseQuery} in ${queryCity}` : baseQuery;
 
   const body: Record<string, unknown> = {
     textQuery,
@@ -445,22 +485,29 @@ export function createStarterPackService(options: {
   const cache = new Map<string, CacheEntry>();
   const inFlight = new Map<string, Promise<StarterPackResponse>>();
 
-  function cacheKeyFor(lat: number | null, lng: number | null, city: string | null, limit: number): string {
+  function cacheKeyFor(
+    lat: number | null,
+    lng: number | null,
+    city: string | null,
+    limit: number,
+    focus: StarterPackFocus,
+  ): string {
     const citySlug = normalizeCitySlug(city);
     const hasGeo = lat !== null && lng !== null && isFiniteCoordinate(lat, lng);
+    const focusSuffix = focus === "all" ? "" : `:f${focus}`;
     if (citySlug && hasGeo) {
       // Include a ~22 km coordinate bucket so same-named cities (e.g. Portland, OR vs Portland, ME) never collide.
       const latBucket = (Math.round(lat * 5) / 5).toFixed(1);
       const lngBucket = (Math.round(lng * 5) / 5).toFixed(1);
-      return `city:${citySlug}@${latBucket},${lngBucket}:l${limit}`;
+      return `city:${citySlug}@${latBucket},${lngBucket}:l${limit}${focusSuffix}`;
     }
-    if (citySlug) return `city:${citySlug}:l${limit}`;
+    if (citySlug) return `city:${citySlug}:l${limit}${focusSuffix}`;
     if (hasGeo) {
       const latBucket = (Math.round(lat * 10) / 10).toFixed(1);
       const lngBucket = (Math.round(lng * 10) / 10).toFixed(1);
-      return `geo:${latBucket},${lngBucket}:l${limit}`;
+      return `geo:${latBucket},${lngBucket}:l${limit}${focusSuffix}`;
     }
-    return `empty:l${limit}`;
+    return `empty:l${limit}${focusSuffix}`;
   }
 
   function readCache(key: string): StarterPackResponse | null {
@@ -492,26 +539,28 @@ export function createStarterPackService(options: {
     lng: number | null;
     city: string | null;
     limit: number;
+    focus: StarterPackFocus;
   }): Promise<StarterPackResponse> {
-    const { lat, lng, city, limit } = input;
+    const { lat, lng, city, limit, focus } = input;
+    const canonicalFetchLimit = focus === "all" ? 40 : 120;
     let canonicalCandidates: CanonicalPlaceWithSocialLinks[] = [];
 
     try {
       if (lat !== null && lng !== null && isFiniteCoordinate(lat, lng)) {
         const listed = await options.canonicalStore.listPlaces({
           bbox: buildBoundingBox(lat, lng),
-          limit: 40,
+          limit: canonicalFetchLimit,
         });
-        canonicalCandidates = listed.places;
+        canonicalCandidates = listed.places.filter((p) => matchesStarterPackFocus(p.category, focus));
       }
       if (canonicalCandidates.length < MIN_CANONICAL_RESULTS) {
         const canonicalCity = canonicalCityQueryFromInput(city);
         if (canonicalCity) {
           const listed = await options.canonicalStore.listPlaces({
             city: canonicalCity,
-            limit: 40,
+            limit: canonicalFetchLimit,
           });
-          canonicalCandidates = listed.places;
+          canonicalCandidates = listed.places.filter((p) => matchesStarterPackFocus(p.category, focus));
         }
       }
     } catch {
@@ -540,27 +589,30 @@ export function createStarterPackService(options: {
       lat,
       lng,
       limit,
+      focus,
     }).catch(() => []);
 
-    const mappedGoogle: StarterPackPlace[] = googleRaw.map((item) => ({
-      id: `gplace:${item.id}`,
-      savvy_place_id: null,
-      google_place_id: item.id,
-      apple_muid: null,
-      name: item.name,
-      address: item.address,
-      city: formatCityDisplayLabel(city, item.city),
-      category: normalizeStarterCategory(item.category),
-      latitude: item.latitude,
-      longitude: item.longitude,
-      summary: item.summary,
-      rating: item.rating,
-      review_count: item.reviewCount,
-      source_url: item.mapsUri,
-      source_handle: null,
-      recommender: null,
-      is_zero_ad_consensus: false,
-    }));
+    const mappedGoogle: StarterPackPlace[] = googleRaw
+      .map((item) => ({
+        id: `gplace:${item.id}`,
+        savvy_place_id: null,
+        google_place_id: item.id,
+        apple_muid: null,
+        name: item.name,
+        address: item.address,
+        city: formatCityDisplayLabel(city, item.city),
+        category: normalizeStarterCategory(item.category),
+        latitude: item.latitude,
+        longitude: item.longitude,
+        summary: item.summary,
+        rating: item.rating,
+        review_count: item.reviewCount,
+        source_url: item.mapsUri,
+        source_handle: null,
+        recommender: null,
+        is_zero_ad_consensus: false,
+      }))
+      .filter((item) => matchesStarterPackFocus(item.category, focus));
 
     const diverseGoogle = selectDiverseStarterPlaces(mappedGoogle, limit);
     if (diverseGoogle.length > 0) {
@@ -601,7 +653,8 @@ export function createStarterPackService(options: {
   return {
     async getStarterPack(input) {
       const limit = Math.max(MIN_LIMIT, Math.min(Math.round(input.limit ?? DEFAULT_LIMIT), MAX_LIMIT));
-      const key = cacheKeyFor(input.lat, input.lng, input.city, limit);
+      const focus: StarterPackFocus = input.focus ?? "all";
+      const key = cacheKeyFor(input.lat, input.lng, input.city, limit, focus);
 
       const cached = readCache(key);
       if (cached) return cached;
@@ -617,6 +670,7 @@ export function createStarterPackService(options: {
         lng: input.lng,
         city: input.city,
         limit,
+        focus,
       })
         .then((result) => {
           writeCache(key, result);
@@ -645,6 +699,12 @@ export async function evaluatePublicStarterPackRequest(input: {
   const rawLng = input.url.searchParams.get("lng");
   const rawCity = input.url.searchParams.get("city")?.trim() ?? "";
   const rawLimit = input.url.searchParams.get("limit");
+  const rawFocus = input.url.searchParams.get("focus");
+
+  const focus = parseStarterPackFocus(rawFocus);
+  if (!focus) {
+    return { statusCode: 400, body: { error: "focus must be one of all, food, travel" } };
+  }
 
   if (rawCity.length > 80) {
     return { statusCode: 400, body: { error: "city must be at most 80 characters" } };
@@ -686,6 +746,7 @@ export async function evaluatePublicStarterPackRequest(input: {
     lng,
     city: rawCity || null,
     limit,
+    focus,
   });
 
   return { statusCode: 200, body: pack };

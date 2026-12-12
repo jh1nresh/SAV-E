@@ -494,3 +494,53 @@ test("property P3-SP-01: selectDiverseStarterPlaces obeys coord, chain, dedup, l
     assert.equal(second.length, out.length);
   }
 });
+
+test("starter pack filters food/travel focuses, normalizes night_market & street_walk, and isolates focus cache keys", async () => {
+  assert.equal(normalizeStarterCategory("night_market"), "night_market");
+  assert.equal(normalizeStarterCategory("street_walk"), "attraction");
+
+  const canonicalPlaces: CanonicalPlaceWithSocialLinks[] = [
+    makeCanonicalPlace("svp_f1", "Raohe Night Market", "night_market", "taipei", 25.0509, 121.5775),
+    makeCanonicalPlace("svp_f2", "Simple Kaffa", "cafe", "taipei", 25.044, 121.529),
+    makeCanonicalPlace("svp_f3", "Din Tai Fung", "restaurant", "taipei", 25.033, 121.564),
+    makeCanonicalPlace("svp_f4", "Bar Mood", "bar", "taipei", 25.041, 121.551),
+    makeCanonicalPlace("svp_t1", "Dadaocheng Historic Walk", "street_walk", "taipei", 25.0558, 121.5097),
+    makeCanonicalPlace("svp_t2", "National Palace Museum", "attraction", "taipei", 25.1024, 121.5485),
+    makeCanonicalPlace("svp_t3", "Eslite Songyan", "shopping", "taipei", 25.0443, 121.5612),
+    makeCanonicalPlace("svp_t4", "Kimpton Da An", "hotel", "taipei", 25.0412, 121.5453),
+  ];
+
+  const service = createStarterPackService({
+    canonicalStore: makeStubCanonicalStore(canonicalPlaces),
+    googleSearcher: async () => [],
+  });
+
+  const foodRes = await evaluatePublicStarterPackRequest({
+    method: "GET",
+    url: new URL("https://api.savvy.test/public/v0/starter-pack?city=Taipei&limit=4&focus=food"),
+    service,
+  });
+  assert.equal(foodRes.statusCode, 200);
+  const foodPack = foodRes.body as StarterPackResponse;
+  assert.equal(foodPack.places.length, 4);
+  assert.equal(foodPack.places.some((p) => p.category === "night_market"), true);
+  assert.equal(foodPack.places.every((p) => !["attraction", "shopping", "hotel"].includes(p.category)), true);
+
+  const travelRes = await evaluatePublicStarterPackRequest({
+    method: "GET",
+    url: new URL("https://api.savvy.test/public/v0/starter-pack?city=Taipei&limit=4&focus=travel"),
+    service,
+  });
+  assert.equal(travelRes.statusCode, 200);
+  const travelPack = travelRes.body as StarterPackResponse;
+  assert.equal(travelPack.places.length, 4);
+  assert.equal(travelPack.cached, false, "travel focus must not collide with food focus cache key");
+  assert.equal(travelPack.places.every((p) => ["attraction", "shopping", "hotel"].includes(p.category)), true);
+
+  const invalidRes = await evaluatePublicStarterPackRequest({
+    method: "GET",
+    url: new URL("https://api.savvy.test/public/v0/starter-pack?city=Taipei&focus=invalid"),
+    service,
+  });
+  assert.equal(invalidRes.statusCode, 400);
+});

@@ -2561,6 +2561,10 @@ struct LivePlanningMapRoot: View {
                         onOpenReviewInbox: {
                             withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
                             reviewInboxPresented = true
+                        },
+                        onImportStarterPack: {
+                            withAnimation(moseyGlassAnimation) { bottomDockMode.dismiss() }
+                            importStarterPack()
                         }
                     )
                 } else if destination == .map {

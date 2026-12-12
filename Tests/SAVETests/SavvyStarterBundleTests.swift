@@ -1040,4 +1040,261 @@ final class SavvyStarterBundleTests: XCTestCase {
         XCTAssertNil(evictedResult?.sourceURL)
         XCTAssertNil(evictedResult?.toMapCandidate().sourceURL)
     }
+
+    // MARK: - Wave 2: Food/Travel Focus, Smart Locale Defaults, All-81-City Invariants & Indexed Speed
+
+    func testNormalizeCategoryAndFocusClassificationForNightMarketAndStreetWalk() {
+        XCTAssertEqual(StarterBundleFilter.normalizeCategory("night_market"), "night_market")
+        XCTAssertEqual(StarterBundleFilter.normalizeCategory("street_walk"), "attraction")
+        XCTAssertTrue(StarterBundleFocus.food.matches(rawCategory: "restaurant"))
+        XCTAssertTrue(StarterBundleFocus.food.matches(rawCategory: "cafe"))
+        XCTAssertTrue(StarterBundleFocus.food.matches(rawCategory: "dessert"))
+        XCTAssertTrue(StarterBundleFocus.food.matches(rawCategory: "bar"))
+        XCTAssertTrue(StarterBundleFocus.food.matches(rawCategory: "night_market"))
+        XCTAssertFalse(StarterBundleFocus.food.matches(rawCategory: "attraction"))
+        XCTAssertFalse(StarterBundleFocus.food.matches(rawCategory: "street_walk"))
+        XCTAssertFalse(StarterBundleFocus.food.matches(rawCategory: "shopping"))
+        XCTAssertFalse(StarterBundleFocus.food.matches(rawCategory: "hotel"))
+
+        XCTAssertTrue(StarterBundleFocus.travel.matches(rawCategory: "attraction"))
+        XCTAssertTrue(StarterBundleFocus.travel.matches(rawCategory: "street_walk"))
+        XCTAssertTrue(StarterBundleFocus.travel.matches(rawCategory: "shopping"))
+        XCTAssertTrue(StarterBundleFocus.travel.matches(rawCategory: "hotel"))
+        XCTAssertFalse(StarterBundleFocus.travel.matches(rawCategory: "restaurant"))
+        XCTAssertFalse(StarterBundleFocus.travel.matches(rawCategory: "night_market"))
+    }
+
+    func testCacheKeySeparatesFocusesWhilePreservingDefaultAllFormat() {
+        let allKey = SavvyStarterBundleService.cacheKey(
+            city: "Taipei",
+            latitude: 25.0439,
+            longitude: 121.5360,
+            limit: 6,
+            language: .traditionalChinese,
+            focus: .all
+        )
+        let foodKey = SavvyStarterBundleService.cacheKey(
+            city: "Taipei",
+            latitude: 25.0439,
+            longitude: 121.5360,
+            limit: 6,
+            language: .traditionalChinese,
+            focus: .food
+        )
+        let travelKey = SavvyStarterBundleService.cacheKey(
+            city: "Taipei",
+            latitude: 25.0439,
+            longitude: 121.5360,
+            limit: 6,
+            language: .traditionalChinese,
+            focus: .travel
+        )
+        XCTAssertEqual(Set([allKey, foodKey, travelKey]).count, 3)
+        XCTAssertFalse(allKey.contains(":f"))
+        XCTAssertTrue(foodKey.hasSuffix(":ffood"))
+        XCTAssertTrue(travelKey.hasSuffix(":ftravel"))
+    }
+
+    func testSmartRegionDefaultPresetTableAcrossLocalesAndLanguages() {
+        let cities: [StarterBundleCityPreset] = [
+            StarterBundleCityPreset(id: "taipei", englishName: "Taipei", chineseName: "台北", queryCity: "Taipei", latitude: 25.04, longitude: 121.53, placeCount: 100),
+            StarterBundleCityPreset(id: "hong_kong", englishName: "Hong Kong", chineseName: "香港", queryCity: "Hong Kong", latitude: 22.28, longitude: 114.16, placeCount: 50),
+            StarterBundleCityPreset(id: "shanghai", englishName: "Shanghai", chineseName: "上海", queryCity: "Shanghai", latitude: 31.22, longitude: 121.46, placeCount: 90),
+            StarterBundleCityPreset(id: "tokyo", englishName: "Tokyo", chineseName: "東京", queryCity: "Tokyo", latitude: 35.68, longitude: 139.71, placeCount: 120),
+            StarterBundleCityPreset(id: "seoul", englishName: "Seoul", chineseName: "首爾", queryCity: "Seoul", latitude: 37.55, longitude: 126.99, placeCount: 80),
+        ]
+
+        let cases: [(localeID: String, language: AppLanguage, expectedID: String)] = [
+            ("zh_Hant_TW", .traditionalChinese, "taipei"),
+            ("en_TW", .english, "taipei"),
+            ("zh_Hant_HK", .traditionalChinese, "hong_kong"),
+            ("en_HK", .english, "hong_kong"),
+            ("zh_Hant_MO", .traditionalChinese, "hong_kong"),
+            ("zh_Hans_CN", .simplifiedChinese, "shanghai"),
+            ("en_CN", .english, "shanghai"),
+            ("ja_JP", .japanese, "tokyo"),
+            ("en_JP", .english, "tokyo"),
+            ("ko_KR", .korean, "seoul"),
+            ("en_KR", .english, "seoul"),
+            ("en_US", .traditionalChinese, "taipei"),
+            ("en_US", .simplifiedChinese, "shanghai"),
+            ("en_US", .japanese, "tokyo"),
+            ("en_US", .korean, "seoul"),
+            ("en_US", .english, "taipei"),
+            ("en_GB", .english, "taipei"),
+        ]
+
+        for entry in cases {
+            let preset = StarterBundleCityPreset.defaultRegionPreset(
+                in: cities,
+                locale: Locale(identifier: entry.localeID),
+                language: entry.language
+            )
+            XCTAssertEqual(
+                preset?.id,
+                entry.expectedID,
+                "Expected \(entry.expectedID) for locale=\(entry.localeID), lang=\(entry.language.rawValue)"
+            )
+        }
+
+        // Fallback to Tokyo when Taipei is absent
+        let withoutTaipei = cities.filter { $0.id != "taipei" }
+        XCTAssertEqual(
+            StarterBundleCityPreset.defaultRegionPreset(
+                in: withoutTaipei,
+                locale: Locale(identifier: "en_US"),
+                language: .english
+            )?.id,
+            "tokyo"
+        )
+        XCTAssertNil(StarterBundleCityPreset.defaultRegionPreset(in: [], locale: Locale(identifier: "en_US"), language: .english))
+    }
+
+    func testAll81SnapshotCitiesAcrossAllFoodTravelFocusesAndPersistentEntryContracts() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let snapshotURL = repoRoot.appendingPathComponent("SAV-E/Resources/CanonicalSocialPackSnapshot.json")
+        let snapshotData = try Data(contentsOf: snapshotURL)
+        struct SnapshotPayload: Decodable {
+            let places: [CanonicalPlaceRecord]
+        }
+        let decoded = try JSONDecoder().decode(SnapshotPayload.self, from: snapshotData)
+        XCTAssertGreaterThanOrEqual(decoded.places.count, 7_000)
+
+        let coveredCities = StarterBundleCityPreset.coveredCities(from: decoded.places)
+        XCTAssertEqual(coveredCities.count, 81, "Snapshot must cover all 81 cities")
+
+        let service = SavvyStarterBundleService(
+            apiBaseURL: nil,
+            canonicalPlacesProvider: { decoded.places },
+            verifiedSourcesProvider: { _ in nil },
+            mapKitPlacesProvider: { _, _, _, _ in [] }
+        )
+
+        var travelCoveredCitiesCount = 0
+        for preset in coveredCities {
+            for focus in StarterBundleFocus.allCases {
+                let bundle = await service.fetchStarterBundle(
+                    city: preset.queryCity,
+                    latitude: preset.latitude,
+                    longitude: preset.longitude,
+                    limit: 6,
+                    language: .traditionalChinese,
+                    displayCityLabel: preset.label(language: .traditionalChinese),
+                    focus: focus
+                )
+                XCTAssertEqual(bundle.focus, focus)
+                XCTAssertLessThanOrEqual(bundle.places.count, 6)
+
+                if focus == .all || focus == .food {
+                    XCTAssertFalse(bundle.places.isEmpty, "City \(preset.id) must produce places for focus=\(focus.rawValue)")
+                }
+                if focus == .travel, !bundle.places.isEmpty {
+                    travelCoveredCitiesCount += 1
+                }
+
+                for place in bundle.places {
+                    XCTAssertTrue(
+                        focus.matches(rawCategory: place.category),
+                        "City \(preset.id) returned non-\(focus.rawValue) category \(place.category)"
+                    )
+                    XCTAssertTrue(StarterBundleFilter.isUsableCoordinate(latitude: place.latitude, longitude: place.longitude))
+                    XCTAssertFalse(StarterBundleFilter.isExcludedChain(place.name))
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(travelCoveredCitiesCount, 40, "Travel focus should serve 40+ cities from bundled snapshot")
+
+        // Verify persistent entry points, single root sheet, and zero-silent-save confirmation boundary
+        let librarySource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningLibrary.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(librarySource.contains("live.saved.glass.tools.starterBundle"))
+        XCTAssertTrue(librarySource.contains("live.trips.starterBundle"))
+        XCTAssertTrue(librarySource.contains("live.starterBundle.focus."))
+        XCTAssertTrue(librarySource.contains("defaultRegionPreset"))
+
+        let mapRootSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Prototypes/DatePlanDemo/Main/LivePlanningMapRoot.swift"),
+            encoding: .utf8
+        )
+        let starterSheetCount = mapRootSource.components(separatedBy: ".sheet(isPresented: $starterBundlePresented").count - 1
+        XCTAssertEqual(starterSheetCount, 1, "Starter bundle sheet must stay mounted exactly once at root level")
+        XCTAssertTrue(mapRootSource.contains("onImportStarterPack: {"))
+    }
+
+    private nonisolated final class LegacyMixedTier1URLProtocol: URLProtocol {
+        nonisolated(unsafe) static var responseData: Data = Data()
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            let response = HTTPURLResponse(
+                url: request.url ?? URL(string: "https://api.savvy.test/public/v0/starter-pack")!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Self.responseData)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
+    }
+
+    func testLegacyMixedTier1ResponseDoesNotStarveTravelFocusWhenTier2HasFullPack() async throws {
+        // Simulate an older/un-deployed backend that ignores `?focus=travel` and returns 5 food + 1 attraction.
+        let legacyMixedPayload: [String: Any] = [
+            "city": "Taipei",
+            "source": "savvy_consensus",
+            "places": [
+                ["id": "r1", "name": "Food 1", "address": "Taipei", "city": "Taipei", "category": "restaurant", "latitude": 25.041, "longitude": 121.531, "is_zero_ad_consensus": true],
+                ["id": "r2", "name": "Food 2", "address": "Taipei", "city": "Taipei", "category": "cafe", "latitude": 25.042, "longitude": 121.532, "is_zero_ad_consensus": true],
+                ["id": "r3", "name": "Food 3", "address": "Taipei", "city": "Taipei", "category": "dessert", "latitude": 25.043, "longitude": 121.533, "is_zero_ad_consensus": true],
+                ["id": "r4", "name": "Food 4", "address": "Taipei", "city": "Taipei", "category": "bar", "latitude": 25.044, "longitude": 121.534, "is_zero_ad_consensus": true],
+                ["id": "r5", "name": "Food 5", "address": "Taipei", "city": "Taipei", "category": "night_market", "latitude": 25.045, "longitude": 121.535, "is_zero_ad_consensus": true],
+                ["id": "t1", "name": "Lone Attraction", "address": "Taipei", "city": "Taipei", "category": "attraction", "latitude": 25.046, "longitude": 121.536, "is_zero_ad_consensus": true],
+            ],
+        ]
+        LegacyMixedTier1URLProtocol.responseData = try JSONSerialization.data(withJSONObject: legacyMixedPayload)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LegacyMixedTier1URLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+
+        let bundledTravelPlaces: [CanonicalPlaceRecord] = [
+            makeCanonicalPlace(id: "tp-t1", name: "National Palace Museum", city: "taipei", category: "attraction", lat: 25.1024, lng: 121.5485, sourceCount: 10),
+            makeCanonicalPlace(id: "tp-t2", name: "Dadaocheng Street Walk", city: "taipei", category: "street_walk", lat: 25.0558, lng: 121.5097, sourceCount: 9),
+            makeCanonicalPlace(id: "tp-t3", name: "Eslite Songyan", city: "taipei", category: "shopping", lat: 25.0443, lng: 121.5612, sourceCount: 8),
+            makeCanonicalPlace(id: "tp-t4", name: "Kimpton Da An", city: "taipei", category: "hotel", lat: 25.0412, lng: 121.5453, sourceCount: 7),
+            makeCanonicalPlace(id: "tp-t5", name: "Huashan 1914 Park", city: "taipei", category: "attraction", lat: 25.0441, lng: 121.5293, sourceCount: 6),
+            makeCanonicalPlace(id: "tp-t6", name: "Xiangshan Trail", city: "taipei", category: "street_walk", lat: 25.0273, lng: 121.5706, sourceCount: 5),
+        ]
+
+        let service = SavvyStarterBundleService(
+            apiBaseURL: "https://api.savvy.test",
+            session: mockSession,
+            canonicalPlacesProvider: { bundledTravelPlaces },
+            verifiedSourcesProvider: { _ in nil },
+            mapKitPlacesProvider: { _, _, _, _ in [] }
+        )
+
+        let travelBundle = await service.fetchStarterBundle(
+            city: "Taipei",
+            latitude: 25.0439,
+            longitude: 121.5360,
+            limit: 6,
+            language: .english,
+            focus: .travel
+        )
+        XCTAssertEqual(travelBundle.focus, .travel)
+        XCTAssertEqual(travelBundle.source, .savvyConsensus)
+        XCTAssertEqual(travelBundle.places.count, 6, "Must backfill full 6-spot Travel pack from Tier 2 instead of starving to 1 spot from legacy Tier 1")
+        XCTAssertTrue(travelBundle.places.allSatisfy { StarterBundleFocus.travel.matches(rawCategory: $0.category) })
+    }
 }

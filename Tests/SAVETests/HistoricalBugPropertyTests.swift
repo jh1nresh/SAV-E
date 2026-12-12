@@ -6397,5 +6397,153 @@ final class HistoricalBugPropertyTests: XCTestCase {
         let captureSource = try String(contentsOf: repoRoot.appendingPathComponent("SAV-E/Views/Capture/SaveCaptureFlowView.swift"), encoding: .utf8)
         XCTAssertTrue(captureSource.contains("isPhotoPickerPresented = false\n            isGoogleTakeoutPresented = true"))
     }
+
+    private nonisolated static func isMainThreadSync() -> Bool {
+        Thread.isMainThread
+    }
+
+    func testWave2AsyncTimeoutPhotoOCRCancelAndTimeoutNestingInvariants() async throws {
+        // 1. SavvyAsyncTimeout fast return, passthrough (0ns), error propagation, uncooperative hang -> timedOut
+        let fast = try await SavvyAsyncTimeout.run(nanoseconds: 500_000_000) { "ok" }
+        XCTAssertEqual(fast, "ok")
+
+        let zero = try await SavvyAsyncTimeout.run(nanoseconds: 0) { 42 }
+        XCTAssertEqual(zero, 42)
+
+        let detachedRanOffMain = try await SavvyAsyncTimeout.runDetached(nanoseconds: 500_000_000) {
+            !Self.isMainThreadSync()
+        }
+        XCTAssertTrue(detachedRanOffMain, "SavvyAsyncTimeout.runDetached must execute off MainActor")
+
+        do {
+            _ = try await SavvyAsyncTimeout.run(nanoseconds: 40_000_000) {
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                return "late"
+            }
+            XCTFail("Expected SavvyAsyncTimeoutError.timedOut")
+        } catch SavvyAsyncTimeoutError.timedOut {
+            // expected
+        }
+
+        // Pre-cancelled task must never execute operation and must throw CancellationError
+        var launchedAfterCancel = false
+        let preCancelled = Task<String, Error> {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await SavvyAsyncTimeout.run(nanoseconds: 500_000_000) {
+                launchedAfterCancel = true
+                return "never"
+            }
+        }
+        do {
+            _ = try await preCancelled.value
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            XCTAssertFalse(launchedAfterCancel)
+        }
+
+        // Mid-flight cancellation must interrupt promptly with CancellationError
+        let inFlight = Task<String, Error> {
+            try await SavvyAsyncTimeout.run(nanoseconds: 5_000_000_000) {
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                return "late"
+            }
+        }
+        try await Task.sleep(nanoseconds: 25_000_000)
+        inFlight.cancel()
+        do {
+            _ = try await inFlight.value
+            XCTFail("Expected CancellationError on mid-flight cancel")
+        } catch is CancellationError {
+            // expected
+        }
+
+        // 2. SaveCaptureFlowView.loadAndRecognizePhotoData: timeout, nil image, off-main OCR, cancel
+        do {
+            _ = try await SaveCaptureFlowView.loadAndRecognizePhotoData(
+                timeoutNanoseconds: 40_000_000,
+                loadData: {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                    return Data([0x01])
+                },
+                recognize: { _ in "late" }
+            )
+            XCTFail("Expected photo load timeout")
+        } catch SavvyAsyncTimeoutError.timedOut {
+            // expected
+        }
+
+        do {
+            _ = try await SaveCaptureFlowView.loadAndRecognizePhotoData(
+                timeoutNanoseconds: 500_000_000,
+                loadData: { nil },
+                recognize: { _ in "never" }
+            )
+            XCTFail("Expected invalidImage for nil photo data")
+        } catch SaveCapturePhotoText.Failure.invalidImage {
+            // expected
+        }
+
+        let ocrText = try await SaveCaptureFlowView.loadAndRecognizePhotoData(
+            timeoutNanoseconds: 500_000_000,
+            loadData: { Data([0xFF, 0xD8]) },
+            recognize: { _ in
+                Self.isMainThreadSync() ? "MAIN_THREAD_BUG" : "Simple Kaffa Taipei"
+            }
+        )
+        XCTAssertEqual(ocrText, "Simple Kaffa Taipei")
+
+        let cancelledPhotoTask = Task<String, Error> {
+            try await SaveCaptureFlowView.loadAndRecognizePhotoData(
+                timeoutNanoseconds: 5_000_000_000,
+                loadData: {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                    return Data([0x01])
+                },
+                recognize: { _ in "late" }
+            )
+        }
+        try await Task.sleep(nanoseconds: 25_000_000)
+        cancelledPhotoTask.cancel()
+        do {
+            _ = try await cancelledPhotoTask.value
+            XCTFail("Expected CancellationError when photo read is cancelled")
+        } catch is CancellationError {
+            // expected
+        }
+
+        // 3. Strict timeout nesting invariant: backend_inner < client_http < ui_outer
+        let extractHTTP = SupabaseService.extractPlaceCluesTimeoutSeconds
+        let recoveryHTTP = SupabaseService.searchRecoveryTimeoutSeconds
+        let uiOuterSeconds = Double(SaveCaptureFlowView.analyzeTimeoutNanoseconds) / 1_000_000_000.0
+        XCTAssertLessThan(45.0, extractHTTP, "Backend inner max timeout (45s) must sit strictly inside client extract HTTP timeout")
+        XCTAssertLessThan(extractHTTP, recoveryHTTP, "Extract HTTP timeout must sit strictly inside search-recovery HTTP timeout")
+        XCTAssertLessThan(recoveryHTTP, uiOuterSeconds, "Client HTTP timeout must sit strictly inside UI outer timeout")
+
+        // 4. Subtraction & Share Extension off-main-thread / timeout source contracts
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let storeKitSource = try String(contentsOf: repoRoot.appendingPathComponent("SAV-E/Services/SaveStoreKitService.swift"), encoding: .utf8)
+        XCTAssertFalse(storeKitSource.contains("ProductFetchTimeoutGate"), "Duplicate ProductFetchTimeoutGate must stay consolidated into SavvyAsyncTimeout")
+        XCTAssertTrue(storeKitSource.contains("SavvyAsyncTimeout.run"))
+
+        let captureSource = try String(contentsOf: repoRoot.appendingPathComponent("SAV-E/Views/Capture/SaveCaptureFlowView.swift"), encoding: .utf8)
+        XCTAssertFalse(captureSource.contains("AnalyzeRaceBox"), "Duplicate AnalyzeRaceBox must stay consolidated into SavvyAsyncTimeout")
+        XCTAssertTrue(captureSource.contains("capture.cancelPhotoRead"))
+        XCTAssertTrue(captureSource.contains("cancelPhotoRead()"))
+        XCTAssertTrue(captureSource.contains("SavvyAsyncTimeout.run"))
+
+        let shareExtSource = try String(contentsOf: repoRoot.appendingPathComponent("SAV-EShareExtension/ShareViewController.swift"), encoding: .utf8)
+        XCTAssertTrue(shareExtSource.contains("SavvyAsyncTimeout.run(nanoseconds: Self.sharedImageLoadTimeoutNanoseconds)"))
+        XCTAssertTrue(shareExtSource.contains("SavvyAsyncTimeout.runDetached("))
+        XCTAssertTrue(shareExtSource.contains("private nonisolated static func performOfflineOCR"))
+        XCTAssertTrue(shareExtSource.contains("private nonisolated static func downsampledCGImage"))
+
+        let monidSource = try String(contentsOf: repoRoot.appendingPathComponent("backend/src/monidSocialSource.ts"), encoding: .utf8)
+        XCTAssertTrue(monidSource.contains("MONID_DEFAULT_TIMEOUT_MS = 40_000"))
+        XCTAssertTrue(monidSource.contains("MONID_MAX_TIMEOUT_MS = 45_000"))
+    }
 }
 #endif
