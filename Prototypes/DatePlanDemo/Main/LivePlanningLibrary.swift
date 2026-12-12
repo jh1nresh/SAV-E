@@ -2641,6 +2641,7 @@ struct LiveStarterBundleSheet: View {
     @State private var selectedCityID: String?
     @State private var selectedFocus: StarterBundleFocus = .all
     @State private var activeCityTarget: (city: String, displayCityLabel: String?, latitude: Double?, longitude: Double?)?
+    @State private var isResolvingCityTarget = false
     @State private var cityQuery = ""
     @State private var bundle: StarterBundle?
     @State private var selectedIDs: Set<String> = []
@@ -2792,6 +2793,8 @@ struct LiveStarterBundleSheet: View {
         .onDisappear {
             loadTask?.cancel()
             loadTask = nil
+            isResolvingCityTarget = false
+            isLoading = false
         }
     }
 
@@ -3146,23 +3149,40 @@ struct LiveStarterBundleSheet: View {
         .accessibilityIdentifier("live.starterBundle.uncoveredSearch")
     }
 
+    private func selectFocus(_ focus: StarterBundleFocus) {
+        let transition = StarterBundleFocusTransition.decide(
+            currentFocus: selectedFocus,
+            newFocus: focus,
+            isResolvingCityTarget: isResolvingCityTarget,
+            hasActiveCityTarget: activeCityTarget != nil
+        )
+        switch transition {
+        case .ignore:
+            return
+        case .updateFocusOnly:
+            SaveHaptics.select()
+            selectedFocus = focus
+        case .updateFocusAndReloadActiveCity:
+            SaveHaptics.select()
+            selectedFocus = focus
+            if let target = activeCityTarget {
+                startLoadBundle(
+                    city: target.city,
+                    displayCityLabel: target.displayCityLabel,
+                    latitude: target.latitude,
+                    longitude: target.longitude,
+                    focus: focus
+                )
+            }
+        }
+    }
+
     private var focusPicker: some View {
         HStack(spacing: 6) {
             ForEach(StarterBundleFocus.allCases) { focus in
                 let isSelected = selectedFocus == focus
                 Button {
-                    guard selectedFocus != focus else { return }
-                    SaveHaptics.select()
-                    selectedFocus = focus
-                    if let target = activeCityTarget {
-                        startLoadBundle(
-                            city: target.city,
-                            displayCityLabel: target.displayCityLabel,
-                            latitude: target.latitude,
-                            longitude: target.longitude,
-                            focus: focus
-                        )
-                    }
+                    selectFocus(focus)
                 } label: {
                     Text(focus.title(language: language.language))
                         .font(.caption.weight(.semibold))
@@ -3232,17 +3252,7 @@ struct LiveStarterBundleSheet: View {
 
                 if selectedFocus != .all {
                     Button {
-                        SaveHaptics.select()
-                        selectedFocus = .all
-                        if let target = activeCityTarget {
-                            startLoadBundle(
-                                city: target.city,
-                                displayCityLabel: target.displayCityLabel,
-                                latitude: target.latitude,
-                                longitude: target.longitude,
-                                focus: .all
-                            )
-                        }
+                        selectFocus(.all)
                     } label: {
                         Text(copy("Show all picks", "切換回全部精選", "切换回全部精选", "すべて表示", "전체 추천 보기"))
                             .font(.caption.weight(.semibold))
@@ -3407,18 +3417,20 @@ struct LiveStarterBundleSheet: View {
         .background(EditsPalette.canvas)
     }
 
-    private func beginLoadGeneration() -> Int {
+    private func beginLoadGeneration(resolvingCityTarget: Bool = false) -> Int {
         loadTask?.cancel()
         loadGeneration &+= 1
         isLoading = true
+        isResolvingCityTarget = resolvingCityTarget
         return loadGeneration
     }
 
     private func startLoadForCurrentLocation() {
-        let generation = beginLoadGeneration()
+        let generation = beginLoadGeneration(resolvingCityTarget: true)
         loadTask = Task {
             let resolved = await locator.resolveCurrentCity()
             guard !Task.isCancelled, loadGeneration == generation else { return }
+            isResolvingCityTarget = false
             switch resolved {
             case .success(let city):
                 locationMode = .ready
@@ -3439,6 +3451,19 @@ struct LiveStarterBundleSheet: View {
                 isLoading = false
                 locationMode = locator.locationMode(lastError: error)
                 isCoveredCitiesExpanded = true
+                if StarterBundleFocusTransition.shouldReconcileDisplayedBundleAfterResolutionFailure(
+                    selectedFocus: selectedFocus,
+                    displayedBundleFocus: bundle?.focus,
+                    hasActiveCityTarget: activeCityTarget != nil
+                ), let target = activeCityTarget {
+                    startLoadBundle(
+                        city: target.city,
+                        displayCityLabel: target.displayCityLabel,
+                        latitude: target.latitude,
+                        longitude: target.longitude,
+                        focus: selectedFocus
+                    )
+                }
             }
         }
     }
@@ -3454,10 +3479,11 @@ struct LiveStarterBundleSheet: View {
 
         selectedCityID = nil
         isCoveredCitiesExpanded = false
-        let generation = beginLoadGeneration()
+        let generation = beginLoadGeneration(resolvingCityTarget: true)
         loadTask = Task {
             let resolved = await locator.resolveCityQuery(trimmed)
             guard !Task.isCancelled, loadGeneration == generation else { return }
+            isResolvingCityTarget = false
             switch resolved {
             case .success(let city):
                 await finishLoadBundle(
@@ -3488,7 +3514,7 @@ struct LiveStarterBundleSheet: View {
     ) {
         let resolvedFocus = focus ?? selectedFocus
         activeCityTarget = (city, displayCityLabel, latitude, longitude)
-        let generation = beginLoadGeneration()
+        let generation = beginLoadGeneration(resolvingCityTarget: false)
         loadTask = Task {
             await finishLoadBundle(
                 generation: generation,
@@ -3524,6 +3550,37 @@ struct LiveStarterBundleSheet: View {
         bundle = result
         selectedIDs = Set(result.places.map(\.id))
         isLoading = false
+    }
+}
+
+/// Pure focus-switch transition rules for `LiveStarterBundleSheet`:
+/// prevents tapping `Food`/`Travel` while GPS locate or city geocoding is in flight from
+/// cancelling the pending city resolution and reloading the stale previous city.
+nonisolated enum StarterBundleFocusTransition: Equatable, Sendable {
+    case ignore
+    case updateFocusOnly
+    case updateFocusAndReloadActiveCity
+
+    static func decide(
+        currentFocus: StarterBundleFocus,
+        newFocus: StarterBundleFocus,
+        isResolvingCityTarget: Bool,
+        hasActiveCityTarget: Bool
+    ) -> Self {
+        guard currentFocus != newFocus else { return .ignore }
+        if isResolvingCityTarget || !hasActiveCityTarget {
+            return .updateFocusOnly
+        }
+        return .updateFocusAndReloadActiveCity
+    }
+
+    static func shouldReconcileDisplayedBundleAfterResolutionFailure(
+        selectedFocus: StarterBundleFocus,
+        displayedBundleFocus: StarterBundleFocus?,
+        hasActiveCityTarget: Bool
+    ) -> Bool {
+        guard hasActiveCityTarget, let displayedBundleFocus else { return false }
+        return displayedBundleFocus != selectedFocus
     }
 }
 

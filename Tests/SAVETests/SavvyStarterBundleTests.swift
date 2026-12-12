@@ -1399,4 +1399,70 @@ final class SavvyStarterBundleTests: XCTestCase {
         XCTAssertEqual(afterArrayUpdate.places.first?.savvyPlaceID, "tp-02")
         XCTAssertEqual(afterArrayUpdate.places.first?.summary, "Refreshed interior summary")
     }
+
+    func testFocusSwitchDuringInFlightCityResolutionPreservesPendingDestination() {
+        // Switching focus while GPS locate / city geocoding is in flight must ONLY update
+        // `selectedFocus` so the pending city resolution is never cancelled or overwritten by stale city.
+        XCTAssertEqual(
+            StarterBundleFocusTransition.decide(
+                currentFocus: .all,
+                newFocus: .travel,
+                isResolvingCityTarget: true,
+                hasActiveCityTarget: true
+            ),
+            .updateFocusOnly
+        )
+        // Once city resolution is idle and an active city exists, switching focus reloads immediately.
+        XCTAssertEqual(
+            StarterBundleFocusTransition.decide(
+                currentFocus: .all,
+                newFocus: .food,
+                isResolvingCityTarget: false,
+                hasActiveCityTarget: true
+            ),
+            .updateFocusAndReloadActiveCity
+        )
+        // Without an active city target, switching focus only records the preference.
+        XCTAssertEqual(
+            StarterBundleFocusTransition.decide(
+                currentFocus: .all,
+                newFocus: .travel,
+                isResolvingCityTarget: false,
+                hasActiveCityTarget: false
+            ),
+            .updateFocusOnly
+        )
+        // Tapping the already-selected focus is always a no-op.
+        XCTAssertEqual(
+            StarterBundleFocusTransition.decide(
+                currentFocus: .travel,
+                newFocus: .travel,
+                isResolvingCityTarget: false,
+                hasActiveCityTarget: true
+            ),
+            .ignore
+        )
+        // If GPS locate fails after focus changed mid-flight, reconcile displayed bundle to new focus.
+        XCTAssertTrue(
+            StarterBundleFocusTransition.shouldReconcileDisplayedBundleAfterResolutionFailure(
+                selectedFocus: .travel,
+                displayedBundleFocus: .all,
+                hasActiveCityTarget: true
+            )
+        )
+        XCTAssertFalse(
+            StarterBundleFocusTransition.shouldReconcileDisplayedBundleAfterResolutionFailure(
+                selectedFocus: .all,
+                displayedBundleFocus: .all,
+                hasActiveCityTarget: true
+            )
+        )
+        XCTAssertFalse(
+            StarterBundleFocusTransition.shouldReconcileDisplayedBundleAfterResolutionFailure(
+                selectedFocus: .travel,
+                displayedBundleFocus: nil,
+                hasActiveCityTarget: false
+            )
+        )
+    }
 }
